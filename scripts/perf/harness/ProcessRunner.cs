@@ -16,6 +16,10 @@ internal static class ProcessRunner
 {
     internal const int PollIntervalMs = 50;
 
+    // An exited child can still hold buffered output in the pipes. Wait at least
+    // this long for the readers to drain after the child exits.
+    internal const int PostExitDrainGraceMs = 250;
+
     public static RunOutcome Run(IReadOnlyList<string> argv, int timeoutMs)
     {
         var psi = new ProcessStartInfo
@@ -45,12 +49,17 @@ internal static class ProcessRunner
             if (Environment.TickCount64 < deadline)
                 continue;
 
+            // The child can exit just after the deadline. Wait a short grace before
+            // the run counts as a timeout and the harness kills the process tree.
+            if (process.WaitForExit(PostExitDrainGraceMs))
+                break;
+
             timedOut = true;
             break;
         }
 
-        if (!timedOut && !Task.WhenAll(stdoutTask, stderrTask).Wait(
-                (int)Math.Clamp(deadline - Environment.TickCount64, 0, int.MaxValue)))
+        var remainingMs = (int)Math.Clamp(deadline - Environment.TickCount64, 0, int.MaxValue);
+        if (!timedOut && !Task.WhenAll(stdoutTask, stderrTask).Wait(Math.Max(remainingMs, PostExitDrainGraceMs)))
             timedOut = true;
         if (timedOut)
         {

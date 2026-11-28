@@ -30,6 +30,32 @@ public sealed class ProcessRunnerTimeoutTests
     }
 
     [Fact]
+    public void ChildExitingAtDeadline_IsNotReportedAsTimeout()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        // The child writes 128 KiB and exits near the deadline. A drain wait of zero
+        // milliseconds must not mark this run as timed out with a truncated stream.
+        var failures = new List<string>();
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            for (var timeoutMs = 50; timeoutMs <= 65; timeoutMs++)
+            {
+                var outcome = ProcessRunner.Run(
+                    ["sh", "-c", "sleep 0.05; head -c 131072 /dev/zero | tr '\\0' 'A'"],
+                    timeoutMs);
+                if (outcome.ExitCode != 0)
+                    continue;
+                if (outcome.TimedOut || outcome.Stdout.Length != 131072)
+                    failures.Add($"attempt={attempt} timeoutMs={timeoutMs} timedOut={outcome.TimedOut} stdout={outcome.Stdout.Length}");
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join("; ", failures));
+    }
+
+    [Fact]
     public async Task DescendantHoldingPipes_StopsAtTimeoutAndReturnsOutput()
     {
         if (!OperatingSystem.IsLinux())

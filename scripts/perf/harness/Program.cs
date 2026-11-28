@@ -119,6 +119,8 @@ internal static class Program
             if (options.AnchorsPath != null)
             {
                 var anchorsPath = Path.GetFullPath(options.AnchorsPath);
+                if (PathTools.IsInside(anchorsPath, workDir))
+                    throw new HarnessError($"--anchors '{anchorsPath}' is inside --work '{workDir}'.");
                 if (!File.Exists(anchorsPath))
                     throw new HarnessError($"--anchors '{anchorsPath}' does not exist.");
                 var anchorsSource = JsonTools.TryParseObject(File.ReadAllText(anchorsPath))

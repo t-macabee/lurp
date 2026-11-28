@@ -137,6 +137,7 @@ public sealed class PerfHarnessProtocolTests : IDisposable
     [InlineData("fixture")]
     [InlineData("solution")]
     [InlineData("output")]
+    [InlineData("anchors")]
     public void InputOrOutputInsideWork_IsRefusedWithoutDeletingFiles(string kind)
     {
         var work = Directory.CreateDirectory(Path.Combine(_temp, "work")).FullName;
@@ -154,14 +155,22 @@ public sealed class PerfHarnessProtocolTests : IDisposable
         }
         var output = Path.Combine(kind == "output" ? run : _temp, "result.json");
         var input = kind == "fixture" ? $"--fixture={Path.Combine(run, "fixture")}" : $"--solution={solution}";
+        var anchors = Path.Combine(run, "anchors.json");
+        if (kind == "anchors")
+            File.WriteAllText(anchors, "{}");
 
-        var (code, _, stderr) = PerfHarnessResults.RunHarness([
-            input, $"--work={work}", $"--out={output}", "--lurp-cmd=dotnet"
-        ]);
+        var args = new List<string> { input, $"--work={work}", $"--out={output}" };
+        if (kind == "anchors")
+            args.Add($"--anchors={anchors}");
+        args.Add("--lurp-cmd=dotnet");
+
+        var (code, _, stderr) = PerfHarnessResults.RunHarness([.. args]);
 
         Assert.Equal(2, code);
         Assert.Contains("inside --work", stderr);
         Assert.Equal("keep", File.ReadAllText(sentinel));
+        if (kind == "anchors")
+            Assert.True(File.Exists(anchors));
     }
 
     private string GenerateFixture()

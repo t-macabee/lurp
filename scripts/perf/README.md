@@ -64,7 +64,7 @@ dotnet run --project scripts/perf/harness -c Release -- --fixture=<generated dir
 - Specify exactly one of `--fixture` and `--solution`.
 - Put `--work` outside the fixture or solution tree. The harness writes a `.lurp-perf-work`
   marker and refuses a non-empty directory without the marker.
-- Put the fixture, solution directory, and `--out` outside `--work`. The harness cleans
+- Put the fixture, solution directory, `--anchors`, and `--out` outside `--work`. The harness cleans
   old run directories under `--work`.
 - Put `--work` and `--out` outside all Lurp checkouts. The harness checks the checkout of
   its binary, the checkout of the working directory, and any `Lurp.slnx` above the given path.
@@ -200,7 +200,7 @@ The workflow checks that `ImageOS` matches the pinned label, so a runner change 
 closed. A new runner OS has no baseline and fails until one is committed.
 
 When `perf/baselines/<ImageOS>.json` does not exist, the gate runs the candidate as its own
-baseline (memory ratios are 1.00, so only the 300 MB cap and the time caps can show). The
+baseline (memory ratios are 1.00, so only the 300 MiB cap and the time caps can show). The
 harness then reports that the candidate was checked against itself, and it exits 1. The
 workflow summary states that this is a self-check and that the release gate failed.
 
