@@ -23,6 +23,12 @@ public class SnapshotRow
     public List<string> SkippedAdapters { get; init; } = [];
     public bool AnalyzersSkipped { get; init; }
     public string BuildStrategy { get; init; } = SnapshotBuildStrategies.Incremental;
+
+    /// <summary>
+    ///     SHA-256 of the configuration half of the snapshot identity. NULL for a
+    ///     snapshot written before the column existed; NULL counts as a mismatch.
+    /// </summary>
+    public string? ConfigurationHash { get; init; }
 }
 
 public sealed class ProjectRow
@@ -40,6 +46,8 @@ public sealed class ProjectRow
     public string TargetFramework { get; init; } = string.Empty;
     public List<string> References { get; init; } = [];
     public string? MetadataReferenceIdentitiesJson { get; init; }
+    public string? AnalyzerReferenceIdentitiesJson { get; init; }
+    public string? AnalyzerConfigHashesJson { get; init; }
     public string? CompilationOptionsFingerprint { get; init; }
     public string? ExcludedDocumentsFingerprint { get; init; }
     public IReadOnlyList<string>? DocumentPaths { get; init; }

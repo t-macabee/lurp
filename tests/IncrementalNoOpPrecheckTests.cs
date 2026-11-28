@@ -46,6 +46,48 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task NewEditorConfig_DoesNotSkipWorkspaceLoad()
+    {
+        Seed();
+        await RunFullIndexAsync(DbPath);
+        File.WriteAllText(Path.Combine(TestDir, ".editorconfig"),
+            "root = true\n[*.cs]\ndotnet_diagnostic.CS0168.severity = error\n");
+
+        Assert.Contains("Loading solution...", await RunIncrementalAsync());
+    }
+
+    [Fact]
+    public async Task ChangedSkippedAdapters_DoesNotSkipAndRebuilds()
+    {
+        Seed();
+        await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var sink = new CapturingOutputSink();
+        await IndexRunner.RunAsync(store, SolutionPath, ["EF Core"], "incremental", false, sink, false, false, CancellationToken.None);
+        Assert.Contains("Loading solution...", sink.Output.ToString());
+        Assert.Contains("Full rebuild required", sink.Output.ToString());
+        var selected = store.LoadSelectedLatestSnapshot(WorkspaceId.Create(TestDir, SolutionPath).Value);
+        Assert.Contains("EF Core", selected!.SkippedAdapters);
+    }
+
+    [Fact]
+    public async Task MissingConfigurationHash_ForcesFullRebuild()
+    {
+        Seed();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        using (var connection = TestDatabase.Open(DbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "UPDATE snapshots SET configuration_hash = NULL";
+            command.ExecuteNonQuery();
+        }
+        var output = await RunIncrementalAsync();
+        Assert.Contains("Full rebuild required", output);
+        using var store = OpenStore(DbPath);
+        Assert.NotNull(store.LoadSnapshotMetadata(snapshotId)!.ConfigurationHash);
+    }
+
+    [Fact]
     public async Task EditedDocument_DoesNotSkipWorkspaceLoad()
     {
         Seed();
@@ -353,6 +395,9 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 DROP TABLE IF EXISTS snapshot_build_inputs;
                 DROP TABLE snapshot_excluded_symbols;
                 ALTER TABLE snapshots DROP COLUMN analyzers_skipped;
+                ALTER TABLE snapshots DROP COLUMN configuration_hash;
+                ALTER TABLE projects DROP COLUMN analyzer_reference_identities;
+                ALTER TABLE projects DROP COLUMN analyzer_config_hashes;
                 ALTER TABLE projects DROP COLUMN excluded_documents_fingerprint;
                 DELETE FROM schema_metadata WHERE version > 52;
                 UPDATE snapshots SET database_schema_version = 52;
@@ -362,7 +407,9 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
 
         var firstRun = await RunIncrementalAsync();
         Assert.Contains("Loading solution...", firstRun);
-        Assert.Contains($"Incremental index complete. Snapshot: {snapshotId}", firstRun);
+        Assert.Contains("Full rebuild required", firstRun);
+        using (var store = OpenStore(DbPath))
+            Assert.NotNull(store.LoadSnapshotMetadata(snapshotId)!.ConfigurationHash);
         Assert.Contains("Workspace load skipped", await RunIncrementalAsync());
     }
 
@@ -490,5 +537,22 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         var result = WorkspaceFreshness.CanSkipIncrementalIndex(store, workspaceId, gitRoot);
 
         Assert.Null(result);
+    }
+    [Fact]
+    public async Task ParentEditorConfig_DoesNotSkipWorkspaceLoad()
+    {
+        var solutionDir = Path.Combine(TestDir, "nested");
+        WriteSolution(solutionDir, Project, new Dictionary<string, string> { ["Widget.cs"] = WidgetSource });
+        var solutionPath = Path.Combine(solutionDir, "Test.slnx");
+        try
+        {
+            await RunIndexAsync("full", solutionPath: solutionPath);
+            File.WriteAllText(Path.Combine(TestDir, ".editorconfig"), "root = true\n[*.cs]\ndotnet_diagnostic.CS0168.severity = error\n");
+            Assert.Contains("Loading solution...", await RunIndexAsync("incremental", solutionPath: solutionPath));
+        }
+        finally
+        {
+            TestDatabase.DeleteSolutionCache(solutionPath);
+        }
     }
 }

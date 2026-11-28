@@ -16,6 +16,7 @@ public static class SnapshotComparison
              "analyzers_skipped"],
             ["snapshot_id", // The comparison checks the requested IDs separately.
              "built_at_utc", "selected_at_utc", "build_strategy", "previous_snapshot_id", // Index history
+             "configuration_hash", // Includes workspace identity.
              "workspace_id", // Database identity
              "failure_message"]), // The comparison uses the failure reason code.
         ["snapshot_symbols"] = (["symbol_id", "fqn", "metadata_json", "bare_fqn"], ["snapshot_id"]),
@@ -50,7 +51,8 @@ public static class SnapshotComparison
         ["snapshot_excluded_symbols"] = (["project_name", "symbol_id"], ["snapshot_id"]),
         ["projects"] = (
             ["name", "assembly_name", "target_framework", "metadata_reference_identities", "compilation_options_fingerprint",
-             "document_paths_json", "internals_visible_to", "project_path", "excluded_documents_fingerprint"], ["project_id", "snapshot_id"]),
+             "document_paths_json", "internals_visible_to", "project_path", "excluded_documents_fingerprint",
+             "analyzer_reference_identities", "analyzer_config_hashes"], ["project_id", "snapshot_id"]),
         ["project_references"] = (["referenced_project_name"], ["project_id"]),
         ["symbol_target_frameworks"] = (["symbol_id", "tfm"], ["snapshot_id"])
     };
@@ -431,7 +433,8 @@ public static class SnapshotComparison
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT name, assembly_name, target_framework, metadata_reference_identities,
-                   compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint
+                   compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint,
+                   analyzer_reference_identities, analyzer_config_hashes
             FROM projects
             WHERE snapshot_id = @snapshotId
             ORDER BY name, assembly_name, target_framework, metadata_reference_identities,
@@ -451,7 +454,9 @@ public static class SnapshotComparison
                 reader.IsDBNull(5) ? null : reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.IsDBNull(8) ? null : reader.GetString(8)));
+                reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10)));
         result.Sort((a, b) =>
         {
             var cmp = StringComparer.Ordinal.Compare(a.Name, b.Name);
@@ -469,7 +474,11 @@ public static class SnapshotComparison
             cmp = StringComparer.Ordinal.Compare(a.InternalsVisibleToJson, b.InternalsVisibleToJson);
             if (cmp != 0) return cmp;
             cmp = StringComparer.Ordinal.Compare(a.ProjectPath, b.ProjectPath);
-            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.ExcludedDocumentsFingerprint, b.ExcludedDocumentsFingerprint);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.Ordinal.Compare(a.ExcludedDocumentsFingerprint, b.ExcludedDocumentsFingerprint);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.Ordinal.Compare(a.AnalyzerReferenceIdentities, b.AnalyzerReferenceIdentities);
+            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.AnalyzerConfigHashes, b.AnalyzerConfigHashes);
         });
         return result;
     }
@@ -725,7 +734,9 @@ public static class SnapshotComparison
         string? DocumentPathsJson,
         string? InternalsVisibleToJson,
         string? ProjectPath,
-        string? ExcludedDocumentsFingerprint);
+        string? ExcludedDocumentsFingerprint,
+        string? AnalyzerReferenceIdentities,
+        string? AnalyzerConfigHashes);
 
     public sealed record ProjectReferenceSnapshot(string ProjectName, string ReferencedProjectName);
 }

@@ -1,5 +1,7 @@
 using Lurp.Adapters;
 using Lurp.Storage;
+using Lurp.Workspace;
+using Lurp.Parity.Shared;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -7,6 +9,39 @@ namespace Lurp.Tests;
 
 public sealed partial class GoldenAdapterTests
 {
+    [Fact]
+    public async Task EfCoreSkipChanges_ConvergeWithFullIndex()
+    {
+        const string source = "using Microsoft.EntityFrameworkCore; namespace App; public class Entity { public int Id { get; set; } } public class Context : DbContext { public DbSet<Entity> Entities { get; set; } = null!; }";
+        CreateProject("App", new Dictionary<string, string> { ["Model.cs"] = source }, ["Microsoft.EntityFrameworkCore@10.0.1"]);
+        RestoreSolution();
+        var initial = await RunFullIndexAsync(DbPath);
+        Assert.NotEmpty(QueryEdges(initial, "MapsTo", Provenance.FrameworkDerived));
+
+        for (var step = 0; step < 4; step++)
+        {
+            var skip = step % 2 == 0;
+            if (step >= 2) WriteFile("App", "Model.cs", source + $"\n// edit {step}");
+            var skipSet = skip ? new HashSet<string> { "EF Core" } : new HashSet<string>();
+            string incrementalId;
+            using (var store = OpenStore(DbPath))
+            {
+                var sink = new CapturingOutputSink();
+                incrementalId = await IndexRunner.RunAsync(store, SolutionPath, skipSet, "incremental", false, sink, false, false, CancellationToken.None);
+                Assert.Contains("Full rebuild required", sink.Output.ToString());
+                Assert.Equal(skip, store.LoadSnapshot(incrementalId)!.SkippedAdapters.Contains("EF Core"));
+            }
+            var mappings = QueryEdges(incrementalId, "MapsTo", Provenance.FrameworkDerived);
+            if (skip) Assert.Empty(mappings); else Assert.NotEmpty(mappings);
+            var fullDb = Path.Combine(TestDir, $"full-ef-{step}.db");
+            using var full = OpenStore(fullDb);
+            var fullId = await IndexRunner.RunAsync(full, SolutionPath, skipSet, "full", false, new CapturingOutputSink(), false, false, CancellationToken.None);
+            Assert.Equal(fullId, incrementalId);
+            var differences = SnapshotComparison.Compare(DbPath, incrementalId, fullDb, fullId);
+            Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
+        }
+    }
+
     [Fact]
     public async Task Phase3_EfCore_MapsInheritedAndDiscoveredEntities_AndConverges()
     {

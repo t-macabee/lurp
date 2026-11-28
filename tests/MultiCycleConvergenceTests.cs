@@ -19,7 +19,7 @@ public sealed class MultiCycleConvergenceTests : IntegrationTestBase
         foreach (var mutation in mutations)
         {
             mutation();
-            snapshotB = await RunIncrementalIndexAsync();
+            snapshotB = (await RunIndexAsync("incremental")).SnapshotId;
         }
 
         var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
@@ -238,7 +238,7 @@ public sealed class MultiCycleConvergenceTests : IntegrationTestBase
                                        }
                                        """);
 
-        var afterMoveSnapshotId = await RunIncrementalIndexAsync();
+        var afterMoveSnapshotId = (await RunIndexAsync("incremental")).SnapshotId;
 
         using var storeAfter = OpenStore(DbPath);
         var afterSymbolIds = storeAfter.GetSymbolIdsInSnapshot(afterMoveSnapshotId);

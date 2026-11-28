@@ -11,7 +11,7 @@ internal sealed class WorkspaceBuildInputs
     private static readonly string[] ParentInputNames =
     [
         "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "global.json",
-        "nuget.config", "NuGet.config", "NuGet.Config"
+        "nuget.config", "NuGet.config", "NuGet.Config", ".editorconfig", ".globalconfig"
     ];
 
     private static readonly EnumerationOptions ObjAssetsEnumerationOptions = new()
@@ -91,7 +91,27 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
-    public bool Matches(IReadOnlyDictionary<string, string> stored) =>
+    public void CaptureAnalyzerReferences(IEnumerable<string> paths)
+    {
+        try
+        {
+            foreach (var path in paths.Distinct(PathNormalizer.PathComparer))
+                AddHash(path, allowMissing: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _captureFailed = true;
+        }
+    }
+
+    public bool Matches(IReadOnlyDictionary<string, string> stored)
+    {
+        CaptureAnalyzerReferences(stored.Keys.Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            .Select(p => Path.GetFullPath(p, _root)));
+        return MatchesCaptured(stored);
+    }
+
+    private bool MatchesCaptured(IReadOnlyDictionary<string, string> stored) =>
         !_captureFailed && stored.Count > 0 && stored.Count == _hashes.Count &&
         _sampledExternalProjects.All(_hashes.ContainsKey) &&
         _hashes.All(input => stored.TryGetValue(input.Key, out var hash) && hash == input.Value);
@@ -150,7 +170,9 @@ internal sealed class WorkspaceBuildInputs
             return true;
 
         var fileName = Path.GetFileName(path);
-        return fileName.Equals("global.json", StringComparison.OrdinalIgnoreCase) ||
+        return fileName.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals(".globalconfig", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals("global.json", StringComparison.OrdinalIgnoreCase) ||
                fileName.Equals("nuget.config", StringComparison.OrdinalIgnoreCase);
     }
 }

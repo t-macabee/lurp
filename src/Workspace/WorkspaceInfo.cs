@@ -2,6 +2,7 @@ using Microsoft.Build.Locator;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using System.Collections.Immutable;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -80,6 +81,10 @@ public sealed class WorkspaceInfo
 
         MetadataReferenceIdentities = BuildMetadataReferenceIdentities(solution);
 
+        AnalyzerReferenceIdentities = BuildAnalyzerReferenceIdentities(solution);
+
+        AnalyzerConfigHashes = BuildAnalyzerConfigHashes(solution, gitRoot);
+
         CompilationOptionsFingerprints = BuildCompilationOptionsFingerprints(solution);
 
         ExtractorVersion = VersionConstants.ExtractorVersion;
@@ -120,6 +125,23 @@ public sealed class WorkspaceInfo
 
     public IReadOnlyDictionary<string, ImmutableArray<string>> MetadataReferenceIdentities { get; }
 
+    /// <summary>
+    ///     Per-project identity tokens for analyzer and source-generator assemblies
+    ///     (<c>file name|sha256=content hash</c>), sorted and distinct. Analyzer
+    ///     references are not metadata references, so
+    ///     <see cref="MetadataReferenceIdentities" /> does not see them; a changed
+    ///     analyzer assembly changes the stored diagnostics and must change the identity.
+    /// </summary>
+    public IReadOnlyDictionary<string, ImmutableArray<string>> AnalyzerReferenceIdentities { get; }
+
+    /// <summary>
+    ///     Per-project analyzer-config documents (<c>.editorconfig</c>,
+    ///     <c>.globalconfig</c>) mapped from their git-root-relative path to the
+    ///     SHA-256 of their content. These documents carry the diagnostic severities
+    ///     the analyzer pass uses.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AnalyzerConfigHashes { get; }
+
     public IReadOnlyDictionary<string, string> CompilationOptionsFingerprints { get; }
 
     public string ExtractorVersion { get; }
@@ -134,7 +156,7 @@ public sealed class WorkspaceInfo
 
     public IReadOnlyDictionary<string, string?> ExcludedDocumentsFingerprints { get; }
 
-    private static string? FingerprintExcludedDocuments(IReadOnlyList<string> paths, string root)
+    internal static string? FingerprintExcludedDocuments(IReadOnlyList<string> paths, string root)
     {
         if (paths.Count == 0) return "";
         try
@@ -490,6 +512,91 @@ public sealed class WorkspaceInfo
         }
 
         return map;
+    }
+
+    /// <summary>
+    ///     Per-project identity tokens for analyzer references. A file-backed
+    ///     reference is identified by its file name and content hash, so an
+    ///     analyzer upgrade that keeps the file name still changes the identity.
+    /// </summary>
+    private static Dictionary<string, ImmutableArray<string>> BuildAnalyzerReferenceIdentities(Solution solution)
+    {
+        var map = new Dictionary<string, ImmutableArray<string>>(StringComparer.Ordinal);
+        var tokensByPath = new Dictionary<string, string>(PathNormalizer.PathComparer);
+
+        foreach (var project in solution.Projects)
+        {
+            var identities = new List<string>();
+            foreach (var reference in project.AnalyzerReferences)
+            {
+                if (reference is AnalyzerFileReference fileReference &&
+                    !string.IsNullOrEmpty(fileReference.FullPath) &&
+                    File.Exists(fileReference.FullPath))
+                {
+                    var path = fileReference.FullPath;
+                    if (!tokensByPath.TryGetValue(path, out var token))
+                        tokensByPath[path] = token =
+                            $"{Path.GetFileName(path)}|sha256={ComputeFileHash(path)}";
+                    identities.Add(token);
+                }
+                else
+                {
+                    identities.Add(reference.Display ?? "unknown");
+                }
+            }
+
+            map[project.Name] = [.. identities
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(static x => x, StringComparer.Ordinal)];
+        }
+
+        return map;
+    }
+
+    /// <summary>
+    ///     Per-project analyzer-config documents mapped from their git-root-relative
+    ///     path to the SHA-256 of their content. A file that cannot be read is
+    ///     recorded as <c>unreadable</c> so a later successful read changes the
+    ///     identity instead of hiding the change.
+    /// </summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> BuildAnalyzerConfigHashes(
+        Solution solution, string gitRoot)
+    {
+        var map = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+
+        foreach (var project in solution.Projects)
+        {
+            var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var document in project.AnalyzerConfigDocuments)
+            {
+                if (string.IsNullOrEmpty(document.FilePath))
+                    continue;
+
+                var cacheRoot = Path.GetFullPath(LurpCache.CacheRoot());
+                var cacheRelative = Path.GetRelativePath(cacheRoot, document.FilePath);
+                var relativePath = !Path.IsPathRooted(cacheRelative) && cacheRelative != ".." &&
+                                   !cacheRelative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                    ? "lurp-cache/" + PathNormalizer.ToForwardSlash(cacheRelative)
+                    : PathNormalizer.ToGitRelative(document.FilePath, gitRoot);
+                hashes[relativePath] = TryComputeFileHash(document.FilePath) ?? "unreadable";
+            }
+
+            map[project.Name] = hashes;
+        }
+
+        return map;
+    }
+
+    private static string? TryComputeFileHash(string filePath)
+    {
+        try
+        {
+            return ComputeFileHash(filePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string? TryGetAssemblyIdentity(string? filePath)

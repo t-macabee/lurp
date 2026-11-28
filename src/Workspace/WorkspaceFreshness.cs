@@ -154,11 +154,16 @@ public static class WorkspaceFreshness
         mismatches.AddRange(CheckProjectDocumentMembership(current, stored));
         mismatches.AddRange(CheckExtractorVersion(current, stored));
 
+        AddConfigurationMismatch(current, stored, stored.Completeness?.SkippedAdapters.ToHashSet(StringComparer.Ordinal), stored.Completeness?.AnalyzersSkipped ?? false, mismatches);
         return new FreshnessResult(mismatches.Count == 0, mismatches.AsReadOnly());
     }
 
-    public static IReadOnlyList<SnapshotMismatch> GetFullRebuildMismatches(WorkspaceInfo current, SnapshotManifest stored)
+    public static IReadOnlyList<SnapshotMismatch> GetFullRebuildMismatches(WorkspaceInfo current, SnapshotManifest stored, IReadOnlySet<string>? skipAdapters = null, bool skipAnalyzers = false)
     {
+        if (stored.ConfigurationHash != null && stored.ExcludedDocumentsFingerprints.Values.All(x => x != null) && current.ExcludedDocumentsFingerprints.Values.All(x => x != null) &&
+            string.Equals(stored.ConfigurationHash, SnapshotIdentity.CreateConfigurationHash(current, skipAdapters, skipAnalyzers), StringComparison.Ordinal))
+            return [];
+
         var mismatches = new List<SnapshotMismatch>();
         mismatches.AddRange(CheckWorkspaceIdentity(current, stored));
         mismatches.AddRange(CheckSdkAndCompiler(current, stored));
@@ -171,30 +176,54 @@ public static class WorkspaceFreshness
         mismatches.AddRange(CheckCompilationOptions(current, stored));
         mismatches.AddRange(CheckProjectDocumentMembership(current, stored));
         mismatches.AddRange(CheckExtractorVersion(current, stored));
+        AddConfigurationMismatch(current, stored, skipAdapters, skipAnalyzers, mismatches);
         return mismatches;
+    }
+
+    private static void AddConfigurationMismatch(WorkspaceInfo current, SnapshotManifest stored, IReadOnlySet<string>? skipAdapters, bool skipAnalyzers, List<SnapshotMismatch> mismatches)
+    {
+        if (stored.ConfigurationHash == null || stored.ExcludedDocumentsFingerprints.Values.Any(x => x == null) || current.ExcludedDocumentsFingerprints.Values.Any(x => x == null) ||
+            !string.Equals(stored.ConfigurationHash, SnapshotIdentity.CreateConfigurationHash(current, skipAdapters, skipAnalyzers), StringComparison.Ordinal))
+        {
+            if (mismatches.Count == 0)
+                mismatches.Add(new SnapshotMismatch(MismatchKind.VersionChanged, "Configuration inputs changed.", null, null));
+        }
     }
 
     /// <summary>
     /// Checks whether an incremental index run can be safely skipped without loading the workspace.
     /// Compares build-input content and uses the read-path hash check for documents.
     /// </summary>
-    public static SnapshotRow? CanSkipIncrementalIndex(SqliteIndexStore store, WorkspaceId workspaceId, string gitRoot, IOutputSink? output = null, bool skipAnalyzers = false)
+    public static SnapshotRow? CanSkipIncrementalIndex(SqliteIndexStore store, WorkspaceId workspaceId, string gitRoot, IOutputSink? output = null, bool skipAnalyzers = false, IReadOnlySet<string>? skipAdapters = null)
     {
         var built = store.LoadSelectedLatestSnapshot(workspaceId.Value);
         if (built is null)
             return null;
 
         var buildInputs = new WorkspaceBuildInputs(gitRoot, built, CancellationToken.None);
-        return CanSkipIncrementalIndex(store, built, gitRoot, buildInputs, output, skipAnalyzers);
+        return CanSkipIncrementalIndex(store, built, gitRoot, buildInputs, output, skipAnalyzers, skipAdapters);
     }
 
     internal static SnapshotRow? CanSkipIncrementalIndex(SqliteIndexStore store, SnapshotRow built, string gitRoot,
-        WorkspaceBuildInputs buildInputs, IOutputSink? output, bool skipAnalyzers = false)
+        WorkspaceBuildInputs buildInputs, IOutputSink? output, bool skipAnalyzers = false, IReadOnlySet<string>? skipAdapters = null)
     {
         try
         {
-            if (built.AnalyzersSkipped != skipAnalyzers)
+            if (built.ConfigurationHash == null || built.AnalyzersSkipped != skipAnalyzers ||
+                !built.SkippedAdapters.ToHashSet(StringComparer.Ordinal).SetEquals(skipAdapters ?? new HashSet<string>(StringComparer.Ordinal)))
                 return null;
+
+            var excluded = store.GetBindingIncompleteness(built.SnapshotId)
+                .Where(x => x.Reason == BindingIncompletenessReason.ExcludedDocument && x.DocumentPath != null)
+                .GroupBy(x => x.ProjectName, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(x => x.DocumentPath!).Distinct(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+            foreach (var project in built.Projects.GroupBy(x => x.Name, StringComparer.Ordinal))
+            {
+                var storedFingerprint = project.First().ExcludedDocumentsFingerprint;
+                var currentFingerprint = WorkspaceInfo.FingerprintExcludedDocuments(excluded.GetValueOrDefault(project.Key) ?? [], gitRoot);
+                if (storedFingerprint == null || currentFingerprint == null || storedFingerprint != currentFingerprint)
+                    return null;
+            }
 
             if (!buildInputs.Matches(store.LoadBuildInputs(built.SnapshotId)))
                 return null;

@@ -41,7 +41,7 @@ public static class IndexRunner
         if (strategy == SnapshotBuildStrategies.Incremental && !force)
         {
             var currentSnapshot = previous is null ? null
-                : WorkspaceFreshness.CanSkipIncrementalIndex(store, previous, gitRoot, capturedBuildInputs, sink, skipAnalyzers);
+                : WorkspaceFreshness.CanSkipIncrementalIndex(store, previous, gitRoot, capturedBuildInputs, sink, skipAnalyzers, skipAdapters);
             inputScan.Stop();
             precheckMs = inputScan.ElapsedMilliseconds;
 
@@ -71,6 +71,9 @@ public static class IndexRunner
         sink.Write("Building workspace info... ");
 
         var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects);
+        capturedBuildInputs.CaptureAnalyzerReferences(solution.Projects.SelectMany(p => p.AnalyzerReferences)
+            .OfType<Microsoft.CodeAnalysis.Diagnostics.AnalyzerFileReference>()
+            .Select(r => r.FullPath).Where(p => !string.IsNullOrEmpty(p))!);
         var buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
 
         sink.WriteLine("done.");
@@ -155,7 +158,9 @@ public static class IndexRunner
         var snapshotIdStr = snapshotId.ToString();
         var workspaceId = workspaceInfo.Id.Value;
 
-        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink);
+        var existing = store.LoadSnapshotMetadata(snapshotIdStr);
+        var needsConfigurationUpgrade = existing is not null && existing.ConfigurationHash is null;
+        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force || needsConfigurationUpgrade, sink);
         if (disposition == ExistingSnapshotDisposition.Reuse)
             return (snapshotIdStr, false);
 

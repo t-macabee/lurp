@@ -91,6 +91,76 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task EditorConfigSeverityChange_ConvergesWithFullIndex()
+    {
+        CreateProject("P", new Dictionary<string, string>
+        {
+            ["X.cs"] = "public class X { public void M() { int unused; } }"
+        });
+        var originalId = await RunFullIndexAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+            Assert.Contains(store.GetDiagnostics(originalId), d => d.Id == "CS0168" && d.Severity == "Warning");
+
+        File.WriteAllText(Path.Combine(TestDir, ".editorconfig"),
+            "root = true\n[*.cs]\ndotnet_diagnostic.CS0168.severity = error\n");
+        var (incrementalId, output) = await RunIndexAsync("incremental");
+        Assert.Contains("Full rebuild required", output);
+        Assert.NotEqual(originalId, incrementalId);
+        using (var store = OpenStore(DbPath))
+            Assert.Contains(store.GetDiagnostics(incrementalId), d => d.Id == "CS0168" && d.Severity == "Error");
+
+        var fullId = await RunFullIndexAsync(Path.Combine(TestDir, "fresh-editorconfig.db"));
+        Assert.Equal(fullId, incrementalId);
+        using var full = OpenStore(Path.Combine(TestDir, "fresh-editorconfig.db"));
+        Assert.Contains(full.GetDiagnostics(fullId), d => d.Id == "CS0168" && d.Severity == "Error");
+    }
+
+    [Fact]
+    public async Task AnalyzerReferenceContentChange_ChangesSnapshot()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["X.cs"] = "public class X { }" });
+        var projectDir = Path.Combine(TestDir, "src", "P");
+        var analyzerPath = Path.Combine(projectDir, "Analyzer.dll");
+        File.Copy(typeof(WorkspaceInfo).Assembly.Location, analyzerPath);
+        var projectPath = Path.Combine(projectDir, "P.csproj");
+        File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>",
+            "<ItemGroup><Analyzer Include=\"Analyzer.dll\" /></ItemGroup></Project>", StringComparison.Ordinal));
+        var originalId = await RunFullIndexAsync(DbPath);
+        using (var stream = new FileStream(analyzerPath, FileMode.Append, FileAccess.Write))
+            stream.WriteByte(0);
+
+        var (incrementalId, output) = await RunIndexAsync("incremental");
+        Assert.Contains("Full rebuild required", output);
+        Assert.NotEqual(originalId, incrementalId);
+        Assert.Equal(await RunFullIndexAsync(Path.Combine(TestDir, "fresh-analyzer.db")), incrementalId);
+    }
+
+    [Fact]
+    public async Task MovedProjectWithSameDocument_ForcesFullRebuild()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["X.cs"] = "public class X { }" });
+        var projectDir = Path.Combine(TestDir, "src", "P");
+        var oldPath = Path.Combine(projectDir, "P.csproj");
+        var project = File.ReadAllText(oldPath).Replace("</Project>",
+            "<PropertyGroup><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"X.cs\" /></ItemGroup></Project>", StringComparison.Ordinal);
+        File.WriteAllText(oldPath, project);
+        var originalId = await RunFullIndexAsync(DbPath);
+
+        var movedDir = Path.Combine(projectDir, "moved");
+        Directory.CreateDirectory(movedDir);
+        File.WriteAllText(Path.Combine(movedDir, "P.csproj"), project.Replace("Include=\"X.cs\"", "Include=\"../X.cs\"", StringComparison.Ordinal));
+        File.Delete(oldPath);
+        File.WriteAllText(SolutionPath, File.ReadAllText(SolutionPath).Replace("src/P/P.csproj", "src/P/moved/P.csproj", StringComparison.Ordinal));
+        RestoreSolution();
+
+        var (newId, output) = await RunIndexAsync("incremental");
+        Assert.Contains("Full rebuild required", output);
+        Assert.NotEqual(originalId, newId);
+        using var store = OpenStore(DbPath);
+        Assert.Contains(store.LoadSnapshot(newId)!.Projects, p => p.Name == "P" && p.ProjectPath!.Replace('\\', '/').EndsWith("src/P/moved/P.csproj", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task PackageReferenceChange_ForcesRebuild()
     {
         var source = new Dictionary<string, string>
@@ -689,7 +759,7 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
         await using (var connection = TestDatabase.Open(DbPath))
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE snapshots SET extractor_version = @newVersion WHERE snapshot_id = @sid;";
+            command.CommandText = "UPDATE snapshots SET extractor_version = @newVersion, configuration_hash = NULL WHERE snapshot_id = @sid;";
             command.Parameters.AddWithValue("@newVersion", "9.9.9-bump");
             command.Parameters.AddWithValue("@sid", snapshotV1);
             command.ExecuteNonQuery();

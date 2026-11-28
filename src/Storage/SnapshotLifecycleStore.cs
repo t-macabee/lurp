@@ -82,7 +82,7 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         command.Transaction = transaction;
 
         command.CommandText = """
-            INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, selected_at_utc, sdk_version, compiler_version,database_schema_version, output_schema_version, extractor_version,tool_version, previous_snapshot_id, skipped_adapters, analyzers_skipped, status, build_strategy) VALUES (@snapshotId, @workspaceId, @builtAtUtc, @builtAtUtc, @sdkVersion, @compilerVersion,@databaseSchemaVersion, @outputSchemaVersion, @extractorVersion,@toolVersion, @previousSnapshotId, @skippedAdapters, @analyzersSkipped, @status, @buildStrategy);
+            INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, selected_at_utc, sdk_version, compiler_version,database_schema_version, output_schema_version, extractor_version,tool_version, previous_snapshot_id, skipped_adapters, analyzers_skipped, status, build_strategy, configuration_hash) VALUES (@snapshotId, @workspaceId, @builtAtUtc, @builtAtUtc, @sdkVersion, @compilerVersion,@databaseSchemaVersion, @outputSchemaVersion, @extractorVersion,@toolVersion, @previousSnapshotId, @skippedAdapters, @analyzersSkipped, @status, @buildStrategy, @configurationHash);
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshot.SnapshotId);
         command.Parameters.AddWithValue("@workspaceId", snapshot.WorkspaceId);
@@ -98,6 +98,7 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         command.Parameters.AddWithValue("@analyzersSkipped", snapshot.AnalyzersSkipped ? 1 : 0);
         command.Parameters.AddWithValue("@status", SnapshotStatusValues.InProgress);
         command.Parameters.AddWithValue("@buildStrategy", snapshot.BuildStrategy);
+        command.Parameters.AddWithValue("@configurationHash", (object?)snapshot.ConfigurationHash ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
@@ -109,8 +110,8 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         using var projectCommand = _connection.CreateCommand();
         projectCommand.Transaction = transaction;
         projectCommand.CommandText = """
-            INSERT INTO projects (snapshot_id, name, assembly_name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint)
-            VALUES (@snapshotId, @name, @assemblyName, @targetFramework, @metadataReferenceIdentities, @compilationOptionsFingerprint, @documentPathsJson, @internalsVisibleTo, @projectPath, @excludedFingerprint);
+            INSERT INTO projects (snapshot_id, name, assembly_name, target_framework, metadata_reference_identities, analyzer_reference_identities, analyzer_config_hashes, compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint)
+            VALUES (@snapshotId, @name, @assemblyName, @targetFramework, @metadataReferenceIdentities, @analyzerReferenceIdentities, @analyzerConfigHashes, @compilationOptionsFingerprint, @documentPathsJson, @internalsVisibleTo, @projectPath, @excludedFingerprint);
             SELECT last_insert_rowid();
             """;
 
@@ -129,6 +130,8 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
             projectCommand.Parameters.AddWithValue("@assemblyName", (object?)project.AssemblyName ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@targetFramework", (object?)project.TargetFramework ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@metadataReferenceIdentities", (object?)project.MetadataReferenceIdentitiesJson ?? DBNull.Value);
+            projectCommand.Parameters.AddWithValue("@analyzerReferenceIdentities", (object?)project.AnalyzerReferenceIdentitiesJson ?? DBNull.Value);
+            projectCommand.Parameters.AddWithValue("@analyzerConfigHashes", (object?)project.AnalyzerConfigHashesJson ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@compilationOptionsFingerprint", (object?)project.CompilationOptionsFingerprint ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@documentPathsJson", project.DocumentPaths == null ? DBNull.Value : (object)JsonSerializer.Serialize(project.DocumentPaths));
             projectCommand.Parameters.AddWithValue("@internalsVisibleTo", (object?)project.InternalsVisibleToJson ?? DBNull.Value);
@@ -374,7 +377,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                        s.sdk_version, s.compiler_version, s.built_at_utc,
                        s.database_schema_version, s.output_schema_version,
                        s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.analyzers_skipped
+                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
                 FROM snapshots s
                 JOIN workspaces w ON w.workspace_id = s.workspace_id
                 WHERE s.status = @status
@@ -387,7 +390,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                        s.sdk_version, s.compiler_version, s.built_at_utc,
                        s.database_schema_version, s.output_schema_version,
                        s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.analyzers_skipped
+                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
                 FROM snapshots s
                 JOIN workspaces w ON w.workspace_id = s.workspace_id
                 WHERE s.workspace_id = @workspaceId
@@ -429,7 +432,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             UnloadedProjects = ReadUnloadedProjects(row.SnapshotId),
             SkippedAdapters = row.SkippedAdapters,
             AnalyzersSkipped = row.AnalyzersSkipped,
-            BuildStrategy = row.BuildStrategy
+            BuildStrategy = row.BuildStrategy,
+            ConfigurationHash = row.ConfigurationHash
         };
     }
 
@@ -441,7 +445,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                    s.sdk_version, s.compiler_version, s.built_at_utc,
                    s.database_schema_version, s.output_schema_version,
                    s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped
+                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
             FROM snapshots s
             JOIN workspaces w ON w.workspace_id = s.workspace_id
             WHERE s.snapshot_id = @snapshotId;
@@ -476,7 +480,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             UnloadedProjects = ReadUnloadedProjects(row.SnapshotId),
             SkippedAdapters = row.SkippedAdapters,
             AnalyzersSkipped = row.AnalyzersSkipped,
-            BuildStrategy = row.BuildStrategy
+            BuildStrategy = row.BuildStrategy,
+            ConfigurationHash = row.ConfigurationHash
         };
     }
 
@@ -494,7 +499,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                    s.sdk_version, s.compiler_version, s.built_at_utc,
                    s.database_schema_version, s.output_schema_version,
                    s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped
+                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
             FROM snapshots s
             JOIN workspaces w ON w.workspace_id = s.workspace_id
             WHERE s.snapshot_id = @snapshotId;
@@ -526,7 +531,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             Projects = projects,
             SkippedAdapters = row.SkippedAdapters,
             AnalyzersSkipped = row.AnalyzersSkipped,
-            BuildStrategy = row.BuildStrategy
+            BuildStrategy = row.BuildStrategy,
+            ConfigurationHash = row.ConfigurationHash
         };
     }
 
@@ -554,6 +560,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             ? builtAtUtc
             : DateTime.Parse(reader.GetString(14), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
         var analyzersSkipped = !reader.IsDBNull(15) && reader.GetInt32(15) != 0;
+        var configurationHash = reader.IsDBNull(16) ? null : reader.GetString(16);
 
         return new SnapshotRow
         {
@@ -572,7 +579,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             PreviousSnapshotId = previousSnapshotId,
             SkippedAdapters = skippedAdapters,
             AnalyzersSkipped = analyzersSkipped,
-            BuildStrategy = buildStrategy
+            BuildStrategy = buildStrategy,
+            ConfigurationHash = configurationHash
         };
     }
 
@@ -664,7 +672,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
 
         using var projectCommand = _connection.CreateCommand();
         projectCommand.CommandText = """
-            SELECT project_id, name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, assembly_name, internals_visible_to, project_path, excluded_documents_fingerprint
+            SELECT project_id, name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, assembly_name, internals_visible_to, project_path, excluded_documents_fingerprint, analyzer_reference_identities, analyzer_config_hashes
             FROM projects
             WHERE snapshot_id = @snapshotId;
             """;
@@ -685,7 +693,9 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                     AssemblyName = projectReader.IsDBNull(6) ? null : projectReader.GetString(6),
                     InternalsVisibleToJson = projectReader.IsDBNull(7) ? null : projectReader.GetString(7),
                     ProjectPath = projectReader.IsDBNull(8) ? null : projectReader.GetString(8),
-                    ExcludedDocumentsFingerprint = projectReader.IsDBNull(9) ? null : projectReader.GetString(9)
+                    ExcludedDocumentsFingerprint = projectReader.IsDBNull(9) ? null : projectReader.GetString(9),
+                    AnalyzerReferenceIdentitiesJson = projectReader.IsDBNull(10) ? null : projectReader.GetString(10),
+                    AnalyzerConfigHashesJson = projectReader.IsDBNull(11) ? null : projectReader.GetString(11)
                 });
             }
         }

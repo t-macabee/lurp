@@ -1410,7 +1410,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
 
         var runner = new MigrationRunner(_dbPath);
         runner.RunMigrations();
-        Assert.Equal(55, runner.GetCurrentSchemaVersion());
+        Assert.Equal(56, runner.GetCurrentSchemaVersion());
 
         using var store = new SqliteIndexStore(_dbPath);
         store.Open();

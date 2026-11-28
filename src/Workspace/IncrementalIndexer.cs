@@ -39,7 +39,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         // Step 0: Configuration freshness check : must run before document change
         // detection so that config-only changes (SDK, compiler, TFM, project graph,
         // extractor version) trigger a full rebuild even when no document changed.
-        var configMismatches = WorkspaceFreshness.GetFullRebuildMismatches(workspaceInfo, previousRichManifest);
+        var configMismatches = WorkspaceFreshness.GetFullRebuildMismatches(workspaceInfo, previousRichManifest, skipAdapters, skipAnalyzers);
         if (configMismatches.Count > 0)
             throw new FullRebuildRequiredException(configMismatches);
 
@@ -49,15 +49,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             [
                 new SnapshotMismatch(MismatchKind.VersionChanged,
                     "Extractor version staleness detected : some edges in the previous snapshot reference extractor versions not in the current registry.",
-                    null,
-                    null)
-            ]);
-
-        if (previousManifest.AnalyzersSkipped != skipAnalyzers)
-            throw new FullRebuildRequiredException(
-            [
-                new SnapshotMismatch(MismatchKind.VersionChanged,
-                    $"Analyzer mode changed (analyzers_skipped: {previousManifest.AnalyzersSkipped} -> {skipAnalyzers}).",
                     null,
                     null)
             ]);
@@ -252,7 +243,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             // Step 7: Orphan cleanup + FTS Rebuild + Diff + Complete
             cancellationToken.ThrowIfCancellationRequested();
             var previousExcluded = _store.LoadExcludedSymbolsByProject(previousSnapshotId);
-            var previousFingerprints = previousRichManifest.ExcludedDocumentsFingerprints;
             // A name shared by several projects has one stored bucket and fingerprint, so it is never reused.
             var sharedNames = solution.Projects.GroupBy(static p => p.Name, StringComparer.Ordinal)
                 .Where(static g => g.Count() > 1)
@@ -262,10 +252,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             foreach (var project in solution.Projects)
             {
                 if (!workspaceInfo.ExcludedDocuments.ContainsKey(project.Id)) continue;
-                previousFingerprints.TryGetValue(project.Name, out var previousFingerprint);
-                workspaceInfo.ExcludedDocumentsFingerprints.TryGetValue(project.Name, out var currentFingerprint);
-                if (!sharedNames.Contains(project.Name) && !affectedProjects.Contains(project.Name) && previousFingerprint != null && currentFingerprint != null &&
-                    string.Equals(previousFingerprint, currentFingerprint, StringComparison.Ordinal))
+                if (!sharedNames.Contains(project.Name) && !affectedProjects.Contains(project.Name))
                 {
                     excludedByProject[project.Name] = previousExcluded.GetValueOrDefault(project.Name) ?? new HashSet<string>(StringComparer.Ordinal);
                     continue;

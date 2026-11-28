@@ -99,6 +99,9 @@ public sealed record SnapshotIdentityInput(
     IReadOnlyDictionary<string, string> ProjectPaths,
     IReadOnlyDictionary<string, IReadOnlyCollection<string>> ProjectGraph,
     IReadOnlyDictionary<string, ImmutableArray<string>> MetadataReferenceIdentities,
+    IReadOnlyDictionary<string, ImmutableArray<string>> AnalyzerReferenceIdentities,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AnalyzerConfigHashes,
+    IReadOnlyDictionary<string, string?> ExcludedDocumentsFingerprints,
     IReadOnlyDictionary<string, string> CompilationOptionsFingerprints,
     IReadOnlyDictionary<string, IReadOnlyList<string>> InternalsVisibleTo,
     IReadOnlyDictionary<string, IReadOnlyList<string>> ProjectDocuments,
@@ -127,6 +130,12 @@ public sealed record SnapshotIdentityInput(
                 kvp => (IReadOnlyCollection<string>)kvp.Value,
                 StringComparer.Ordinal),
             new Dictionary<string, ImmutableArray<string>>(workspace.MetadataReferenceIdentities, StringComparer.Ordinal),
+            new Dictionary<string, ImmutableArray<string>>(workspace.AnalyzerReferenceIdentities, StringComparer.Ordinal),
+            workspace.AnalyzerConfigHashes.ToDictionary(
+                kvp => kvp.Key,
+                kvp => (IReadOnlyDictionary<string, string>)new SortedDictionary<string, string>(kvp.Value.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal), StringComparer.Ordinal),
+                StringComparer.Ordinal),
+            new Dictionary<string, string?>(workspace.ExcludedDocumentsFingerprints, StringComparer.Ordinal),
             new Dictionary<string, string>(workspace.CompilationOptionsFingerprints, StringComparer.Ordinal),
             new Dictionary<string, IReadOnlyList<string>>(workspace.InternalsVisibleTo, StringComparer.Ordinal),
             new Dictionary<string, IReadOnlyList<string>>(workspace.ProjectDocuments, StringComparer.Ordinal),
@@ -155,11 +164,47 @@ public static class SnapshotIdentity
         return SnapshotId.CreateDeterministic(BuildPayload(input));
     }
 
+    /// <summary>
+    ///     The configuration half of the identity: every input except the document
+    ///     content hashes. Stored on the snapshot row so the rebuild gate can tell a
+    ///     configuration change from a document change without a second hand-kept list.
+    /// </summary>
+    public static string CreateConfigurationHash(WorkspaceInfo workspace, IReadOnlySet<string>? skipAdapters, bool skipAnalyzers = false)
+    {
+        return CreateConfigurationHash(SnapshotIdentityInput.FromWorkspace(workspace, skipAdapters, skipAnalyzers));
+    }
+
+    public static string CreateConfigurationHash(SnapshotIdentityInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return Convert.ToHexStringLower(SHA256.HashData(BuildConfigurationPayload(input)));
+    }
+
     private static byte[] BuildPayload(SnapshotIdentityInput input)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.UTF8, false);
 
+        WriteConfiguration(writer, input);
+        WriteDocuments(writer, input);
+
+        writer.Flush();
+        return stream.ToArray();
+    }
+
+    private static byte[] BuildConfigurationPayload(SnapshotIdentityInput input)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.UTF8, false);
+
+        WriteConfiguration(writer, input);
+
+        writer.Flush();
+        return stream.ToArray();
+    }
+
+    private static void WriteConfiguration(BinaryWriter writer, SnapshotIdentityInput input)
+    {
         // Fixed field names plus length-prefixed values (BinaryWriter writes a
         // 7-bit encoded length before each string), so the serialization is
         // unambiguous regardless of value content. Every collection is
@@ -228,6 +273,42 @@ public static class SnapshotIdentity
                 writer.Write(identity);
         }
 
+        writer.Write("analyzerReferences");
+        writer.Write(input.AnalyzerReferenceIdentities.Count);
+        foreach (var kvp in input.AnalyzerReferenceIdentities.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
+        {
+            WriteField(writer, "project", kvp.Key);
+            writer.Write("identities");
+            writer.Write(kvp.Value.Length);
+            foreach (var identity in kvp.Value)
+                writer.Write(identity);
+        }
+
+        writer.Write("analyzerConfigs");
+        writer.Write(input.AnalyzerConfigHashes.Count);
+        foreach (var kvp in input.AnalyzerConfigHashes.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
+        {
+            WriteField(writer, "project", kvp.Key);
+            writer.Write("documents");
+            writer.Write(kvp.Value.Count);
+            foreach (var config in kvp.Value.OrderBy(c => c.Key, StringComparer.Ordinal))
+            {
+                WriteField(writer, "path", config.Key);
+                WriteField(writer, "hash", config.Value);
+            }
+        }
+
+        writer.Write("excludedDocuments");
+        writer.Write(input.ExcludedDocumentsFingerprints.Count);
+        foreach (var kvp in input.ExcludedDocumentsFingerprints.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
+        {
+            WriteField(writer, "project", kvp.Key);
+            writer.Write("hasFingerprint");
+            writer.Write(kvp.Value != null);
+            if (kvp.Value != null)
+                WriteField(writer, "fingerprint", kvp.Value);
+        }
+
         writer.Write("compilationOptions");
         writer.Write(input.CompilationOptionsFingerprints.Count);
         foreach (var kvp in input.CompilationOptionsFingerprints.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
@@ -258,6 +339,16 @@ public static class SnapshotIdentity
                 writer.Write(path);
         }
 
+        writer.Write("skippedAdapters");
+        writer.Write(input.SkipAdapters.Count);
+        foreach (var adapter in input.SkipAdapters.OrderBy(a => a, StringComparer.Ordinal))
+            writer.Write(adapter);
+
+        WriteField(writer, "skipAnalyzers", input.SkipAnalyzers ? "1" : "0");
+    }
+
+    private static void WriteDocuments(BinaryWriter writer, SnapshotIdentityInput input)
+    {
         writer.Write("documents");
         writer.Write(input.DocumentHashes.Count);
         foreach (var kvp in input.DocumentHashes.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
@@ -265,16 +356,6 @@ public static class SnapshotIdentity
             WriteField(writer, "path", kvp.Key);
             WriteField(writer, "hash", kvp.Value);
         }
-
-        writer.Write("skippedAdapters");
-        writer.Write(input.SkipAdapters.Count);
-        foreach (var adapter in input.SkipAdapters.OrderBy(a => a, StringComparer.Ordinal))
-            writer.Write(adapter);
-
-        WriteField(writer, "skipAnalyzers", input.SkipAnalyzers ? "1" : "0");
-
-        writer.Flush();
-        return stream.ToArray();
     }
 
     private static void WriteField(BinaryWriter writer, string name, string value)

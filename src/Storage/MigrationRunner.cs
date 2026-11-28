@@ -207,7 +207,8 @@ public class MigrationRunner
             new Migration_052_WeightedSymbolFts(),
             new Migration_053_SnapshotBuildInputs(),
             new Migration_054_AnalyzersSkipped(),
-            new Migration_055_SnapshotExcludedSymbols()
+            new Migration_055_SnapshotExcludedSymbols(),
+            new Migration_056_SnapshotConfigurationHash()
         ];
     }
 }

@@ -258,10 +258,11 @@ public sealed class BindingIncompletenessScopingTests : IntegrationTestBase
         WriteFile("Bystander", "Bystander.cs", "namespace Bystander; public static class Entry { public static int Run() => 2; }");
         Touch(Path.Combine(TestDir, "src", "Bystander", "Bystander.cs"));
 
-        var result = await RunIncrementalIndexWithResultAsync();
+        var result = await RunIndexAsync("incremental");
+        Assert.Contains("Full rebuild required", result.Output);
 
         using var after = OpenStore(DbPath);
-        Assert.Contains(after.LoadExcludedSymbolsByProject(result.NewSnapshotId)["Lib"],
+        Assert.Contains(after.LoadExcludedSymbolsByProject(result.SnapshotId)["Lib"],
             id => id.StartsWith("M:Lib.GenC.Hidden", StringComparison.Ordinal));
     }
 

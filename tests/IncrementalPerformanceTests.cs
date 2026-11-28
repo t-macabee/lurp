@@ -260,13 +260,19 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
 
         // The new call emits Calls (method) and References (containing type); both
         // targets are known only through ProjA's reused excluded symbols.
-        Assert.Contains("excluded_document=2, other=0)", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("[ProjA]", output, StringComparison.Ordinal);
+        if (scenario == 0)
+        {
+            Assert.Contains("excluded_document=2, other=0)", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("[ProjA]", output, StringComparison.Ordinal);
+        }
+        else
+            Assert.Contains("Full rebuild required", output, StringComparison.Ordinal);
         if (scenario == 0)
             Assert.DoesNotContain("ProjA", requested);
 
         // ProjC must not be loaded or re-extracted.
-        Assert.DoesNotContain("[ProjC]", output, StringComparison.Ordinal);
+        if (scenario == 0)
+            Assert.DoesNotContain("[ProjC]", output, StringComparison.Ordinal);
         if (scenario == 0)
             Assert.DoesNotContain("ProjC", requested);
         else
@@ -372,7 +378,7 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
         var reSkipResult = await CapturingOutputSink.CaptureAsync(sink =>
             IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--skip-analyzers"], sink));
         Assert.Null(reSkipResult.Failure);
-        Assert.Contains("Analyzer mode changed", reSkipResult.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Full rebuild required", reSkipResult.Stdout, StringComparison.Ordinal);
 
         using (var store = OpenStore(DbPath))
         {
