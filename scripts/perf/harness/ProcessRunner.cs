@@ -31,38 +31,65 @@ internal static class ProcessRunner
 
         var stopwatch = Stopwatch.StartNew();
         using var process = Start(psi);
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        using var cancellation = new CancellationTokenSource();
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+        var stdoutTask = ReadOutput(process.StandardOutput, stdout, cancellation.Token);
+        var stderrTask = ReadOutput(process.StandardError, stderr, cancellation.Token);
         var peakBytes = SamplePeak(process);
         var timedOut = false;
         var deadline = Environment.TickCount64 + timeoutMs;
-        while (!process.WaitForExit(PollIntervalMs))
+        while (!process.WaitForExit((int)Math.Clamp(deadline - Environment.TickCount64, 0, PollIntervalMs)))
         {
             peakBytes = Math.Max(peakBytes, SamplePeak(process));
             if (Environment.TickCount64 < deadline)
                 continue;
 
             timedOut = true;
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-            }
-
             break;
         }
 
-        process.WaitForExit();
-        var exitCode = process.ExitCode;
-        var stdout = stdoutTask.GetAwaiter().GetResult();
-        var stderr = stderrTask.GetAwaiter().GetResult();
+        if (!timedOut && !Task.WhenAll(stdoutTask, stderrTask).Wait(
+                (int)Math.Clamp(deadline - Environment.TickCount64, 0, int.MaxValue)))
+            timedOut = true;
+        if (timedOut)
+        {
+            cancellation.Cancel();
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+        }
+
+        var exitCode = process.HasExited ? process.ExitCode : -1;
         stopwatch.Stop();
-        return new RunOutcome(stopwatch.ElapsedMilliseconds, peakBytes, exitCode, timedOut, stdout, stderr);
+        return new RunOutcome(stopwatch.ElapsedMilliseconds, peakBytes, exitCode, timedOut, Snapshot(stdout), Snapshot(stderr));
+    }
+
+    private static async Task ReadOutput(StreamReader reader, StringBuilder output, CancellationToken cancellationToken)
+    {
+        var buffer = new char[4096];
+        try
+        {
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                lock (output)
+                    output.Append(buffer, 0, count);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested) { }
+        catch (IOException) when (cancellationToken.IsCancellationRequested) { }
+    }
+
+    private static string Snapshot(StringBuilder output)
+    {
+        lock (output)
+            return output.ToString();
     }
 
     private static Process Start(ProcessStartInfo info)

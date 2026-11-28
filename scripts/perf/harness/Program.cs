@@ -71,6 +71,8 @@ internal static class Program
             ?? PathTools.CheckOutsideRepo("--out", outPath, isFile: true, binaryRepo, workingRepo);
         if (pathError != null)
             throw new HarnessError(pathError);
+        if (PathTools.IsInside(outPath, workDir))
+            throw new HarnessError($"--out '{outPath}' is inside --work '{workDir}'.");
 
         string solutionPath;
         string? fixtureRoot = null;
@@ -80,6 +82,8 @@ internal static class Program
         if (options.Fixture != null)
         {
             fixtureRoot = Path.GetFullPath(options.Fixture);
+            if (PathTools.IsInside(fixtureRoot, workDir))
+                throw new HarnessError($"--fixture '{fixtureRoot}' is inside --work '{workDir}'.");
             if (!Directory.Exists(fixtureRoot))
                 throw new HarnessError($"--fixture '{fixtureRoot}' does not exist.");
             if (PathTools.IsInside(workDir, fixtureRoot))
@@ -108,6 +112,8 @@ internal static class Program
             if (!File.Exists(solutionPath))
                 throw new HarnessError($"--solution '{solutionPath}' does not exist.");
             var solutionDir = Path.GetDirectoryName(solutionPath);
+            if (solutionDir != null && PathTools.IsInside(solutionDir, workDir))
+                throw new HarnessError($"solution directory '{solutionDir}' is inside --work '{workDir}'.");
             if (solutionDir != null && PathTools.IsInside(workDir, solutionDir))
                 throw new HarnessError($"--work '{workDir}' is inside the solution tree '{solutionDir}'.");
             if (options.AnchorsPath != null)

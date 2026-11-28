@@ -133,6 +133,37 @@ public sealed class PerfHarnessProtocolTests : IDisposable
         Assert.Contains("251", stderr);
     }
 
+    [Theory]
+    [InlineData("fixture")]
+    [InlineData("solution")]
+    [InlineData("output")]
+    public void InputOrOutputInsideWork_IsRefusedWithoutDeletingFiles(string kind)
+    {
+        var work = Directory.CreateDirectory(Path.Combine(_temp, "work")).FullName;
+        File.WriteAllText(Path.Combine(work, ".lurp-perf-work"), "lurp-perf-harness 1.0.0\n");
+        var run = Directory.CreateDirectory(Path.Combine(work, "run-old")).FullName;
+        var sentinel = Path.Combine(run, "sentinel");
+        File.WriteAllText(sentinel, "keep");
+        var solutionDir = kind == "solution" ? run : Directory.CreateDirectory(Path.Combine(_temp, "solution")).FullName;
+        var solution = Path.Combine(solutionDir, "x.sln");
+        File.WriteAllText(solution, "");
+        if (kind == "fixture")
+        {
+            var generated = PerfGeneratorTests.Generate(Path.Combine(run, "fixture"));
+            Assert.Equal(0, generated.Code);
+        }
+        var output = Path.Combine(kind == "output" ? run : _temp, "result.json");
+        var input = kind == "fixture" ? $"--fixture={Path.Combine(run, "fixture")}" : $"--solution={solution}";
+
+        var (code, _, stderr) = PerfHarnessResults.RunHarness([
+            input, $"--work={work}", $"--out={output}", "--lurp-cmd=dotnet"
+        ]);
+
+        Assert.Equal(2, code);
+        Assert.Contains("inside --work", stderr);
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
     private string GenerateFixture()
     {
         var fixture = Path.Combine(_temp, "fixture");

@@ -17,8 +17,8 @@ internal static class BaselineEvaluator
     private const double TimeNoiseFloorMs = 25;
 
     // Peak working set above this fails for an interactive read (impact, context, search, grep, find_symbol only).
-    private const double InteractiveReadPeakCapMb = 300;
-    private const double InteractiveReadPeakCapBytes = InteractiveReadPeakCapMb * ResultFile.BytesPerMiB;
+    private const double InteractiveReadPeakCapMiB = 300;
+    private const double InteractiveReadPeakCapBytes = InteractiveReadPeakCapMiB * ResultFile.BytesPerMiB;
 
     // Median wall above this warns for an impact operation at depth 6 (the audit's interactive cap).
     private const double ImpactDepth6CapMs = 2000;
@@ -115,7 +115,7 @@ internal static class BaselineEvaluator
             else if (operation.MemoryRatioMax > MemoryFactor)
                 failures.Add(ResultFile.FormatPrecisionReason("memory", operation.MemoryRatioMin, operation.MemoryRatioMax, MemoryFactor));
             if (IsInteractiveRead(name) && peak.MaxBytes > InteractiveReadPeakCapBytes)
-                failures.Add(FormatCap("interactive read peak", peak.MaxBytes / ResultFile.BytesPerMiB, InteractiveReadPeakCapMb, "MB"));
+                failures.Add(FormatCap("interactive read peak", peak.MaxBytes / ResultFile.BytesPerMiB, InteractiveReadPeakCapMiB, "MiB"));
             if (operation.First.Wall >= TimeNoiseFloorMs && operation.TimeRatio > TimeFactor)
                 warnings.Add(ResultFile.FormatRatioReason("time", operation.TimeRatio, TimeFactor));
             if (IsImpactDepth6(name) && wall > ImpactDepth6CapMs)
@@ -173,7 +173,7 @@ internal static class BaselineEvaluator
     private static string FormatCap(string name, double value, double limit, string unit)
         => FormattableString.Invariant($"{name} {value:0.######} {unit} above limit {limit:G} {unit}");
 
-    // The 300 MB cap covers interactive reads only. See the baseline gate in the perf README.
+    // The 300 MiB cap covers interactive reads only. See the baseline gate in the perf README.
     private static bool IsInteractiveRead(string name)
         => name.StartsWith("impact.", StringComparison.Ordinal)
            || name.StartsWith("context.", StringComparison.Ordinal)

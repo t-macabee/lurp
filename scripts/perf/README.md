@@ -64,6 +64,8 @@ dotnet run --project scripts/perf/harness -c Release -- --fixture=<generated dir
 - Specify exactly one of `--fixture` and `--solution`.
 - Put `--work` outside the fixture or solution tree. The harness writes a `.lurp-perf-work`
   marker and refuses a non-empty directory without the marker.
+- Put the fixture, solution directory, and `--out` outside `--work`. The harness cleans
+  old run directories under `--work`.
 - Put `--work` and `--out` outside all Lurp checkouts. The harness checks the checkout of
   its binary, the checkout of the working directory, and any `Lurp.slnx` above the given path.
   It creates parent directories for `--out`.
@@ -167,7 +169,7 @@ A value equal to its limit passes.
 
 - A candidate peak above 1.25 times the baseline peak fails for every operation. Both
   values are exact bytes when both files record `peak_working_set_bytes`.
-- A candidate peak above 300 MB fails for `impact.*`, `context.*`, `search`, `grep`,
+- A candidate peak above 300 MiB fails for `impact.*`, `context.*`, `search`, `grep`,
   `find_symbol`, `outline`, `navigate`, `get_symbol`, `get_annotations.document`
   and `grep.ignore_case`.
 - A candidate wall time above 1.25 times the baseline wall time warns when the baseline

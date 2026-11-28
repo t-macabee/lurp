@@ -54,6 +54,17 @@ public sealed class BaselineEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public void InteractiveReadCap_ReportsMiBForBytes()
+    {
+        var candidate = Result();
+        PerfHarnessResults.WithPeakBytes(PerfHarnessResults.FindOperation(candidate, "search"), 320_000_000);
+        var (code, stdout, _) = RunBaseline(Result(), candidate);
+
+        Assert.Equal(1, code);
+        Assert.Contains("interactive read peak 305.175781 MiB above limit 300 MiB", stdout);
+    }
+
+    [Fact]
     public void MemoryAboveFactor_Fails()
     {
         var ops = DefaultOperations();
@@ -199,7 +210,7 @@ public sealed class BaselineEvaluatorTests : IDisposable
         var (code, stdout, _) = RunBaseline(Result(operations: operations), Result(operations: operations));
 
         Assert.Equal(1, code);
-        Assert.Contains("interactive read peak 310 MB above limit 300 MB", stdout);
+        Assert.Contains("interactive read peak 310 MiB above limit 300 MiB", stdout);
     }
 
     [Fact]
