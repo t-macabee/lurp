@@ -207,15 +207,15 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _lifecycle!.SaveSnapshot(manifest, replaceExisting, _pruner!, buildInputs);
     }
 
-    internal void CompleteIndex(string snapshotId, string? annotationSourceId)
+    internal void CompleteIndex(string snapshotId)
     {
         EnsureOpen();
         using var transaction = _connection!.BeginTransaction();
-        CompleteIndex(snapshotId, annotationSourceId, transaction);
+        CompleteIndex(snapshotId, transaction);
         transaction.Commit();
     }
 
-    internal void PromoteAndCompleteIndex(string stagingId, string targetId, string? annotationSourceId,
+    internal void PromoteAndCompleteIndex(string stagingId, string targetId,
         CancellationToken cancellationToken, (string FromSnapshotId, IReadOnlyList<SemanticChange> Changes)? pendingChanges = null)
     {
         EnsureOpen();
@@ -225,14 +225,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
             _semanticDiffStore!.SaveSemanticChanges(pending.FromSnapshotId, targetId, pending.Changes, transaction);
         _searchMaintenance!.InsertSearchIndex(targetId, transaction);
         cancellationToken.ThrowIfCancellationRequested();
-        CompleteIndex(targetId, annotationSourceId, transaction);
+        CompleteIndex(targetId, transaction);
         transaction.Commit();
     }
 
-    private void CompleteIndex(string snapshotId, string? annotationSourceId, SqliteTransaction transaction)
+    private void CompleteIndex(string snapshotId, SqliteTransaction transaction)
     {
-        if (annotationSourceId is not null)
-            _annotations!.CopyUserAnnotationsIfMissing(annotationSourceId, snapshotId, transaction);
         _annotations!.PruneOrphanAnnotations(snapshotId, transaction);
         _lifecycle!.MarkSnapshotComplete(snapshotId, transaction);
     }
@@ -761,7 +759,7 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     internal void CopyExtractorAnnotationsToSnapshot(string fromSnapshotId, string toSnapshotId)
     {
         EnsureOpen();
-        _annotations!.CopyAnnotationsToSnapshot(fromSnapshotId, toSnapshotId, includeUserAnnotations: false);
+        _annotations!.CopyAnnotationsToSnapshot(fromSnapshotId, toSnapshotId);
     }
 
     public bool TryRetractAnnotation(string snapshotId, long annotationId)

@@ -9,6 +9,34 @@ namespace Lurp.Tests;
 public sealed class SchemaMigrationRoundTripTests : IDisposable
 {
     [Fact]
+    public void Migration057_DeduplicatesUserNotesAcrossSnapshots()
+    {
+        CreateDatabaseAtVersion(56);
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO workspaces (workspace_id, git_root, solution_path) VALUES ('w', '/repo', '/repo/test.sln');
+                INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc) VALUES ('s1', 'w', '2026-01-01'), ('s2', 'w', '2026-01-02');
+                INSERT INTO symbols (symbol_id, doc_comment_id, assembly_identity, kind) VALUES ('sym', 'T:Sym', 'A', 'Type');
+                INSERT INTO snapshot_symbols (snapshot_id, symbol_id, fqn) VALUES ('s1', 'sym', 'Sym'), ('s2', 'sym', 'Sym');
+                INSERT INTO annotations (snapshot_id, symbol_id, kind, value, document_path)
+                VALUES ('s1', 'sym', 'note', 'one', NULL), ('s2', 'sym', 'note', 'one', NULL), ('s2', 'sym', 'note', 'two', NULL);
+                """;
+            command.ExecuteNonQuery();
+        }
+        new MigrationRunner(_dbPath).RunMigrations();
+        Assert.Equal(57, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        using var store = new SqliteIndexStore(_dbPath);
+        store.Open();
+        Assert.Equal(new[] { "one", "two" }, store.GetAnnotations("s1").Select(a => a.Value).Order().ToArray());
+        Assert.Equal(new[] { "one", "two" }, store.GetAnnotations("s2").Select(a => a.Value).Order().ToArray());
+        using var verify = TestDatabase.OpenReadOnly(_dbPath);
+        using var query = verify.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM annotations WHERE document_path IS NULL;";
+        Assert.Equal(0L, (long)query.ExecuteScalar()!);
+    }
+    [Fact]
     public void RoundTrip_Migration055_AddsExcludedSymbolStorage()
     {
         new MigrationRunner(_dbPath).RunMigrations();
@@ -923,7 +951,10 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
                 while (reader.Read())
                     remainingIds.Add(reader.GetInt64(0));
 
-            Assert.Equal(new long[] { 1, 4, 5, 6, 7 }, remainingIds);
+            Assert.Equal(new long[] { 1, 6, 7 }, remainingIds);
+            using var userCmd = verify.CreateCommand();
+            userCmd.CommandText = "SELECT COUNT(*) FROM workspace_annotations WHERE workspace_id = 'ws1' AND symbol_id = 'Y' AND kind = 'k' AND value = 'v';";
+            Assert.Equal(1L, (long)userCmd.ExecuteScalar()!);
 
             using var idxCmd = verify.CreateCommand();
             idxCmd.CommandText = "SELECT \"unique\", partial FROM pragma_index_list('annotations') WHERE name = 'idx_annotations_extractor_fact';";
@@ -1410,7 +1441,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
 
         var runner = new MigrationRunner(_dbPath);
         runner.RunMigrations();
-        Assert.Equal(56, runner.GetCurrentSchemaVersion());
+        Assert.Equal(MigrationRunner.LatestVersion, runner.GetCurrentSchemaVersion());
 
         using var store = new SqliteIndexStore(_dbPath);
         store.Open();

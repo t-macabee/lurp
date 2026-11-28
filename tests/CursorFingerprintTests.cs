@@ -9,7 +9,7 @@ public sealed class CursorFingerprintTests
     [Fact]
     public void ComputeFingerprint_JoinsPartsWithU0001_ForEveryCursor()
     {
-        Assert.Equal("S\u0001\u0001note", AnnotationCursor.ComputeFingerprint("S", null, "note"));
+        Assert.Equal("workspace-annotations-v57\u0001S\u0001\u0001note", AnnotationCursor.ComputeFingerprint("S", null, "note"));
         Assert.Equal("P\u0001\u0001Method\u0001True\u0001False\u0001True",
             DeadCandidateCursor.ComputeFingerprint("P", null, "Method", true, false, true));
         Assert.Equal("\u0001a.cs\u0001Warning\u0001True\u0001False\u0001CS0219",

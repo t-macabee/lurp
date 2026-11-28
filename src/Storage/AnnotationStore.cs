@@ -48,41 +48,38 @@ internal sealed class AnnotationStore
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO annotations (snapshot_id, symbol_id, kind, value, document_path)
-            VALUES (@snapshotId, @symbolId, @kind, @value, NULL)
-            RETURNING annotation_id;
+            INSERT OR IGNORE INTO workspace_annotations (workspace_id, symbol_id, kind, value)
+            SELECT workspace_id, @symbolId, @kind, @value FROM snapshots WHERE snapshot_id = @snapshotId;
+            SELECT 2 * annotation_id - 1 FROM workspace_annotations
+            WHERE workspace_id = (SELECT workspace_id FROM snapshots WHERE snapshot_id = @snapshotId)
+              AND symbol_id = @symbolId AND kind = @kind AND value = @value;
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         command.Parameters.AddWithValue("@symbolId", symbolId);
         command.Parameters.AddWithValue("@kind", kind);
         command.Parameters.AddWithValue("@value", value);
-        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        var id = command.ExecuteScalar();
+        if (id is null || id is DBNull)
+            throw new ArgumentException($"snapshot '{snapshotId}' not found.", nameof(snapshotId));
+        return Convert.ToInt64(id, CultureInfo.InvariantCulture);
     }
+
+    private const string AnnotationRows = """
+        SELECT 2 * annotation_id AS annotation_id, symbol_id, kind, value, document_path, snapshot_id
+        FROM annotations WHERE snapshot_id = @snapshotId
+        UNION ALL
+        SELECT 2 * u.annotation_id - 1, u.symbol_id, u.kind, u.value, NULL, s.snapshot_id
+        FROM workspace_annotations u
+        JOIN snapshots s ON s.workspace_id = u.workspace_id
+        JOIN snapshot_symbols ss ON ss.snapshot_id = s.snapshot_id AND ss.symbol_id = u.symbol_id
+        WHERE s.snapshot_id = @snapshotId
+        """;
 
     public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null)
     {
         using var command = _connection.CreateCommand();
-        if (symbolId != null)
-        {
-            command.CommandText = """
-                SELECT annotation_id, symbol_id, kind, value, document_path
-                FROM annotations
-                WHERE snapshot_id = @snapshotId AND symbol_id = @symbolId
-                ORDER BY annotation_id;
-                """;
-            command.Parameters.AddWithValue("@symbolId", symbolId);
-        }
-        else
-        {
-            command.CommandText = """
-                SELECT annotation_id, symbol_id, kind, value, document_path
-                FROM annotations
-                WHERE snapshot_id = @snapshotId
-                ORDER BY annotation_id;
-                """;
-        }
-
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        var where = BuildAnnotationsFilterWhereClause(command, snapshotId, symbolId, null, null, null);
+        command.CommandText = $"SELECT annotation_id, symbol_id, kind, value, document_path FROM ({AnnotationRows}) {where} ORDER BY annotation_id;";
         return ReadAnnotations(command);
     }
 
@@ -99,13 +96,7 @@ internal sealed class AnnotationStore
         return results;
     }
 
-    /// <summary>
-    ///     Hard-delete of a single annotation, regardless of provenance. Scoped to exactly one row:
-    ///     <c>WHERE snapshot_id = @snapshotId AND annotation_id = @annotationId</c>.
-    ///     Returns true when one row was deleted, false when no such row exists in that snapshot.
-    ///     Document_path is not filtered — the caller already resolved an annotation_id that may be
-    ///     user-authored (NULL path) or document-anchored; retraction is explicit and single-row by design.
-    /// </summary>
+    /// <summary>Retract a workspace note or one snapshot's extractor annotation.</summary>
     public bool TryRetractAnnotation(string snapshotId, long annotationId)
     {
         if (string.IsNullOrEmpty(snapshotId))
@@ -114,12 +105,17 @@ internal sealed class AnnotationStore
             throw new ArgumentException("annotationId must be a positive integer.");
 
         using var command = _connection.CreateCommand();
-        command.CommandText = """
-            DELETE FROM annotations
-            WHERE snapshot_id = @snapshotId AND annotation_id = @annotationId;
-            """;
+        command.CommandText = annotationId % 2 == 0
+            ? "DELETE FROM annotations WHERE snapshot_id = @snapshotId AND annotation_id = @id;"
+            : """
+              DELETE FROM workspace_annotations
+              WHERE annotation_id = @id
+                AND workspace_id = (SELECT workspace_id FROM snapshots WHERE snapshot_id = @snapshotId)
+                AND EXISTS (SELECT 1 FROM snapshot_symbols WHERE snapshot_id = @snapshotId
+                            AND symbol_id = workspace_annotations.symbol_id);
+              """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        command.Parameters.AddWithValue("@annotationId", annotationId);
+        command.Parameters.AddWithValue("@id", annotationId / 2 + annotationId % 2);
         return command.ExecuteNonQuery() == 1;
     }
 
@@ -153,7 +149,7 @@ internal sealed class AnnotationStore
         using (var countCmd = _connection.CreateCommand())
         {
             var where = BuildAnnotationsFilterWhereClause(countCmd, snapshotId, symbolId, documentPath, kind, cursor: null);
-            countCmd.CommandText = $"SELECT COUNT(*) FROM annotations {where};";
+            countCmd.CommandText = $"SELECT COUNT(*) FROM ({AnnotationRows}) {where};";
             totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
@@ -162,7 +158,7 @@ internal sealed class AnnotationStore
 
         cmd.CommandText = $"""
             SELECT annotation_id, symbol_id, kind, value, document_path
-            FROM annotations
+            FROM ({AnnotationRows})
             {whereClause}
             ORDER BY annotation_id
             LIMIT @limitPlusOne;
@@ -247,7 +243,7 @@ internal sealed class AnnotationStore
         return where;
     }
 
-    public void CopyAnnotationsToSnapshot(string fromSnapshotId, string toSnapshotId, bool includeUserAnnotations = true)
+    public void CopyAnnotationsToSnapshot(string fromSnapshotId, string toSnapshotId)
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
@@ -255,29 +251,6 @@ internal sealed class AnnotationStore
             SELECT @toSnapshotId, symbol_id, kind, value, document_path
             FROM annotations
             WHERE snapshot_id = @fromSnapshotId
-              AND (@includeUserAnnotations OR document_path IS NOT NULL)
-            ORDER BY annotation_id;
-            """;
-        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        command.Parameters.AddWithValue("@includeUserAnnotations", includeUserAnnotations);
-        command.ExecuteNonQuery();
-    }
-
-    // Retried replacements already have their user rows, including any duplicate notes.
-    internal void CopyUserAnnotationsIfMissing(string fromSnapshotId, string toSnapshotId, SqliteTransaction transaction)
-    {
-        using var command = _connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO annotations (snapshot_id, symbol_id, kind, value, document_path)
-            SELECT @toSnapshotId, symbol_id, kind, value, NULL
-            FROM annotations
-            WHERE snapshot_id = @fromSnapshotId AND document_path IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM annotations
-                  WHERE snapshot_id = @toSnapshotId AND document_path IS NULL
-              )
             ORDER BY annotation_id;
             """;
         command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);

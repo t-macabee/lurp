@@ -74,16 +74,6 @@ public sealed class SymbolResolverTests : IntegrationTestBase
         return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
-    private long ReadAnnotationSequence()
-    {
-        using var conn = new SqliteConnection($"Data Source={DbPath}");
-        conn.Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT seq FROM sqlite_sequence WHERE name = 'annotations';";
-        var scalar = cmd.ExecuteScalar();
-        return scalar is null or DBNull ? 0L : Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
-    }
-
     [Fact]
     public async Task Resolve_Prefix_IsNotFound()
     {
@@ -284,11 +274,10 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task Annotate_ReturnsTheInsertedRowId()
+    public async Task Annotate_ReturnsTheSameIdForTheSameNote()
     {
         await SeedAndIndexAsync();
 
-        var expectedFirst = ReadAnnotationSequence() + 1;
         var first = CapturingOutputSink.Capture(sink => AnnotationHandler.RunAnnotate([
             "--symbol=Ns.Plain",
             "--annotation-kind=note",
@@ -299,9 +288,8 @@ public sealed class SymbolResolverTests : IntegrationTestBase
         long id1;
         using (var doc = JsonDocument.Parse(first.Stdout))
             id1 = doc.RootElement.GetProperty("annotation_id").GetInt64();
-        Assert.Equal(expectedFirst, id1);
+        Assert.True(id1 > 0);
 
-        var expectedSecond = ReadAnnotationSequence() + 1;
         var second = CapturingOutputSink.Capture(sink => AnnotationHandler.RunAnnotate([
             "--symbol=Ns.Plain",
             "--annotation-kind=note",
@@ -312,10 +300,9 @@ public sealed class SymbolResolverTests : IntegrationTestBase
         long id2;
         using (var doc = JsonDocument.Parse(second.Stdout))
             id2 = doc.RootElement.GetProperty("annotation_id").GetInt64();
-        Assert.Equal(expectedSecond, id2);
-        Assert.NotEqual(id1, id2);
+        Assert.Equal(id1, id2);
 
-        foreach (var id in new[] { id1, id2 })
+        foreach (var id in new[] { id1 })
         {
             var retract = CapturingOutputSink.Capture(sink => AnnotationHandler.RunRetractAnnotation([
                 $"--annotation-id={id.ToString(CultureInfo.InvariantCulture)}",

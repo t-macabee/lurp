@@ -137,10 +137,10 @@ public static class Program
                 FlagCatalog.Snapshot
             ],
             Sync(AnnotationHandler.RunAnnotate)),
-        new("retract-annotation", "Retract one annotation by id, scoped to the resolved snapshot (any provenance, not limited to user-authored rows).",
+        new("retract-annotation", "Retract one annotation by ID. User notes are workspace-wide. Extractor annotations are snapshot-specific.",
             [
                 FlagCatalog.AnnotationId,
-                FlagCatalog.Snapshot with { Description = "Snapshot to act on (default: latest, or the pinned snapshot when one is set). The DELETE is `WHERE snapshot_id=@snapshot AND annotation_id=@id` — one row only, no cross-snapshot effect. Copy-forward clones (`CopyAnnotationsToSnapshot`) allocate fresh ids, so retracting in one snapshot does not delete its clone in another." }
+                FlagCatalog.Snapshot with { Description = "Snapshot to act on (default: latest, or the pinned snapshot when one is set). User notes are removed from the workspace. Extractor annotations are removed from this snapshot only." }
             ],
             Sync(AnnotationHandler.RunRetractAnnotation)),
         new("get-annotations", "Retrieve annotations by symbol, document, or snapshot (with kind/limit/cursor paging).",

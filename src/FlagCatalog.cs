@@ -46,7 +46,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec SkipAnalyzers = new("--skip-analyzers", "Skip running Roslyn analyzer diagnostics during indexing (compiler diagnostics still run).");
     public static readonly FlagSpec SkipDiff = new("--skip-diff", "Skip computing and persisting the semantic diff against the previous snapshot. `--mode=diff` still computes the diff live.");
     public static readonly FlagSpec Verbose = new("--verbose", "Emit per-extractor timing lines to stderr.");
-    public static readonly FlagSpec Force = new("--force", "Re-extract even when the deterministic snapshot id already exists as a completed snapshot. The existing snapshot remains readable until its replacement completes. With `--strategy=incremental`, rebuild from the previous snapshot when documents change. A pinned snapshot is not rebuilt and the run stops with an error. User annotations survive `--strategy=full --force`, and annotations whose symbols were deleted are pruned. Does not bypass identity computation: an identical workspace produces the same snapshot id.");
+    public static readonly FlagSpec Force = new("--force", "Re-extract even when the deterministic snapshot id already exists as a completed snapshot. The existing snapshot remains readable until its replacement completes. With `--strategy=incremental`, rebuild from the previous snapshot when documents change. A pinned snapshot is not rebuilt and the run stops with an error. User annotations remain in the workspace when symbols are removed. They appear again when the symbols return. Does not bypass identity computation: an identical workspace produces the same snapshot id.");
 
     public static readonly FlagSpec Document = new("--document=", "Relative path of the document within the solution.", "relative-path");
     public static readonly FlagSpec StartLine = new("--start-line=", "1-based start line for line window (inclusive).", "n");
@@ -90,7 +90,7 @@ internal static class FlagCatalog
 
     public static readonly FlagSpec AnnotationKind = new("--annotation-kind=", "Annotation kind.", "kind", Requirement: FlagRequirement.Required);
     public static readonly FlagSpec Value = new("--value=", "Annotation value.", "text", Requirement: FlagRequirement.Required);
-    public static readonly FlagSpec AnnotationId = new("--annotation-id=", "Surrogate PK from `get-annotations` annotation_id (positive integer).", "n", Requirement: FlagRequirement.Required);
+    public static readonly FlagSpec AnnotationId = new("--annotation-id=", "Annotation ID from `get-annotations` (positive integer).", "n", Requirement: FlagRequirement.Required);
 
     public static readonly FlagSpec Clear = new("--clear", "Remove every pin in the database; reads will again default to the snapshot that the last successful index run built or reused (`ORDER BY selected_at_utc DESC`).");
 

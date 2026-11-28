@@ -394,6 +394,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
             command.CommandText = """
                 DROP TABLE IF EXISTS snapshot_build_inputs;
                 DROP TABLE snapshot_excluded_symbols;
+                DROP TABLE workspace_annotations;
                 ALTER TABLE snapshots DROP COLUMN analyzers_skipped;
                 ALTER TABLE snapshots DROP COLUMN configuration_hash;
                 ALTER TABLE projects DROP COLUMN analyzer_reference_identities;

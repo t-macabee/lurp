@@ -1,8 +1,7 @@
 namespace Lurp.Storage;
 
 /// <summary>
-///     Opaque keyset-pagination cursor for annotations. Snapshots are immutable, so
-///     a cursor into one stays valid indefinitely. The fingerprint binds the cursor
+///     Opaque keyset-pagination cursor for annotations. User annotations can change between pages. The fingerprint binds the cursor
 ///     to the exact request that produced it — symbol/document/kind/snapshot must
 ///     match, otherwise resuming would silently reorder or reinterpret.
 ///     Follows the SearchCursor / OutlineCursor keyset idiom (see six-gaps-in-lurp.md
@@ -12,7 +11,7 @@ public sealed record AnnotationCursor(string SnapshotId, string Fingerprint, lon
 {
     public static string ComputeFingerprint(string? symbolId, string? documentPath, string? kind)
     {
-        return CursorUtils.JoinFingerprint(symbolId, documentPath, kind);
+        return CursorUtils.JoinFingerprint("workspace-annotations-v57", symbolId, documentPath, kind);
     }
 
     public string Encode()

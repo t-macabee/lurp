@@ -483,14 +483,14 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         cancellationToken.ThrowIfCancellationRequested();
         if (rebuildTargetId is null)
         {
-            _store.CompleteIndex(context.Snapshots.ToSnapshotId, context.Snapshots.FromSnapshotId);
+            _store.CompleteIndex(context.Snapshots.ToSnapshotId);
         }
         else
         {
             var swFts = Stopwatch.StartNew();
             _output.Write("Building search index for the replacement snapshot... ");
             _store.PromoteAndCompleteIndex(context.Snapshots.ToSnapshotId, rebuildTargetId,
-                context.Snapshots.FromSnapshotId, cancellationToken, pendingChanges);
+                cancellationToken, pendingChanges);
             _output.WriteLine("done.");
             swFts.Stop();
             timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.FtsBuild, swFts.ElapsedMilliseconds));

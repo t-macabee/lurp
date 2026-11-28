@@ -50,7 +50,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
         var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
             .ToList();
-        Assert.Equal(["a", "both", "path-a"], values);
+        Assert.Equal(["a", "both", "path-a"], values.Order());
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
         var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
             .ToList();
-        Assert.Equal(["b", "both", "path-a"], values);
+        Assert.Equal(["b", "both", "path-a"], values.Order());
     }
 
     [Fact]
@@ -114,7 +114,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
                 Assert.Null(cursor);
         }
 
-        Assert.Equal(["a", "both", "path-a"], collected);
+        Assert.Equal(["a", "both", "path-a"], collected.Order());
     }
 
     [Fact]
@@ -131,6 +131,6 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
         var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
             .ToList();
-        Assert.Equal(["a", "both", "path-a"], values);
+        Assert.Equal(["a", "both", "path-a"], values.Order());
     }
 }

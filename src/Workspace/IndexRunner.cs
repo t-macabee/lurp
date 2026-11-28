@@ -166,7 +166,6 @@ public static class IndexRunner
 
         var isRebuild = disposition == ExistingSnapshotDisposition.Rebuild;
         // A same-ID rebuild keeps the existing user annotations in place.
-        var annotationSourceId = isRebuild ? null : store.GetSelectedLatestSnapshotId(workspaceId);
         var buildId = isRebuild ? new SnapshotId(Guid.NewGuid()) : snapshotId;
         var buildSnapshotId = buildId.ToString();
         var manifest = SnapshotManifest.FromWorkspace(workspaceInfo, buildId, skipAdapters: skipAdapters, skipAnalyzers: skipAnalyzers);
@@ -350,13 +349,13 @@ public static class IndexRunner
             cancellationToken.ThrowIfCancellationRequested();
             if (isRebuild)
             {
-                store.PromoteAndCompleteIndex(buildSnapshotId, snapshotIdStr, annotationSourceId, cancellationToken, pendingChanges);
+                store.PromoteAndCompleteIndex(buildSnapshotId, snapshotIdStr, cancellationToken, pendingChanges);
             }
             else
             {
                 store.BuildSearchIndex(snapshotIdStr);
                 cancellationToken.ThrowIfCancellationRequested();
-                store.CompleteIndex(snapshotIdStr, annotationSourceId);
+                store.CompleteIndex(snapshotIdStr);
             }
 
             sink.WriteLine("done.");

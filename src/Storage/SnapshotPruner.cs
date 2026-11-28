@@ -89,11 +89,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = $"""
             SELECT f.snapshot_id,
-                   CASE WHEN {SnapshotLifecycleStore.SupersededFailureExistsSql} THEN 1 ELSE 0 END AS is_superseded,
-                   EXISTS (
-                       SELECT 1 FROM annotations
-                       WHERE snapshot_id = f.snapshot_id AND document_path IS NULL
-                   ) AS has_user_annotations
+                   CASE WHEN {SnapshotLifecycleStore.SupersededFailureExistsSql} THEN 1 ELSE 0 END AS is_superseded
             FROM snapshots f
             WHERE f.workspace_id = @workspaceId
               AND f.status = @failedStatus
@@ -111,10 +107,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
             var id = reader.GetString(0);
             var isSuperseded = reader.GetInt32(1) == 1;
             if (isSuperseded || keptCurrentFailure)
-            {
-                if (reader.GetInt32(2) == 0)
-                    toDelete.Add(id);
-            }
+                toDelete.Add(id);
             else
                 keptCurrentFailure = true;
         }
@@ -151,16 +144,12 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
             foreach (var snapshotId in snapshotIds)
             {
-                DeleteSnapshotPayload(cmd, snapshotId, preserveUserAnnotations: true, PayloadPurpose.Delete);
-                // Keep failed rows for status and interrupted replacements for their user notes.
+                DeleteSnapshotPayload(cmd, snapshotId, PayloadPurpose.Delete);
+                // Keep failed rows for status.
                 cmd.CommandText = """
                     UPDATE snapshots SET payload_pruned = 1 WHERE snapshot_id = @sid;
                     DELETE FROM snapshots
-                    WHERE snapshot_id = @sid AND status = @inProgress
-                      AND NOT EXISTS (
-                          SELECT 1 FROM annotations
-                          WHERE snapshot_id = @sid AND document_path IS NULL
-                      );
+                    WHERE snapshot_id = @sid AND status = @inProgress;
                     """;
                 cmd.Parameters.Clear();
                 cmd.Parameters.AddWithValue("@sid", snapshotId);
@@ -204,7 +193,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
         using var cmd = _connection.CreateCommand();
         cmd.Transaction = transaction;
-        DeleteSnapshotData(cmd, snapshotId, preserveUserAnnotations: true, preservePreviousPin: preservePreviousPin, purpose: PayloadPurpose.Rebuild);
+        DeleteSnapshotData(cmd, snapshotId, preservePreviousPin: preservePreviousPin, purpose: PayloadPurpose.Rebuild);
     }
 
     internal void PromoteSnapshot(string stagingId, string targetId, SqliteTransaction transaction)
@@ -233,9 +222,9 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
     }
 
-    private static void DeleteSnapshotData(SqliteCommand cmd, string snapshotId, bool preserveUserAnnotations = false, bool preservePreviousPin = false, PayloadPurpose purpose = PayloadPurpose.Delete)
+    private static void DeleteSnapshotData(SqliteCommand cmd, string snapshotId, bool preservePreviousPin = false, PayloadPurpose purpose = PayloadPurpose.Delete)
     {
-        DeleteSnapshotPayload(cmd, snapshotId, preserveUserAnnotations, purpose);
+        DeleteSnapshotPayload(cmd, snapshotId, purpose);
 
         if (!preservePreviousPin)
         {
@@ -251,7 +240,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         cmd.ExecuteNonQuery();
     }
 
-    private static void DeleteSnapshotPayload(SqliteCommand cmd, string snapshotId, bool preserveUserAnnotations, PayloadPurpose purpose)
+    private static void DeleteSnapshotPayload(SqliteCommand cmd, string snapshotId, PayloadPurpose purpose)
     {
         // project_references point at projects by row id, so this snapshot's
         // reference rows must go before the projects rows themselves.
@@ -271,9 +260,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         foreach (var table in SnapshotChildTables)
         {
             // Table names come from the fixed list above. Only the id is bound.
-            cmd.CommandText = table == "annotations" && preserveUserAnnotations
-                ? "DELETE FROM annotations WHERE snapshot_id = @sid AND document_path IS NOT NULL;"
-                : $"DELETE FROM {table} WHERE snapshot_id = @sid;";
+            cmd.CommandText = $"DELETE FROM {table} WHERE snapshot_id = @sid;";
             cmd.ExecuteNonQuery();
         }
 

@@ -6,9 +6,8 @@ using ModelContextProtocol;
 
 namespace Lurp.Tests;
 
-// Contract test: retraction is scoped to exactly one (snapshot_id, annotation_id) row
-// and does not bleed into other snapshots' copies. This covers the CLI handler's
-// single-row hard-DELETE contract and the MCP tool's same WHERE clause.
+// Extractor annotation retraction is scoped to one snapshot. User notes are
+// workspace-scoped and are covered by AnnotationLifecycleTests.
 public sealed class AnnotationRetractionTests : IntegrationTestBase
 {
     private async Task<string> IndexInitialAsync()
