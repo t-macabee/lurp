@@ -272,6 +272,129 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task RemovedAnalyzerReference_DoesNotLeakIntoTheNextSnapshot()
+    {
+        Seed();
+        var projectDir = Path.Combine(TestDir, "src", Project);
+        var analyzerPath = Path.Combine(projectDir, "OldAnalyzer.dll");
+        File.Copy(typeof(WorkspaceInfo).Assembly.Location, analyzerPath);
+        var projectPath = Path.Combine(projectDir, $"{Project}.csproj");
+        var projectXml = File.ReadAllText(projectPath);
+        File.WriteAllText(projectPath, projectXml.Replace("</Project>",
+            "<ItemGroup><Analyzer Include=\"OldAnalyzer.dll\" /></ItemGroup></Project>", StringComparison.Ordinal));
+
+        await RunFullIndexAsync(DbPath);
+
+        // Remove the analyzer reference and keep the .dll on disk. The precheck reads the
+        // stored .dll key, and the new snapshot must not keep it. A kept key would force a
+        // workspace load after the .dll is deleted.
+        File.WriteAllText(projectPath, projectXml);
+        await RunIncrementalAsync();
+
+        using (var store = OpenStore(DbPath))
+        {
+            var workspaceId = WorkspaceId.Create(TestDir, SolutionPath);
+            var newSnapshotId = store.GetSelectedLatestSnapshotId(workspaceId.Value);
+            Assert.NotNull(newSnapshotId);
+            Assert.DoesNotContain(store.LoadBuildInputs(newSnapshotId),
+                input => input.Key.EndsWith("OldAnalyzer.dll", StringComparison.OrdinalIgnoreCase));
+        }
+
+        File.Delete(analyzerPath);
+        var output = await RunIncrementalAsync();
+
+        Assert.Contains("Workspace load skipped", output);
+        Assert.DoesNotContain("Loading solution...", output);
+    }
+
+    [Fact]
+    public async Task NamedGlobalConfigChange_DoesNotSkipWorkspaceLoad()
+    {
+        CreateProject("P", new Dictionary<string, string>
+        {
+            ["X.cs"] = "public class X { public void M() { int unused; } }"
+        });
+        var projectDir = Path.Combine(TestDir, "src", "P");
+        var globalConfigPath = Path.Combine(projectDir, "rules.globalconfig");
+        File.WriteAllText(globalConfigPath, "is_global = true\ndotnet_diagnostic.CS0168.severity = warning\n");
+        var projectPath = Path.Combine(projectDir, "P.csproj");
+        File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>",
+            "<ItemGroup><GlobalAnalyzerConfigFiles Include=\"rules.globalconfig\" /></ItemGroup></Project>",
+            StringComparison.Ordinal));
+
+        var originalId = await RunFullIndexAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+            Assert.Contains(store.GetDiagnostics(originalId), d => d.Id == "CS0168" && d.Severity == "Warning");
+
+        // A named global config file is a build input even though its file name is not
+        // ".globalconfig". The precheck must not skip the load, and the changed
+        // configuration must then force the full rebuild.
+        File.WriteAllText(globalConfigPath, "is_global = true\ndotnet_diagnostic.CS0168.severity = error\n");
+        var output = await RunIncrementalAsync();
+
+        Assert.Contains("Loading solution...", output);
+        Assert.Contains("Full rebuild required", output);
+        using (var store = OpenStore(DbPath))
+        {
+            var snapshotId = store.GetSelectedLatestSnapshotId(WorkspaceId.Create(TestDir, SolutionPath).Value);
+            Assert.NotNull(snapshotId);
+            Assert.NotEqual(originalId, snapshotId);
+            Assert.Contains(store.GetDiagnostics(snapshotId), d => d.Id == "CS0168" && d.Severity == "Error");
+        }
+    }
+
+    [Fact]
+    public async Task ExternalEditorConfigChange_DoesNotSkipWorkspaceLoad()
+    {
+        var solutionDir = Path.Combine(TestDir, "nested");
+        WriteSolution(solutionDir, Project, new Dictionary<string, string>
+        {
+            ["Widget.cs"] = "namespace Core; public class Widget { public void M() { int unused; } }"
+        });
+        var solutionPath = Path.Combine(solutionDir, "Test.slnx");
+        var externalConfigPath = Path.Combine(TestDir, "external.editorconfig");
+        File.WriteAllText(externalConfigPath, "[*.cs]\ndotnet_diagnostic.CS0168.severity = warning\n");
+        var projectPath = Path.Combine(solutionDir, "src", Project, $"{Project}.csproj");
+        File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>",
+            "<ItemGroup><EditorConfigFiles Include=\"../../../external.editorconfig\" /></ItemGroup></Project>",
+            StringComparison.Ordinal));
+
+        try
+        {
+            await RunIndexAsync("full", solutionPath: solutionPath);
+            string? originalId;
+            using (var store = OpenStore(DbPath))
+            {
+                originalId = store.GetSelectedLatestSnapshotId(
+                    WorkspaceId.Create(solutionDir, solutionPath).Value);
+                Assert.NotNull(originalId);
+                Assert.Contains(store.GetDiagnostics(originalId),
+                    d => d.Id == "CS0168" && d.Severity == "Warning");
+            }
+
+            // The walk cannot visit this file: it is outside the solution directory and
+            // has no walked file name. The precheck captures it after the load.
+            File.WriteAllText(externalConfigPath, "[*.cs]\ndotnet_diagnostic.CS0168.severity = error\n");
+            var output = await RunIndexAsync("incremental", solutionPath: solutionPath);
+
+            Assert.Contains("Loading solution...", output);
+            Assert.Contains("Full rebuild required", output);
+            using (var store = OpenStore(DbPath))
+            {
+                var snapshotId = store.GetSelectedLatestSnapshotId(
+                    WorkspaceId.Create(solutionDir, solutionPath).Value);
+                Assert.NotNull(snapshotId);
+                Assert.NotEqual(originalId, snapshotId);
+                Assert.Contains(store.GetDiagnostics(snapshotId), d => d.Id == "CS0168" && d.Severity == "Error");
+            }
+        }
+        finally
+        {
+            TestDatabase.DeleteSolutionCache(solutionPath);
+        }
+    }
+
+    [Fact]
     public async Task ParentBuildProps_DoesNotSkipWorkspaceLoad()
     {
         var solutionDir = Path.Combine(TestDir, "nested");

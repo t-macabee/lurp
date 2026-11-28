@@ -71,9 +71,14 @@ public static class IndexRunner
         sink.Write("Building workspace info... ");
 
         var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects);
-        capturedBuildInputs.CaptureAnalyzerReferences(solution.Projects.SelectMany(p => p.AnalyzerReferences)
-            .OfType<Microsoft.CodeAnalysis.Diagnostics.AnalyzerFileReference>()
-            .Select(r => r.FullPath).Where(p => !string.IsNullOrEmpty(p))!);
+        // Analyzer binaries and analyzer-config files that the pre-load walk does
+        // not visit are captured here. A named *.globalconfig inside the tree is a
+        // walked input, and a cache-root config file is not a workspace input.
+        capturedBuildInputs.CaptureExtraInputs(
+            solution.Projects.SelectMany(p => p.AnalyzerReferences)
+                .OfType<Microsoft.CodeAnalysis.Diagnostics.AnalyzerFileReference>()
+                .Select(r => r.FullPath)
+                .Concat(solution.Projects.SelectMany(p => p.AnalyzerConfigDocuments).Select(d => d.FilePath)));
         var buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
 
         sink.WriteLine("done.");
@@ -160,7 +165,7 @@ public static class IndexRunner
 
         var existing = store.LoadSnapshotMetadata(snapshotIdStr);
         var needsConfigurationUpgrade = existing is not null && existing.ConfigurationHash is null;
-        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force || needsConfigurationUpgrade, sink);
+        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink, needsConfigurationUpgrade);
         if (disposition == ExistingSnapshotDisposition.Reuse)
             return (snapshotIdStr, false);
 

@@ -151,6 +151,43 @@ public sealed class SnapshotReuseResolutionTests : IDisposable
     }
 
     [Fact]
+    public void CompleteFullRow_FullNoForce_WithMissingConfigurationHash_ResolvesRebuild()
+    {
+        using var store = OpenStore();
+        store.SaveSnapshot(NewSnapshot(SnapshotBuildStrategies.Full));
+        store.MarkSnapshotComplete(SnapshotId);
+        var sink = new CapturingOutputSink();
+
+        var disposition = ExistingSnapshotPolicy.Resolve(
+            store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Full, force: false, sink, needsConfigurationUpgrade: true);
+
+        Assert.Equal(ExistingSnapshotDisposition.Rebuild, disposition);
+        Assert.Equal(
+            $"Snapshot {SnapshotId} exists and lacks a configuration hash; rebuilding it while the existing snapshot remains readable.",
+            sink.Output.ToString().TrimEnd());
+    }
+
+    [Fact]
+    public void CompleteFullRow_FullNoForce_WithMissingConfigurationHash_WhenPinned_ThrowsUpgradeMessage()
+    {
+        using var store = OpenStore();
+        store.SaveSnapshot(NewSnapshot(SnapshotBuildStrategies.Full));
+        store.MarkSnapshotComplete(SnapshotId);
+        store.SetPinnedSnapshot(SnapshotId);
+        var sink = new CapturingOutputSink();
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            ExistingSnapshotPolicy.Resolve(
+                store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Full, force: false, sink, needsConfigurationUpgrade: true));
+
+        Assert.Equal(
+            $"snapshot '{SnapshotId}' is pinned and lacks a configuration hash; it cannot be upgraded while pinned. Clear the pin with --mode=pin-snapshot --clear.",
+            ex.Message);
+        Assert.Equal(SnapshotStatusValues.Complete, store.GetSnapshotStatus(SnapshotId, WorkspaceId));
+        Assert.Equal(string.Empty, sink.Output.ToString());
+    }
+
+    [Fact]
     public void CompleteFullRow_FullForce_WhenPinned_ThrowsBeforeDeleteOrLine()
     {
         using var store = OpenStore();

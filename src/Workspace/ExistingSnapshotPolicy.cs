@@ -21,7 +21,8 @@ internal static class ExistingSnapshotPolicy
         string workspaceId,
         string strategy,
         bool force,
-        IOutputSink sink)
+        IOutputSink sink,
+        bool needsConfigurationUpgrade = false)
     {
         var existing = store.GetExistingSnapshotState(snapshotId, workspaceId);
         if (existing is null)
@@ -34,7 +35,7 @@ internal static class ExistingSnapshotPolicy
             return ExistingSnapshotDisposition.Retry;
         }
 
-        var reuse = !force && (
+        var reuse = !force && !needsConfigurationUpgrade && (
             string.Equals(strategy, SnapshotBuildStrategies.Incremental, StringComparison.Ordinal) ||
             string.Equals(buildStrategy, SnapshotBuildStrategies.Full, StringComparison.Ordinal));
         if (reuse)
@@ -45,14 +46,20 @@ internal static class ExistingSnapshotPolicy
 
         if (store.IsPinnedSnapshot(snapshotId))
         {
-            var message = force
-                ? $"snapshot '{snapshotId}' is pinned; --force cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run without --force."
-                : $"snapshot '{snapshotId}' is pinned and an incremental run built it; --strategy=full cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run with --strategy=incremental.";
+            string message;
+            if (force)
+                message = $"snapshot '{snapshotId}' is pinned; --force cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run without --force.";
+            else if (needsConfigurationUpgrade)
+                message = $"snapshot '{snapshotId}' is pinned and lacks a configuration hash; it cannot be upgraded while pinned. Clear the pin with --mode=pin-snapshot --clear.";
+            else
+                message = $"snapshot '{snapshotId}' is pinned and an incremental run built it; --strategy=full cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run with --strategy=incremental.";
             throw new InvalidOperationException(message);
         }
 
         if (force)
             sink.WriteLine($"Identical complete snapshot {snapshotId} already exists; --force given, rebuilding it while the existing snapshot remains readable.");
+        else if (needsConfigurationUpgrade)
+            sink.WriteLine($"Snapshot {snapshotId} exists and lacks a configuration hash; rebuilding it while the existing snapshot remains readable.");
         else
             sink.WriteLine($"Snapshot {snapshotId} exists and an incremental run built it; --strategy=full rebuilds it while the existing snapshot remains readable.");
 

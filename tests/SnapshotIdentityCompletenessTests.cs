@@ -135,6 +135,43 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
         Assert.Equal(await RunFullIndexAsync(Path.Combine(TestDir, "fresh-analyzer.db")), incrementalId);
     }
 
+    [SkippableFact]
+    public async Task UnreadableAnalyzerReference_DoesNotThrow_AndRecordsUnreadable()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Unix file permissions.");
+
+        CreateProject("P", new Dictionary<string, string> { ["X.cs"] = "public class X { }" });
+        var projectDir = Path.Combine(TestDir, "src", "P");
+        var analyzerPath = Path.Combine(projectDir, "Locked.dll");
+        File.Copy(typeof(WorkspaceInfo).Assembly.Location, analyzerPath);
+        var projectPath = Path.Combine(projectDir, "P.csproj");
+        File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>",
+            "<ItemGroup><Analyzer Include=\"Locked.dll\" /></ItemGroup></Project>", StringComparison.Ordinal));
+
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(analyzerPath, UnixFileMode.None);
+        try
+        {
+            try
+            {
+                using var stream = File.OpenRead(analyzerPath);
+                Skip.If(true, "The test process can read an unreadable file (for example, it runs as root).");
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+
+            var info = await LoadWorkspaceInfoAsync();
+
+            Assert.Contains("Locked.dll|sha256=unreadable", info.AnalyzerReferenceIdentities["P"]);
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(analyzerPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
     [Fact]
     public async Task MovedProjectWithSameDocument_ForcesFullRebuild()
     {

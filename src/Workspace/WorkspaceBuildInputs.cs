@@ -91,12 +91,28 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
-    public void CaptureAnalyzerReferences(IEnumerable<string> paths)
+    /// <summary>
+    ///     Captures the content hashes of build inputs that the directory walk
+    ///     cannot visit: analyzer <c>.dll</c> files and analyzer-config files
+    ///     outside the walked tree. A file under the Lurp cache root is skipped.
+    /// </summary>
+    public void CaptureExtraInputs(IEnumerable<string?> paths)
     {
+        if (_captureFailed)
+            return;
+
+        var cacheRoot = Path.GetFullPath(LurpCache.CacheRoot());
         try
         {
-            foreach (var path in paths.Distinct(PathNormalizer.PathComparer))
-                AddHash(path, allowMissing: true);
+            foreach (var path in paths)
+            {
+                if (string.IsNullOrEmpty(path))
+                    continue;
+
+                var fullPath = Path.GetFullPath(path);
+                if (!IsInsideCacheRoot(fullPath, cacheRoot))
+                    AddHash(fullPath, allowMissing: true);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -104,17 +120,42 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
-    public bool Matches(IReadOnlyDictionary<string, string> stored)
+    private static bool IsInsideCacheRoot(string fullPath, string cacheRoot)
     {
-        CaptureAnalyzerReferences(stored.Keys.Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            .Select(p => Path.GetFullPath(p, _root)));
-        return MatchesCaptured(stored);
+        var relativePath = Path.GetRelativePath(cacheRoot, fullPath);
+        return !Path.IsPathRooted(relativePath) && relativePath != ".." &&
+               !relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
-    private bool MatchesCaptured(IReadOnlyDictionary<string, string> stored) =>
-        !_captureFailed && stored.Count > 0 && stored.Count == _hashes.Count &&
-        _sampledExternalProjects.All(_hashes.ContainsKey) &&
-        _hashes.All(input => stored.TryGetValue(input.Key, out var hash) && hash == input.Value);
+    /// <summary>
+    ///     Compares the stored input hashes with the current files. The method is
+    ///     read-only: it never adds a key to <see cref="_hashes" />. A stored key that
+    ///     the directory walk did not visit (an analyzer <c>.dll</c> reference) is
+    ///     hashed into a local comparison map. A removed input must not stay in the
+    ///     next saved snapshot.
+    /// </summary>
+    public bool Matches(IReadOnlyDictionary<string, string> stored)
+    {
+        if (_captureFailed || stored.Count == 0)
+            return false;
+
+        var comparison = new Dictionary<string, string>(_hashes, PathNormalizer.PathComparer);
+        foreach (var (path, hash) in stored)
+        {
+            if (comparison.ContainsKey(path))
+                continue;
+
+            var currentHash = TryHashFile(Path.GetFullPath(path, _root));
+            if (currentHash is null || !string.Equals(currentHash, hash, StringComparison.Ordinal))
+                return false;
+
+            comparison[path] = currentHash;
+        }
+
+        return stored.Count == comparison.Count &&
+               _sampledExternalProjects.All(comparison.ContainsKey) &&
+               comparison.All(input => stored.TryGetValue(input.Key, out var hash) && hash == input.Value);
+    }
 
     public IReadOnlyDictionary<string, string> ForLoadedProjects(IEnumerable<string> paths)
     {
@@ -159,6 +200,21 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
+    /// <summary>Hashes one file. Returns null when the file is missing or unreadable.</summary>
+    private string? TryHashFile(string path)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            using var file = File.OpenRead(path);
+            return Convert.ToHexStringLower(SHA256.HashData(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private static bool IsBuildInputPath(string path)
     {
         var extension = Path.GetExtension(path);
@@ -170,8 +226,10 @@ internal sealed class WorkspaceBuildInputs
             return true;
 
         var fileName = Path.GetFileName(path);
+        // Path.GetExtension(".globalconfig") is ".globalconfig", so this also
+        // matches a named global config file such as rules.globalconfig.
         return fileName.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase) ||
-               fileName.Equals(".globalconfig", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".globalconfig", StringComparison.OrdinalIgnoreCase) ||
                fileName.Equals("global.json", StringComparison.OrdinalIgnoreCase) ||
                fileName.Equals("nuget.config", StringComparison.OrdinalIgnoreCase);
     }

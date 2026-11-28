@@ -518,6 +518,7 @@ public sealed class WorkspaceInfo
     ///     Per-project identity tokens for analyzer references. A file-backed
     ///     reference is identified by its file name and content hash, so an
     ///     analyzer upgrade that keeps the file name still changes the identity.
+    ///     A file that cannot be read is recorded as <c>unreadable</c>.
     /// </summary>
     private static Dictionary<string, ImmutableArray<string>> BuildAnalyzerReferenceIdentities(Solution solution)
     {
@@ -536,7 +537,7 @@ public sealed class WorkspaceInfo
                     var path = fileReference.FullPath;
                     if (!tokensByPath.TryGetValue(path, out var token))
                         tokensByPath[path] = token =
-                            $"{Path.GetFileName(path)}|sha256={ComputeFileHash(path)}";
+                            $"{Path.GetFileName(path)}|sha256={TryComputeFileHash(path) ?? "unreadable"}";
                     identities.Add(token);
                 }
                 else

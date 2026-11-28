@@ -334,6 +334,37 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task FullWithoutForce_OnAPinnedSnapshotWithoutAConfigurationHash_ReportsTheMissingHash()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = RecoveryStateA });
+        var (idA, _) = await RunIndexAsync("full");
+
+        using (var store = OpenStore(DbPath))
+        {
+            store.SetPinnedSnapshot(idA);
+        }
+        using (var connection = OpenDbConnection())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE snapshots SET configuration_hash = NULL WHERE snapshot_id = @snapshotId;";
+            command.Parameters.AddWithValue("@snapshotId", idA);
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        var sink = new CapturingOutputSink();
+        InvalidOperationException ex;
+        using (var store = OpenStore(DbPath))
+        {
+            ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                IndexRunner.RunAsync(store, SolutionPath, [], "full", false, sink, false, false, CancellationToken.None));
+        }
+
+        Assert.Contains("lacks a configuration hash", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("--force", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("--strategy=full cannot rebuild it", ex.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
