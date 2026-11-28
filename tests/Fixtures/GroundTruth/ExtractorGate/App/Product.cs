@@ -10,6 +10,9 @@ public class Product
 
     [JsonPropertyName("product_name")]
     public string Name { get; set; } = "";
+
+    [JsonPropertyName("static_count")]
+    public static int StaticCount { get; set; }
 }
 
 public class NoContract
@@ -26,6 +29,9 @@ public class WithContract
 {
     [DataMember]
     internal int IncludedDataMember { get; set; }
+
+    [DataMember]
+    public static int StaticDataMember { get; set; }
 }
 
 [JsonSerializable(typeof(Product))]

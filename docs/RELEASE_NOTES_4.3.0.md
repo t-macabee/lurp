@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Tool | 4.2.0 | 4.3.0 |
 | Database schema | v55 | v57 |
-| Extractor | 1.14.0 | 1.14.0 |
+| Extractor | 1.14.0 | 1.15.0 |
 | CLI/MCP contract | v9 | v9 |
 | Output schema | v8 | v8 |
 

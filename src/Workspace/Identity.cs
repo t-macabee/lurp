@@ -165,9 +165,10 @@ public static class SnapshotIdentity
     }
 
     /// <summary>
-    ///     The configuration half of the identity: every input except the document
-    ///     content hashes. Stored on the snapshot row so the rebuild gate can tell a
-    ///     configuration change from a document change without a second hand-kept list.
+    ///     The configuration half of the identity: every input except document
+    ///     content hashes and per-project document lists. Stored on the snapshot
+    ///     row so the rebuild gate can tell a configuration change from a document
+    ///     change without a second hand-kept list.
     /// </summary>
     public static string CreateConfigurationHash(WorkspaceInfo workspace, IReadOnlySet<string>? skipAdapters, bool skipAnalyzers = false)
     {
@@ -328,6 +329,16 @@ public static class SnapshotIdentity
                 writer.Write(target);
         }
 
+        writer.Write("skippedAdapters");
+        writer.Write(input.SkipAdapters.Count);
+        foreach (var adapter in input.SkipAdapters.OrderBy(a => a, StringComparer.Ordinal))
+            writer.Write(adapter);
+
+        WriteField(writer, "skipAnalyzers", input.SkipAnalyzers ? "1" : "0");
+    }
+
+    private static void WriteDocuments(BinaryWriter writer, SnapshotIdentityInput input)
+    {
         writer.Write("projectDocuments");
         writer.Write(input.ProjectDocuments.Count);
         foreach (var kvp in input.ProjectDocuments.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
@@ -339,16 +350,6 @@ public static class SnapshotIdentity
                 writer.Write(path);
         }
 
-        writer.Write("skippedAdapters");
-        writer.Write(input.SkipAdapters.Count);
-        foreach (var adapter in input.SkipAdapters.OrderBy(a => a, StringComparer.Ordinal))
-            writer.Write(adapter);
-
-        WriteField(writer, "skipAnalyzers", input.SkipAnalyzers ? "1" : "0");
-    }
-
-    private static void WriteDocuments(BinaryWriter writer, SnapshotIdentityInput input)
-    {
         writer.Write("documents");
         writer.Write(input.DocumentHashes.Count);
         foreach (var kvp in input.DocumentHashes.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))

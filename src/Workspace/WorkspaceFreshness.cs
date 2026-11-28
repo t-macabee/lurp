@@ -160,9 +160,10 @@ public static class WorkspaceFreshness
 
     public static IReadOnlyList<SnapshotMismatch> GetFullRebuildMismatches(WorkspaceInfo current, SnapshotManifest stored, IReadOnlySet<string>? skipAdapters = null, bool skipAnalyzers = false)
     {
+        var membershipMismatches = CheckProjectDocumentMembership(current, stored).ToList();
         if (stored.ConfigurationHash != null && stored.ExcludedDocumentsFingerprints.Values.All(x => x != null) && current.ExcludedDocumentsFingerprints.Values.All(x => x != null) &&
             string.Equals(stored.ConfigurationHash, SnapshotIdentity.CreateConfigurationHash(current, skipAdapters, skipAnalyzers), StringComparison.Ordinal))
-            return [];
+            return membershipMismatches;
 
         var mismatches = new List<SnapshotMismatch>();
         mismatches.AddRange(CheckWorkspaceIdentity(current, stored));
@@ -174,7 +175,7 @@ public static class WorkspaceFreshness
         mismatches.AddRange(CheckUnloadedProjects(current, stored));
         mismatches.AddRange(CheckMetadataReferences(current, stored));
         mismatches.AddRange(CheckCompilationOptions(current, stored));
-        mismatches.AddRange(CheckProjectDocumentMembership(current, stored));
+        mismatches.AddRange(membershipMismatches);
         mismatches.AddRange(CheckExtractorVersion(current, stored));
         AddConfigurationMismatch(current, stored, skipAdapters, skipAnalyzers, mismatches);
         return mismatches;
