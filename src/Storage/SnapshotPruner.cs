@@ -4,6 +4,8 @@ namespace Lurp.Storage;
 
 internal sealed class SnapshotPruner(SqliteConnection connection)
 {
+    private enum PayloadPurpose { Delete, Rebuild }
+
     private static readonly string[] SnapshotChildTables =
     [
         "edges", "diagnostics", "snapshot_declarations", "snapshot_symbols", "symbol_target_frameworks",
@@ -149,7 +151,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
             foreach (var snapshotId in snapshotIds)
             {
-                DeleteSnapshotPayload(cmd, snapshotId, preserveUserAnnotations: true);
+                DeleteSnapshotPayload(cmd, snapshotId, preserveUserAnnotations: true, PayloadPurpose.Delete);
                 // Keep failed rows for status and interrupted replacements for their user notes.
                 cmd.CommandText = """
                     UPDATE snapshots SET payload_pruned = 1 WHERE snapshot_id = @sid;
@@ -202,7 +204,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
         using var cmd = _connection.CreateCommand();
         cmd.Transaction = transaction;
-        DeleteSnapshotData(cmd, snapshotId, preserveUserAnnotations: true, preservePreviousPin: preservePreviousPin);
+        DeleteSnapshotData(cmd, snapshotId, preserveUserAnnotations: true, preservePreviousPin: preservePreviousPin, purpose: PayloadPurpose.Rebuild);
     }
 
     internal void PromoteSnapshot(string stagingId, string targetId, SqliteTransaction transaction)
@@ -231,9 +233,9 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
     }
 
-    private static void DeleteSnapshotData(SqliteCommand cmd, string snapshotId, bool preserveUserAnnotations = false, bool preservePreviousPin = false)
+    private static void DeleteSnapshotData(SqliteCommand cmd, string snapshotId, bool preserveUserAnnotations = false, bool preservePreviousPin = false, PayloadPurpose purpose = PayloadPurpose.Delete)
     {
-        DeleteSnapshotPayload(cmd, snapshotId, preserveUserAnnotations);
+        DeleteSnapshotPayload(cmd, snapshotId, preserveUserAnnotations, purpose);
 
         if (!preservePreviousPin)
         {
@@ -249,7 +251,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         cmd.ExecuteNonQuery();
     }
 
-    private static void DeleteSnapshotPayload(SqliteCommand cmd, string snapshotId, bool preserveUserAnnotations)
+    private static void DeleteSnapshotPayload(SqliteCommand cmd, string snapshotId, bool preserveUserAnnotations, PayloadPurpose purpose)
     {
         // project_references point at projects by row id, so this snapshot's
         // reference rows must go before the projects rows themselves.
@@ -301,7 +303,9 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
             """;
         cmd.ExecuteNonQuery();
 
-        cmd.CommandText = "DELETE FROM semantic_changes WHERE from_snapshot_id = @sid OR to_snapshot_id = @sid;";
+        cmd.CommandText = purpose == PayloadPurpose.Rebuild
+            ? "DELETE FROM semantic_changes WHERE to_snapshot_id = @sid;"
+            : "DELETE FROM semantic_changes WHERE from_snapshot_id = @sid OR to_snapshot_id = @sid;";
         cmd.Parameters.Clear();
         cmd.Parameters.AddWithValue("@sid", snapshotId);
         cmd.ExecuteNonQuery();

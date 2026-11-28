@@ -178,6 +178,35 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task RebuildingAnOlderSnapshot_PreservesNewerSnapshotSemanticCauses()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = StateC });
+        await RunIndexAsync("full");
+        WriteFile("P", "Svc.cs", StateA);
+        var (idA, _) = await RunIndexAsync("incremental");
+        WriteFile("P", "Svc.cs", StateB);
+        var (idB, _) = await RunIndexAsync("incremental");
+        using (var store = OpenStore(DbPath))
+            store.SetPinnedSnapshot(idB);
+
+        await using var session = McpSessionContext.Create(
+            [$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)}"]);
+        var impact = new ImpactTool(session);
+        using var before = JsonDocument.Parse(impact.LurpImpact("P.RBase"));
+        var causes = before.RootElement.GetProperty("semantic_causes");
+        Assert.Contains(causes.EnumerateArray(), cause =>
+            cause.GetProperty("from_snapshot_id").GetString() == idA &&
+            cause.GetProperty("to_snapshot_id").GetString() == idB &&
+            cause.GetProperty("change_type").GetString() == "symbol_added");
+
+        WriteFile("P", "Svc.cs", StateA);
+        var (rebuilt, _) = await RunIndexAsync("full");
+        Assert.Equal(idA, rebuilt);
+        using var after = JsonDocument.Parse(impact.LurpImpact("P.RBase"));
+        Assert.Equal(causes.GetRawText(), after.RootElement.GetProperty("semantic_causes").GetRawText());
+    }
+
+    [Fact]
     public async Task FullStrategy_RebuildsAWrongIncrementalSnapshot()
     {
         CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = RecoveryStateA });
