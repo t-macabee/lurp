@@ -87,7 +87,7 @@ capsule global::eNote.Application.Features.Academic.Courses.Services.CourseServi
   omitted: registered_implementations (unmodeled_construct)
   omitted: outgoing_paths (summarized)
   omitted: surrounding_source (summarized) : fetch with --tier=surrounding_source
-  written: ./out/capsule-<id>.json
+  written: /path/to/out/capsule-<id>-<hash>.json
 ```
 
 When a tier is `budget_exhausted`, fetch it on its own with no budget applied:

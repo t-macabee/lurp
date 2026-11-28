@@ -31,7 +31,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     private const int JsonIgnoreConditionAlways = 1;
 
     public string Name => "Serialization";
-    public string Version => "serialization-v3";
+    public string Version => "serialization-v4";
     public string Description => "Serialization contracts (System.Text.Json, Newtonsoft.Json, DataContract)";
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
@@ -231,7 +231,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
             if (attrClass == null)
                 continue;
 
-            if (FrameworkTypes.Is(attrClass, StjJsonIgnore))
+            if (!member.IsStatic && FrameworkTypes.Is(attrClass, StjJsonIgnore))
             {
                 var condition = GetNamedInt(attr, "Condition") ?? JsonIgnoreConditionAlways;
                 if (condition == JsonIgnoreConditionAlways)
@@ -239,12 +239,12 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                 else if (stjVisible)
                     stj = PickHigher(stj, (1, "included"));
             }
-            else if (FrameworkTypes.Is(attrClass, StjJsonPropertyName))
+            else if (!member.IsStatic && FrameworkTypes.Is(attrClass, StjJsonPropertyName))
             {
                 if (stjVisible && attr.ConstructorArguments.Length > 0 && attr.ConstructorArguments[0].Value is string name)
                     stj = PickHigher(stj, (2, $"name={name}"));
             }
-            else if (FrameworkTypes.Is(attrClass, StjJsonInclude))
+            else if (!member.IsStatic && FrameworkTypes.Is(attrClass, StjJsonInclude))
             {
                 stj = PickHigher(stj, (1, "included"));
             }
@@ -259,11 +259,11 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                 var candidate = name != null ? (2, $"name={name}") : (1, "included");
                 newtonsoft = PickHigher(newtonsoft, candidate);
             }
-            else if (FrameworkTypes.Is(attrClass, DataContractIgnoreDataMember))
+            else if (!member.IsStatic && FrameworkTypes.Is(attrClass, DataContractIgnoreDataMember))
             {
                 dataContract = PickHigher(dataContract, (3, "ignored"));
             }
-            else if (FrameworkTypes.Is(attrClass, DataContractDataMember))
+            else if (!member.IsStatic && FrameworkTypes.Is(attrClass, DataContractDataMember))
             {
                 if (hasDataContract)
                 {

@@ -130,7 +130,7 @@ internal sealed class DeadCandidateStore
                 continue;
 
             // project filter: exact match on assembly name
-            if (!string.IsNullOrEmpty(project) && !string.Equals(assemblyName, project, StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(project) && !ProjectFacts.AssemblyNameComparer.Equals(assemblyName, project))
                 continue;
 
             // document filter: requires at least one declaration in that document

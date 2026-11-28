@@ -1114,6 +1114,12 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
                                       {
                                           [DataMember]
                                           internal int D { get; set; }
+
+                                          [DataMember]
+                                          public static int Count { get; set; }
+
+                                          [System.Text.Json.Serialization.JsonPropertyName("static")]
+                                          public static int StaticJson { get; set; }
                                       }
                                       """
                 },
@@ -1163,6 +1169,9 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
 
                                 [Newtonsoft.Json.JsonIgnore]
                                 public int C { get; set; }
+
+                                [JsonProperty("static")]
+                                public static int Static { get; set; }
                             }
                             """
             },
@@ -1183,7 +1192,8 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
             {
                 (ResolveSymbolId(snapshotId, "global::App.N1.A"), "name=n"),
                 (ResolveSymbolId(snapshotId, "global::App.N1.B"), "included"),
-                (ResolveSymbolId(snapshotId, "global::App.N1.C"), "ignored")
+                (ResolveSymbolId(snapshotId, "global::App.N1.C"), "ignored"),
+                (ResolveSymbolId(snapshotId, "global::App.N1.Static"), "name=static")
             }
             .OrderBy(a => a.SymbolId, StringComparer.Ordinal)
             .ThenBy(a => a.Value, StringComparer.Ordinal)

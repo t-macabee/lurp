@@ -233,6 +233,9 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
         var snapshot = await RunFullIndexAsync(DbPath);
         using var store = OpenStore(DbPath);
         var owner = store.GetDeadCandidatesPage(snapshot, "ZOwner.Assembly", null, "Method", false, false, false, 200, null);
+        var lowerCaseOwner = store.GetDeadCandidatesPage(snapshot, "zowner.assembly", null, "Method", false, false, false, 200, null);
+        Assert.NotEmpty(owner.Candidates);
+        Assert.Equal(owner.Candidates.Select(c => c.SymbolId), lowerCaseOwner.Candidates.Select(c => c.SymbolId));
         var ownerDeadMethods = owner.Candidates.Where(c => c.Status == DeadCandidateStatus.ProvedDead)
             .Select(c => SymbolId.DocCommentIdOf(c.SymbolId)).ToArray();
         Assert.Equal(["M:Shared.Helper.Recursive", "M:Shared.Helper.set_Value(System.Int32)"], ownerDeadMethods);

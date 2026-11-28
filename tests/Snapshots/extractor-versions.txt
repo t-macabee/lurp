@@ -1,6 +1,6 @@
 # Extractor version gate (D103). Columns: name, version, rows, SHA-256 of the sorted rows.
 # Written by ExtractorVersionGateTests. Review the diff; see VERSIONING.md.
-ExtractorVersion	1.14.0	2578	735f0d4e4fbf68dc7737c46ee7779e8f848f5bd53269ea0ca337717239a2c354
+ExtractorVersion	1.14.0	2578	5721205c445375e8f86b092db7e053c3465dcd6872f69a19c19efc5b2bb3b50d
 ASP.NET Core	aspnetcore-v4	4	41f6ba55157c86f28cd321e3e12d2b0eb23e53369dfe3e9237ba11ab96d3ccba
 Declares	declares-v2	420	41ba3c930f9708c1de29c7640fd9f6efc67c225e47a9830e98bff63494fb0a63
 Dependency Injection	di-v3	47	85fde7069e93a52b0a2d4a1f68de6442c517d6f8a2d8de8eb99558742040abb9
@@ -13,6 +13,6 @@ ParameterDependencies	parameter-deps-v2	187	81ab01a84cc8a01a3e726fc6ac93ec4568c1
 Polymorphism	polymorphism-v2	122	f15a7338b9d3db3648308cd8f22300a86b1e35dc215c514c89232512c1eb5578
 Reflection	reflection-v4	9	4758d2ee4bb1a6e81ca9ff9413051c631735161a3dbc1e8d1bd79934d08f6c61
 Returns	returns-v2	225	79a4c954a32731f8e5b02431dfce7998db464dfa277ee56da6b6c48c14950ba7
-Serialization	serialization-v3	2	60510d25c348224d586a2a5f838b9627a5e58ec51ccb5503c340734e2bfd32d3
+Serialization	serialization-v4	2	60510d25c348224d586a2a5f838b9627a5e58ec51ccb5503c340734e2bfd32d3
 Structural	1.14.0	325	ddddb2be0d16060a3142bf6eb5016b0a0d6311f5e7dac757592d008953a993b4
 Test	test-v5	5	527328d610faae816792e6639e42dc114b3ca82e4a008566df8c660f18585c5b

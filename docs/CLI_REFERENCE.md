@@ -429,7 +429,7 @@ Assemble a context capsule for a symbol or source location.
 
 Also accepts the shared [read-command options](#read-command-options).
 
-The capsule is always written to `<output-dir>/capsule-<sanitized-id>.json` and also printed to stdout. Long symbol IDs are shortened with a stable hash suffix, so the file name stays short on every OS; `--quiet` and `--output=summary` replace the stdout copy, never the file. The top-level JSON records its origin (`snapshot_id`, `tool_version`, `output_schema_version`), so a file found on disk can be checked against `status`. The write is atomic (a sibling `.tmp` file is moved over the target), so a failed run leaves the previous file intact and a reader never sees a partial one.
+The capsule is always written to `<output-dir>/capsule-<sanitized-id>-<hash>.json` and also printed to stdout. The hash is the first 16 hexadecimal characters of the SHA-256 hash of the exact symbol ID. Long symbol IDs are shortened, so the file name stays short on every OS; `--quiet` and `--output=summary` replace the stdout copy, never the file. The top-level JSON records its origin (`snapshot_id`, `tool_version`, `output_schema_version`), so a file found on disk can be checked against `status`. The write is atomic (a sibling `.tmp` file is moved over the target), so a failed run leaves the previous file intact and a reader never sees a partial one.
 
 #### Paths, topology and tier order
 

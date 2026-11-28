@@ -188,14 +188,11 @@ internal static class ContextHandler
     {
         var safeName = string.Concat(symbolId.Select(c =>
             c is '|' or ':' or '/' or '\\' || Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 ? '_' : c));
-        var outputFileName = $"capsule-{safeName}.json";
-
-        if (outputFileName.Length > MaxCapsuleFileNameLength)
-        {
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(symbolId)))[..16];
-            var prefixLength = MaxCapsuleFileNameLength - "capsule-".Length - 1 - hash.Length - ".json".Length;
-            outputFileName = $"capsule-{safeName[..prefixLength]}-{hash}.json";
-        }
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(symbolId)))[..16];
+        var prefixLength = MaxCapsuleFileNameLength - "capsule-".Length - 1 - hash.Length - ".json".Length;
+        if (safeName.Length > prefixLength)
+            safeName = safeName[..prefixLength];
+        var outputFileName = $"capsule-{safeName}-{hash}.json";
 
         return Path.Combine(Path.GetFullPath(outputDirArg), outputFileName);
     }
