@@ -170,7 +170,6 @@ public static class IndexRunner
             return (snapshotIdStr, false);
 
         var isRebuild = disposition == ExistingSnapshotDisposition.Rebuild;
-        // A same-ID rebuild keeps the existing user annotations in place.
         var buildId = isRebuild ? new SnapshotId(Guid.NewGuid()) : snapshotId;
         var buildSnapshotId = buildId.ToString();
         var manifest = SnapshotManifest.FromWorkspace(workspaceInfo, buildId, skipAdapters: skipAdapters, skipAnalyzers: skipAnalyzers);

@@ -51,8 +51,8 @@ public static class SnapshotComparison
         ["snapshot_excluded_symbols"] = (["project_name", "symbol_id"], ["snapshot_id"]),
         ["projects"] = (
             ["name", "assembly_name", "target_framework", "metadata_reference_identities", "compilation_options_fingerprint",
-             "document_paths_json", "internals_visible_to", "project_path", "excluded_documents_fingerprint",
-             "analyzer_reference_identities", "analyzer_config_hashes"], ["project_id", "snapshot_id"]),
+             "document_paths_json", "internals_visible_to", "project_path", "excluded_documents_fingerprint"],
+            ["project_id", "snapshot_id"]),
         ["project_references"] = (["referenced_project_name"], ["project_id"]),
         ["symbol_target_frameworks"] = (["symbol_id", "tfm"], ["snapshot_id"])
     };
@@ -94,7 +94,7 @@ public static class SnapshotComparison
         CompareRows("diagnostics", ReadDiagnostics(storeA, snapshotA), ReadDiagnostics(storeB, snapshotB));
         CompareRows("binding_incompleteness", storeA.GetBindingIncompleteness(snapshotA),
             storeB.GetBindingIncompleteness(snapshotB));
-        CompareRows("annotations", ReadAnnotations(storeA, snapshotA), ReadAnnotations(storeB, snapshotB));
+        CompareRows("annotations", ReadAnnotations(dbPathA, snapshotA), ReadAnnotations(dbPathB, snapshotB));
         CompareRows("source_fts", ReadSourceFts(dbPathA, snapshotA), ReadSourceFts(dbPathB, snapshotB));
         CompareRows("symbol_fts", ReadSymbolFts(dbPathA, snapshotA), ReadSymbolFts(dbPathB, snapshotB));
         CompareRows("snapshot_graph_nodes", ReadSnapshotGraphNodes(dbPathA, snapshotA),
@@ -208,12 +208,34 @@ public static class SnapshotComparison
     }
 
     private static (string SymbolId, string Kind, string Value, string? DocumentPath)[] ReadAnnotations(
-        SqliteIndexStore store, string snapshotId)
+        string dbPath, string snapshotId)
     {
-        var annotations = store.GetAnnotations(snapshotId);
-        SortAnnotations(annotations);
-        return annotations.Select(annotation => (annotation.SymbolId, annotation.Kind, annotation.Value, annotation.DocumentPath))
-            .ToArray();
+        using var connection = OpenConnection(dbPath);
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT symbol_id, kind, value, document_path
+            FROM annotations
+            WHERE snapshot_id = @snapshotId;
+            """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+
+        var result = new List<(string SymbolId, string Kind, string Value, string? DocumentPath)>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
+        result.Sort((a, b) =>
+        {
+            var cmp = StringComparer.Ordinal.Compare(a.SymbolId, b.SymbolId);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.Ordinal.Compare(a.Kind, b.Kind);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.Ordinal.Compare(a.Value, b.Value);
+            if (cmp != 0) return cmp;
+            return StringComparer.Ordinal.Compare(a.DocumentPath, b.DocumentPath);
+        });
+        return result.ToArray();
     }
 
     private static List<SnapshotMetadata> ReadSnapshotRow(string dbPath, string snapshotId)
@@ -433,8 +455,7 @@ public static class SnapshotComparison
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT name, assembly_name, target_framework, metadata_reference_identities,
-                   compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint,
-                   analyzer_reference_identities, analyzer_config_hashes
+                   compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint
             FROM projects
             WHERE snapshot_id = @snapshotId
             ORDER BY name, assembly_name, target_framework, metadata_reference_identities,
@@ -454,9 +475,7 @@ public static class SnapshotComparison
                 reader.IsDBNull(5) ? null : reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.IsDBNull(8) ? null : reader.GetString(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.IsDBNull(10) ? null : reader.GetString(10)));
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
         result.Sort((a, b) =>
         {
             var cmp = StringComparer.Ordinal.Compare(a.Name, b.Name);
@@ -476,9 +495,7 @@ public static class SnapshotComparison
             cmp = StringComparer.Ordinal.Compare(a.ProjectPath, b.ProjectPath);
             if (cmp != 0) return cmp;
             cmp = StringComparer.Ordinal.Compare(a.ExcludedDocumentsFingerprint, b.ExcludedDocumentsFingerprint);
-            if (cmp != 0) return cmp;
-            cmp = StringComparer.Ordinal.Compare(a.AnalyzerReferenceIdentities, b.AnalyzerReferenceIdentities);
-            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.AnalyzerConfigHashes, b.AnalyzerConfigHashes);
+            return cmp;
         });
         return result;
     }
@@ -646,20 +663,6 @@ public static class SnapshotComparison
         return match.Success ? "@lurp-cache/" + normalized[(match.Index + (match.Value.StartsWith('/') ? 1 : 0))..] : path;
     }
 
-    private static void SortAnnotations(List<AnnotationRecord> annotations)
-    {
-        annotations.Sort((a, b) =>
-        {
-            var cmp = StringComparer.Ordinal.Compare(a.SymbolId, b.SymbolId);
-            if (cmp != 0) return cmp;
-            cmp = StringComparer.Ordinal.Compare(a.Kind, b.Kind);
-            if (cmp != 0) return cmp;
-            cmp = StringComparer.Ordinal.Compare(a.Value, b.Value);
-            if (cmp != 0) return cmp;
-            return StringComparer.Ordinal.Compare(a.DocumentPath, b.DocumentPath);
-        });
-    }
-
     private sealed record EdgeSnapshot(
         string SourceSymbolId, string TargetSymbolId, string Kind, string Provenance, string ExtractorVersion,
         string SourceDocumentPath, int? SourceStartLine, int? SourceStartColumn, int? SourceEndLine,
@@ -734,9 +737,7 @@ public static class SnapshotComparison
         string? DocumentPathsJson,
         string? InternalsVisibleToJson,
         string? ProjectPath,
-        string? ExcludedDocumentsFingerprint,
-        string? AnalyzerReferenceIdentities,
-        string? AnalyzerConfigHashes);
+        string? ExcludedDocumentsFingerprint);
 
     public sealed record ProjectReferenceSnapshot(string ProjectName, string ReferencedProjectName);
 }

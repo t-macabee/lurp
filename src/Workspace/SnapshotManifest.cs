@@ -47,14 +47,6 @@ public sealed partial class SnapshotManifest
     public IReadOnlyDictionary<string, ImmutableArray<string>> MetadataReferenceIdentities { get; init; }
         = new Dictionary<string, ImmutableArray<string>>(StringComparer.Ordinal);
 
-    [JsonIgnore]
-    public IReadOnlyDictionary<string, ImmutableArray<string>> AnalyzerReferenceIdentities { get; init; }
-        = new Dictionary<string, ImmutableArray<string>>(StringComparer.Ordinal);
-
-    [JsonIgnore]
-    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AnalyzerConfigHashes { get; init; }
-        = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
-
     /// <summary>
     ///     The configuration half of <see cref="SnapshotIdentity" />. A snapshot
     ///     written before the migration that added the column holds <see langword="null" />,
@@ -121,11 +113,6 @@ public sealed partial class SnapshotManifest
                 StringComparer.Ordinal),
             AssemblyNames = new Dictionary<string, string>(workspace.AssemblyNames, StringComparer.Ordinal),
             MetadataReferenceIdentities = new Dictionary<string, ImmutableArray<string>>(workspace.MetadataReferenceIdentities, StringComparer.Ordinal),
-            AnalyzerReferenceIdentities = new Dictionary<string, ImmutableArray<string>>(workspace.AnalyzerReferenceIdentities, StringComparer.Ordinal),
-            AnalyzerConfigHashes = workspace.AnalyzerConfigHashes.ToDictionary(
-                kvp => kvp.Key,
-                kvp => (IReadOnlyDictionary<string, string>)new SortedDictionary<string, string>(kvp.Value.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal), StringComparer.Ordinal),
-                StringComparer.Ordinal),
             ConfigurationHash = SnapshotIdentity.CreateConfigurationHash(workspace, skipAdapters, skipAnalyzers),
             CompilationOptionsFingerprints = new Dictionary<string, string>(workspace.CompilationOptionsFingerprints, StringComparer.Ordinal),
             ExcludedDocumentsFingerprints = new Dictionary<string, string?>(workspace.ExcludedDocumentsFingerprints, StringComparer.Ordinal),
@@ -208,12 +195,6 @@ public sealed partial class SnapshotManifest
                 : [],
             MetadataReferenceIdentitiesJson = MetadataReferenceIdentities.TryGetValue(kvp.Key, out var ids)
                 ? JsonSerializer.Serialize(ids)
-                : null,
-            AnalyzerReferenceIdentitiesJson = AnalyzerReferenceIdentities.TryGetValue(kvp.Key, out var analyzerIds)
-                ? JsonSerializer.Serialize(analyzerIds)
-                : null,
-            AnalyzerConfigHashesJson = AnalyzerConfigHashes.TryGetValue(kvp.Key, out var analyzerConfigs)
-                ? JsonSerializer.Serialize(analyzerConfigs)
                 : null,
             CompilationOptionsFingerprint = CompilationOptionsFingerprints.TryGetValue(kvp.Key, out var fp)
                 ? fp
@@ -301,8 +282,6 @@ public sealed partial class SnapshotManifest
         var projectGraph = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var assemblyNames = new Dictionary<string, string>(StringComparer.Ordinal);
         var metadataReferenceIdentities = new Dictionary<string, ImmutableArray<string>>(StringComparer.Ordinal);
-        var analyzerReferenceIdentities = new Dictionary<string, ImmutableArray<string>>(StringComparer.Ordinal);
-        var analyzerConfigHashes = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         var compilationOptionsFingerprints = new Dictionary<string, string>(StringComparer.Ordinal);
         var internalsVisibleTo = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         var projectPaths = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -320,13 +299,6 @@ public sealed partial class SnapshotManifest
             if (project.MetadataReferenceIdentitiesJson != null)
                 metadataReferenceIdentities[project.Name] = [.. JsonSerializer
                     .Deserialize<string[]>(project.MetadataReferenceIdentitiesJson)!];
-            if (project.AnalyzerReferenceIdentitiesJson != null)
-                analyzerReferenceIdentities[project.Name] = [.. JsonSerializer
-                    .Deserialize<string[]>(project.AnalyzerReferenceIdentitiesJson)!];
-            if (project.AnalyzerConfigHashesJson != null)
-                analyzerConfigHashes[project.Name] = new SortedDictionary<string, string>(
-                    JsonSerializer.Deserialize<Dictionary<string, string>>(project.AnalyzerConfigHashesJson)!,
-                    StringComparer.Ordinal);
             if (project.CompilationOptionsFingerprint != null)
                 compilationOptionsFingerprints[project.Name] = project.CompilationOptionsFingerprint;
             if (project.InternalsVisibleToJson != null)
@@ -354,8 +326,6 @@ public sealed partial class SnapshotManifest
             ProjectGraph = projectGraph,
             AssemblyNames = assemblyNames,
             MetadataReferenceIdentities = metadataReferenceIdentities,
-            AnalyzerReferenceIdentities = analyzerReferenceIdentities,
-            AnalyzerConfigHashes = analyzerConfigHashes,
             ConfigurationHash = storage.ConfigurationHash,
             CompilationOptionsFingerprints = compilationOptionsFingerprints,
             ExcludedDocumentsFingerprints = excludedDocumentsFingerprints,

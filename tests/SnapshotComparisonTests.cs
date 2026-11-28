@@ -1,4 +1,5 @@
 using Lurp.Parity.Shared;
+using Lurp.Storage;
 using Microsoft.Data.Sqlite;
 
 namespace Lurp.Tests;
@@ -91,6 +92,28 @@ public sealed class SnapshotComparisonTests : IntegrationTestBase
 
         var difference = Assert.Single(SnapshotComparison.Compare(DbPath, snapshot, copy, snapshot));
         Assert.StartsWith("symbols:", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Compare_IgnoresAWorkspaceAnnotationPresentInOnlyOneDatabase()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Calc.cs"] = "namespace App;\n\npublic class Calc<T>\n{\n    public int Add(int a, int b) => a + b;\n}\n"
+        });
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        var dbB = Path.Combine(TestDir, "other.db");
+        var snapshotB = await RunFullIndexAsync(dbB);
+        Assert.Equal(snapshotA, snapshotB);
+
+        var symbolId = ResolveSymbolId(snapshotA, "global::App.Calc<T>");
+        using (var store = new SqliteIndexStore(DbPath))
+        {
+            store.Open();
+            store.SaveUserAnnotation(snapshotA, symbolId, "note", "user note");
+        }
+
+        Assert.Empty(SnapshotComparison.Compare(DbPath, snapshotA, dbB, snapshotB));
     }
 
     [Fact]

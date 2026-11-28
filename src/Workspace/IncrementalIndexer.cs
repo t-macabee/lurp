@@ -356,7 +356,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
 
         _store.CopyEdgesToSnapshot(previousSnapshotId, newSnapshotIdStr);
         _store.CopySnapshotDiagnostics(previousSnapshotId, newSnapshotIdStr);
-        _store.CopyExtractorAnnotationsToSnapshot(previousSnapshotId, newSnapshotIdStr);
+        _store.CopyAnnotationsToSnapshot(previousSnapshotId, newSnapshotIdStr);
         _store.CopyBindingIncompleteness(previousSnapshotId, newSnapshotIdStr);
 
         // Retire facts for the documents in the extraction scope.

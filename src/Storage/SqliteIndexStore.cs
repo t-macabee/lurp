@@ -766,12 +766,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _annotations!.CopyAnnotationsToSnapshot(fromSnapshotId, toSnapshotId);
     }
 
-    internal void CopyExtractorAnnotationsToSnapshot(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _annotations!.CopyAnnotationsToSnapshot(fromSnapshotId, toSnapshotId);
-    }
-
     public bool TryRetractAnnotation(string snapshotId, long annotationId)
     {
         EnsureOpen();

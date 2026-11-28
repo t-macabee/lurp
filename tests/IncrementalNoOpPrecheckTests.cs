@@ -520,8 +520,6 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 DROP TABLE workspace_annotations;
                 ALTER TABLE snapshots DROP COLUMN analyzers_skipped;
                 ALTER TABLE snapshots DROP COLUMN configuration_hash;
-                ALTER TABLE projects DROP COLUMN analyzer_reference_identities;
-                ALTER TABLE projects DROP COLUMN analyzer_config_hashes;
                 ALTER TABLE projects DROP COLUMN excluded_documents_fingerprint;
                 DELETE FROM schema_metadata WHERE version > 52;
                 UPDATE snapshots SET database_schema_version = 52;

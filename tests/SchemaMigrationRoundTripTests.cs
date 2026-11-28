@@ -146,6 +146,24 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
     }
 
     [Fact]
+    public void RoundTrip_Migration056_AddsOnlyTheSnapshotConfigurationHash()
+    {
+        var runner = new MigrationRunner(_dbPath);
+        runner.RunMigrations();
+
+        using var connection = TestDatabase.Open(_dbPath);
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT COUNT(*) FROM pragma_table_info('snapshots') WHERE name = 'configuration_hash';";
+        Assert.Equal(1L, (long)command.ExecuteScalar()!);
+
+        command.CommandText =
+            "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('analyzer_reference_identities', 'analyzer_config_hashes');";
+        Assert.Equal(0L, (long)command.ExecuteScalar()!);
+    }
+
+    [Fact]
     public void RoundTrip_ProjectsTable_HasAssemblyNameColumn()
     {
         var runner = new MigrationRunner(_dbPath);

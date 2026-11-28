@@ -46,8 +46,6 @@ public sealed class ProjectRow
     public string TargetFramework { get; init; } = string.Empty;
     public List<string> References { get; init; } = [];
     public string? MetadataReferenceIdentitiesJson { get; init; }
-    public string? AnalyzerReferenceIdentitiesJson { get; init; }
-    public string? AnalyzerConfigHashesJson { get; init; }
     public string? CompilationOptionsFingerprint { get; init; }
     public string? ExcludedDocumentsFingerprint { get; init; }
     public IReadOnlyList<string>? DocumentPaths { get; init; }

@@ -110,8 +110,8 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         using var projectCommand = _connection.CreateCommand();
         projectCommand.Transaction = transaction;
         projectCommand.CommandText = """
-            INSERT INTO projects (snapshot_id, name, assembly_name, target_framework, metadata_reference_identities, analyzer_reference_identities, analyzer_config_hashes, compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint)
-            VALUES (@snapshotId, @name, @assemblyName, @targetFramework, @metadataReferenceIdentities, @analyzerReferenceIdentities, @analyzerConfigHashes, @compilationOptionsFingerprint, @documentPathsJson, @internalsVisibleTo, @projectPath, @excludedFingerprint);
+            INSERT INTO projects (snapshot_id, name, assembly_name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, internals_visible_to, project_path, excluded_documents_fingerprint)
+            VALUES (@snapshotId, @name, @assemblyName, @targetFramework, @metadataReferenceIdentities, @compilationOptionsFingerprint, @documentPathsJson, @internalsVisibleTo, @projectPath, @excludedFingerprint);
             SELECT last_insert_rowid();
             """;
 
@@ -130,8 +130,6 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
             projectCommand.Parameters.AddWithValue("@assemblyName", (object?)project.AssemblyName ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@targetFramework", (object?)project.TargetFramework ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@metadataReferenceIdentities", (object?)project.MetadataReferenceIdentitiesJson ?? DBNull.Value);
-            projectCommand.Parameters.AddWithValue("@analyzerReferenceIdentities", (object?)project.AnalyzerReferenceIdentitiesJson ?? DBNull.Value);
-            projectCommand.Parameters.AddWithValue("@analyzerConfigHashes", (object?)project.AnalyzerConfigHashesJson ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@compilationOptionsFingerprint", (object?)project.CompilationOptionsFingerprint ?? DBNull.Value);
             projectCommand.Parameters.AddWithValue("@documentPathsJson", project.DocumentPaths == null ? DBNull.Value : (object)JsonSerializer.Serialize(project.DocumentPaths));
             projectCommand.Parameters.AddWithValue("@internalsVisibleTo", (object?)project.InternalsVisibleToJson ?? DBNull.Value);
@@ -672,7 +670,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
 
         using var projectCommand = _connection.CreateCommand();
         projectCommand.CommandText = """
-            SELECT project_id, name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, assembly_name, internals_visible_to, project_path, excluded_documents_fingerprint, analyzer_reference_identities, analyzer_config_hashes
+            SELECT project_id, name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, assembly_name, internals_visible_to, project_path, excluded_documents_fingerprint
             FROM projects
             WHERE snapshot_id = @snapshotId;
             """;
@@ -693,9 +691,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                     AssemblyName = projectReader.IsDBNull(6) ? null : projectReader.GetString(6),
                     InternalsVisibleToJson = projectReader.IsDBNull(7) ? null : projectReader.GetString(7),
                     ProjectPath = projectReader.IsDBNull(8) ? null : projectReader.GetString(8),
-                    ExcludedDocumentsFingerprint = projectReader.IsDBNull(9) ? null : projectReader.GetString(9),
-                    AnalyzerReferenceIdentitiesJson = projectReader.IsDBNull(10) ? null : projectReader.GetString(10),
-                    AnalyzerConfigHashesJson = projectReader.IsDBNull(11) ? null : projectReader.GetString(11)
+                    ExcludedDocumentsFingerprint = projectReader.IsDBNull(9) ? null : projectReader.GetString(9)
                 });
             }
         }
