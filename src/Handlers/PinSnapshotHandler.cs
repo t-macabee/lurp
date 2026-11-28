@@ -60,15 +60,8 @@ internal static class PinSnapshotHandler
 
             var snapshotId = snapshotArg!;
 
-            // Validate snapshot exists and is complete
-            var meta = store.LoadSnapshot(snapshotId);
-            if (meta == null)
-                HandlerBootstrap.Fail($"ERROR: snapshot '{snapshotId}' not found.");
-
-            var workspaceId = meta!.WorkspaceId;
-            var status = store.GetSnapshotStatus(snapshotId, workspaceId);
-            if (!string.Equals(status, SnapshotStatusValues.Complete, StringComparison.Ordinal))
-                HandlerBootstrap.Fail($"ERROR: snapshot '{snapshotId}' has status '{status}' and cannot be pinned. Only snapshots with status 'complete' can be pinned.");
+            HandlerBootstrap.RequireSnapshotExists(store, snapshotId);
+            var workspaceId = store.LoadSnapshotMetadata(snapshotId)!.WorkspaceId;
 
             HandlerBootstrap.ClearStalePinWithNotice(store, output);
             var previousPin = store.GetPinnedSnapshot(workspaceId);

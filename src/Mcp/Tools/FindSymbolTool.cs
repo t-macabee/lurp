@@ -34,7 +34,7 @@ internal sealed class FindSymbolTool
             var info = HandlerBootstrap.ResolveSymbolInfo(store, symbol, snapshotId, includeGenerated);
 
             var locations = store.GetDeclarationLocations(info.SymbolId.Value, snapshotId, includeGenerated: true);
-            var freshness = _session.GetFreshnessJson();
+            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
 
             var envelope = McpSymbolEnvelope.Build(snapshotId, freshness, info, locations);
 

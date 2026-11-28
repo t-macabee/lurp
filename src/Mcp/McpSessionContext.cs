@@ -104,6 +104,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         {
             var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
             using var store = OpenReadStore();
+            RequireReadablePin(store, snapshotId);
             return body(store, snapshotId);
         }, cancellationToken);
 
@@ -115,6 +116,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         {
             var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
             using var store = OpenReadStore();
+            RequireReadablePin(store, snapshotId);
             return await body(store, snapshotId);
         }
         catch (Exception ex) when (ex is not (McpProtocolException or OperationCanceledException))
@@ -147,10 +149,10 @@ internal sealed class McpSessionContext : IAsyncDisposable
         throw new McpProtocolException($"snapshot mismatch: session pinned to {pinnedSnapshotId}; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
     }
 
-    public FreshnessStamp GetFreshness()
+    public static void RequireReadablePin(SqliteIndexStore store, string snapshotId)
     {
-        using var store = OpenReadStore();
-        return GetFreshness(store, PinnedSnapshotId);
+        if (!store.IsSnapshotReadable(snapshotId, out _))
+            throw new McpProtocolException($"pinned snapshot '{snapshotId}' no longer exists or is not complete; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
     }
 
     public static FreshnessStamp GetFreshness(SqliteIndexStore store, string snapshotId)
@@ -165,12 +167,6 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
         return decoder(rawCursor)
             ?? throw new McpProtocolException("cursor is not a valid continuation token.", McpErrorCode.InvalidParams);
-    }
-
-    public object GetFreshnessJson(int maxDocuments = 10)
-    {
-        using var store = OpenReadStore();
-        return GetFreshnessJson(store, PinnedSnapshotId, maxDocuments);
     }
 
     public static object GetFreshnessJson(SqliteIndexStore store, string snapshotId, int maxDocuments = 10)

@@ -70,7 +70,7 @@ internal sealed class AnnotationsTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var freshness = _session.GetFreshnessJson();
+            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
 
             var envelope = new AnnotationsResponse(snapshotId, freshness, pinned: true,
                 resolvedSymbol, normalizedDocument, kindFilter,

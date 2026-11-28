@@ -45,6 +45,7 @@ internal sealed class RetractAnnotationTool
             writable.Open();
             try
             {
+                McpSessionContext.RequireReadablePin(writable, snapshotId);
                 bool deleted;
                 try
                 {
@@ -58,7 +59,7 @@ internal sealed class RetractAnnotationTool
                 if (!deleted)
                     throw new McpProtocolException($"annotation_id {annotationId} not found in snapshot '{snapshotId}'.", McpErrorCode.InvalidParams);
 
-                var freshness = _session.GetFreshnessJson();
+                var freshness = McpSessionContext.GetFreshnessJson(writable, snapshotId);
                 var envelope = new RetractAnnotationResponse("ok", snapshotId, annotationId,
                     retracted: true, freshness, pinned: true);
                 return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);

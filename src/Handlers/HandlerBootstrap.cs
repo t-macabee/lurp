@@ -338,8 +338,11 @@ internal static class HandlerBootstrap
 
     public static void RequireSnapshotExists(SqliteIndexStore store, string snapshotId)
     {
-        if (store.LoadSnapshotMetadata(snapshotId) == null)
+        if (store.IsSnapshotReadable(snapshotId, out var status))
+            return;
+        if (status == null)
             Fail($"ERROR: snapshot '{snapshotId}' not found.");
+        Fail($"ERROR: snapshot '{snapshotId}' has status '{status}' and cannot be pinned. Only snapshots with status 'complete' can be pinned.");
     }
 
     public static string StalePinWarning(string stalePinnedSnapshotId, string usedSnapshotId) =>

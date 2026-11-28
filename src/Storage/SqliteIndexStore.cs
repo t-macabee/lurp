@@ -303,6 +303,16 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _lifecycle!.LoadLatestSnapshot(workspaceId, excludedSnapshotId);
     }
 
+    public bool IsSnapshotReadable(string snapshotId, out string? status)
+    {
+        EnsureOpen();
+        using var command = _connection!.CreateCommand();
+        command.CommandText = "SELECT status FROM snapshots WHERE snapshot_id = @snapshotId;";
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        status = command.ExecuteScalar() as string;
+        return string.Equals(status, SnapshotStatusValues.Complete, StringComparison.Ordinal);
+    }
+
     public SnapshotRow? LoadSnapshotMetadata(string snapshotId)
     {
         EnsureOpen();

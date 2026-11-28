@@ -60,7 +60,7 @@ internal sealed class DiagnosticsTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var freshness = _session.GetFreshnessJson();
+            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
             var analyzersSkipped = store.LoadSnapshotMetadata(snapshotId)?.AnalyzersSkipped ?? false;
 
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();

@@ -65,9 +65,11 @@ internal sealed class DiffTool
 
     private static void ValidateSnapshotExists(SqliteIndexStore store, string snapshotId)
     {
-        var meta = store.LoadSnapshotMetadata(snapshotId);
-        if (meta == null)
+        if (store.IsSnapshotReadable(snapshotId, out var status))
+            return;
+        if (status == null)
             throw new McpProtocolException($"snapshot '{snapshotId}' not found.", McpErrorCode.InvalidParams);
+        throw new McpProtocolException($"snapshot '{snapshotId}' has status '{status}'; only complete snapshots can be read.", McpErrorCode.InvalidParams);
     }
 }
 

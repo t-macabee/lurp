@@ -77,7 +77,7 @@ internal sealed class ContextTool
                     ? new SequenceCursor(snapshotId, binding.Fingerprint!, ContextRequest.CursorKind, binding.Offset + page.Items.Count).Encode()
                     : null;
 
-                var freshness = _session.GetFreshnessJson();
+                var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
 
                 var tierPage = new
                 {
@@ -111,7 +111,7 @@ internal sealed class ContextTool
             using var capsuleDoc = JsonDocument.Parse(capsuleJson);
             var capsuleElement = capsuleDoc.RootElement.Clone();
 
-            var freshnessJson = _session.GetFreshnessJson();
+            var freshnessJson = McpSessionContext.GetFreshnessJson(store, snapshotId);
 
             var capsuleEnvelope = new ContextToolResponse(snapshotId, freshnessJson, true, capsuleElement, null);
 

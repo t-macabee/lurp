@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Lurp.Mcp;
+using Lurp.Handlers;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using ModelContextProtocol;
@@ -49,6 +50,74 @@ public sealed class McpPinningTests : IntegrationTestBase
 
         var mismatch = Assert.Throws<McpProtocolException>(() => timings.LurpTimings(snapshot_id: snapshot2));
         Assert.Equal($"snapshot mismatch: session pinned to {snapshot1}; call lurp_refresh to advance.", mismatch.Message);
+    }
+
+    [Fact]
+    public async Task PrunedSessionPin_RejectsReads()
+    {
+        var first = await IndexFullAsync("PrunedPin", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace PrunedPin; public class A {}"
+        });
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"]);
+        WriteFile("PrunedPin", "A.cs", "namespace PrunedPin; public class A { public int X; }");
+        var second = await RunFullIndexNoDeleteAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+            store.DeleteSnapshotData(first);
+
+        var ex = Assert.Throws<McpProtocolException>(() => new GrepTool(session).LurpGrep(query: "A"));
+        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+        Assert.Contains("lurp_refresh", ex.Message);
+        var refresh = new RefreshTool(session);
+        using var pending = JsonDocument.Parse(refresh.LurpRefresh());
+        Assert.Equal(second, pending.RootElement.GetProperty("new_snapshot_id").GetString());
+        using var advanced = JsonDocument.Parse(refresh.LurpRefresh(ack: second));
+        Assert.Equal(second, session.PinnedSnapshotId);
+        Assert.True(advanced.RootElement.GetProperty("pinned").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Diff_RejectsIncompleteSnapshot()
+    {
+        var first = await IndexFullAsync("FailedDiff", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace FailedDiff; public class A {}"
+        });
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"]);
+        using (var store = OpenStore(DbPath))
+            store.MarkSnapshotFailed(first, "test", "test");
+
+        var ex = Assert.Throws<McpProtocolException>(() => new DiffTool(session).LurpDiff(first, first));
+        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+        Assert.Contains("failed", ex.Message);
+        var output = new CapturingOutputSink();
+        var args = new[] { $"--output-dir={TestDir}", $"--snapshot={first}" };
+        var grep = Assert.Throws<CliExitException>(() => GrepHandler.Run([.. args, "--query=A"], output));
+        Assert.Contains("status 'failed'", grep.Message);
+        var annotate = Assert.Throws<CliExitException>(() => AnnotationHandler.RunAnnotate(
+            [.. args, "--symbol=FailedDiff.A", "--annotation-kind=note", "--value=test"], output));
+        Assert.Contains("status 'failed'", annotate.Message);
+        using var check = OpenStore(DbPath);
+        Assert.Empty(check.GetAnnotations(first));
+    }
+
+    [Fact]
+    public async Task Freshness_UsesSnapshotCapturedByReadBody()
+    {
+        var first = await IndexFullAsync("FreshnessPin", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace FreshnessPin; public class A {}"
+        });
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"]);
+        WriteFile("FreshnessPin", "A.cs", "namespace FreshnessPin; public class A { public int X; }");
+        var second = await RunFullIndexNoDeleteAsync(DbPath);
+        var json = session.RunReadTool(null, (store, snapshotId) =>
+        {
+            session.AdvancePin(second);
+            return JsonSerializer.Serialize(McpSessionContext.GetFreshnessJson(store, snapshotId));
+        }, CancellationToken.None);
+        using var result = JsonDocument.Parse(json);
+        Assert.Equal(first, result.RootElement.GetProperty("snapshot_id").GetString());
     }
 
     [Fact]
@@ -217,7 +286,8 @@ public sealed class McpPinningTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
         // Session currently pinned to latest (snapshot2); create a new session pinned to snapshot1 manually?
         // Instead test the capping via direct freshness call: ensure sample never exceeds 10.
-        var freshness = session.GetFreshness();
+        using var freshnessStore = session.OpenReadStore();
+        var freshness = McpSessionContext.GetFreshness(freshnessStore, session.PinnedSnapshotId);
         Assert.True(freshness.ChangedDocumentsSample.Count <= 10);
         var tool = new Lurp.Mcp.Tools.SearchTool(session);
         var json = tool.LurpSearch(query: "A", type: "symbol");

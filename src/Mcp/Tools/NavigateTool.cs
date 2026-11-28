@@ -41,7 +41,7 @@ internal sealed class NavigateTool
 
             var target = store.NavigateToLocation(normalized, line.Value, snapshotId, includeGenerated);
 
-            var freshness = _session.GetFreshnessJson();
+            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
 
             var envelope = new NavigateResponse(snapshotId, freshness, pinned: true, target);
 

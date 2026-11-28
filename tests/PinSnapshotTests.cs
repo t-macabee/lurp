@@ -185,6 +185,15 @@ public sealed class PinSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void ExplicitIncompleteSnapshot_IsRejectedForReads()
+    {
+        using var store = CreateStore();
+        store.SaveSnapshot(MakeSnapshot("snap-incomplete", "ws-read", DateTime.UtcNow));
+        var ex = Assert.Throws<CliExitException>(() => HandlerBootstrap.ResolveSnapshotId(store, "snap-incomplete"));
+        Assert.Contains("has status 'in_progress'", ex.Message);
+    }
+
+    [Fact]
     public void PinRejected_ForIncompleteSnapshot()
     {
         using var store = CreateStore();
