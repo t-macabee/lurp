@@ -7,6 +7,7 @@ namespace Lurp.Workspace;
 
 public static class CompilationFactExtractor
 {
+    internal static readonly AsyncLocal<Action<string>?> DeclarationTestFault = new();
     /// <summary>
     ///     Shared factory for the pipeline options : one WARNING console format
     ///     (line-oriented, no padding) used by every indexing pipeline (full,
@@ -131,6 +132,7 @@ public static class CompilationFactExtractor
 
         var symbolExtractor = new SymbolExtractor(inputs, workspaceInfo, targetFramework);
 
+        DeclarationTestFault.Value?.Invoke(projectName);
         var declarations = Measure("SymbolExtractor", measurements, symbolExtractor.ExtractAll);
 
         var edges = RunStage(

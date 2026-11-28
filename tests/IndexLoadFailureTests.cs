@@ -13,6 +13,50 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
 {
     private const string MissingProjectPath = "src/Missing/Missing.csproj";
 
+    [Fact]
+    public async Task IncrementalDeclarationFailure_RetriesFullAndDiscardsCopiedProjectFacts()
+    {
+        CreateProject("P", new Dictionary<string, string>
+        {
+            ["Changed.cs"] = "namespace P; public class Changed { public int Value() => 1; }",
+            ["Other.cs"] = "namespace P; public class Other { }"
+        });
+        CreateProject("Sibling", new Dictionary<string, string> { ["Sibling.cs"] = "public class Sibling { }" });
+        await RunFullIndexAsync(DbPath);
+        File.WriteAllText(Path.Combine(TestDir, "src/P/Changed.cs"),
+            "namespace P; public class Changed { public int Value() => 2; }");
+
+        var failures = 0;
+        CompilationFactExtractor.DeclarationTestFault.Value = project =>
+        {
+            if (project == "P")
+            {
+                failures++;
+                throw new InvalidOperationException("injected declaration failure");
+            }
+        };
+        try
+        {
+            var (id, output) = await RunIndexAsync("incremental");
+            using var store = OpenStore(DbPath);
+            Assert.Equal(2, failures);
+            Assert.Contains("Full rebuild required", output);
+            Assert.Empty(store.GetDeclarationsOutline("src/P/Changed.cs", id, false, 100, null)!.Items);
+            Assert.Empty(store.GetDeclarationsOutline("src/P/Other.cs", id, false, 100, null)!.Items);
+            Assert.NotEmpty(store.GetDeclarationsOutline("src/Sibling/Sibling.cs", id, false, 100, null)!.Items);
+            var paths = store.GetBindingIncompleteness(id, "P")
+                .Where(row => row.Reason == BindingIncompletenessReason.ProjectUnreadable)
+                .Select(row => row.DocumentPath).OrderBy(path => path).ToArray();
+            Assert.Equal(2, paths.Length);
+            Assert.Equal("src/P/Changed.cs", paths[0]);
+            Assert.Equal("src/P/Other.cs", paths[1]);
+        }
+        finally
+        {
+            CompilationFactExtractor.DeclarationTestFault.Value = null;
+        }
+    }
+
     [Theory]
     [InlineData(".sln")]
     [InlineData(".slnx")]

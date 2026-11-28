@@ -389,14 +389,11 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
 
             if (WorkspaceLoadGate.Classify(compilation) == CompilationReadability.Blind)
             {
-                _store.SaveBindingIncompleteness(
-                    newSnapshotIdStr,
-                    ScopeToDocuments(
-                        WorkspaceLoadGate.DescribeBlindProject(compilation, projectName, workspaceInfo.Id.GitRoot),
-                        r => r.DocumentPath,
-                        extractionScopeRelativePaths));
-                _output.WriteLine("UNREADABLE: no metadata references resolved; skipped.");
-                continue;
+                throw new FullRebuildRequiredException(
+                [
+                    new SnapshotMismatch(MismatchKind.VersionChanged,
+                        $"Project '{projectName}' has no resolved metadata references.", null, null)
+                ]);
             }
 
             var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScopeAbsolutePaths, _output, skipAnalyzers);
@@ -407,16 +404,12 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // D34: the declaration stage is required. Its failure makes the project
-                // unreadable for this pass, as in the full pipeline.
                 _output.WriteErrorLine($"FAILED: {ex.Message}");
-                _store.SaveBindingIncompleteness(
-                    newSnapshotIdStr,
-                    ScopeToDocuments(
-                        WorkspaceLoadGate.DescribeBlindProject(compilation, projectName, workspaceInfo.Id.GitRoot),
-                        r => r.DocumentPath,
-                        extractionScopeRelativePaths));
-                continue;
+                throw new FullRebuildRequiredException(
+                [
+                    new SnapshotMismatch(MismatchKind.VersionChanged,
+                        $"Declaration extraction failed for project '{projectName}': {ex.Message}", null, null)
+                ]);
             }
 
             _store.SaveDeclarations(newSnapshotIdStr, result.Declarations);
