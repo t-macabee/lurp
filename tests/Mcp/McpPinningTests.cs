@@ -121,6 +121,47 @@ public sealed class McpPinningTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Refresh_FreshnessUsesTheSnapshotCapturedByTheCall()
+    {
+        var snapshot1 = await IndexFullAsync("ConcurrentRefresh", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace ConcurrentRefresh; public class A {}"
+        });
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"]);
+        WriteFile("ConcurrentRefresh", "A.cs", "namespace ConcurrentRefresh; public class A { public int Count { get; set; } }");
+        var snapshot2 = await RunFullIndexNoDeleteAsync(DbPath);
+        Assert.NotEqual(snapshot1, snapshot2);
+
+        using var stop = new CancellationTokenSource();
+        var mover = Task.Run(() =>
+        {
+            var target = snapshot1;
+            while (!stop.IsCancellationRequested)
+            {
+                session.AdvancePin(target);
+                target = string.Equals(target, snapshot1, StringComparison.Ordinal) ? snapshot2 : snapshot1;
+            }
+        });
+
+        try
+        {
+            var refresh = new RefreshTool(session);
+            for (var i = 0; i < 400; i++)
+            {
+                using var document = JsonDocument.Parse(refresh.LurpRefresh());
+                Assert.Equal(
+                    document.RootElement.GetProperty("old_snapshot_id").GetString(),
+                    document.RootElement.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await mover;
+        }
+    }
+
+    [Fact]
     public async Task Pin_DoesNotMove_AfterSecondIndexRunMutatesDb()
     {
         // Index initial fixture

@@ -336,13 +336,18 @@ internal static class HandlerBootstrap
         return store;
     }
 
-    public static void RequireSnapshotExists(SqliteIndexStore store, string snapshotId)
+    /// <summary>
+    ///     Fails when <paramref name="snapshotId" /> is not a complete snapshot. The
+    ///     <paramref name="action" /> names what the command does with the snapshot, so
+    ///     that a read command does not report a pin error.
+    /// </summary>
+    public static void RequireSnapshotExists(SqliteIndexStore store, string snapshotId, string action = "read")
     {
         if (store.IsSnapshotReadable(snapshotId, out var status))
             return;
         if (status == null)
             Fail($"ERROR: snapshot '{snapshotId}' not found.");
-        Fail($"ERROR: snapshot '{snapshotId}' has status '{status}' and cannot be pinned. Only snapshots with status 'complete' can be pinned.");
+        Fail($"ERROR: snapshot '{snapshotId}' has status '{status}' and cannot be {action}. Only snapshots with status 'complete' can be {action}.");
     }
 
     public static string StalePinWarning(string stalePinnedSnapshotId, string usedSnapshotId) =>

@@ -35,7 +35,7 @@ internal sealed class RefreshTool
 
             if (string.IsNullOrEmpty(ack))
             {
-                var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, McpSessionContext.GetFreshnessJson(store, _session.PinnedSnapshotId));
+                var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, McpSessionContext.GetFreshnessJson(store, oldSnapshotId));
                 return JsonSerializer.Serialize(response, LurpJsonOptions.Indented);
             }
 
@@ -45,7 +45,7 @@ internal sealed class RefreshTool
             if (changed)
                 _session.AdvancePin(latest);
 
-            var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, McpSessionContext.GetFreshnessJson(store, _session.PinnedSnapshotId));
+            var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, McpSessionContext.GetFreshnessJson(store, latest));
             return JsonSerializer.Serialize(acknowledged, LurpJsonOptions.Indented);
         }, cancellationToken);
 }

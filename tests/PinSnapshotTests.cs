@@ -194,6 +194,60 @@ public sealed class PinSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void IncompleteSnapshot_ReadCommands_ReportThatTheSnapshotCannotBeRead()
+    {
+        var dir = CreateIndexedDirWithTwoSnapshots(out var failedId, out _);
+        try
+        {
+            var grep = CapturingOutputSink.Capture(sink => GrepHandler.Run([
+                "--query=A",
+                $"--snapshot={failedId}",
+                $"--output-dir={dir}"
+            ], sink));
+            Assert.NotNull(grep.Failure);
+            Assert.Contains("has status 'failed'", grep.Failure!.Message);
+            Assert.Contains("cannot be read", grep.Failure.Message);
+            Assert.DoesNotContain("pinned", grep.Failure.Message);
+
+            var diff = CapturingOutputSink.Capture(sink => DiffHandler.Run([
+                $"--from-snapshot={failedId}",
+                $"--to-snapshot={failedId}",
+                $"--output-dir={dir}"
+            ], sink));
+            Assert.NotNull(diff.Failure);
+            Assert.Contains("has status 'failed'", diff.Failure!.Message);
+            Assert.Contains("cannot be read", diff.Failure.Message);
+            Assert.DoesNotContain("pinned", diff.Failure.Message);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void IncompleteSnapshot_PinSnapshotCommand_StillReportsThatTheSnapshotCannotBePinned()
+    {
+        var dir = CreateIndexedDirWithTwoSnapshots(out var failedId, out _);
+        try
+        {
+            var pin = CapturingOutputSink.Capture(sink => PinSnapshotHandler.Run([
+                $"--snapshot={failedId}",
+                $"--output-dir={dir}"
+            ], sink));
+            Assert.NotNull(pin.Failure);
+            Assert.Contains("has status 'failed'", pin.Failure!.Message);
+            Assert.Contains("cannot be pinned", pin.Failure.Message);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void PinRejected_ForIncompleteSnapshot()
     {
         using var store = CreateStore();

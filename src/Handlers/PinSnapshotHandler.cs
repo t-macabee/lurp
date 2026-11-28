@@ -60,7 +60,7 @@ internal static class PinSnapshotHandler
 
             var snapshotId = snapshotArg!;
 
-            HandlerBootstrap.RequireSnapshotExists(store, snapshotId);
+            HandlerBootstrap.RequireSnapshotExists(store, snapshotId, "pinned");
             var workspaceId = store.LoadSnapshotMetadata(snapshotId)!.WorkspaceId;
 
             HandlerBootstrap.ClearStalePinWithNotice(store, output);
