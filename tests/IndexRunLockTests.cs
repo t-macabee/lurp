@@ -26,7 +26,7 @@ public sealed class IndexRunLockTests : IntegrationTestBase
                 [$"--solution={SolutionPath}", $"--output-dir={otherOut}"], new CapturingOutputSink(), CancellationToken.None));
 
             var cli = Assert.IsType<CliExitException>(ex);
-            Assert.Contains("another Lurp index run is using solution", cli.Message);
+            Assert.StartsWith("ERROR: another Lurp index run is using solution", cli.Message);
             Assert.False(File.Exists(otherDb));
         }
 
@@ -47,13 +47,13 @@ public sealed class IndexRunLockTests : IntegrationTestBase
         try
         {
             var key = IndexRunLock.NormalizeKey(dbPath);
-            using (HoldLock(IndexRunLock.GetLockFilePath(key)))
+            using (HoldLock(IndexRunLock.GetDatabaseLockFilePath(key)))
             {
                 var ex = await Record.ExceptionAsync(() => IndexHandler.Run(
                     [$"--solution={otherSolution}", $"--output-dir={outDir}"], new CapturingOutputSink(), CancellationToken.None));
 
                 var cli = Assert.IsType<CliExitException>(ex);
-                Assert.Contains("another Lurp index run is using database", cli.Message);
+                Assert.StartsWith("ERROR: another Lurp index run is using database", cli.Message);
                 Assert.False(File.Exists(dbPath));
             }
 
@@ -82,7 +82,7 @@ public sealed class IndexRunLockTests : IntegrationTestBase
         var solutionKey = IndexRunLock.NormalizeKey(Path.GetFullPath(SolutionPath));
         using var solutionLock = HoldLock(IndexRunLock.GetLockFilePath(solutionKey));
         var databaseKey = IndexRunLock.NormalizeKey(dbPath);
-        using var databaseLock = HoldLock(IndexRunLock.GetLockFilePath(databaseKey));
+        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(databaseKey));
     }
 
     [Fact]
@@ -130,6 +130,40 @@ public sealed class IndexRunLockTests : IntegrationTestBase
 
         var second = IndexRunLock.TryAcquire(key);
         Assert.Null(second);
+    }
+
+    [Fact]
+    public void SolutionLock_UsesPerUserCacheDirectory()
+    {
+        var key = IndexRunLock.NormalizeKey(Path.Combine(TestDir, "sample.sln"));
+        var path = IndexRunLock.GetLockFilePath(key);
+        Assert.Equal(Path.Combine(LurpCache.CacheRoot(), "locks"), Path.GetDirectoryName(path));
+    }
+
+    [Fact]
+    public void DatabaseLock_IsBesideDatabase()
+    {
+        var dbPath = Path.Combine(TestDir, "shared", "index.db");
+        var key = IndexRunLock.NormalizeKey(dbPath);
+        Assert.Equal(dbPath + ".lock", IndexRunLock.GetDatabaseLockFilePath(key));
+    }
+
+    [Fact]
+    public void LockPathFailure_ReportsThePath()
+    {
+        var key = "invalid-lock-" + Guid.NewGuid();
+        var lockPath = IndexRunLock.GetLockFilePath(key);
+        Directory.CreateDirectory(lockPath);
+        try
+        {
+            var error = Record.Exception(() => IndexRunLock.TryAcquire(key));
+            Assert.NotNull(error);
+            Assert.Contains(lockPath, error.Message);
+        }
+        finally
+        {
+            Directory.Delete(lockPath);
+        }
     }
 
     private string CreateSecondSolution()

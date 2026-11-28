@@ -19,12 +19,11 @@ internal static class IndexHandler
         var solutionLockKey = IndexRunLock.NormalizeKey(Path.GetFullPath(solutionPathArg));
         using var solutionLock = IndexRunLock.TryAcquire(solutionLockKey);
         if (solutionLock == null)
-            HandlerBootstrap.Fail($"another Lurp index run is using solution {Path.GetFullPath(solutionPathArg)}");
+            HandlerBootstrap.Fail($"ERROR: another Lurp index run is using solution {Path.GetFullPath(solutionPathArg)}");
 
-        var databaseLockKey = IndexRunLock.NormalizeKey(dbPath);
-        using var databaseLock = IndexRunLock.TryAcquire(databaseLockKey);
+        using var databaseLock = IndexRunLock.TryAcquireDatabase(dbPath);
         if (databaseLock == null)
-            HandlerBootstrap.Fail($"another Lurp index run is using database {dbPath}");
+            HandlerBootstrap.Fail($"ERROR: another Lurp index run is using database {dbPath}");
 
         Directory.CreateDirectory(outputDir);
         var jsonExportPath = HandlerBootstrap.GetArgValue(args, "--output-json=");

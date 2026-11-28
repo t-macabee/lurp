@@ -72,12 +72,16 @@ internal sealed class IndexTool
             if (solutionLock == null)
                 throw new McpProtocolException($"another Lurp index run is using solution {solutionPath}", McpErrorCode.InvalidParams);
 
-            var databaseLockKey = IndexRunLock.NormalizeKey(dbPath);
-            var databaseLock = IndexRunLock.TryAcquire(databaseLockKey);
-            if (databaseLock == null)
+            FileStream databaseLock;
+            try
+            {
+                databaseLock = IndexRunLock.TryAcquireDatabase(dbPath)
+                    ?? throw new McpProtocolException($"another Lurp index run is using database {dbPath}", McpErrorCode.InvalidParams);
+            }
+            catch
             {
                 solutionLock.Dispose();
-                throw new McpProtocolException($"another Lurp index run is using database {dbPath}", McpErrorCode.InvalidParams);
+                throw;
             }
 
             var operationId = Guid.NewGuid().ToString("N");

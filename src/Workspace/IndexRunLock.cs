@@ -5,14 +5,12 @@ namespace Lurp.Workspace;
 
 /// <summary>
 /// Provides file-based locking for Lurp index runs, preventing concurrent indexing of the same
-/// solution or database across both CLI and MCP entry points. Locks are held in the user's temp
-/// folder, keyed by the canonical path identity computed by <see cref="PathIdentity"/>.
+/// solution or database across both CLI and MCP entry points. Solution locks use the user cache.
+/// Database locks are stored beside the database.
 /// Lock files stay on disk after a run; only the open handle is the lock.
 /// </summary>
 internal static class IndexRunLock
 {
-    private const string LockDirName = "lurp-locks";
-
     /// <summary>
     /// Normalize a path key for locking: resolve links, junctions, and substituted
     /// drives to their final on-disk path, then apply Windows case-folding.
@@ -27,31 +25,44 @@ internal static class IndexRunLock
     /// to release the lock. The lock file stays on disk after release; only the open
     /// handle is the lock.
     /// </summary>
-    public static FileStream? TryAcquire(string key)
+    public static FileStream? TryAcquire(string key) => TryAcquirePath(GetLockFilePath(key));
+
+    public static FileStream? TryAcquireDatabase(string databasePath) =>
+        TryAcquirePath(GetDatabaseLockFilePath(databasePath));
+
+    private static FileStream? TryAcquirePath(string lockPath)
     {
-        var lockPath = GetLockFilePath(key);
-        Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
         try
         {
-            return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
+            Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
+            }
+            catch (IOException ex) when (IsLockConflict(ex))
+            {
+                return null;
+            }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
+            throw new IOException($"Could not acquire index lock '{lockPath}': {ex.Message}", ex);
         }
     }
+
+    private static bool IsLockConflict(IOException ex) => OperatingSystem.IsWindows()
+        ? ex.HResult == unchecked((int)0x80070020) || ex.HResult == unchecked((int)0x80070021)
+        : (OperatingSystem.IsLinux() && ex.HResult == 11) || (OperatingSystem.IsMacOS() && ex.HResult == 35);
 
     /// <summary>
     /// Compute the lock file path for a given key (for testing).
     /// </summary>
     public static string GetLockFilePath(string key)
     {
-        var lockDir = Path.Combine(Path.GetTempPath(), LockDirName);
+        var lockDir = Path.Combine(LurpCache.CacheRoot(), "locks");
         var lockName = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
         return Path.Combine(lockDir, lockName);
     }
+
+    public static string GetDatabaseLockFilePath(string databasePath) => NormalizeKey(databasePath) + ".lock";
 }
