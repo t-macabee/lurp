@@ -33,7 +33,8 @@ The tests in `tests/Docs/` check the prose of the docs. `DocReferenceTests` chec
 that each link and anchor resolves, and that each path, name and flag that a doc
 cites exists. `ReleaseNotesTests` checks the release notes (the rules are in
 `VERSIONING.md`, Process step 5). `ReadmeModeTableTests` checks that the README
-mode table names every mode. A name or a flag of another repository or tool goes into
+mode table names every mode except `serve`, which the README names in its MCP
+paragraph. A name or a flag of another repository or tool goes into
 `tests/Docs/external-names.txt` or `tests/Docs/external-flags.txt`, one line with
 its reason.
 

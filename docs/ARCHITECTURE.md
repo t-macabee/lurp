@@ -50,15 +50,23 @@ one-way export, but it is never a parallel authority. Snapshot identity is
 content-derived and content-addressed (`SnapshotIdentity`): when every identity
 input is unchanged, a re-index reuses the existing snapshot, except
 `--strategy=full` reuses a snapshot only when a full run built it. The identity
-hashes the workspace id (git root and solution path, so a clone at another path
-gets other snapshot ids), the .NET SDK and Roslyn compiler versions,
-`ExtractorVersion` and each extractor and adapter version, the per-project
-target frameworks, assembly names, project file paths, project references, metadata reference
-identities, compilation-options fingerprints (including the language version and
-preprocessor symbols), per-project `InternalsVisibleTo` targets and project document lists, each document's path and
-content hash, and the skipped adapters. A change to any of those inputs gives a
-new snapshot id. The latest snapshot of a workspace is the one that the most
-recent successful index run built or reused.
+has two parts:
+
+- The configuration part contains the workspace id (derived from the git root
+  and solution path), .NET SDK and Roslyn compiler versions, `ExtractorVersion`,
+  each extractor and adapter version, unloaded project paths, skipped adapters,
+  and the skip-analyzers flag. For each project, it contains the target framework,
+  assembly name, project file path, project references, metadata reference
+  identities, analyzer reference identities, analyzer config paths and content
+  hashes, excluded-document fingerprint, compilation-options fingerprint, and
+  `InternalsVisibleTo` targets. Reference identities include file names and
+  content hashes. Compilation options include diagnostic settings, the language
+  version, and preprocessor symbols.
+- The documents part contains each project's document paths and each document's
+  path and content hash.
+
+A change to any of those inputs gives a new snapshot id. The latest snapshot of
+a workspace is the one that the most recent successful index run built or reused.
 
 Logical boundaries:
 
