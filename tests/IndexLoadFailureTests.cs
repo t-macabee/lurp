@@ -37,10 +37,11 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
         };
         try
         {
-            var (id, output) = await RunIndexAsync("incremental");
+            var (id, sink) = await RunIndexWithSinkAsync("incremental");
             using var store = OpenStore(DbPath);
             Assert.Equal(2, failures);
-            Assert.Contains("Full rebuild required", output);
+            Assert.Contains("Full rebuild required", sink.Stdout);
+            Assert.DoesNotContain("ERROR: Incremental index failed mid-operation", sink.Stderr);
             Assert.Empty(store.GetDeclarationsOutline("src/P/Changed.cs", id, false, 100, null)!.Items);
             Assert.Empty(store.GetDeclarationsOutline("src/P/Other.cs", id, false, 100, null)!.Items);
             Assert.NotEmpty(store.GetDeclarationsOutline("src/Sibling/Sibling.cs", id, false, 100, null)!.Items);
@@ -50,6 +51,52 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
             Assert.Equal(2, paths.Length);
             Assert.Equal("src/P/Changed.cs", paths[0]);
             Assert.Equal("src/P/Other.cs", paths[1]);
+        }
+        finally
+        {
+            CompilationFactExtractor.DeclarationTestFault.Value = null;
+        }
+    }
+
+    [Fact]
+    public async Task ForcedIncrementalRebuild_FullFallback_LeavesNoFailedStagingRow()
+    {
+        CreateProject("P", new Dictionary<string, string>
+        {
+            ["Changed.cs"] = "namespace P; public class Changed { public int Value() => 1; }",
+            ["Other.cs"] = "namespace P; public class Other { }"
+        });
+        CreateProject("Sibling", new Dictionary<string, string> { ["Sibling.cs"] = "public class Sibling { }" });
+        await RunFullIndexAsync(DbPath);
+        var changedPath = Path.Combine(TestDir, "src/P/Changed.cs");
+        var original = File.ReadAllText(changedPath);
+
+        // A forced incremental run rebuilds an existing complete snapshot through a
+        // staging id, so leave the edited state in the database first and then
+        // return to the state of the first snapshot.
+        File.WriteAllText(changedPath, "namespace P; public class Changed { public int Value() => 2; }");
+        await RunIndexAsync("incremental");
+        File.WriteAllText(changedPath, original);
+
+        var failures = 0;
+        CompilationFactExtractor.DeclarationTestFault.Value = project =>
+        {
+            if (project == "P")
+            {
+                failures++;
+                throw new InvalidOperationException("injected declaration failure");
+            }
+        };
+        try
+        {
+            var (id, sink) = await RunIndexWithSinkAsync("incremental", force: true);
+            using var store = OpenStore(DbPath);
+            Assert.Equal(2, failures);
+            Assert.Contains("Full rebuild required", sink.Stdout);
+            Assert.DoesNotContain("ERROR: Incremental index failed mid-operation", sink.Stderr);
+            Assert.Empty(store.GetDeclarationsOutline("src/P/Changed.cs", id, false, 100, null)!.Items);
+            Assert.NotEmpty(store.GetDeclarationsOutline("src/Sibling/Sibling.cs", id, false, 100, null)!.Items);
+            Assert.Equal(0, CountFailedSnapshots());
         }
         finally
         {
@@ -249,6 +296,29 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
             command.CommandText = "PRAGMA max_page_count=2147483646";
             command.ExecuteNonQuery();
         }
+    }
+
+    private async Task<(string SnapshotId, CapturingOutputSink Sink)> RunIndexWithSinkAsync(string? strategy, bool force = false)
+    {
+        using var store = OpenStore(DbPath);
+        var sink = new CapturingOutputSink();
+        await IndexRunner.RunAsync(
+            store, SolutionPath,
+            [], strategy,
+            false, sink, false, force, CancellationToken.None);
+
+        var workspaceId = WorkspaceId.Create(TestDir, Path.GetFullPath(SolutionPath)).Value;
+        var snapshotId = store.GetSelectedLatestSnapshotId(workspaceId)
+                         ?? throw new InvalidOperationException($"No snapshot found in {DbPath} after index.");
+        return (snapshotId, sink);
+    }
+
+    private long CountFailedSnapshots()
+    {
+        using var connection = OpenDbConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM snapshots WHERE status = 'failed';";
+        return (long)command.ExecuteScalar()!;
     }
 
     private (int ExitCode, string Stdout, string Stderr) RunCli(string mode, string solutionPath)

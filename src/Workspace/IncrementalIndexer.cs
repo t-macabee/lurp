@@ -267,6 +267,30 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             var excludedSymbolIds = excludedByProject.Values.SelectMany(static symbols => symbols).ToHashSet(StringComparer.Ordinal);
             orphanEdgesDropped = FinalizeSnapshot(finalizationContext, excludedSymbolIds, timings, isRebuild ? newSnapshotIdStr : null, cancellationToken);
         }
+        catch (FullRebuildRequiredException)
+        {
+            // A full rebuild replaces this run, so the uncompleted build snapshot
+            // must not stay behind. A staged rebuild uses a random id that nothing
+            // retries, so a failed status there would leak a row. Remove the row
+            // without the mid-operation error line; the full rebuild reports itself.
+            try
+            {
+                _store.DeleteSnapshotData(buildSnapshotId);
+            }
+            catch (Exception deleteEx)
+            {
+                try
+                {
+                    _store.TryMarkSnapshotFailed(buildSnapshotId, "incremental_index_failure", deleteEx.Message);
+                }
+                catch (Exception markEx)
+                {
+                    _output.WriteErrorLine(
+                        $"WARNING: Failed to remove the uncompleted snapshot '{buildSnapshotId}' and to mark it '{SnapshotStatusValues.Failed}': {markEx.Message}");
+                }
+            }
+            throw;
+        }
         catch (Exception ex)
         {
             var reasonCode = ex is OperationCanceledException ? "cancelled" : "incremental_index_failure";
