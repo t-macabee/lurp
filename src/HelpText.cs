@@ -19,7 +19,7 @@ internal static class HelpText
     private static readonly Dictionary<string, string> ModeNotes = new(StringComparer.Ordinal)
     {
         ["impact"] = "The response lists reached symbols, each with its depth, `shortest_path_count` (shortest symbol routes; parallel edges between two symbols count once), `frontier` flag and a deterministic witness path. It also carries `groups`: the symbols grouped by the first hop of their witness path, computed over ALL symbols before the page is cut, so the fan-out summary stays complete even when the symbol list is truncated.",
-        ["context"] = "The capsule is always written to <output-dir>/capsule-<symbol>-<hash>.json. Long symbols are shortened. The stdout copy is what --quiet and --output=summary replace."
+        ["context"] = "Lurp writes the capsule to <output-dir>/capsule-<symbol>-<hash>.json. It shortens long symbol IDs. The hash uses 16 SHA-256 hex digits from the resolved symbol, snapshot, and capsule options. The --quiet and --output=summary flags change what Lurp prints to stdout."
     };
 
     internal static void PrintUnknownModeError(IOutputSink output)

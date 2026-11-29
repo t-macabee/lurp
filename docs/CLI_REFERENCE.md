@@ -429,7 +429,11 @@ Assemble a context capsule for a symbol or source location.
 
 Also accepts the shared [read-command options](#read-command-options).
 
-The capsule is always written to `<output-dir>/capsule-<sanitized-id>-<hash>.json` and also printed to stdout. The hash is the first 16 hexadecimal characters of the SHA-256 hash of the exact symbol ID. Long symbol IDs are shortened, so the file name stays short on every OS; `--quiet` and `--output=summary` replace the stdout copy, never the file. The top-level JSON records its origin (`snapshot_id`, `tool_version`, `output_schema_version`), so a file found on disk can be checked against `status`. The write is atomic (a sibling `.tmp` file is moved over the target), so a failed run leaves the previous file intact and a reader never sees a partial one.
+Lurp writes the capsule to `<output-dir>/capsule-<sanitized-id>-<hash>.json` and prints it to stdout. Lurp shortens long symbol IDs in the file name. The `--quiet` and `--output=summary` flags change what Lurp prints to stdout.
+
+The suffix uses the first 16 hexadecimal characters of the SHA-256 hash of the capsule request key. The key includes the resolved symbol ID, snapshot ID, intent, effective content budget, maximum hops, scope, sorted unique affected projects, `--include-generated`, and `--completeness-detail`. Equivalent requests for the same symbol and snapshot reuse the same file name.
+
+The top-level JSON records `snapshot_id`, `tool_version`, and `output_schema_version`. Use `status` to check the file's origin. Lurp writes a sibling `.tmp` file and moves it atomically over the target. This keeps the previous file intact if the write fails and prevents readers from seeing a partial file.
 
 #### Paths, topology and tier order
 

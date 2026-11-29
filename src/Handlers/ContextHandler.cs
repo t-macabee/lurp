@@ -1,7 +1,5 @@
 using Lurp.Workspace;
-using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Lurp.Handlers;
@@ -57,7 +55,7 @@ internal static class ContextHandler
 
             HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
 
-            WriteCapsuleOutput(capsule, outputDirArg, outputMode, quiet, output);
+            WriteCapsuleOutput(capsule, assemblyOptions, outputDirArg, outputMode, quiet, output);
         }, output);
     }
 
@@ -148,10 +146,11 @@ internal static class ContextHandler
         }
     }
 
-    internal static void WriteCapsuleOutput(ContextCapsule capsule, string outputDirArg, OutputMode outputMode, bool quiet, IOutputSink output)
+    private static void WriteCapsuleOutput(ContextCapsule capsule, ContextAssemblyOptions options, string outputDirArg,
+        OutputMode outputMode, bool quiet, IOutputSink output)
     {
         var json = ContextCapsuleJson.Serialize(capsule);
-        var outputPath = GetCapsuleOutputPath(outputDirArg, capsule.Anchor.SymbolId);
+        var outputPath = GetCapsuleOutputPath(outputDirArg, capsule, options);
         // Unique per-write temp name: two concurrent capsule runs for the same
         // symbol must not overwrite each other's scratch file before the move.
         var tempPath = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -184,11 +183,25 @@ internal static class ContextHandler
         output.WriteLine(json);
     }
 
-    internal static string GetCapsuleOutputPath(string outputDirArg, string symbolId)
+    internal static string GetCapsuleOutputPath(string outputDirArg, ContextCapsule capsule, ContextAssemblyOptions options)
     {
+        var anchor = capsule.Anchor;
+        var symbolId = anchor.SymbolId;
+        var requestKey = new
+        {
+            symbolId,
+            snapshotId = anchor.SnapshotId,
+            intent = anchor.Intent,
+            contentBudget = capsule.Budget,
+            maxHops = anchor.MaxHops,
+            scope = options.Scope ?? anchor.Scope,
+            affectedProjects = (options.AffectedProjects ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
+            includeGenerated = options.IncludeGenerated,
+            completenessDetail = options.IncludeCompletenessDetail
+        };
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(requestKey)))[..16];
         var safeName = string.Concat(symbolId.Select(c =>
             c is '|' or ':' or '/' or '\\' || Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 ? '_' : c));
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(symbolId)))[..16];
         var prefixLength = MaxCapsuleFileNameLength - "capsule-".Length - 1 - hash.Length - ".json".Length;
         if (safeName.Length > prefixLength)
             safeName = safeName[..prefixLength];
