@@ -517,8 +517,7 @@ public sealed class EfCoreAdapter : IFrameworkAdapter
         {
             if (!ctx.ScannableConfigurations.TryGetValue(assembly.Identity, out var types))
             {
-                types = assembly.Identity.Equals(ctx.Adapter.Compilation.Assembly.Identity) ||
-                        ctx.Adapter.Inputs.SolutionAssemblyIdentities?.Contains(assembly.Identity) == true
+                types = ctx.Adapter.IsSolutionAssembly(assembly)
                     ? ExtractionUtils.GetAllNamedTypes(assembly.GlobalNamespace)
                         .Where(type => IsConfigurationType(type) && !ContainsTypeParameter(type) &&
                                        HasConfigurationInterface(type) && HasParameterlessConstructor(type))

@@ -58,6 +58,15 @@ public sealed class CliMcpContractSnapshotTests
     }
 
     [Fact]
+    public void Help_ListsCompilerAndAnalyzerDiagnostics()
+    {
+        var sink = new CapturingOutputSink();
+        HelpText.PrintHelp(sink);
+
+        Assert.Contains("List compiler and analyzer diagnostics captured at index time", sink.Output.ToString());
+    }
+
+    [Fact]
     public void CliModeRegistry_SnapshotMatchesExpected()
     {
         // Actual surface derived from the single source of truth Program.ModeRegistry.

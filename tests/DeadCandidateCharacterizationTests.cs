@@ -1554,6 +1554,66 @@ public static class Api { public static void Go() => Host.Run(null!); }
     }
 
     [Fact]
+    public async Task CrossProjectInterfaceAndOverrideMembers_AreWithinTheSnapshot()
+    {
+        CreateProject("Contracts", new Dictionary<string, string>
+        {
+            ["Contracts.cs"] = """
+                               namespace Contracts;
+                               public interface IRunner { void Run(); void Stop(); }
+                               public abstract class RunnerBase { public abstract void Reset(); }
+                               """
+        });
+        CreateProject("Impl", new Dictionary<string, string>
+        {
+            ["Runner.cs"] = """
+                            using Contracts;
+                            namespace Impl;
+                            internal interface IDefaultRunner : IRunner
+                            {
+                                void IRunner.Stop() { }
+                            }
+                            internal sealed class Runner : RunnerBase, IRunner, System.IDisposable
+                            {
+                                public void Run() { }
+                                void IRunner.Stop() { }
+                                public override void Reset() { }
+                                public void Dispose() { }
+                            }
+                            """
+        }, projectReferences: ["Contracts"]);
+
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var defaultStop = ResolveSymbolId(snapshotId, "global::Impl.IDefaultRunner.Stop");
+        var run = ResolveSymbolId(snapshotId, "global::Impl.Runner.Run");
+        var stop = ResolveSymbolId(snapshotId, "global::Impl.Runner.Stop");
+        var reset = ResolveSymbolId(snapshotId, "global::Impl.Runner.Reset");
+        var dispose = ResolveSymbolId(snapshotId, "global::Impl.Runner.Dispose");
+
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshotId, "Impl", null, "Method", false, false, false, 200, null);
+        var stopCandidate = Assert.Single(page.Candidates, c => c.SymbolId == defaultStop);
+        Assert.Equal(DeadCandidateStatus.ProvedDead, stopCandidate.Status);
+        Assert.Equal(DeadCandidateReason.NoIncomingLiveEdges, stopCandidate.Reason);
+        var disposeCandidate = Assert.Single(page.Candidates, c => c.SymbolId == dispose);
+        Assert.Equal(DeadCandidateStatus.UncertainDead, disposeCandidate.Status);
+        Assert.Equal(DeadCandidateReason.ExternalInterfaceImplementation, disposeCandidate.Reason);
+
+        Assert.False(HasExternalMemberFlag(defaultStop));
+        Assert.False(HasExternalMemberFlag(run));
+        Assert.False(HasExternalMemberFlag(stop));
+        Assert.False(HasExternalMemberFlag(reset));
+        Assert.True(HasExternalMemberFlag(dispose));
+
+        bool HasExternalMemberFlag(string id)
+        {
+            var info = Assert.IsType<IndexedSymbolInfo>(store.GetSymbolInfo(id, snapshotId));
+            var metadata = SymbolMetadata.Parse(info.MetadataJson, id);
+            return SymbolMetadata.IsTrue(metadata, SymbolMetadataKeys.ImplementsExternalMember);
+        }
+    }
+
+    [Fact]
     public async Task CompilerAndRuntimeCalledMembers_AreNotProvedDead()
     {
         // B26: Test that compiler and runtime called members are not proved dead

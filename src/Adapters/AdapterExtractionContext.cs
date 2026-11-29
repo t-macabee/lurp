@@ -48,9 +48,12 @@ public sealed class AdapterExtractionContext
 
     internal bool IsSolutionSymbol(ISymbol symbol)
     {
-        return symbol.ContainingAssembly is { } assembly &&
-               (assembly.Identity.Equals(Compilation.Assembly.Identity) ||
-                Inputs.SolutionAssemblyIdentities?.Contains(assembly.Identity) == true);
+        return symbol.ContainingAssembly is { } assembly && IsSolutionAssembly(assembly);
+    }
+
+    internal bool IsSolutionAssembly(IAssemblySymbol assembly)
+    {
+        return _workspace.IsSolutionAssembly(assembly);
     }
 
     internal SemanticModel? GetDeclaringSemanticModel(SyntaxTree tree)

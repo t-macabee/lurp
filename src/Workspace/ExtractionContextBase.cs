@@ -26,6 +26,17 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
     internal BindingIncompletenessCollector? Incompleteness { get; } = inputs.Incompleteness;
     internal EdgeLocationResolver LocationResolver { get; } = inputs.LocationResolver;
 
+    internal bool IsSolutionAssembly(IAssemblySymbol assembly)
+    {
+        return assembly.Identity.Equals(Compilation.Assembly.Identity) ||
+               inputs.SolutionAssemblyIdentities?.Contains(assembly.Identity) == true;
+    }
+
+    internal bool IsOutsideSolution(ISymbol symbol)
+    {
+        return symbol.ContainingAssembly is { } assembly && !IsSolutionAssembly(assembly);
+    }
+
     /// <summary>
     ///     True when <paramref name="documentPath" /> is a generated document, per the
     ///     shared <see cref="EdgeLocationResolver" /> detection (pre-computed generated

@@ -54,12 +54,14 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
         }
     }
 
-    [Fact]
-    public async Task RuntimeConventionsProtectMembersOfNonPublicTypes()
+    [Theory]
+    [InlineData("internal")]
+    [InlineData("public")]
+    public async Task RuntimeConventionsTakePrecedenceOverPublicSurface(string accessibility)
     {
         CreateProject("App", new Dictionary<string, string>
         {
-            ["App.cs"] = """
+            ["App.cs"] = $$"""
                          namespace Sample;
                          internal class Context { public int Set { get; } }
                          internal class Entity { public Entity() {} internal int Value { get; set; } }
@@ -71,7 +73,7 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
                              private void OnRead() {}
                              private void Unused() {}
                          }
-                         internal class Options
+                         {{accessibility}} class Options
                          {
                              public Options() {}
                              public int Value { get; set; }
@@ -80,7 +82,7 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
                          }
                          internal class Service { public Service() {} }
                          internal class Handler { public Handler() {} public void Handle() {} }
-                         internal class Controller { public Controller() {} public void Action() {} }
+                         {{accessibility}} class Controller { public Controller() {} public void Action() {} }
                          """
         });
 
@@ -104,7 +106,8 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
             Edge("route://get/sample", Id("Controller.Action"), EdgeKind.RoutesTo)
         ]);
 
-        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+        var includePublic = accessibility == "public";
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, includePublic, false, false, 200, null);
         Check(DeadCandidateReason.EfConvention, "P:Context.Set", "T:Configuration", "M:Configuration.#ctor",
             "M:Entity.#ctor",
             "P:Entity.Value", "M:Entity.get_Value", "M:Entity.set_Value(System.Int32)");
@@ -112,7 +115,14 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
         Check(DeadCandidateReason.FrameworkConvention, "T:UnmodeledHandler", "M:UnmodeledHandler.#ctor",
             "M:Options.#ctor", "P:Options.Value", "M:Options.get_Value", "M:Options.set_Value(System.Int32)",
             "F:Options.Field", "M:Service.#ctor", "M:Handler.#ctor", "M:Controller.#ctor");
-        Check(DeadCandidateReason.NoIncomingLiveEdges, "M:Options.Unused", "M:Serializer.Unused");
+        Check(includePublic ? DeadCandidateReason.PublicSurface : DeadCandidateReason.NoIncomingLiveEdges, "M:Options.Unused");
+        Check(DeadCandidateReason.NoIncomingLiveEdges, "M:Serializer.Unused");
+        if (includePublic)
+        {
+            var defaultPage = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+            Assert.DoesNotContain(defaultPage.Candidates, c =>
+                c.SymbolId.Split('|')[0] is "M:Sample.Controller.#ctor" or "M:Sample.Options.set_Value(System.Int32)");
+        }
 
         void Check(string reason, params string[] expected)
         {
@@ -197,6 +207,50 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
             $"T:Sample.Dead {dead}"
         ];
         Assert.Equal(expected, actual.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task PublicRecordDataMembersUseFrameworkConventionWhenIncluded()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["App.cs"] = """
+                         namespace Sample;
+                         public sealed record OrderDto(int Id)
+                         {
+                             public int Field;
+                             public int Value { get { return 1; } set { } }
+                             public void Unused() {}
+                         }
+                         """
+        });
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        var defaultPage = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+        Assert.Empty(defaultPage.Candidates);
+
+        var publicPage = store.GetDeadCandidatesPage(snapshot, null, null, null, true, false, false, 200, null);
+        var actual = publicPage.Candidates
+            .Select(c => $"{SymbolId.DocCommentIdOf(c.SymbolId)} {c.Status} {c.Reason}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        const string framework = $"{DeadCandidateStatus.UncertainDead} {DeadCandidateReason.FrameworkConvention}";
+        const string surface = $"{DeadCandidateStatus.UncertainDead} {DeadCandidateReason.PublicSurface}";
+        string[] expected =
+        [
+            $"F:Sample.OrderDto.Field {framework}",
+            $"M:Sample.OrderDto.#ctor(System.Int32) {surface}",
+            $"M:Sample.OrderDto.Unused {surface}",
+            $"M:Sample.OrderDto.get_Value {framework}",
+            $"M:Sample.OrderDto.set_Value(System.Int32) {surface}",
+            $"P:Sample.OrderDto.Id {framework}",
+            $"P:Sample.OrderDto.Value {framework}",
+            $"T:Sample.OrderDto {surface}"
+        ];
+        Assert.Equal(expected, actual);
     }
 
     [Fact]

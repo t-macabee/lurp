@@ -35,10 +35,9 @@ internal static class ExistingSnapshotPolicy
             return ExistingSnapshotDisposition.Retry;
         }
 
-        var reuse = !force && !needsConfigurationUpgrade && (
-            string.Equals(strategy, SnapshotBuildStrategies.Incremental, StringComparison.Ordinal) ||
-            string.Equals(buildStrategy, SnapshotBuildStrategies.Full, StringComparison.Ordinal));
-        if (reuse)
+        var strategyAllowsReuse = string.Equals(strategy, SnapshotBuildStrategies.Incremental, StringComparison.Ordinal) ||
+                                  string.Equals(buildStrategy, SnapshotBuildStrategies.Full, StringComparison.Ordinal);
+        if (!force && !needsConfigurationUpgrade && strategyAllowsReuse)
         {
             sink.WriteLine($"Identical complete snapshot {snapshotId} already exists for this workspace; reusing it.");
             return ExistingSnapshotDisposition.Reuse;
@@ -47,12 +46,15 @@ internal static class ExistingSnapshotPolicy
         if (store.IsPinnedSnapshot(snapshotId))
         {
             string message;
-            if (force)
-                message = $"snapshot '{snapshotId}' is pinned; --force cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run without --force.";
-            else if (needsConfigurationUpgrade)
+            if (needsConfigurationUpgrade)
                 message = $"snapshot '{snapshotId}' is pinned and lacks a configuration hash; it cannot be upgraded while pinned. Clear the pin with --mode=pin-snapshot --clear.";
+            else if (!strategyAllowsReuse)
+            {
+                var retry = force ? "run with --strategy=incremental without --force." : "run with --strategy=incremental.";
+                message = $"snapshot '{snapshotId}' is pinned and an incremental run built it. --strategy=full cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or {retry}";
+            }
             else
-                message = $"snapshot '{snapshotId}' is pinned and an incremental run built it; --strategy=full cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run with --strategy=incremental.";
+                message = $"snapshot '{snapshotId}' is pinned; --force cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run without --force.";
             throw new InvalidOperationException(message);
         }
 

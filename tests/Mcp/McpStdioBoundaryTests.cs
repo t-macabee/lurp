@@ -123,10 +123,39 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
                 ? required.EnumerateArray().Select(item => item.GetString()).ToArray()
                 : [];
             Assert.Equal(expected.Remove(name, out var parameters) ? parameters : [], actual);
+            foreach (var parameter in actual)
+            {
+                var property = schema.GetProperty("properties").GetProperty(parameter!);
+                Assert.Equal(parameter is "line" or "annotation_id" ? "integer" : "string",
+                    property.GetProperty("type").GetString());
+                Assert.False(property.TryGetProperty("default", out _));
+            }
         }
         Assert.Empty(expected);
 
         var grep = await server.Client.SendAsync("tools/call", new { name = "lurp_grep", arguments = new { } }, timeout);
         Assert.Equal("query is required.", McpArgumentGuardTests.AssertToolError(grep));
+        var source = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_get_source", arguments = new { document = (string?)null } }, timeout);
+        Assert.Equal("document is required.", McpArgumentGuardTests.AssertToolError(source));
+    }
+
+    [Fact]
+    public async Task Serve_ImpactOutputSchema_DeclaresHopEndLine()
+    {
+        SeedSnapshot();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        var list = await server.Client.SendAsync("tools/list", null, timeout);
+        var impact = list.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "lurp_impact");
+        var symbols = impact.GetProperty("outputSchema").GetProperty("properties").GetProperty("symbols");
+        var path = symbols.GetProperty("items").GetProperty("properties").GetProperty("witness_path");
+        var hops = path.GetProperty("properties").GetProperty("hops");
+        var endLine = hops.GetProperty("items").GetProperty("properties").GetProperty("source_end_line");
+
+        Assert.Equal(["integer", "null"], endLine.GetProperty("type").EnumerateArray().Select(type => type.GetString()));
     }
 }

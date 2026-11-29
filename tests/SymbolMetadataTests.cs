@@ -1,5 +1,8 @@
 using System.Text.Json;
 using Lurp.Storage;
+using Lurp.Workspace;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Lurp.Tests;
 
@@ -74,6 +77,31 @@ public sealed class SymbolMetadataTests : InMemoryTestBase
         var metadata = SymbolMetadata.Parse(decl.MetadataJson, decl.SymbolId.ToString());
         Assert.NotNull(metadata);
         Assert.Equal(expectedEffective, metadata!.Value.GetProperty(SymbolMetadataKeys.EffectiveAccessibility).GetString());
+    }
+
+    [Fact]
+    public void SolutionAssemblyIdentities_IncludeNestedProjectReferences()
+    {
+        using var workspace = new AdhocWorkspace();
+        var root = Path.GetTempPath();
+        workspace.AddSolution(SolutionInfo.Create(
+            SolutionId.CreateNewId(), VersionStamp.Create(), Path.Combine(root, "NestedReferences.slnx")));
+        workspace.AddProject("Contracts", LanguageNames.CSharp);
+        workspace.AddProject("Bridge", LanguageNames.CSharp);
+        workspace.AddProject("Consumer", LanguageNames.CSharp);
+        var workspaceInfo = new WorkspaceInfo(workspace.CurrentSolution, root);
+        var contracts = CSharpCompilation.Create("Contracts");
+        var external = CSharpCompilation.Create("External");
+        var bridge = CSharpCompilation.Create("Bridge",
+            references: [contracts.ToMetadataReference(), external.ToMetadataReference()]);
+        var consumer = CSharpCompilation.Create("Consumer", references: [bridge.ToMetadataReference()]);
+
+        var identities = CompilationFactExtractor.GetSolutionAssemblyIdentities(consumer, workspaceInfo);
+
+        Assert.Contains(consumer.Assembly.Identity, identities);
+        Assert.Contains(bridge.Assembly.Identity, identities);
+        Assert.Contains(contracts.Assembly.Identity, identities);
+        Assert.DoesNotContain(external.Assembly.Identity, identities);
     }
 
     [Fact]

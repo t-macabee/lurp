@@ -167,8 +167,10 @@ public sealed class SnapshotReuseResolutionTests : IDisposable
             sink.Output.ToString().TrimEnd());
     }
 
-    [Fact]
-    public void CompleteFullRow_FullNoForce_WithMissingConfigurationHash_WhenPinned_ThrowsUpgradeMessage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompleteFullRow_WithMissingConfigurationHash_WhenPinned_ThrowsUpgradeMessage(bool force)
     {
         using var store = OpenStore();
         store.SaveSnapshot(NewSnapshot(SnapshotBuildStrategies.Full));
@@ -178,7 +180,7 @@ public sealed class SnapshotReuseResolutionTests : IDisposable
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
             ExistingSnapshotPolicy.Resolve(
-                store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Full, force: false, sink, needsConfigurationUpgrade: true));
+                store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Full, force, sink, needsConfigurationUpgrade: true));
 
         Assert.Equal(
             $"snapshot '{SnapshotId}' is pinned and lacks a configuration hash; it cannot be upgraded while pinned. Clear the pin with --mode=pin-snapshot --clear.",
@@ -207,8 +209,10 @@ public sealed class SnapshotReuseResolutionTests : IDisposable
         Assert.Equal(string.Empty, sink.Output.ToString());
     }
 
-    [Fact]
-    public void CompleteIncrementalRow_FullNoForce_WhenPinned_ThrowsBeforeDeleteOrLine()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompleteIncrementalRow_Full_WhenPinned_SuggestsIncremental(bool force)
     {
         using var store = OpenStore();
         store.SaveSnapshot(NewSnapshot(SnapshotBuildStrategies.Incremental));
@@ -217,13 +221,16 @@ public sealed class SnapshotReuseResolutionTests : IDisposable
         var sink = new CapturingOutputSink();
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
-            ExistingSnapshotPolicy.Resolve(store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Full, force: false, sink));
+            ExistingSnapshotPolicy.Resolve(store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Full, force, sink));
 
+        var retry = force ? "run with --strategy=incremental without --force." : "run with --strategy=incremental.";
         Assert.Equal(
-            $"snapshot '{SnapshotId}' is pinned and an incremental run built it; --strategy=full cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or run with --strategy=incremental.",
+            $"snapshot '{SnapshotId}' is pinned and an incremental run built it. --strategy=full cannot rebuild it. Clear the pin with --mode=pin-snapshot --clear, or {retry}",
             ex.Message);
         Assert.Equal(SnapshotStatusValues.Complete, store.GetSnapshotStatus(SnapshotId, WorkspaceId));
         Assert.Equal(SnapshotId, store.GetPinnedSnapshot(WorkspaceId)?.PinnedSnapshotId);
         Assert.Equal(string.Empty, sink.Output.ToString());
+        Assert.Equal(ExistingSnapshotDisposition.Reuse, ExistingSnapshotPolicy.Resolve(
+            store, SnapshotId, WorkspaceId, SnapshotBuildStrategies.Incremental, force: false, sink));
     }
 }

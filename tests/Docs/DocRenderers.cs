@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Lurp.Mcp;
+using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol.Server;
@@ -140,7 +141,11 @@ internal static class DocRenderers
                 continue;
 
             var type = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
-            var rendered = $"`{parameter.Name}` ({RenderTypeName(type)}";
+            var typeName = method.DeclaringType == typeof(StatusTool) &&
+                           method.Name == nameof(StatusTool.LurpStatus) && parameter.Name == "detail"
+                ? "true, false, 1 or 0"
+                : RenderTypeName(type);
+            var rendered = $"`{parameter.Name}` ({typeName}";
             if (parameter.HasDefaultValue && parameter.DefaultValue is not null)
             {
                 var value = parameter.DefaultValue is bool flag

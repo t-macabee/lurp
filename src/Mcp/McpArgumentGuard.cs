@@ -42,6 +42,10 @@ internal static class McpArgumentGuard
 
                 foreach (var (name, value) in arguments)
                 {
+                    // Let the tool report a null required value as it reports an omitted value.
+                    if (value.ValueKind == JsonValueKind.Null && McpToolSchema.IsRequired(protocolTool.Name, name))
+                        continue;
+
                     var parameterType = McpToolSchema.GetParameterType(protocolTool.Name, name);
                     if (FindTypeError(properties.GetProperty(name), value, parameterType) is { } error)
                         return McpErrorMapper.ToToolResult(new McpProtocolException(

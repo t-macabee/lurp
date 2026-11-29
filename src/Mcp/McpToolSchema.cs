@@ -29,6 +29,10 @@ internal static class McpToolSchema
             ? parameters.FirstOrDefault(parameter => parameter.Name == parameterName)?.ParameterType
             : null;
 
+    internal static bool IsRequired(string toolName, string parameterName) =>
+        RequiredParameters.TryGetValue(toolName, out var required) &&
+        required.Contains(parameterName, StringComparer.Ordinal);
+
     internal static JsonElement GetInputSchema(Tool tool) => InputSchemas.GetOrAdd(tool.Name,
         static (name, inputSchema) => new Lazy<JsonElement>(() => NormalizeInputSchema(name, inputSchema)),
         tool.InputSchema).Value;
@@ -47,7 +51,21 @@ internal static class McpToolSchema
     {
         var schema = JsonSerializer.Deserialize<JsonObject>(inputSchema)!;
         if (RequiredParameters.TryGetValue(toolName, out var required) && required.Length > 0)
+        {
             schema["required"] = new JsonArray(required.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
+            if (schema["properties"] is JsonObject properties)
+            {
+                foreach (var name in required)
+                {
+                    if (properties[name] is not JsonObject property)
+                        continue;
+
+                    DropNullType(property);
+                    if (property["default"] is null)
+                        property.Remove("default");
+                }
+            }
+        }
 
         DropNullArrayElements(schema);
         return JsonSerializer.SerializeToElement(schema);
@@ -61,12 +79,23 @@ internal static class McpToolSchema
 
         foreach (var (_, property) in properties)
         {
-            if (property?["items"] is not JsonObject items || items["type"] is not JsonArray types)
-                continue;
-
-            var nonNull = types.Select(type => type?.GetValue<string>()).Where(type => type != "null").ToArray();
-            if (nonNull.Length == 1)
-                items["type"] = nonNull[0];
+            if (property?["items"] is JsonObject items)
+                DropNullType(items);
         }
+    }
+
+    private static void DropNullType(JsonObject schema)
+    {
+        if (schema["type"] is not JsonArray types)
+            return;
+
+        for (var index = types.Count - 1; index >= 0; index--)
+        {
+            if (types[index]?.GetValue<string>() == "null")
+                types.RemoveAt(index);
+        }
+
+        if (types.Count == 1)
+            schema["type"] = types[0]?.GetValue<string>();
     }
 }

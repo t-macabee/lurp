@@ -154,7 +154,7 @@ public static class Program
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],
             Sync(AnnotationHandler.RunGetAnnotations)),
-        new("diagnostics", "List compiler diagnostics captured at index time (--document=, --project=, --severity=, --id=).",
+        new("diagnostics", "List compiler and analyzer diagnostics captured at index time (--document=, --project=, --severity=, --id=).",
             [
                 FlagCatalog.Document with { Description = "Filter to diagnostics in this document." },
                 FlagCatalog.Project,

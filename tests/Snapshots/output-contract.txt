@@ -864,6 +864,7 @@ cli:impact:json $.symbols[].witness_path.hops[].sites[].end_column number
 cli:impact:json $.symbols[].witness_path.hops[].sites[].end_line number
 cli:impact:json $.symbols[].witness_path.hops[].sites[].line number
 cli:impact:json $.symbols[].witness_path.hops[].source_document string
+cli:impact:json $.symbols[].witness_path.hops[].source_end_line number
 cli:impact:json $.symbols[].witness_path.hops[].source_line number
 cli:impact:json $.symbols[].witness_path.hops[].source_symbol_id string
 cli:impact:json $.symbols[].witness_path.hops[].target_symbol_id string
@@ -925,6 +926,7 @@ cli:impact:jsonl:symbol $.symbol.witness_path.hops[].sites[].end_column number
 cli:impact:jsonl:symbol $.symbol.witness_path.hops[].sites[].end_line number
 cli:impact:jsonl:symbol $.symbol.witness_path.hops[].sites[].line number
 cli:impact:jsonl:symbol $.symbol.witness_path.hops[].source_document string
+cli:impact:jsonl:symbol $.symbol.witness_path.hops[].source_end_line number
 cli:impact:jsonl:symbol $.symbol.witness_path.hops[].source_line number
 cli:impact:jsonl:symbol $.symbol.witness_path.hops[].source_symbol_id string
 cli:impact:jsonl:symbol $.symbol.witness_path.hops[].target_symbol_id string
@@ -1897,6 +1899,7 @@ mcp:impact $.symbols[].witness_path.hops[].sites[].end_column number
 mcp:impact $.symbols[].witness_path.hops[].sites[].end_line number
 mcp:impact $.symbols[].witness_path.hops[].sites[].line number
 mcp:impact $.symbols[].witness_path.hops[].source_document string
+mcp:impact $.symbols[].witness_path.hops[].source_end_line number
 mcp:impact $.symbols[].witness_path.hops[].source_line number
 mcp:impact $.symbols[].witness_path.hops[].source_symbol_id string
 mcp:impact $.symbols[].witness_path.hops[].target_symbol_id string

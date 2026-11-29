@@ -263,7 +263,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
 
         Assert.True(cliDoc.RootElement.TryGetProperty("symbols", out var cliSymbols));
         Assert.True(mcpDoc.RootElement.TryGetProperty("symbols", out var mcpSymbols));
-        Assert.Equal(cliSymbols.GetArrayLength(), mcpSymbols.GetArrayLength());
+        Assert.True(JsonElement.DeepEquals(cliSymbols, mcpSymbols));
         foreach (var symbol in mcpSymbols.EnumerateArray())
         {
             Assert.True(symbol.TryGetProperty("symbol_id", out _));

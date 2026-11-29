@@ -114,6 +114,7 @@ public sealed class DocRenderersTests
         Assert.Contains("`from_snapshot` (string, required)", table);
         Assert.Contains("(bool, default `false`)", table);
         Assert.Contains("`affected_project` (string[])", table);
+        Assert.Contains("`detail` (true, false, 1 or 0)", table);
     }
 
     [Fact]

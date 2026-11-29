@@ -5,6 +5,14 @@ namespace Lurp.Tests;
 public sealed class DocsInSyncTests
 {
     [Fact]
+    public void GetAnnotationsSynopsis_ShowsOptionalFilters()
+    {
+        var reference = File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "docs", "CLI_REFERENCE.md"));
+
+        Assert.Contains("--mode=get-annotations [--symbol=<id> | --document=<path>]", reference);
+    }
+
+    [Fact]
     public void GeneratedSections_MatchTheCode()
     {
         var root = TestRepoRoot.Find();

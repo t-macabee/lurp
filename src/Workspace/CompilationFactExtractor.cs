@@ -218,18 +218,30 @@ public static class CompilationFactExtractor
         });
     }
 
-    private static HashSet<AssemblyIdentity> GetSolutionAssemblyIdentities(Compilation compilation, WorkspaceInfo workspaceInfo)
+    internal static HashSet<AssemblyIdentity> GetSolutionAssemblyIdentities(Compilation compilation, WorkspaceInfo workspaceInfo)
     {
         var projectAssemblies = workspaceInfo.AssemblyNames.Values.ToHashSet(StringComparer.Ordinal);
         var identities = new HashSet<AssemblyIdentity> { compilation.Assembly.Identity };
+        var visited = new HashSet<Compilation>(ReferenceEqualityComparer.Instance) { compilation };
+        var pending = new Stack<Compilation>();
+        pending.Push(compilation);
 
-        // Roslyn represents C# project references as compilations, including transitive project
-        // dependencies. Package and reference assemblies use metadata references.
-        foreach (var reference in compilation.References.OfType<CompilationReference>())
+        // A project reference can be nested in another compilation. Follow compilation
+        // references to reach it. Package and reference assemblies use metadata references.
+        while (pending.TryPop(out var current))
         {
-            var identity = reference.Compilation.Assembly.Identity;
-            if (projectAssemblies.Contains(identity.Name))
-                identities.Add(identity);
+            foreach (var reference in current.References.OfType<CompilationReference>())
+            {
+                var referenced = reference.Compilation;
+                if (!visited.Add(referenced))
+                    continue;
+
+                var identity = referenced.Assembly.Identity;
+                if (projectAssemblies.Contains(identity.Name))
+                    identities.Add(identity);
+
+                pending.Push(referenced);
+            }
         }
 
         return identities;

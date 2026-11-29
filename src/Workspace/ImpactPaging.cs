@@ -32,7 +32,27 @@ internal sealed record ImpactResponse(
     IReadOnlyList<ImpactSymbolGroup> groups,
     IReadOnlyList<SemanticCauseJson> semantic_causes,
     object? truncated,
-    IReadOnlyList<object> symbols);
+    IReadOnlyList<ImpactSymbolJson> symbols);
+
+internal sealed record ImpactSymbolJson(
+    string symbol_id,
+    int depth,
+    long shortest_path_count,
+    bool frontier,
+    ImpactWitnessPathJson witness_path);
+
+internal sealed record ImpactWitnessPathJson(int total_steps, IReadOnlyList<ImpactHopJson> hops);
+
+internal sealed record ImpactHopJson(
+    string source_symbol_id,
+    string target_symbol_id,
+    string edge_kind,
+    string provenance,
+    string? source_document,
+    int? source_line,
+    int? source_end_line,
+    int site_count,
+    IReadOnlyList<ImpactHopSite> sites);
 
 internal static class ImpactPaging
 {
@@ -135,36 +155,13 @@ internal static class ImpactPaging
             .ToList();
     }
 
-    private static object ToSymbolJson(ImpactReachedSymbol symbol, List<ImpactHop> witnessPath)
-    {
-        return new
-        {
-            symbol_id = symbol.SymbolId,
-            depth = symbol.Depth,
-            shortest_path_count = symbol.ShortestPathCount,
-            frontier = symbol.IsFrontier,
-            witness_path = new
-            {
-                total_steps = witnessPath.Count,
-                hops = witnessPath.Select(ToHopJson)
-            }
-        };
-    }
+    private static ImpactSymbolJson ToSymbolJson(ImpactReachedSymbol symbol, List<ImpactHop> witnessPath) =>
+        new(symbol.SymbolId, symbol.Depth, symbol.ShortestPathCount, symbol.IsFrontier,
+            new ImpactWitnessPathJson(witnessPath.Count, witnessPath.Select(ToHopJson).ToList()));
 
-    private static object ToHopJson(ImpactHop hop)
-    {
-        return new
-        {
-            source_symbol_id = hop.SourceSymbolId,
-            target_symbol_id = hop.TargetSymbolId,
-            edge_kind = hop.EdgeKind,
-            provenance = hop.Provenance,
-            source_document = hop.SourceDocument,
-            source_line = hop.SourceLine,
-            site_count = hop.SiteCount,
-            sites = hop.Sites
-        };
-    }
+    private static ImpactHopJson ToHopJson(ImpactHop hop) =>
+        new(hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind, hop.Provenance, hop.SourceDocument,
+            hop.SourceLine, hop.SourceEndLine, hop.SiteCount, hop.Sites);
 
     /// <summary>
     ///     Total order for cursor stability: first hop, then length, then the full hop chain.

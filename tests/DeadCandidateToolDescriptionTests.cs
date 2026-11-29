@@ -136,6 +136,7 @@ public sealed class DeadCandidateToolDescriptionTests
         Assert.True(end > start, $"description is missing '{endAnchor}' after '{startAnchor}'");
 
         var slice = text.Substring(start, end - start);
+        Assert.Contains("If the included candidate has no incoming LIVE edge, first check step (10).", slice);
 
         var previous = -1;
         foreach (var code in LadderReasonCodesInOrder)

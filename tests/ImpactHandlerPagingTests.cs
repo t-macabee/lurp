@@ -277,7 +277,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
     [Fact]
     public async Task Impact_Upstream_HopShowsEverySiteOfTheCall()
     {
-        // 1-based lines: Target() on line 4 (0-based 3), Twice() calls Target() on lines 7 and 8 (0-based 6 and 7).
+        // The first call spans lines 7 and 8. The second call is on line 9.
         var snapshotId = await IndexFullAsync("App", new Dictionary<string, string>
         {
             ["C.cs"] = """
@@ -287,7 +287,8 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
                     public void Target() { }
                     public void Twice()
                     {
-                        Target();
+                        Target(
+                        );
                         Target();
                     }
                 }
@@ -313,6 +314,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
         var hop = Assert.Single(twiceSymbol.GetProperty("witness_path").GetProperty("hops").EnumerateArray());
 
         Assert.Equal(7, hop.GetProperty("source_line").GetInt32());
+        Assert.Equal(8, hop.GetProperty("source_end_line").GetInt32());
         Assert.Equal(2, hop.GetProperty("site_count").GetInt32());
 
         var sites = hop.GetProperty("sites").EnumerateArray()
@@ -325,8 +327,8 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
 
         Assert.Equal(
             [
-                (7, 8, 7, 16),
-                (8, 8, 8, 16)
+                (7, 8, 8, 9),
+                (9, 8, 9, 16)
             ],
             sites);
     }

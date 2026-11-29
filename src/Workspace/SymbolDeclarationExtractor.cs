@@ -33,7 +33,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
     private readonly HashSet<IMethodSymbol> _extensionImplementations = new(SymbolEqualityComparer.Default);
 
     // D48: members declared in the compilation that implement (implicitly or explicitly)
-    // a member of an interface declared outside the compilation. Built once per ExtractAll
+    // a member of an interface declared outside the indexed snapshot. Built once per ExtractAll
     // across every named type in the compilation so full and incremental runs write the same metadata.
     private readonly HashSet<ISymbol> _externalInterfaceImplementations = new(SymbolEqualityComparer.Default);
 
@@ -74,7 +74,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
         {
             foreach (var iface in typeSymbol.AllInterfaces)
             {
-                if (!ExtractionUtils.IsOutsideCompilation(iface.OriginalDefinition, context.Compilation))
+                if (!context.IsOutsideSolution(iface.OriginalDefinition))
                     continue;
 
                 foreach (var member in iface.GetMembers())
@@ -145,7 +145,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
 
         var fqn = BuildFullyQualifiedName(symbol);
         var kind = MapKind(symbol);
-        var metadataJson = BuildMetadataJson(symbol, context.Compilation, _entryPointMethod, _extensionImplementationAccessors, _extensionImplementations, _externalInterfaceImplementations);
+        var metadataJson = BuildMetadataJson(symbol);
 
         var symbolId = new SymbolId(docCommentId, context.AssemblyIdentity, fqn);
         var isPartial = symbol is INamedTypeSymbol { DeclaringSyntaxReferences.Length: > 1 };
@@ -229,19 +229,13 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
         };
     }
 
-    private static string? BuildMetadataJson(
-        ISymbol symbol,
-        Compilation compilation,
-        IMethodSymbol? entryPointMethod,
-        Dictionary<IMethodSymbol, IMethodSymbol> extensionImplementationAccessors,
-        HashSet<IMethodSymbol> extensionImplementations,
-        HashSet<ISymbol> externalInterfaceImplementations)
+    private string? BuildMetadataJson(ISymbol symbol)
     {
         var metadata = new Dictionary<string, object?>();
 
         // B62: the implementation of a block member is user code. Roslyn marks it implicit only because
         // the compiler emits it on the outer class, so it is not written as implicitly declared.
-        if (symbol.IsImplicitlyDeclared && !(symbol is IMethodSymbol implementation && extensionImplementations.Contains(implementation)))
+        if (symbol.IsImplicitlyDeclared && !(symbol is IMethodSymbol implementation && _extensionImplementations.Contains(implementation)))
             metadata[SymbolMetadataKeys.IsImplicitlyDeclared] = true;
 
         switch (symbol)
@@ -258,12 +252,12 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 metadata[SymbolMetadataKeys.Arity] = method.Arity;
                 metadata[SymbolMetadataKeys.IsExtensionMethod] = method.IsExtensionMethod;
                 metadata[SymbolMetadataKeys.Signature] = method.ToDisplayString(SignatureFormat);
-                if (entryPointMethod != null && SymbolEqualityComparer.Default.Equals(method, entryPointMethod))
+                if (_entryPointMethod != null && SymbolEqualityComparer.Default.Equals(method, _entryPointMethod))
                     metadata[SymbolMetadataKeys.IsEntryPoint] = true;
                 if (method.MethodKind == MethodKind.StaticConstructor)
                     metadata[SymbolMetadataKeys.IsStaticConstructor] = true;
                 // B24: an implementation accessor takes its kind and its property from the block accessor.
-                var blockAccessor = extensionImplementationAccessors.GetValueOrDefault(method);
+                var blockAccessor = _extensionImplementationAccessors.GetValueOrDefault(method);
                 var accessorKind = AccessorKindOf(blockAccessor ?? method);
                 if (accessorKind != null)
                 {
@@ -273,7 +267,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                     if (!string.IsNullOrEmpty(associatedId))
                         metadata[SymbolMetadataKeys.AssociatedSymbol] = associatedId;
                 }
-                if (ImplementsExternalMember(compilation, method, externalInterfaceImplementations))
+                if (ImplementsExternalMember(method))
                     metadata[SymbolMetadataKeys.ImplementsExternalMember] = true;
                 break;
             case INamedTypeSymbol type:
@@ -293,7 +287,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                     .ToList();
                 if (type.IsExtension)
                     metadata[SymbolMetadataKeys.IsExtensionBlock] = true;
-                if (entryPointMethod?.ContainingType != null && SymbolEqualityComparer.Default.Equals(type, entryPointMethod.ContainingType))
+                if (_entryPointMethod?.ContainingType != null && SymbolEqualityComparer.Default.Equals(type, _entryPointMethod.ContainingType))
                     metadata[SymbolMetadataKeys.ContainsEntryPoint] = true;
                 break;
             case IPropertySymbol prop:
@@ -307,7 +301,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 metadata[SymbolMetadataKeys.Accessibility] = prop.DeclaredAccessibility.ToString();
                 metadata[SymbolMetadataKeys.EffectiveAccessibility] = ComputeEffectiveAccessibility(prop).ToString();
                 metadata[SymbolMetadataKeys.Signature] = prop.ToDisplayString(SignatureFormat);
-                if (ImplementsExternalMember(compilation, prop, externalInterfaceImplementations))
+                if (ImplementsExternalMember(prop))
                     metadata[SymbolMetadataKeys.ImplementsExternalMember] = true;
                 break;
             case IFieldSymbol field:
@@ -328,7 +322,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 metadata[SymbolMetadataKeys.Accessibility] = evt.DeclaredAccessibility.ToString();
                 metadata[SymbolMetadataKeys.EffectiveAccessibility] = ComputeEffectiveAccessibility(evt).ToString();
                 metadata[SymbolMetadataKeys.Signature] = evt.ToDisplayString(SignatureFormat);
-                if (ImplementsExternalMember(compilation, evt, externalInterfaceImplementations))
+                if (ImplementsExternalMember(evt))
                     metadata[SymbolMetadataKeys.ImplementsExternalMember] = true;
                 break;
         }
@@ -385,9 +379,9 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
         };
     }
 
-    private static bool ImplementsExternalMember(Compilation compilation, ISymbol member, HashSet<ISymbol> externalInterfaceImplementations)
+    private bool ImplementsExternalMember(ISymbol member)
     {
-        if (externalInterfaceImplementations.Contains(member.OriginalDefinition))
+        if (_externalInterfaceImplementations.Contains(member.OriginalDefinition))
             return true;
 
         IEnumerable<ISymbol> implementations = member switch
@@ -401,7 +395,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
 
         foreach (var implemented in implementations)
         {
-            if (ExtractionUtils.IsOutsideCompilation(implemented, compilation))
+            if (context.IsOutsideSolution(implemented))
                 return true;
         }
 
@@ -409,7 +403,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
              overridden != null;
              overridden = ExtractionUtils.OverriddenMember(overridden))
         {
-            if (ExtractionUtils.IsOutsideCompilation(overridden, compilation))
+            if (context.IsOutsideSolution(overridden))
                 return true;
         }
 

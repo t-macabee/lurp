@@ -19,7 +19,7 @@ internal static class FlagCatalog
 
     public static readonly FlagSpec Snapshot = new("--snapshot=", "Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same.", "id");
 
-    public static readonly FlagSpec IncludePublic = new("--include-public", "Include public/protected symbols with no internal LIVE incoming edge as `uncertain_dead` (reason: `public_surface`). Default excludes them from `proved_dead`.");
+    public static readonly FlagSpec IncludePublic = new("--include-public", "Include public/protected candidates. Use the applicable reason from the suppression ladder. The fallback reason is `public_surface` with status `uncertain_dead`.");
 
     public static readonly FlagSpec IncludeTests = new("--include-tests", $"Include test-project symbols (a project that references a test framework: {TestFrameworks.FrameworkAssembliesText}) with no LIVE incoming edge as `uncertain` (reason: `test_harness`). Default excludes them. Without it, test helpers reached only by a test framework would all appear dead.");
 

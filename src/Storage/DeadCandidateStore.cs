@@ -386,9 +386,7 @@ internal sealed class DeadCandidateStore
         }
         else if (cand.ImplementsExternalMember)
         {
-            // The runtime or a framework calls an implementation of an external interface member
-            // or an override of an external member through that member, so the index cannot observe
-            // the call (B26, D48).
+            // Calls through a member declared outside the indexed snapshot can come from outside the index.
             status = DeadCandidateStatus.UncertainDead;
             reason = DeadCandidateReason.ExternalInterfaceImplementation;
             uncertainties = [MakeExternalInterfaceImplementationUncertainty(cand.SymbolId)];
@@ -397,6 +395,9 @@ internal sealed class DeadCandidateStore
         {
             if (!includePublic)
                 return null;
+
+            if (incoming.Count == 0 && GetConventionVerdict(cand, factsById, subtreeByType, conventions) is { } publicConvention)
+                return publicConvention;
 
             status = DeadCandidateStatus.UncertainDead;
             reason = DeadCandidateReason.PublicSurface;
@@ -450,28 +451,13 @@ internal sealed class DeadCandidateStore
                         $"Unknown weak provenance '{best.Provenance}' on {best.Kind} edge from '{best.SourceSymbolId}' to '{best.TargetSymbolId}'.");
             }
         }
+        else if (GetConventionVerdict(cand, factsById, subtreeByType, conventions) is { } convention)
+            return convention;
         else
         {
-            // B34: the candidate's own convention verdict comes first, then the
-            // verdict inherited from its associated symbol or descendants.
-            if (TryConventionVerdict(cand, factsById, subtreeByType, conventions, out var conventionReason, out var conventionSymbolId))
-            {
-                status = DeadCandidateStatus.UncertainDead;
-                reason = conventionReason;
-                uncertainties = [MakeConventionUncertainty(conventionReason, conventionSymbolId)];
-            }
-            else if (IsRecordDataMember(cand, factsById))
-            {
-                status = DeadCandidateStatus.UncertainDead;
-                reason = DeadCandidateReason.FrameworkConvention;
-                uncertainties = [MakeRecordMemberUncertainty(cand.SymbolId)];
-            }
-            else
-            {
-                status = DeadCandidateStatus.ProvedDead;
-                reason = DeadCandidateReason.NoIncomingLiveEdges;
-                uncertainties = [];
-            }
+            status = DeadCandidateStatus.ProvedDead;
+            reason = DeadCandidateReason.NoIncomingLiveEdges;
+            uncertainties = [];
         }
 
         return new CandidateVerdict(status, reason, uncertainties);
@@ -1181,23 +1167,24 @@ internal sealed class DeadCandidateStore
     }
 
     /// <summary>
-    ///     The candidate's own convention verdict first, then the inherited one (B34).
+    ///     Step (10): check the candidate's own convention first, then the inherited convention (B34),
+    ///     then the record data member rule. Record types do not inherit the record-member verdict.
     /// </summary>
-    private static bool TryConventionVerdict(
+    private static CandidateVerdict? GetConventionVerdict(
         CandidateFacts cand,
         Dictionary<string, CandidateFacts> factsById,
         Dictionary<string, TypeSubtree> subtreeByType,
-        ConventionFacts conventions,
-        out string reason,
-        out string symbolId)
+        ConventionFacts conventions)
     {
-        if (TryConvention(cand, conventions, out reason))
-        {
-            symbolId = cand.SymbolId;
-            return true;
-        }
+        var symbolId = cand.SymbolId;
+        if (TryConvention(cand, conventions, out var reason) ||
+            TryInheritedConvention(cand, factsById, subtreeByType, conventions, out reason, out symbolId))
+            return new CandidateVerdict(DeadCandidateStatus.UncertainDead, reason, [MakeConventionUncertainty(reason, symbolId)]);
 
-        return TryInheritedConvention(cand, factsById, subtreeByType, conventions, out reason, out symbolId);
+        if (IsRecordDataMember(cand, factsById))
+            return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention, [MakeRecordMemberUncertainty(cand.SymbolId)]);
+
+        return null;
     }
 
     private static bool TryConvention(
@@ -1334,7 +1321,7 @@ internal sealed class DeadCandidateStore
 
     private static DeadCandidateUncertainty MakeExternalInterfaceImplementationUncertainty(string symbolId)
     {
-        return new DeadCandidateUncertainty([symbolId], "external_interface_implementation", "Implements an interface member or overrides a member declared outside the compilation: the runtime or a framework calls it through that member, so the index cannot observe the call.");
+        return new DeadCandidateUncertainty([symbolId], "external_interface_implementation", "Implements an interface member or overrides a member declared outside the indexed snapshot. Calls through that member can come from outside the index.");
     }
 
     private static DeadCandidateUncertainty MakeEfConventionUncertainty(string symbolId)
