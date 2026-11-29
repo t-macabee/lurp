@@ -49,6 +49,7 @@ internal static class McpServeHandler
         builder.Services.AddLogging(logging =>
         {
             logging.ClearProviders();
+            logging.SetMinimumLevel(LogLevel.Warning);
             logging.AddConsole();
         });
         builder.Services.Configure<ConsoleLoggerOptions>(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
