@@ -35,7 +35,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec Output = new("--output=", "Payload rendering (default: `json`). `summary` is a digest; `jsonl` emits nested records `{\"type\":\"meta\",\"meta\":{...}}` followed by one `{\"type\":\"<t>\",\"<t>\":{...}}` record per item (see the JSONL record-types table in docs/CLI_REFERENCE.md). `jsonl` is rejected for a whole capsule, whose payload is a single document.", AllowedValues: ["summary", "json", "jsonl"]);
     public static readonly FlagSpec Quiet = new("--quiet", "Emit only the payload: suppresses the freshness stderr line, and for `--mode=context` prints just the written capsule path instead of the capsule itself.");
     public static readonly FlagSpec Freshness = new("--freshness=", "How hard to check that the snapshot still matches the working tree (default: `auto`). `auto` compares file times with the time of the index run that last built or reused the snapshot; `auto` and `hash` also list a new `.cs` file under the git root (outside `bin`, `obj`, `.git`) that is not in the snapshot and is newer than that run, or that sits in a directory changed after it; `hash` also re-hashes every tracked document; `off` skips the check. An unknown value is an error.", AllowedValues: ["auto", "hash", "off"]);
-    public static readonly FlagSpec RequireFresh = new("--require-fresh", "Exit `2` when the snapshot is not fresh.");
+    public static readonly FlagSpec RequireFresh = new("--require-fresh", "Exit `1` if used with `--freshness=off`. Exit `2` if the check reports `stale` or `unknown`.");
 
     public static readonly FlagSpec IncludeGenerated = new("--include-generated", "Include source-generated symbols.");
 

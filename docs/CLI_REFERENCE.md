@@ -41,7 +41,7 @@ Accepted by the read commands: `--mode=search`, `--mode=grep`, `--mode=find-symb
 | `--output=<summary\|json\|jsonl>` | No | Payload rendering (default: `json`). `summary` is a digest; `jsonl` emits nested records `{"type":"meta","meta":{...}}` followed by one `{"type":"<t>","<t>":{...}}` record per item (see the JSONL record-types table in docs/CLI_REFERENCE.md). `jsonl` is rejected for a whole capsule, whose payload is a single document. |
 | `--quiet` | No | Emit only the payload: suppresses the freshness stderr line, and for `--mode=context` prints just the written capsule path instead of the capsule itself. |
 | `--freshness=<auto\|hash\|off>` | No | How hard to check that the snapshot still matches the working tree (default: `auto`). `auto` compares file times with the time of the index run that last built or reused the snapshot; `auto` and `hash` also list a new `.cs` file under the git root (outside `bin`, `obj`, `.git`) that is not in the snapshot and is newer than that run, or that sits in a directory changed after it; `hash` also re-hashes every tracked document; `off` skips the check. An unknown value is an error. |
-| `--require-fresh` | No | Exit `2` when the snapshot is not fresh. |
+| `--require-fresh` | No | Exit `1` if used with `--freshness=off`. Exit `2` if the check reports `stale` or `unknown`. |
 <!-- /generated:flags:read-options -->
 
 `--output=` applies to modes whose payload is a JSON sequence (`search`, `grep`,
@@ -98,7 +98,9 @@ The context capsule has no `freshness` block, because the capsule is also writte
 | `document` | — | — | 3 | Affected document path, or `null` when the mismatch is workspace-wide. |
 | `detail` | — | — | 4 | Additional mismatch detail (such as hash or version transition), or `null`. |
 
-**Exit codes:** a diagnosed command failure prints one `ERROR:` line to stderr and exits `1`; `--require-fresh` exits `2`; a workspace that cannot be loaded exits `2`. This includes a missing .NET SDK: `--mode=index` and `--mode=status --solution=` print `ERROR: Indexing requires a .NET SDK that can build the target solution. Install a .NET SDK, restore the solution, and retry.` and exit `2`. Read modes need only the .NET runtime; solution-backed status is the exception. An unexpected internal failure also prints one line and exits `1`. A full stack trace is printed only with `LURP_DEBUG=1`, or with `--verbose` on `--mode=index`.
+**Exit codes**
+
+A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A required freshness check that reports `stale` or `unknown` exits `2`. A workspace load failure also exits `2`. If the .NET SDK is missing, `--mode=index` and `--mode=status --solution=` print `ERROR: Indexing requires a .NET SDK that can build the target solution. Install a .NET SDK, restore the solution, and retry.` and exit `2`. Read modes need only the .NET runtime. Status with `--solution=` also needs the .NET SDK. An unexpected internal failure prints one line and exits `1`. Set `LURP_DEBUG=1` or use `--verbose` with `--mode=index` to see a full stack trace.
 
 **Null fields:** every CLI and MCP JSON response prints every key of its mode; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys.
 

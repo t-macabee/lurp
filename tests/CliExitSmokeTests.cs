@@ -84,6 +84,19 @@ public sealed class CliExitSmokeTests : IDisposable
             HandlerBootstrap.ParseFreshnessMode([$"--freshness={value}"]);
     }
 
+    [Fact]
+    public void ResolveFreshness_UnknownWithCheckEnabled_ThrowsWithExitTwo()
+    {
+        using var store = OpenEmptyStore();
+        var output = new CapturingOutputSink();
+
+        var ex = Assert.Throws<CliExitException>(() =>
+            HandlerBootstrap.ResolveFreshness(["--freshness=auto", "--require-fresh"], store, "missing", output));
+
+        Assert.Equal(2, ex.ExitCode);
+        Assert.Contains("state=unknown", ex.Message);
+    }
+
     // A directory that does not exist, so it holds no index.db (the value checks run before any database access).
     private static string NoIndexOutputDir() => Path.Combine(Path.GetTempPath(), $"lurp-exit-{Guid.NewGuid():N}");
 
@@ -570,6 +583,25 @@ public sealed class CliExitSmokeTests : IDisposable
         var result = RunCli(args);
 
         AssertSingleCliError(result, "ERROR: Index database not found at " + Path.Combine(Path.GetFullPath(dir), "index.db"));
+    }
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("OFF")]
+    public void Diagnostics_RequireFreshWithFreshnessOff_ExitsOneWithOneErrorLine(string freshness)
+    {
+        var dir = CreateIndexedDir(withSnapshot: true);
+        try
+        {
+            var result = RunCli("--mode=diagnostics", $"--output-dir={dir}", $"--freshness={freshness}", "--require-fresh");
+
+            AssertSingleCliError(result, "ERROR: --require-fresh cannot be combined with --freshness=off.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
     }
 
     [Fact]

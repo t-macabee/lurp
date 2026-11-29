@@ -353,7 +353,7 @@ public sealed class ReadModeFreshnessTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task EveryReadMode_NewSourceFile_ReportsStaleAndHonorsRequireFresh()
+    public async Task EveryReadMode_NewSourceFile_ReportsStaleAndChecksFreshnessFlags()
     {
         Seed();
         var snapshotId = await RunFullIndexAsync(DbPath);
@@ -404,6 +404,13 @@ public sealed class ReadModeFreshnessTests : IntegrationTestBase
             var requireFreshArgs = HandlerArgs(mode, modeArgs, quiet: false, requireFresh: true);
             var ex = await Assert.ThrowsAsync<CliExitException>(() => entry.Handler(requireFreshArgs, requireFreshSink));
             Assert.Equal(2, ex.ExitCode);
+
+            var conflictSink = new CapturingOutputSink();
+            var conflict = await Assert.ThrowsAsync<CliExitException>(() =>
+                entry.Handler([.. requireFreshArgs, "--freshness=off"], conflictSink));
+            Assert.Equal(1, conflict.ExitCode);
+            Assert.Equal("ERROR: --require-fresh cannot be combined with --freshness=off.", conflict.Message);
+            Assert.Empty(conflictSink.Stdout);
         }
     }
 }

@@ -142,6 +142,8 @@ internal static class HandlerBootstrap
             case "hash":
                 return FreshnessMode.Hash;
             case "off":
+                if (args.Contains("--require-fresh"))
+                    Fail("ERROR: --require-fresh cannot be combined with --freshness=off.", 1);
                 return FreshnessMode.Off;
             default:
                 Fail("ERROR: --freshness must be one of: auto, hash, off.");
