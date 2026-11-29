@@ -1,6 +1,6 @@
 # Extractor version gate (D103). Columns: name, version, rows, SHA-256 of the sorted rows.
 # Written by ExtractorVersionGateTests. Review the diff; see VERSIONING.md.
-ExtractorVersion	1.15.0	2600	2d51328c841942ee751b488d5947faa47425c8a8593a5c51b1e7f55eca47676c
+ExtractorVersion	1.15.0	2600	2ef1f12a5929f0c725f0b728d6fcba07ae67d71845d14fcc41bfb3aad78eb152
 ASP.NET Core	aspnetcore-v4	4	41f6ba55157c86f28cd321e3e12d2b0eb23e53369dfe3e9237ba11ab96d3ccba
 Declares	declares-v2	426	e9ddd22e23e03532eb81607978e9abc6886f6de700f82ca416a119f48201360f
 Dependency Injection	di-v3	47	85fde7069e93a52b0a2d4a1f68de6442c517d6f8a2d8de8eb99558742040abb9

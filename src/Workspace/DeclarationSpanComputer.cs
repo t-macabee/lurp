@@ -87,47 +87,29 @@ internal static class DeclarationSpanComputer
 
     private static (DeclarationSpan Body, int SignatureCharEnd) ComputeBodyAndSignatureEnd(SyntaxNode node, string sourceText, Encoding encoding, TextSpan fullCharSpan)
     {
-        if (node is MethodDeclarationSyntax { Body: not null } method)
-            return (SpanFromCharSpan(sourceText, method.Body.Span, encoding), method.Body.SpanStart);
+        (TextSpan Span, SyntaxToken StartToken)? body = node switch
+        {
+            MethodDeclarationSyntax { Body: { } block } => (block.Span, block.OpenBraceToken),
+            MethodDeclarationSyntax { ExpressionBody: { } expression } => (expression.Span, expression.ArrowToken),
+            PropertyDeclarationSyntax { AccessorList: null, ExpressionBody: { } expression } => (expression.Span, expression.ArrowToken),
+            BaseTypeDeclarationSyntax type when IsPresent(type.OpenBraceToken) =>
+                (TextSpan.FromBounds(type.OpenBraceToken.SpanStart, type.CloseBraceToken.Span.End), type.OpenBraceToken),
+            NamespaceDeclarationSyntax ns when IsPresent(ns.OpenBraceToken) =>
+                (TextSpan.FromBounds(ns.OpenBraceToken.SpanStart, ns.CloseBraceToken.Span.End), ns.OpenBraceToken),
+            _ => null
+        };
 
-        if (node is MethodDeclarationSyntax { ExpressionBody: not null } methodExpr)
-            return (SpanFromCharSpan(sourceText, methodExpr.ExpressionBody.Span, encoding), methodExpr.ExpressionBody.SpanStart);
-
-        if (node is MethodDeclarationSyntax { Body: null, ExpressionBody: null }
-            || node is PropertyDeclarationSyntax { AccessorList: not null })
+        if (body is not { } sourceBody)
             return (new DeclarationSpan(null, null), fullCharSpan.End);
 
-        if (node is PropertyDeclarationSyntax { ExpressionBody: not null } propExpr)
-            return (SpanFromCharSpan(sourceText, propExpr.ExpressionBody.Span, encoding), propExpr.ExpressionBody.SpanStart);
+        var lastSignatureToken = sourceBody.StartToken.GetPreviousToken();
+        var signatureEnd = lastSignatureToken.Span.End;
+        if (signatureEnd <= node.SpanStart)
+            signatureEnd = fullCharSpan.End;
 
-        if (node is BaseTypeDeclarationSyntax typeDecl)
-        {
-            if (typeDecl.OpenBraceToken.IsMissing || typeDecl.OpenBraceToken.IsKind(SyntaxKind.None))
-                return (new DeclarationSpan(null, null), fullCharSpan.End);
-            var body = new DeclarationSpan(CharOffsetToByteOffset(sourceText, typeDecl.OpenBraceToken.SpanStart, encoding),
-                CharOffsetToByteOffset(sourceText, typeDecl.CloseBraceToken.Span.End, encoding));
-            return (body, typeDecl.OpenBraceToken.SpanStart);
-        }
+        return (SpanFromCharSpan(sourceText, sourceBody.Span, encoding), signatureEnd);
 
-        if (node is EnumDeclarationSyntax enumDecl)
-        {
-            if (enumDecl.OpenBraceToken.IsMissing || enumDecl.OpenBraceToken.IsKind(SyntaxKind.None))
-                return (new DeclarationSpan(null, null), fullCharSpan.End);
-            var body = new DeclarationSpan(CharOffsetToByteOffset(sourceText, enumDecl.OpenBraceToken.SpanStart, encoding),
-                CharOffsetToByteOffset(sourceText, enumDecl.CloseBraceToken.Span.End, encoding));
-            return (body, enumDecl.OpenBraceToken.SpanStart);
-        }
-
-        if (node is NamespaceDeclarationSyntax nsDecl)
-        {
-            if (nsDecl.OpenBraceToken.IsMissing || nsDecl.OpenBraceToken.IsKind(SyntaxKind.None))
-                return (new DeclarationSpan(null, null), fullCharSpan.End);
-            var body = new DeclarationSpan(CharOffsetToByteOffset(sourceText, nsDecl.OpenBraceToken.SpanStart, encoding),
-                CharOffsetToByteOffset(sourceText, nsDecl.CloseBraceToken.Span.End, encoding));
-            return (body, nsDecl.OpenBraceToken.SpanStart);
-        }
-
-        return (new DeclarationSpan(null, null), fullCharSpan.End);
+        static bool IsPresent(SyntaxToken token) => !token.IsMissing && !token.IsKind(SyntaxKind.None);
     }
 
     private static DeclarationSpan SpanFromCharSpan(string sourceText, TextSpan charSpan, Encoding encoding)

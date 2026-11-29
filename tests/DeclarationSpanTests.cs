@@ -1,10 +1,38 @@
 using System.Text;
 using Lurp.Storage;
+using Lurp.Workspace;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Lurp.Tests;
 
 public sealed class DeclarationSpanTests : IntegrationTestBase
 {
+    [Theory]
+    [InlineData("class Café(int value) : Base(value)", "\r\n    ", "{ }")]
+    [InlineData("enum E : byte", "\n", "{ A }")]
+    [InlineData("namespace A.B", "\n", "{ }")]
+    [InlineData("int M()", "\n    ", "{ return 1; }", true)]
+    [InlineData("int M()", " ", "=> 1", true)]
+    [InlineData("int P", "\t", "=> 1", true)]
+    public void SignatureEndsAtLastTokenBeforeBody(string signature, string separator, string body, bool isMember = false)
+    {
+        var declaration = signature + separator + body;
+        if (body.StartsWith("=>", StringComparison.Ordinal))
+            declaration += ";";
+
+        var source = isMember ? $"class C {{ {declaration} }}" : declaration;
+        var node = CSharpSyntaxTree.ParseText(source).GetCompilationUnitRoot().Members.Single();
+        if (isMember)
+            node = ((ClassDeclarationSyntax)node).Members.Single();
+
+        var spans = DeclarationSpanComputer.ComputeSpans(node, source, Encoding.UTF8);
+        var bytes = Encoding.UTF8.GetBytes(source);
+
+        Assert.Equal(signature, Encoding.UTF8.GetString(bytes.AsSpan(spans.Signature.Start!.Value..spans.Signature.End!.Value)));
+        Assert.Equal(body, Encoding.UTF8.GetString(bytes.AsSpan(spans.Body.Start!.Value..spans.Body.End!.Value)));
+    }
+
     [Fact]
     public void MapDeclaration_ExclusiveEndAtNextLine_UsesPreviousLine()
     {
@@ -82,6 +110,11 @@ public sealed class DeclarationSpanTests : IntegrationTestBase
         Assert.Contains("/// <summary>Documentation.</summary>", source);
         Assert.DoesNotContain("// detached", source);
         Assert.DoesNotContain("Third", source);
+
+        var signature = await CliModeRunner.RunAsync("get-symbol",
+            [$"--output-dir={TestDir}", $"--symbol={second.SymbolId}", "--view=signature", "--quiet"]);
+        Assert.Equal(string.Join('\n', "// attached", "    /// <summary>Documentation.</summary>", "    void Second()"),
+            signature.ReplaceLineEndings("\n"));
     }
 
     [Fact]
