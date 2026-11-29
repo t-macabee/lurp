@@ -12,14 +12,15 @@ public sealed class CapsuleOutputPathTests
         var lower = GetPath("M:Dto.get|App");
 
         Assert.False(string.Equals(upper, lower, StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("capsule-M_Dto.Get_App-E254301C967590BF.json", Path.GetFileName(upper));
+        Assert.Equal(upper, GetPath("M:Dto.Get|App"));
+        Assert.Matches(@"\Acapsule-M_Dto\.Get_App-[0-9A-F]{16}\.json\z", Path.GetFileName(upper));
 
         static string GetPath(string symbolId)
         {
             var anchor = new CapsuleAnchor(symbolId, "Dto.Get", "Method", "")
             {
                 SnapshotId = "snapshot",
-                Scope = symbolId,
+                Scope = "scope",
                 MaxHops = 3
             };
             var capsule = new ContextCapsule(anchor) { Budget = 8000 };

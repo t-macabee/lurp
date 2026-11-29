@@ -10,12 +10,12 @@ namespace Lurp.Mcp;
 /// </summary>
 internal static class McpArgumentGuard
 {
-    internal static string? FindUnknownArgument(JsonElement inputSchema, IEnumerable<string> argumentNames)
-    {
-        var properties = GetProperties(inputSchema);
-        return argumentNames.FirstOrDefault(name =>
+    internal static string? FindUnknownArgument(JsonElement inputSchema, IEnumerable<string> argumentNames) =>
+        FindUnknownArgumentInProperties(GetProperties(inputSchema), argumentNames);
+
+    private static string? FindUnknownArgumentInProperties(JsonElement properties, IEnumerable<string> argumentNames) =>
+        argumentNames.FirstOrDefault(name =>
             properties.ValueKind != JsonValueKind.Object || !properties.TryGetProperty(name, out _));
-    }
 
     internal static McpRequestHandler<CallToolRequestParams, CallToolResult> Filter(
         McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
@@ -28,11 +28,10 @@ internal static class McpArgumentGuard
             if (arguments is { Count: > 0 })
             {
                 var protocolTool = tool.ProtocolTool;
-                var schema = McpToolSchema.GetInputSchema(protocolTool);
-                var unknown = FindUnknownArgument(schema, arguments.Keys);
+                var properties = GetProperties(McpToolSchema.GetInputSchema(protocolTool));
+                var unknown = FindUnknownArgumentInProperties(properties, arguments.Keys);
                 if (unknown != null)
                 {
-                    var properties = GetProperties(schema);
                     var names = properties.ValueKind == JsonValueKind.Object
                         ? properties.EnumerateObject().Select(property => property.Name)
                         : [];
@@ -41,11 +40,10 @@ internal static class McpArgumentGuard
                         McpErrorCode.InvalidParams));
                 }
 
-                var declared = schema.GetProperty("properties");
                 foreach (var (name, value) in arguments)
                 {
                     var parameterType = McpToolSchema.GetParameterType(protocolTool.Name, name);
-                    if (FindTypeError(declared.GetProperty(name), value, parameterType) is { } error)
+                    if (FindTypeError(properties.GetProperty(name), value, parameterType) is { } error)
                         return McpErrorMapper.ToToolResult(new McpProtocolException(
                             $"parameter '{name}{error.Path}' for {protocolTool.Name} must be {error.Expected}.",
                             McpErrorCode.InvalidParams));
@@ -106,8 +104,10 @@ internal static class McpArgumentGuard
                      (parameterType == typeof(long) || parameterType == typeof(long?)
                          ? value.TryGetInt64(out _)
                          : value.TryGetInt32(out _)),
+        "number" => value.ValueKind == JsonValueKind.Number,
         "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "array" => value.ValueKind == JsonValueKind.Array,
+        "object" => value.ValueKind == JsonValueKind.Object,
         "null" => value.ValueKind == JsonValueKind.Null,
         _ => true
     };
@@ -116,8 +116,10 @@ internal static class McpArgumentGuard
     {
         "string" => "a string",
         "integer" => "an integer",
+        "number" => "a number",
         "boolean" => "a boolean",
         "array" => "an array",
-        _ => "null"
+        "object" => "an object",
+        _ => type ?? "null"
     };
 }
