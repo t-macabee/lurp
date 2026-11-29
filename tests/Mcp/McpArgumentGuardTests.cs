@@ -74,6 +74,10 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     [InlineData("lurp_diagnostics", """{"include_generated":null}""", "include_generated", "a boolean")]
     [InlineData("lurp_status", """{"documents":"a.cs"}""", "documents", "an array")]
     [InlineData("lurp_status", """{"documents":["a.cs",1]}""", "documents[1]", "a string")]
+    [InlineData("lurp_impact", """{"symbol":"Demo.Foo.Bar","kinds":[null]}""", "kinds[0]", "a string")]
+    [InlineData("lurp_impact", """{"symbol":"Demo.Foo.Bar","provenance":[null]}""", "provenance[0]", "a string")]
+    [InlineData("lurp_status", """{"projects":[null],"sections":"manifest"}""", "projects[0]", "a string")]
+    [InlineData("lurp_context", """{"symbol":"Demo.Foo.Bar","affected_project":[null]}""", "affected_project[0]", "a string")]
     public async Task Serve_WrongArgumentType_ReturnsNamedError(string tool, string json, string parameter, string expectedType)
     {
         IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);

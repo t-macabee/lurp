@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -21,10 +22,16 @@ internal static class McpToolSchema
             .Select(parameter => parameter.Name!)
             .ToArray(), StringComparer.Ordinal);
 
+    private static readonly ConcurrentDictionary<string, Lazy<JsonElement>> InputSchemas = new(StringComparer.Ordinal);
+
     internal static Type? GetParameterType(string toolName, string parameterName) =>
         ToolParameters.TryGetValue(toolName, out var parameters)
             ? parameters.FirstOrDefault(parameter => parameter.Name == parameterName)?.ParameterType
             : null;
+
+    internal static JsonElement GetInputSchema(Tool tool) => InputSchemas.GetOrAdd(tool.Name,
+        static (name, inputSchema) => new Lazy<JsonElement>(() => NormalizeInputSchema(name, inputSchema)),
+        tool.InputSchema).Value;
 
     internal static McpRequestHandler<ListToolsRequestParams, ListToolsResult> ListToolsFilter(
         McpRequestHandler<ListToolsRequestParams, ListToolsResult> next) =>
@@ -32,18 +39,19 @@ internal static class McpToolSchema
         {
             var result = await next(context, cancellationToken);
             foreach (var tool in result.Tools)
-            {
-                RequiredParameters.TryGetValue(tool.Name, out var required);
-                var schema = JsonSerializer.Deserialize<JsonObject>(tool.InputSchema)!;
-                if (required is { Length: > 0 })
-                    schema["required"] = new JsonArray(required.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
-
-                DropNullArrayElements(schema);
-
-                tool.InputSchema = JsonSerializer.SerializeToElement(schema);
-            }
+                tool.InputSchema = GetInputSchema(tool);
             return result;
         };
+
+    private static JsonElement NormalizeInputSchema(string toolName, JsonElement inputSchema)
+    {
+        var schema = JsonSerializer.Deserialize<JsonObject>(inputSchema)!;
+        if (RequiredParameters.TryGetValue(toolName, out var required) && required.Length > 0)
+            schema["required"] = new JsonArray(required.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
+
+        DropNullArrayElements(schema);
+        return JsonSerializer.SerializeToElement(schema);
+    }
 
     // The SDK advertises string[]? items as ["string","null"]. No tool accepts a null element.
     private static void DropNullArrayElements(JsonObject schema)

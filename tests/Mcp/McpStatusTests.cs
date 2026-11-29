@@ -886,7 +886,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         Assert.NotEmpty(McpArgumentGuardTests.AssertToolError(await Call(docPath)));
         Assert.NotEmpty(McpArgumentGuardTests.AssertToolError(await Call(new object[] { 1, new { a = 1 } })));
         string?[] nullDocument = [null];
-        Assert.Equal("documents contains an empty path.",
+        Assert.Equal("parameter 'documents[0]' for lurp_status must be a string.",
             McpArgumentGuardTests.AssertToolError(await Call(nullDocument)));
         string[] blankDocument = [""];
         Assert.Equal("documents contains an empty path.",

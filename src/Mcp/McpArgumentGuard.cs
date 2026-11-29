@@ -28,7 +28,7 @@ internal static class McpArgumentGuard
             if (arguments is { Count: > 0 })
             {
                 var protocolTool = tool.ProtocolTool;
-                var schema = protocolTool.InputSchema;
+                var schema = McpToolSchema.GetInputSchema(protocolTool);
                 var unknown = FindUnknownArgument(schema, arguments.Keys);
                 if (unknown != null)
                 {
