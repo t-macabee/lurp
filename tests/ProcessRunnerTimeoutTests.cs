@@ -25,33 +25,71 @@ public sealed class ProcessRunnerTimeoutTests
 
         var outcome = ProcessRunner.Run(["sh", "-c", "printf before; exec sleep 30"], 500);
         Assert.True(outcome.TimedOut);
+        Assert.Equal(-1, outcome.ExitCode);
         Assert.True(outcome.WallMs < 3000);
         Assert.Equal("before", outcome.Stdout);
     }
 
     [Fact]
-    public void ChildExitingAtDeadline_IsNotReportedAsTimeout()
+    public void ChildOutlivingDeadline_DoesNotReportExitCode()
     {
         if (!OperatingSystem.IsLinux())
             return;
 
-        // The child writes 128 KiB and exits near the deadline. A drain wait of zero
-        // milliseconds must not mark this run as timed out with a truncated stream.
+        // The child exits well after the deadline. The run must report the timeout at
+        // the deadline instead of extending the wait and reporting the child's exit.
+        var outcome = ProcessRunner.Run(["sh", "-c", "sleep 0.2"], 100);
+        Assert.True(outcome.TimedOut);
+        Assert.Equal(-1, outcome.ExitCode);
+        Assert.True(outcome.WallMs < 1000, $"the run took {outcome.WallMs} ms for a 100 ms timeout");
+    }
+
+    [Fact]
+    public void ChildExitingNearDeadline_IsReportedConsistently()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        // The child writes 128 KiB and exits near the deadline, so a run can either
+        // finish or time out. A completed run must carry the whole stream, and a timed
+        // out run must never report the child's exit code.
+        var argv = new[] { "sh", "-c", "sleep 0.05; head -c 131072 /dev/zero | tr '\\0' 'A'" };
+
+        // Calibrate against this host. A fixed 50-65 ms window can miss the child
+        // entirely on a loaded machine, which would let the sweep pass without a
+        // single completed run.
+        var baseline = ProcessRunner.Run(argv, 5000);
+        Assert.False(baseline.TimedOut, "the baseline run timed out");
+        Assert.Equal(0, baseline.ExitCode);
+        Assert.Equal(131072, baseline.Stdout.Length);
+
+        var baselineMs = (int)Math.Max(1, baseline.WallMs);
+        var spread = Math.Max(20, baselineMs / 4);
+        var firstTimeoutMs = Math.Max(1, baselineMs - spread);
+        var lastTimeoutMs = baselineMs + spread;
+        var step = Math.Max(1, (lastTimeoutMs - firstTimeoutMs) / 20);
         var failures = new List<string>();
+        var completed = 0;
         for (var attempt = 0; attempt < 5; attempt++)
         {
-            for (var timeoutMs = 50; timeoutMs <= 65; timeoutMs++)
+            for (var timeoutMs = firstTimeoutMs; timeoutMs <= lastTimeoutMs; timeoutMs += step)
             {
-                var outcome = ProcessRunner.Run(
-                    ["sh", "-c", "sleep 0.05; head -c 131072 /dev/zero | tr '\\0' 'A'"],
-                    timeoutMs);
-                if (outcome.ExitCode != 0)
+                var outcome = ProcessRunner.Run(argv, Math.Max(1, timeoutMs));
+                if (outcome.TimedOut)
+                {
+                    if (outcome.ExitCode != -1)
+                        failures.Add($"attempt={attempt} timeoutMs={timeoutMs} timedOut with exit code {outcome.ExitCode}");
                     continue;
-                if (outcome.TimedOut || outcome.Stdout.Length != 131072)
-                    failures.Add($"attempt={attempt} timeoutMs={timeoutMs} timedOut={outcome.TimedOut} stdout={outcome.Stdout.Length}");
+                }
+
+                completed++;
+                if (outcome.ExitCode != 0 || outcome.Stdout.Length != 131072)
+                    failures.Add($"attempt={attempt} timeoutMs={timeoutMs} exitCode={outcome.ExitCode} stdout={outcome.Stdout.Length}");
             }
         }
 
+        if (completed == 0)
+            failures.Add($"every run timed out in a sweep around the {baselineMs} ms baseline");
         Assert.True(failures.Count == 0, string.Join("; ", failures));
     }
 

@@ -564,6 +564,7 @@ public sealed class WorkspaceInfo
         Solution solution, string gitRoot)
     {
         var map = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        var cacheRoot = Path.GetFullPath(LurpCache.CacheRoot());
 
         foreach (var project in solution.Projects)
         {
@@ -573,10 +574,8 @@ public sealed class WorkspaceInfo
                 if (string.IsNullOrEmpty(document.FilePath))
                     continue;
 
-                var cacheRoot = Path.GetFullPath(LurpCache.CacheRoot());
-                var cacheRelative = Path.GetRelativePath(cacheRoot, document.FilePath);
-                var relativePath = !Path.IsPathRooted(cacheRelative) && cacheRelative != ".." &&
-                                   !cacheRelative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                var cacheRelative = LurpCache.TryGetCacheRelativePath(document.FilePath, cacheRoot);
+                var relativePath = cacheRelative is not null
                     ? "lurp-cache/" + PathNormalizer.ToForwardSlash(cacheRelative)
                     : PathNormalizer.ToGitRelative(document.FilePath, gitRoot);
                 hashes[relativePath] = TryComputeFileHash(document.FilePath) ?? "unreadable";

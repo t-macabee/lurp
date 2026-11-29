@@ -110,7 +110,7 @@ internal sealed class WorkspaceBuildInputs
                     continue;
 
                 var fullPath = Path.GetFullPath(path);
-                if (!IsInsideCacheRoot(fullPath, cacheRoot))
+                if (!LurpCache.IsInsideCacheRoot(fullPath, cacheRoot))
                     AddHash(fullPath, allowMissing: true);
             }
         }
@@ -120,41 +120,35 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
-    private static bool IsInsideCacheRoot(string fullPath, string cacheRoot)
-    {
-        var relativePath = Path.GetRelativePath(cacheRoot, fullPath);
-        return !Path.IsPathRooted(relativePath) && relativePath != ".." &&
-               !relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
-
     /// <summary>
     ///     Compares the stored input hashes with the current files. The method is
-    ///     read-only: it never adds a key to <see cref="_hashes" />. A stored key that
-    ///     the directory walk did not visit (an analyzer <c>.dll</c> reference) is
-    ///     hashed into a local comparison map. A removed input must not stay in the
-    ///     next saved snapshot.
+    ///     read-only: it never adds a key to <see cref="_hashes" />. Captured keys are
+    ///     checked first so a changed or added file short-circuits. A stored key that the
+    ///     directory walk did not visit (an analyzer <c>.dll</c> file or an unwalked
+    ///     analyzer-config file) is then hashed from disk. A removed input must not
+    ///     stay in the next saved snapshot.
     /// </summary>
     public bool Matches(IReadOnlyDictionary<string, string> stored)
     {
         if (_captureFailed || stored.Count == 0)
             return false;
 
-        var comparison = new Dictionary<string, string>(_hashes, PathNormalizer.PathComparer);
+        if (!_sampledExternalProjects.All(_hashes.ContainsKey) ||
+            !_hashes.All(input => stored.TryGetValue(input.Key, out var storedHash) &&
+                                  string.Equals(input.Value, storedHash, StringComparison.Ordinal)))
+            return false;
+
         foreach (var (path, hash) in stored)
         {
-            if (comparison.ContainsKey(path))
+            if (_hashes.ContainsKey(path))
                 continue;
 
             var currentHash = TryHashFile(Path.GetFullPath(path, _root));
             if (currentHash is null || !string.Equals(currentHash, hash, StringComparison.Ordinal))
                 return false;
-
-            comparison[path] = currentHash;
         }
 
-        return stored.Count == comparison.Count &&
-               _sampledExternalProjects.All(comparison.ContainsKey) &&
-               comparison.All(input => stored.TryGetValue(input.Key, out var hash) && hash == input.Value);
+        return true;
     }
 
     public IReadOnlyDictionary<string, string> ForLoadedProjects(IEnumerable<string> paths)

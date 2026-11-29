@@ -46,4 +46,43 @@ public sealed class LurpCacheTests
         Assert.Equal(fromIdentity, IndexRunLock.NormalizeKey(@"c:\LURP-PIN\FIXED.SLN"));
         Assert.Equal(fromIdentity, PathIdentity.CanonicalKey(@"c:\LURP-PIN\FIXED.SLN"));
     }
+
+    // The containment rule is what keeps the redirect files under the cache root out of
+    // the build-input hash set, and lets the analyzer-config map spell the same files as
+    // "lurp-cache/...". Both call sites now delegate here, so the rule is pinned once.
+    [Fact]
+    public void TryGetCacheRelativePath_PathUnderRoot_ReturnsTheRelativePath()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "lurp-containment-tests", "lurp");
+
+        Assert.Equal(
+            Path.Combine("obj", "x.g.props"),
+            LurpCache.TryGetCacheRelativePath(Path.Combine(root, "obj", "x.g.props"), root));
+        Assert.Equal(".", LurpCache.TryGetCacheRelativePath(root, root));
+        Assert.True(LurpCache.IsInsideCacheRoot(Path.Combine(root, "x.g.props"), root));
+    }
+
+    [Fact]
+    public void TryGetCacheRelativePath_OutsideTheRoot_ReturnsNull()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "lurp-containment-tests");
+        var root = Path.Combine(parent, "lurp");
+
+        // The ancestor itself, and a sibling whose name only shares the root's prefix,
+        // are not under the root.
+        Assert.Null(LurpCache.TryGetCacheRelativePath(parent, root));
+        Assert.Null(LurpCache.TryGetCacheRelativePath(Path.Combine(parent, "lurp-extra", "x.g.props"), root));
+        Assert.Null(LurpCache.TryGetCacheRelativePath(Path.Combine(root, "..", "other", "x.g.props"), root));
+        Assert.False(LurpCache.IsInsideCacheRoot(Path.Combine(parent, "lurp-extra", "x.g.props"), root));
+    }
+
+    [SkippableFact]
+    public void TryGetCacheRelativePath_Windows_IgnoresCaseLikeTheFileSystem()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows path comparison is case-insensitive.");
+
+        Assert.NotNull(LurpCache.TryGetCacheRelativePath(
+            @"C:\Users\me\AppData\Local\LURP\obj\x.g.props",
+            @"c:\users\me\appdata\local\lurp"));
+    }
 }

@@ -49,11 +49,6 @@ internal static class ProcessRunner
             if (Environment.TickCount64 < deadline)
                 continue;
 
-            // The child can exit just after the deadline. Wait a short grace before
-            // the run counts as a timeout and the harness kills the process tree.
-            if (process.WaitForExit(PostExitDrainGraceMs))
-                break;
-
             timedOut = true;
             break;
         }
@@ -73,7 +68,9 @@ internal static class ProcessRunner
             catch (Win32Exception) { }
         }
 
-        var exitCode = process.HasExited ? process.ExitCode : -1;
+        // A timed-out run reports no exit code even when the child won the race with
+        // the kill and exited on its own after the deadline.
+        var exitCode = timedOut ? -1 : (process.HasExited ? process.ExitCode : -1);
         stopwatch.Stop();
         return new RunOutcome(stopwatch.ElapsedMilliseconds, peakBytes, exitCode, timedOut, Snapshot(stdout), Snapshot(stderr));
     }

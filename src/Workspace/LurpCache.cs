@@ -94,6 +94,29 @@ internal static class LurpCache
     }
 
     /// <summary>
+    ///     The <paramref name="fullPath" /> relative to <paramref name="cacheRoot" />
+    ///     (from <see cref="CacheRoot" />), or <see langword="null" /> when the path
+    ///     lies outside the cache root. Callers that test many paths resolve the root
+    ///     once and pass it in, so the containment rule lives here and cannot drift
+    ///     between the build-input capture and the analyzer-config map.
+    ///     <see cref="Path.GetRelativePath" /> compares with the OS case rule, and the
+    ///     <c>..</c> test runs on <see cref="Path.DirectorySeparatorChar" />, which is
+    ///     what that method emits.
+    /// </summary>
+    public static string? TryGetCacheRelativePath(string fullPath, string cacheRoot)
+    {
+        var relativePath = Path.GetRelativePath(cacheRoot, fullPath);
+        return Path.IsPathRooted(relativePath) || relativePath == ".." ||
+               relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            ? null
+            : relativePath;
+    }
+
+    /// <summary>Whether <paramref name="fullPath" /> lies under <paramref name="cacheRoot" />.</summary>
+    public static bool IsInsideCacheRoot(string fullPath, string cacheRoot) =>
+        TryGetCacheRelativePath(fullPath, cacheRoot) is not null;
+
+    /// <summary>
     ///     Global properties for <c>MSBuildWorkspace.Create</c> that redirect every
     ///     project's design-time intermediates into the cache instead of the target
     ///     tree. The <c>CustomAfterDirectoryBuildProps</c> props file (stage 1) chains
