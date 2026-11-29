@@ -6,16 +6,15 @@ using ModelContextProtocol.Server;
 namespace Lurp.Mcp;
 
 /// <summary>
-///     Rejects a tool argument whose name the tool's input schema does not declare,
-///     as the CLI rejects an unknown flag. Without it a typo (<c>max_depht</c>) runs
-///     the tool with the default and answers a different question.
+///     Checks tool argument names and JSON types before the SDK reads the arguments.
 /// </summary>
 internal static class McpArgumentGuard
 {
     internal static string? FindUnknownArgument(JsonElement inputSchema, IEnumerable<string> argumentNames)
     {
-        var declared = DeclaredNames(inputSchema);
-        return argumentNames.FirstOrDefault(name => !declared.Contains(name));
+        var properties = GetProperties(inputSchema);
+        return argumentNames.FirstOrDefault(name =>
+            properties.ValueKind != JsonValueKind.Object || !properties.TryGetProperty(name, out _));
     }
 
     internal static McpRequestHandler<CallToolRequestParams, CallToolResult> Filter(
@@ -28,12 +27,29 @@ internal static class McpArgumentGuard
             var arguments = context.Params?.Arguments;
             if (arguments is { Count: > 0 })
             {
-                var schema = tool.ProtocolTool.InputSchema;
+                var protocolTool = tool.ProtocolTool;
+                var schema = protocolTool.InputSchema;
                 var unknown = FindUnknownArgument(schema, arguments.Keys);
                 if (unknown != null)
+                {
+                    var properties = GetProperties(schema);
+                    var names = properties.ValueKind == JsonValueKind.Object
+                        ? properties.EnumerateObject().Select(property => property.Name)
+                        : [];
                     return McpErrorMapper.ToToolResult(new McpProtocolException(
-                        $"unknown parameter '{unknown}' for {tool.ProtocolTool.Name}. Valid parameters: {string.Join(", ", DeclaredNames(schema))}.",
+                        $"unknown parameter '{unknown}' for {protocolTool.Name}. Valid parameters: {string.Join(", ", names)}.",
                         McpErrorCode.InvalidParams));
+                }
+
+                var declared = schema.GetProperty("properties");
+                foreach (var (name, value) in arguments)
+                {
+                    var parameterType = McpToolSchema.GetParameterType(protocolTool.Name, name);
+                    if (FindTypeError(declared.GetProperty(name), value, parameterType) is { } error)
+                        return McpErrorMapper.ToToolResult(new McpProtocolException(
+                            $"parameter '{name}{error.Path}' for {protocolTool.Name} must be {error.Expected}.",
+                            McpErrorCode.InvalidParams));
+                }
             }
 
             try
@@ -46,8 +62,62 @@ internal static class McpArgumentGuard
             }
         };
 
-    private static HashSet<string> DeclaredNames(JsonElement inputSchema) =>
+    private static JsonElement GetProperties(JsonElement inputSchema) =>
         inputSchema.ValueKind == JsonValueKind.Object && inputSchema.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object
-            ? properties.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal)
-            : [];
+            ? properties
+            : default;
+
+    private static (string Path, string Expected)? FindTypeError(
+        JsonElement schema, JsonElement value, Type? parameterType)
+    {
+        if (schema.ValueKind != JsonValueKind.Object || !schema.TryGetProperty("type", out var type))
+            return null;
+
+        if (type.ValueKind == JsonValueKind.String && !MatchesType(type.GetString(), value, parameterType))
+            return ("", DescribeType(type.GetString()));
+
+        if (type.ValueKind == JsonValueKind.Array &&
+            !type.EnumerateArray().Any(option => MatchesType(option.GetString(), value, parameterType)))
+        {
+            var expected = type.EnumerateArray().Select(option => option.GetString())
+                .Where(option => option != "null" || type.GetArrayLength() == 1).Select(DescribeType);
+            return ("", string.Join(" or ", expected));
+        }
+
+        if (value.ValueKind == JsonValueKind.Array && schema.TryGetProperty("items", out var items))
+        {
+            var elementType = parameterType?.GetElementType();
+            var index = 0;
+            foreach (var element in value.EnumerateArray())
+            {
+                if (FindTypeError(items, element, elementType) is { } error)
+                    return ($"[{index}]{error.Path}", error.Expected);
+                index++;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesType(string? type, JsonElement value, Type? parameterType) => type switch
+    {
+        "string" => value.ValueKind == JsonValueKind.String,
+        "integer" => value.ValueKind == JsonValueKind.Number &&
+                     (parameterType == typeof(long) || parameterType == typeof(long?)
+                         ? value.TryGetInt64(out _)
+                         : value.TryGetInt32(out _)),
+        "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+        "array" => value.ValueKind == JsonValueKind.Array,
+        "null" => value.ValueKind == JsonValueKind.Null,
+        _ => true
+    };
+
+    private static string DescribeType(string? type) => type switch
+    {
+        "string" => "a string",
+        "integer" => "an integer",
+        "boolean" => "a boolean",
+        "array" => "an array",
+        _ => "null"
+    };
 }

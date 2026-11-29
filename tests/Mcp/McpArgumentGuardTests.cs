@@ -5,7 +5,6 @@ using Lurp.Parity.Shared;
 
 namespace Lurp.Tests.Mcp;
 
-/// <summary>R105: an MCP argument name that the tool's input schema does not declare is rejected.</summary>
 public sealed class McpArgumentGuardTests : IntegrationTestBase
 {
     private static readonly JsonElement Schema = JsonDocument.Parse("""
@@ -35,7 +34,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     {
         IndexedDirFixture.Create(1, stalePin: false, out _, out var snapshotId, outputDir: TestDir);
 
-        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools", $"--output-dir={TestDir}"));
         var timeout = TimeSpan.FromSeconds(30);
         await server.Client.InitializeAsync("test", timeout);
 
@@ -48,6 +47,9 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var badLimit = await Call("lurp_search", new { query = "Foo", limit = 0 });
         Assert.Equal("limit must be a positive integer.", AssertToolError(badLimit));
 
+        var badAnnotation = await Call("lurp_retract_annotation", new { annotation_id = long.MinValue });
+        Assert.Equal("annotation_id must be a positive integer.", AssertToolError(badAnnotation));
+
         var missing = await Call("lurp_find_symbol", new { symbol = "Nope.Nope" });
         Assert.Equal($"Symbol 'Nope.Nope' not found in snapshot '{snapshotId}'. {HandlerBootstrap.AcceptedSymbolFormsText}",
             AssertToolError(missing));
@@ -56,8 +58,36 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         Assert.True(unknown.TryGetProperty("error", out _));
         Assert.False(unknown.TryGetProperty("result", out _));
 
-        var good = await server.Client.CallToolAsync("lurp_search", new { query = "Foo" });
+        var good = await server.Client.CallToolAsync("lurp_search", new { query = "Foo", limit = (int?)null });
         Assert.NotEmpty(good.GetProperty("content").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("lurp_refresh", """{"ack":false}""", "ack", "a string")]
+    [InlineData("lurp_grep", """{"limit":"abc"}""", "limit", "an integer")]
+    [InlineData("lurp_impact", """{"max_depth":true}""", "max_depth", "an integer")]
+    [InlineData("lurp_grep", """{"limit":1.5}""", "limit", "an integer")]
+    [InlineData("lurp_grep", """{"limit":1.0}""", "limit", "an integer")]
+    [InlineData("lurp_grep", """{"limit":2147483648}""", "limit", "an integer")]
+    [InlineData("lurp_retract_annotation", """{"annotation_id":9223372036854775808}""", "annotation_id", "an integer")]
+    [InlineData("lurp_grep", """{"ignore_case":1}""", "ignore_case", "a boolean")]
+    [InlineData("lurp_diagnostics", """{"include_generated":null}""", "include_generated", "a boolean")]
+    [InlineData("lurp_status", """{"documents":"a.cs"}""", "documents", "an array")]
+    [InlineData("lurp_status", """{"documents":["a.cs",1]}""", "documents[1]", "a string")]
+    public async Task Serve_WrongArgumentType_ReturnsNamedError(string tool, string json, string parameter, string expectedType)
+    {
+        IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
+
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        using var arguments = JsonDocument.Parse(json);
+        var response = await server.Client.SendAsync("tools/call", new { name = tool, arguments = arguments.RootElement }, timeout);
+
+        Assert.Equal($"parameter '{parameter}' for {tool} must be {expectedType}.", AssertToolError(response));
+        Assert.Equal(0, server.Close(5000));
+        Assert.DoesNotContain("JsonException", server.Stderr, StringComparison.Ordinal);
     }
 
     internal static string AssertToolError(JsonElement response)

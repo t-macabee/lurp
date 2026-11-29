@@ -8,15 +8,23 @@ namespace Lurp.Mcp;
 
 internal static class McpToolSchema
 {
-    private static readonly Dictionary<string, string[]> RequiredParameters = McpServeHandler.ReadToolTypes
+    private static readonly Dictionary<string, ParameterInfo[]> ToolParameters = McpServeHandler.ReadToolTypes
         .Concat(McpServeHandler.WriteToolTypes)
         .SelectMany(type => type.GetMethods())
         .Select(method => (Method: method, Tool: method.GetCustomAttribute<McpServerToolAttribute>()))
         .Where(entry => entry.Tool is not null)
-        .ToDictionary(entry => entry.Tool!.Name!, entry => entry.Method.GetParameters()
+        .ToDictionary(entry => entry.Tool!.Name!, entry => entry.Method.GetParameters(), StringComparer.Ordinal);
+
+    private static readonly Dictionary<string, string[]> RequiredParameters = ToolParameters
+        .ToDictionary(entry => entry.Key, entry => entry.Value
             .Where(parameter => parameter.IsDefined(typeof(McpRequiredAttribute)))
             .Select(parameter => parameter.Name!)
             .ToArray(), StringComparer.Ordinal);
+
+    internal static Type? GetParameterType(string toolName, string parameterName) =>
+        ToolParameters.TryGetValue(toolName, out var parameters)
+            ? parameters.FirstOrDefault(parameter => parameter.Name == parameterName)?.ParameterType
+            : null;
 
     internal static McpRequestHandler<ListToolsRequestParams, ListToolsResult> ListToolsFilter(
         McpRequestHandler<ListToolsRequestParams, ListToolsResult> next) =>
