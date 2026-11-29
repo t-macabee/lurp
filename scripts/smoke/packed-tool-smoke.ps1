@@ -244,7 +244,7 @@ function Test-WindowsServeRestart {
     & dotnet restore $wr3Solution 2>&1 | Out-String | Out-Null
     Assert-True ($LASTEXITCODE -eq 0) "WR3: dotnet restore failed with exit code $LASTEXITCODE"
     $baseline = Invoke-Lurp @('--mode=index', "--solution=$wr3Solution", "--output-dir=$wr3Db", '--strategy=full')
-    Assert-True ($baseline.Text -match 'Index complete for snapshot') 'WR3: baseline index did not complete'
+    Assert-True ($baseline.Text -match '(?m)^Index complete\. Snapshot: ') 'WR3: baseline index did not complete'
 
     $first = Start-Serve -Solution $wr3Solution -OutDir $wr3Db -WriteTools
     $firstChildren = @()
@@ -356,7 +356,7 @@ $help = Invoke-Lurp @('--help')
 Assert-True ($help.Text -match 'MODES') 'help output does not contain the MODES block'
 
 $index1 = Invoke-Lurp @('--mode=index', "--solution=$solutionPath", "--output-dir=$DbDir", '--strategy=full')
-Assert-True ($index1.Text -match 'Index complete for snapshot') 'full index did not report a completed snapshot'
+Assert-True ($index1.Text -match '(?m)^Index complete\. Snapshot: ') 'full index did not report a completed snapshot'
 $dbPath = Join-Path $DbDir 'index.db'
 Assert-True (Test-Path $dbPath) "index.db not created at $dbPath"
 
@@ -467,7 +467,8 @@ $null = Invoke-Lurp @('--mode=pin-snapshot', '--clear', "--output-dir=$DbDir")
 
 Add-Content (Join-Path $srcDir 'App' 'Lib.cs') '// smoke edit'
 $index2 = Invoke-Lurp @('--mode=index', "--solution=$solutionPath", "--output-dir=$DbDir")
-Assert-True ($index2.Text -match 'Incremental index complete') 'incremental index did not complete'
+Assert-True ($index2.Text -match '(?m)^Index complete\. Snapshot: ') 'incremental index did not complete'
+Assert-True ($index2.Text -match 'Total time \(incremental\):') 'index did not use the incremental strategy'
 $status2 = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=status', "--output-dir=$DbDir", '--output=json')).Text
 $snapshot2 = $status2.latest_snapshot_id
 Assert-True ($snapshot2 -ne $snapshot1) 'incremental index did not produce a new snapshot id'
@@ -605,7 +606,7 @@ if ($SkipKillTest) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet restore $killSolution failed with exit code $LASTEXITCODE" }
 
     $killIndex = Invoke-Lurp @('--mode=index', "--solution=$killSolution", "--output-dir=$killDbDir", '--strategy=full')
-    Assert-True ($killIndex.Text -match 'Index complete for snapshot') 'kill-test baseline index did not complete'
+    Assert-True ($killIndex.Text -match '(?m)^Index complete\. Snapshot: ') 'kill-test baseline index did not complete'
 
     $killServe = Start-Serve -Solution $killSolution -OutDir $killDbDir -WriteTools
     try {

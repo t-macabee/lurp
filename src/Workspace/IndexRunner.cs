@@ -58,9 +58,7 @@ public static class IndexRunner
                 store.MarkSnapshotSelected(builtSnapshot.SnapshotId, runStartedAtUtc);
                 PruneAndRecord(store, sink, null);
 
-                totalSw.Stop();
-                sink.WriteLine($"  Total time (incremental): {totalSw.ElapsedMilliseconds} ms");
-                return builtSnapshot.SnapshotId;
+                return WriteCompletion(sink, builtSnapshot.SnapshotId, "incremental", totalSw);
             }
         }
 
@@ -121,10 +119,7 @@ public static class IndexRunner
                         incrementalTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, precheckElapsed));
                     PruneAndRecord(store, sink, result.SnapshotWritten ? result.NewSnapshotId : null, incrementalTimings);
 
-                    totalSw.Stop();
-
-                    sink.WriteLine($"  Total time (incremental): {totalSw.ElapsedMilliseconds} ms");
-                    return result.NewSnapshotId;
+                    return WriteCompletion(sink, result.NewSnapshotId, "incremental", totalSw);
                 }
                 catch (FullRebuildRequiredException ex)
                 {
@@ -147,11 +142,8 @@ public static class IndexRunner
 
         PruneAndRecord(store, sink, newSnapshotId);
 
-        totalSw.Stop();
-
-        var runKind = newSnapshotId is null ? "snapshot reused, nothing rebuilt" : "full rebuild";
-        sink.WriteLine($"  Total time ({runKind}): {totalSw.ElapsedMilliseconds} ms");
-        return selectedId;
+        var runKind = built ? "full rebuild" : "snapshot reused, nothing rebuilt";
+        return WriteCompletion(sink, selectedId, runKind, totalSw);
     }
 
     private static async Task<(string SelectedSnapshotId, bool Built)> RunFullIndexAsync(
@@ -365,7 +357,6 @@ public static class IndexRunner
             sink.WriteLine("done.");
             swFts.Stop();
             timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.FtsBuild, swFts.ElapsedMilliseconds));
-            sink.WriteLine($"Index complete for snapshot {snapshotIdStr}");
 
             IndexFinalization.RefreshPlannerStatistics(store, sink, timings);
 
@@ -486,7 +477,6 @@ public static class IndexRunner
     private static void WriteIncrementalSummary(SqliteIndexStore store, IOutputSink sink, IncrementalIndexer.IncrementalResult result)
     {
         sink.WriteLine();
-        sink.WriteLine($"Incremental index complete. Snapshot: {result.NewSnapshotId}");
         sink.WriteLine($"  Previous snapshot: {result.PreviousSnapshotId}");
         sink.WriteLine($"  documents_changed_this_run:          {result.ChangedDocumentCount}      documents_in_snapshot: {result.DocumentsInSnapshot}");
         sink.WriteLine($"  projects_reextracted_this_run:       {result.ProjectsReextracted}/{result.ProjectsInSnapshot}");
@@ -498,5 +488,13 @@ public static class IndexRunner
             sink.WriteErrorLine(warning);
         sink.WriteLine($"  diagnostics_extracted_this_run:      {result.DiagnosticsExtracted}      diagnostics_in_snapshot: {store.CountDiagnostics(result.NewSnapshotId)}");
         sink.WriteLine($"  Schema v{MigrationRunner.LatestVersion}");
+    }
+
+    private static string WriteCompletion(IOutputSink sink, string snapshotId, string runKind, Stopwatch totalSw)
+    {
+        totalSw.Stop();
+        sink.WriteLine($"Index complete. Snapshot: {snapshotId}");
+        sink.WriteLine($"  Total time ({runKind}): {totalSw.ElapsedMilliseconds} ms");
+        return snapshotId;
     }
 }

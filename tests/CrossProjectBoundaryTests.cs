@@ -34,7 +34,7 @@ public sealed class CrossProjectBoundaryTests
             var output = index.Stdout + index.Stderr;
 
             Assert.True(index.ExitCode == 0, $"full index exited {index.ExitCode}:\n{output}");
-            Assert.Contains("Index complete for snapshot", index.Stdout);
+            Assert.Contains("Index complete. Snapshot: ", index.Stdout);
             Assert.Contains("VbLib", output);
             Assert.Contains("non_csharp_projects", output);
         }

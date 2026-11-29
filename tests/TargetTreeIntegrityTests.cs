@@ -59,11 +59,10 @@ public sealed class TargetTreeIntegrityTests
 
             // ── Every CLI mode, all resolving the default output directory from --solution= ──
             var index = Cli(IndexTimeout, "--mode=index", $"--solution={solutionPath}", "--strategy=full");
-            Assert.Contains("Index complete for snapshot", index.Stdout);
-
             var status = Cli(CliTimeout, "--mode=status", $"--solution={solutionPath}", "--output=json");
             using var statusDoc = JsonDocument.Parse(status.Stdout);
             var snapshotId = statusDoc.RootElement.GetProperty("latest_snapshot_id").GetString()!;
+            Assert.Contains($"Index complete. Snapshot: {snapshotId}", index.Stdout);
 
             var find = Cli(CliTimeout, "--mode=find-symbol", "--symbol=CallShapes.App.ShapeCallers.FromQueryLambda",
                 $"--solution={solutionPath}", "--output=json", "--quiet");

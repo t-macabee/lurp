@@ -758,6 +758,8 @@ Behavior:
 
 ## Snapshot Lifecycle
 
+After a successful full, incremental, or reuse run, the index command prints the selected snapshot ID as `Index complete. Snapshot: <id>`.
+
 An existing snapshot's indexed facts are immutable. Later runs update `selected_at_utc` to record selection and refresh build-input rows to record freshness. Both are metadata outside the snapshot identity. The latest snapshot of a workspace is the one that the most recent successful index run built or reused. Each indexing run *normally* creates a new snapshot when content changes; incremental indexing creates a new snapshot when content changes and does not modify the previous one. When the [snapshot identity inputs](ARCHITECTURE.md#3-storage) are unchanged, a run reuses the existing snapshot; a full run reuses it only if a full run built it.
 
 Before skipping the workspace load, incremental indexing compares the paths and SHA-256 hashes of build inputs observed before MSBuild opens the solution. It checks solution and C# project files, props and targets, `.editorconfig`, `*.globalconfig`, `global.json`, `nuget.config` and `obj/**/project.assets.json` under the solution directory. It also checks loaded project files outside that directory and `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `global.json`, `.editorconfig`, `.globalconfig` and `nuget.config` in each ancestor. After the solution loads, it captures analyzer `.dll` references and analyzer-config files that the walk does not visit, including named `*.globalconfig` files and external `<EditorConfigFiles>`. It also compares the stored excluded-document fingerprints. A change to `--skip-analyzers` or to the `--skip-adapter` set prevents the skip. Other build files added outside the solution directory are outside the precheck's scope.
@@ -767,13 +769,14 @@ Strategy: incremental
 No changes detected. Skipping incremental index.
 Workspace load skipped: stored snapshot is still current.
 
-Incremental index complete. Snapshot: 3a69acadd9659d0f27d349c73d63fb9c
   Previous snapshot: 3a69acadd9659d0f27d349c73d63fb9c
   documents_changed_this_run:          0      documents_in_snapshot: 402
   projects_reextracted_this_run:       0/7
   declarations_extracted_this_run:     0      symbols_in_snapshot: 3658
   edge_relations_after_dedup_this_run: 0      edges_dropped_outside_snapshot_scope: 0 (external=0, compiler_synthesized=0, excluded_document=0, other=0)
                                                                   edge_relations_in_snapshot:          13195
+...
+Index complete. Snapshot: 3a69acadd9659d0f27d349c73d63fb9c
 ```
 
 (eNoteV2, 402 documents). The 3 newest complete snapshots are retained; older ones are pruned automatically.

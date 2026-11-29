@@ -42,7 +42,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         Assert.Contains("Workspace load skipped: stored snapshot is still current.", output);
         Assert.DoesNotContain("Loading solution...", output);
         Assert.Contains("documents_changed_this_run:          0", output);
-        Assert.Contains($"Incremental index complete. Snapshot: {snapshotId}", output);
+        Assert.Contains($"Index complete. Snapshot: {snapshotId}", output);
     }
 
     [Fact]
@@ -113,7 +113,11 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
 
         var output = await RunIncrementalAsync();
 
-        Assert.Equal(1, CountOccurrences(output, "Incremental index complete"));
+        using var store = OpenStore(DbPath);
+        var snapshotId = store.GetLatestSnapshotId();
+        Assert.False(string.IsNullOrEmpty(snapshotId));
+        Assert.Equal(1, CountOccurrences(output, "Index complete. Snapshot: "));
+        Assert.Contains($"Index complete. Snapshot: {snapshotId}", output);
         Assert.Contains("documents_in_snapshot:", output);
         Assert.Contains("projects_reextracted_this_run:", output);
         Assert.True(
@@ -268,7 +272,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         var output = await RunIncrementalAsync();
 
         Assert.Contains("Workspace load skipped", output);
-        Assert.Contains($"Incremental index complete. Snapshot: {originalId}", output);
+        Assert.Contains($"Index complete. Snapshot: {originalId}", output);
     }
 
     [Fact]
