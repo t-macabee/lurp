@@ -139,11 +139,15 @@ public sealed class IndexRunLockTests : IntegrationTestBase
     }
 
     [Fact]
-    public void DatabaseLock_PreservesCaseForMissingOutputDirectory()
+    public void DatabaseLock_IsBesideDatabase()
     {
-        var dbPath = Path.Combine(TestDir, "MyOutput", "index.db");
-        var lockSuffix = Path.DirectorySeparatorChar + Path.Combine("MyOutput", "index.db.lock");
+        var dbPath = Path.Combine(TestDir, "Shared", "Index.db");
+        var lockSuffix = Path.DirectorySeparatorChar + Path.Combine("Shared", "Index.db.lock");
         Assert.EndsWith(lockSuffix, IndexRunLock.GetDatabaseLockFilePath(dbPath), StringComparison.Ordinal);
+
+        using var databaseLock = IndexRunLock.TryAcquireDatabase(dbPath);
+        Assert.NotNull(databaseLock);
+        Assert.True(File.Exists(dbPath + ".lock"));
     }
 
     [Fact]
