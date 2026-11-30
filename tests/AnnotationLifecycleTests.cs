@@ -71,7 +71,7 @@ public sealed class AnnotationLifecycleTests : IntegrationTestBase
             all.AddRange(page.Items);
             cursor = page.NextCursor is null ? null : AnnotationCursor.TryDecode(page.NextCursor);
         } while (cursor is not null);
-        Assert.Equal(new[] { "document annotation", "keep", "new workspace note" }, all.Select(a => a.Value).Order().ToArray());
+        Assert.Equal(["document annotation", "keep", "new workspace note"], all.Select(a => a.Value).Order());
         Assert.Equal(all.Count, all.Select(a => a.AnnotationId).Distinct().Count());
         Assert.True(store.TryRetractAnnotation(original, userId));
         Assert.DoesNotContain(store.GetAnnotations(newer, retainedId), a => a.AnnotationId == userId);

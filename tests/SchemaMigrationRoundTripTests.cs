@@ -29,8 +29,8 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
         Assert.Equal(57, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
         using var store = new SqliteIndexStore(_dbPath);
         store.Open();
-        Assert.Equal(new[] { "one", "two" }, store.GetAnnotations("s1").Select(a => a.Value).Order().ToArray());
-        Assert.Equal(new[] { "one", "two" }, store.GetAnnotations("s2").Select(a => a.Value).Order().ToArray());
+        Assert.Equal(["one", "two"], store.GetAnnotations("s1").Select(a => a.Value).Order());
+        Assert.Equal(["one", "two"], store.GetAnnotations("s2").Select(a => a.Value).Order());
         using var verify = TestDatabase.OpenReadOnly(_dbPath);
         using var query = verify.CreateCommand();
         query.CommandText = "SELECT COUNT(*) FROM annotations WHERE document_path IS NULL;";
