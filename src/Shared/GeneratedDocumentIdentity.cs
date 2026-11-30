@@ -5,6 +5,22 @@ namespace Lurp.Shared;
 
 internal static class GeneratedDocumentIdentity
 {
+    /// <summary>
+    ///     The document-id prefix shared by every generated document of a project. Project
+    ///     membership is stored by project name, so projects that share a name can only be
+    ///     told apart by this directory-derived prefix.
+    /// </summary>
+    internal static string? ProjectPrefix(Project project, string gitRoot)
+    {
+        var projectDirectory = Path.GetDirectoryName(project.FilePath);
+        if (string.IsNullOrEmpty(projectDirectory))
+            return null;
+
+        var relativeDirectory = PathNormalizer.ToGitRelative(projectDirectory, gitRoot);
+        var prefix = relativeDirectory == "." ? "" : relativeDirectory + "/";
+        return $"{prefix}~generated/{project.Name}/";
+    }
+
     internal static (DocumentId Id, string Generator) Create(
         Project project, SourceGeneratedDocument document, string gitRoot)
     {
@@ -24,9 +40,8 @@ internal static class GeneratedDocumentIdentity
             throw new InvalidOperationException(
                 $"Cannot locate the project directory for hint '{document.HintName}' in project '{project.Name}'.");
 
-        var relativeDirectory = PathNormalizer.ToGitRelative(projectDirectory, gitRoot);
-        var prefix = relativeDirectory == "." ? "" : relativeDirectory + "/";
+        var prefix = ProjectPrefix(project, gitRoot)!;
         var generator = segments[^2] + "/" + segments[^1];
-        return (new DocumentId($"{prefix}~generated/{project.Name}/{generator}/{hint}"), generator);
+        return (new DocumentId($"{prefix}{generator}/{hint}"), generator);
     }
 }

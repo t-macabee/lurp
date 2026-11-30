@@ -198,7 +198,7 @@ public sealed class CleanRebuildEquivalenceTest : IDisposable
             throw new InvalidOperationException("No previous snapshot found. Cannot run incremental index.");
 
         var incrementalIndexer = new IncrementalIndexer(
-            store, _testDir, []);
+            store, []);
 
         var result = await incrementalIndexer.RunIncrementalAsync(
             solution, workspaceInfo, previousManifest);

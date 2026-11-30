@@ -73,7 +73,7 @@ public sealed class DocumentChangeDetectorTests : IDisposable
             }
         };
 
-        var detector = new DocumentChangeDetector(_tempDir, sink);
+        var detector = new DocumentChangeDetector(sink);
         var (changedDocs, changedPaths) = detector.DetectAndLogChanges(info, previous);
 
         Assert.Equal(2, changedDocs.Count);

@@ -256,7 +256,7 @@ public abstract class IntegrationTestBase : IDisposable
                                ?? throw new InvalidOperationException(
                                    "No previous snapshot found. Cannot run incremental index.");
 
-        var incrementalIndexer = new IncrementalIndexer(store, TestDir, []);
+        var incrementalIndexer = new IncrementalIndexer(store, []);
 
         var result = await incrementalIndexer.RunIncrementalAsync(solution, workspaceInfo, previousManifest);
 

@@ -201,10 +201,11 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
 
     private static bool IsConstructorDocCommentId(string docCommentId)
     {
-        if (!docCommentId.StartsWith("M:", StringComparison.Ordinal))
+        var raw = SymbolId.WithoutFileLocalSuffix(docCommentId.AsSpan());
+        if (!raw.StartsWith("M:", StringComparison.Ordinal))
             return false;
-        var paren = docCommentId.IndexOf('(', StringComparison.Ordinal);
-        var withoutParams = paren >= 0 ? docCommentId.AsSpan(2, paren - 2) : docCommentId.AsSpan(2);
+        var paren = raw.IndexOf('(');
+        var withoutParams = paren >= 0 ? raw[2..paren] : raw[2..];
         var lastDot = withoutParams.LastIndexOf('.');
         var memberName = lastDot >= 0 ? withoutParams[(lastDot + 1)..] : withoutParams;
         return memberName.Equals("#ctor", StringComparison.Ordinal) || memberName.Equals("#cctor", StringComparison.Ordinal);

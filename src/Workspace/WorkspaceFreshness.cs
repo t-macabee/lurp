@@ -158,8 +158,14 @@ public static class WorkspaceFreshness
         return new FreshnessResult(mismatches.Count == 0, mismatches.AsReadOnly());
     }
 
+    internal static readonly SnapshotMismatch MissingGeneratedInventory =
+        new(MismatchKind.VersionChanged, "The snapshot lacks generated document inventory.", null, null);
+
     public static IReadOnlyList<SnapshotMismatch> GetFullRebuildMismatches(WorkspaceInfo current, SnapshotManifest stored, IReadOnlySet<string>? skipAdapters = null, bool skipAnalyzers = false)
     {
+        if (stored.Completeness?.GeneratedTreesIncluded != true)
+            return [MissingGeneratedInventory];
+
         var membershipMismatches = CheckProjectDocumentMembership(current, stored).ToList();
         if (stored.ConfigurationHash != null && stored.ExcludedDocumentsFingerprints.Values.All(x => x != null) && current.ExcludedDocumentsFingerprints.Values.All(x => x != null) &&
             string.Equals(stored.ConfigurationHash, SnapshotIdentity.CreateConfigurationHash(current, skipAdapters, skipAnalyzers), StringComparison.Ordinal))
@@ -210,7 +216,7 @@ public static class WorkspaceFreshness
     {
         try
         {
-            if (built.ConfigurationHash == null || built.AnalyzersSkipped != skipAnalyzers ||
+            if (!built.GeneratedTreesIncluded || built.ConfigurationHash == null || built.AnalyzersSkipped != skipAnalyzers ||
                 !built.SkippedAdapters.ToHashSet(StringComparer.Ordinal).SetEquals(skipAdapters ?? new HashSet<string>(StringComparer.Ordinal)))
                 return null;
 

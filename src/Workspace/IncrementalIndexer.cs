@@ -4,15 +4,14 @@ using System.Diagnostics;
 
 namespace Lurp.Workspace;
 
-public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, HashSet<string> skipAdapters, bool verbose = false, IOutputSink? output = null, bool skipDiff = false, bool force = false, bool skipAnalyzers = false)
+public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> skipAdapters, bool verbose = false, IOutputSink? output = null, bool skipDiff = false, bool force = false, bool skipAnalyzers = false)
 {
-    private readonly DocumentChangeDetector _changeDetector = new(gitRoot, output ?? ConsoleOutputSink.Instance);
-    private readonly string _gitRoot = gitRoot ?? throw new ArgumentNullException(nameof(gitRoot));
+    private readonly DocumentChangeDetector _changeDetector = new(output ?? ConsoleOutputSink.Instance);
     private readonly IOutputSink _output = output ?? ConsoleOutputSink.Instance;
     private readonly SqliteIndexStore _store = store ?? throw new ArgumentNullException(nameof(store));
 
     // Incremental indexing strategy:
-    //   1. Hash all documents and compare against the previous manifest to find changed/new/deleted files.
+    //   1. Find source changes. Refresh generated documents in their projects and dependents.
     //   2. Compute the one extraction scope (changed documents, reverse-edge closure, type parts, and any D43 declaration-level wide set) and identify affected projects.
     //   3. Load compilations only for affected projects (skip unchanged ones).
     //   4. Create a new snapshot manifest, copy forward edges/diagnostics/symbols/annotations from the previous snapshot.
@@ -59,16 +58,37 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         // Step 1: Change Detection
         cancellationToken.ThrowIfCancellationRequested();
         var sw1 = Stopwatch.StartNew();
-        var (changedDocs, changedPaths) = _changeDetector.DetectAndLogChanges(workspaceInfo, previousRichManifest);
-        sw1.Stop();
-        timings.Add(new SnapshotTimingRow("change_detection", sw1.ElapsedMilliseconds));
-
-        if (changedDocs.Count == 0)
+        var changes = DocumentChangeDetector.DetectChanges(workspaceInfo, previousRichManifest);
+        var sourcePaths = DocumentChangeDetector.ChangedPaths(changes);
+        if (sourcePaths.Count == 0)
+        {
+            _changeDetector.LogChanges(changes);
             return new IncrementalResult(previousSnapshotId, previousSnapshotId, 0, 0, 0, 0, OrphanEdgeDropSummary.Empty)
             {
-                DocumentsInSnapshot = workspaceInfo.Documents.Count,
+                DocumentsInSnapshot = previousRichManifest.DocumentVersions.Count,
                 ProjectsInSnapshot = solution.Projects.Count()
             };
+        }
+
+        var generatorScope = DocumentChangeDetector.IdentifyAffectedProjects(
+            solution, sourcePaths, workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments);
+        var generatorProjects = solution.Projects.Where(project => generatorScope.Contains(project.Name)).ToArray();
+        workspaceInfo = await workspaceInfo.WithGeneratedDocumentsAsync(generatorProjects, previousRichManifest, cancellationToken);
+
+        var previousGeneratedVersions = generatorScope
+            .SelectMany(name => previousRichManifest.ProjectDocuments.GetValueOrDefault(name) ?? [])
+            .Select(path => new DocumentId(path))
+            .Where(previousRichManifest.GeneratorOriginDocuments.Contains)
+            .Distinct()
+            .ToDictionary(id => id, id => previousRichManifest.DocumentVersions[id]);
+        var computedGeneratedVersions = workspaceInfo.GeneratedTrees.Values
+            .Select(entry => KeyValuePair.Create(entry.Id, workspaceInfo.Documents[entry.Id]));
+        changes.AddRange(DocumentChangeDetector.DetectChanges(computedGeneratedVersions, previousGeneratedVersions));
+
+        var changedDocs = _changeDetector.LogChanges(changes);
+        var changedPaths = DocumentChangeDetector.ChangedPaths(changedDocs);
+        sw1.Stop();
+        timings.Add(new SnapshotTimingRow("change_detection", sw1.ElapsedMilliseconds));
 
         // Deterministic identity: identical indexed state must produce the
         // identical snapshot id, so a complete snapshot with this id must be
@@ -76,6 +96,8 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         // the same id must not block a retry.
         var snapshotId = SnapshotIdentity.Create(workspaceInfo, skipAdapters, skipAnalyzers);
         var newSnapshotIdStr = snapshotId.ToString();
+        if (_store.LoadSnapshotMetadata(newSnapshotIdStr) is { GeneratedTreesIncluded: false })
+            throw new FullRebuildRequiredException([WorkspaceFreshness.MissingGeneratedInventory]);
         var disposition = ExistingSnapshotPolicy.Resolve(_store, newSnapshotIdStr, workspaceInfo.Id.Value, SnapshotBuildStrategies.Incremental, force, _output);
         if (disposition == ExistingSnapshotDisposition.Reuse)
         {
@@ -97,19 +119,20 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         // trigger's project and every project that depends on it. Body-only edits keep
         // the narrow reverse-edge closure.
         var triggerPaths = await CollectDeclarationChangeTriggersAsync(solution, workspaceInfo, previousSnapshotId, changedDocs, cancellationToken);
-        var widePaths = triggerPaths.Count == 0
-            ? null
-            : GetProjectDocumentPaths(workspaceInfo, _changeDetector.IdentifyAffectedProjects(solution, triggerPaths, previousRichManifest.ProjectDocuments));
+        var wideProjects = DocumentChangeDetector.IdentifyAffectedProjects(
+            solution, triggerPaths, workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments);
+        var widePaths = GetProjectDocumentPaths(workspaceInfo, wideProjects);
 
-        var closure = new ReverseEdgeClosure(_store, _gitRoot);
-        var (closurePaths, fellBackToProjectScope) = closure.FindAffectedDocPaths(solution, previousSnapshotId, changedPaths);
-        if (widePaths != null)
+        var closure = new ReverseEdgeClosure(_store);
+        var (closurePaths, fellBackToProjectScope) = closure.FindAffectedDocPaths(previousSnapshotId, changedPaths,
+            workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments);
+        if (triggerPaths.Count > 0)
             _output.WriteLine($"  {triggerPaths.Count} declaration-level change(s); widened scope to {widePaths.Count} document(s).");
 
         timings.Add(new SnapshotTimingRow(
             fellBackToProjectScope ? SnapshotTimingSteps.ClosureFallback : SnapshotTimingSteps.ClosureNarrowed,
             0));
-        if (widePaths is { Count: > 0 })
+        if (widePaths.Count > 0)
             timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.ClosureWidened, 0));
 
         // Extraction scope: the one set of documents that will be deleted and
@@ -131,15 +154,13 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         // without needing a second extraction pass.
         var extractionScopeSeed = new HashSet<string>(changedPaths, PathNormalizer.PathComparer);
         extractionScopeSeed.UnionWith(closurePaths);
-        if (widePaths != null)
-            extractionScopeSeed.UnionWith(widePaths);
+        extractionScopeSeed.UnionWith(widePaths);
 
         var extractionScopePaths = ExpandToDeclaringTypeParts(previousSnapshotId, extractionScopeSeed);
-        var affectedProjects = _changeDetector.IdentifyAffectedProjects(
-            solution,
-            extractionScopePaths,
-            previousRichManifest.ProjectDocuments,
-            includeDependents: widePaths != null);
+        var affectedProjects = DocumentChangeDetector.IdentifyAffectedProjects(
+            solution, extractionScopePaths, workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments,
+            includeDependents: false);
+        affectedProjects.UnionWith(wideProjects);
 
         var extractionScope = extractionScopePaths.Select(static path => new DocumentId(path)).ToHashSet();
         _output.WriteLine($"{affectedProjects.Count} affected: {string.Join(", ", affectedProjects)}");
@@ -151,6 +172,10 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         cancellationToken.ThrowIfCancellationRequested();
         var sw3 = Stopwatch.StartNew();
         var affectedCompilations = await LoadAffectedCompilationsAsync(solution, affectedProjects, cancellationToken);
+        var carriedProjects = affectedCompilations.Values.Select(entry => entry.Project)
+            .Where(project => !generatorScope.Contains(project.Name)).ToArray();
+        if (carriedProjects.Length > 0)
+            await workspaceInfo.LoadCarriedGeneratedTreesAsync(carriedProjects, cancellationToken);
         sw3.Stop();
         timings.Add(new SnapshotTimingRow("compilation_load", sw3.ElapsedMilliseconds));
 
@@ -254,6 +279,8 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
                     excludedByProject[project.Name] = previousExcluded.GetValueOrDefault(project.Name) ?? new HashSet<string>(StringComparer.Ordinal);
                     continue;
                 }
+                if (!affectedProjects.Contains(project.Name) && !generatorScope.Contains(project.Name))
+                    await workspaceInfo.LoadCarriedGeneratedTreesAsync([project], cancellationToken);
                 var compilation = affectedCompilations.TryGetValue(project.Id, out var affected)
                     ? affected.Compilation
                     : await CompilationHelper.GetCompilationAsync(project, cancellationToken);

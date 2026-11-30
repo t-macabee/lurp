@@ -1,8 +1,6 @@
-using Microsoft.CodeAnalysis;
-
 namespace Lurp.Workspace;
 
-internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
+internal sealed class ReverseEdgeClosure(SqliteIndexStore store)
 {
     /// <summary>
     ///     Ratio of a project's document count past which the reverse-edge closure
@@ -21,12 +19,18 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
     ///     incompleteness, which is persisted separately — seeding the frontier with
     ///     them turns an absence the BFS cannot see into one it can.
     /// </remarks>
-    internal DocumentClosureResult FindAffectedDocPaths(Solution solution, string previousSnapshotId, HashSet<string> changedPaths, double fallbackRatio = DefaultFallbackRatio)
+    internal DocumentClosureResult FindAffectedDocPaths(string previousSnapshotId, HashSet<string> changedPaths,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> projectDocuments,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> previousProjectDocuments,
+        double fallbackRatio = DefaultFallbackRatio)
     {
         var affectedPaths = new HashSet<string>(PathNormalizer.PathComparer);
         var visitedPaths = new HashSet<string>(changedPaths, PathNormalizer.PathComparer);
         var frontier = new HashSet<string>(changedPaths, PathNormalizer.PathComparer);
-        var (pathToProject, projectDocCount) = BuildProjectDocIndex(solution);
+        var owners = projectDocuments.Concat(previousProjectDocuments)
+            .SelectMany(project => project.Value.Select(path => (Path: path, Project: project.Key)))
+            .ToLookup(entry => entry.Path, entry => entry.Project, PathNormalizer.PathComparer);
+        var touchedProjects = changedPaths.SelectMany(path => owners[path]).ToHashSet(StringComparer.Ordinal);
         var fellBack = false;
 
         foreach (var record in store.GetBindingIncompleteness(previousSnapshotId))
@@ -39,6 +43,7 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
                 continue;
 
             affectedPaths.Add(record.DocumentPath);
+            touchedProjects.UnionWith(owners[record.DocumentPath]);
             frontier.Add(record.DocumentPath);
         }
 
@@ -52,6 +57,7 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
                     foreach (var path in ResolveSourceDocumentPaths(previousSnapshotId, edge, visitedPaths))
                     {
                         affectedPaths.Add(path);
+                        touchedProjects.UnionWith(owners[path]);
                         next.Add(path);
                     }
 
@@ -62,7 +68,8 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
             // closure has outgrown the projects it has touched so far, document
             // scope costs more in bookkeeping than it would save in extraction —
             // stop the BFS here rather than let a cycle walk the entire solution.
-            if (ExceedsFallbackRatio(affectedPaths, changedPaths, pathToProject, projectDocCount, fallbackRatio))
+            var documentCount = touchedProjects.Sum(project => projectDocuments.GetValueOrDefault(project)?.Count ?? 0);
+            if (documentCount > 0 && affectedPaths.Count > fallbackRatio * documentCount)
             {
                 fellBack = true;
                 break;
@@ -70,74 +77,11 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
         }
 
         if (fellBack)
-            affectedPaths = WidenToProjectScope(affectedPaths, changedPaths, solution, pathToProject);
+            foreach (var project in touchedProjects)
+                if (projectDocuments.TryGetValue(project, out var paths))
+                    affectedPaths.UnionWith(paths);
 
         return new DocumentClosureResult(affectedPaths, fellBack);
-    }
-
-    private (Dictionary<string, string> PathToProject, Dictionary<string, int> ProjectDocCount) BuildProjectDocIndex(Solution solution)
-    {
-        var pathToProject = new Dictionary<string, string>(PathNormalizer.PathComparer);
-        var projectDocCount = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var project in solution.Projects)
-        {
-            var count = 0;
-            foreach (var doc in project.Documents)
-            {
-                if (doc.FilePath == null) continue;
-                pathToProject[GetRelativePath(doc.FilePath, gitRoot)] = project.Name;
-                count++;
-            }
-
-            projectDocCount[project.Name] = count;
-        }
-
-        return (pathToProject, projectDocCount);
-    }
-
-    private static bool ExceedsFallbackRatio(HashSet<string> affectedPaths, HashSet<string> changedPaths, Dictionary<string, string> pathToProject, Dictionary<string, int> projectDocCount, double fallbackRatio)
-    {
-        var touchedProjects = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var path in affectedPaths)
-            if (pathToProject.TryGetValue(path, out var project))
-                touchedProjects.Add(project);
-        foreach (var path in changedPaths)
-            if (pathToProject.TryGetValue(path, out var project))
-                touchedProjects.Add(project);
-
-        if (touchedProjects.Count == 0)
-            return false;
-
-        var denominator = touchedProjects.Sum(p => projectDocCount.GetValueOrDefault(p));
-        if (denominator == 0)
-            return false;
-
-        return affectedPaths.Count > fallbackRatio * denominator;
-    }
-
-    private HashSet<string> WidenToProjectScope(HashSet<string> affectedPaths, HashSet<string> changedPaths, Solution solution, Dictionary<string, string> pathToProject)
-    {
-        var touchedProjects = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var path in affectedPaths)
-            if (pathToProject.TryGetValue(path, out var project))
-                touchedProjects.Add(project);
-        foreach (var path in changedPaths)
-            if (pathToProject.TryGetValue(path, out var project))
-                touchedProjects.Add(project);
-
-        var widened = new HashSet<string>(affectedPaths, PathNormalizer.PathComparer);
-        foreach (var project in solution.Projects)
-        {
-            if (!touchedProjects.Contains(project.Name))
-                continue;
-            foreach (var doc in project.Documents)
-            {
-                if (doc.FilePath == null) continue;
-                widened.Add(GetRelativePath(doc.FilePath, gitRoot));
-            }
-        }
-
-        return widened;
     }
 
     private IEnumerable<string> ResolveSourceDocumentPaths(string previousSnapshotId, EdgeRecord edge, HashSet<string> visitedPaths)
@@ -167,11 +111,6 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store, string gitRoot)
         var typeLocs = store.GetDeclarationLocations(containingTypeSymbolId, previousSnapshotId);
         foreach (var loc in typeLocs.Where(loc => visitedPaths.Add(loc.DocumentPath)))
             yield return loc.DocumentPath;
-    }
-
-    private static string GetRelativePath(string fullPath, string gitRoot)
-    {
-        return PathNormalizer.ToGitRelative(fullPath, gitRoot);
     }
 
     /// <param name="AffectedPaths">

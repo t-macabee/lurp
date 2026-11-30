@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Lurp.Workspace;
 
-public sealed class DocumentChangeDetector(string gitRoot, IOutputSink output)
+public sealed class DocumentChangeDetector(IOutputSink output)
 {
     public enum DocumentChangeKind
     {
@@ -12,17 +12,20 @@ public sealed class DocumentChangeDetector(string gitRoot, IOutputSink output)
         Deleted
     }
 
-    private readonly string _gitRoot = gitRoot ?? throw new ArgumentNullException(nameof(gitRoot));
     private readonly IOutputSink _output = output ?? ConsoleOutputSink.Instance;
 
     public (List<DocumentChangeInfo> ChangedDocs, HashSet<string> ChangedPaths) DetectAndLogChanges(
         WorkspaceInfo workspaceInfo, SnapshotManifest previousRichManifest)
     {
+        var changes = DetectChanges(workspaceInfo, previousRichManifest);
+        return (LogChanges(changes), ChangedPaths(changes));
+    }
+
+    internal List<DocumentChangeInfo> LogChanges(List<DocumentChangeInfo> changes)
+    {
         _output.Write("Hashing documents and detecting changes... ");
-        var docChanges = DetectChanges(workspaceInfo, previousRichManifest);
-        var changedDocs = docChanges.Where(c => c.ChangeKind != DocumentChangeKind.Unchanged).ToList();
-        var changedPaths = changedDocs.Select(c => c.RelativePath).ToHashSet(PathNormalizer.PathComparer);
-        _output.WriteLine($"done ({changedDocs.Count} changed, {docChanges.Count - changedDocs.Count} unchanged).");
+        var changedDocs = changes.Where(c => c.ChangeKind != DocumentChangeKind.Unchanged).ToList();
+        _output.WriteLine($"done ({changedDocs.Count} changed, {changes.Count - changedDocs.Count} unchanged).");
 
         if (changedDocs.Count == 0)
             _output.WriteLine("No changes detected. Skipping incremental index.");
@@ -30,53 +33,29 @@ public sealed class DocumentChangeDetector(string gitRoot, IOutputSink output)
             foreach (var change in changedDocs)
                 _output.WriteLine($"  {change.ChangeKind}: {change.RelativePath}");
 
-        return (changedDocs, changedPaths);
+        return changedDocs;
     }
 
-    public HashSet<string> IdentifyAffectedProjects(
+    internal static HashSet<string> ChangedPaths(IEnumerable<DocumentChangeInfo> changes) =>
+        changes.Where(c => c.ChangeKind != DocumentChangeKind.Unchanged)
+            .Select(c => c.RelativePath)
+            .ToHashSet(PathNormalizer.PathComparer);
+
+    internal static HashSet<string> IdentifyAffectedProjects(
         Solution solution,
         HashSet<string> changedPaths,
-        IReadOnlyDictionary<string, IReadOnlyList<string>>? previousProjectDocuments = null,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> projectDocuments,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> previousProjectDocuments,
         bool includeDependents = true)
     {
-        var affectedIds = new HashSet<ProjectId>();
+        var affectedIds = solution.Projects
+            .Where(project => OwnsChangedDocument(project.Name, projectDocuments)
+                || OwnsChangedDocument(project.Name, previousProjectDocuments))
+            .Select(project => project.Id)
+            .ToHashSet();
 
-        foreach (var project in solution.Projects)
-        {
-            foreach (var document in project.Documents)
-            {
-                if (document.FilePath == null)
-                    continue;
-
-                var relPath = PathNormalizer.ToGitRelative(document.FilePath, _gitRoot);
-
-                if (!changedPaths.Contains(relPath))
-                    continue;
-
-                affectedIds.Add(project.Id);
-                break;
-            }
-
-            // A deleted linked document is absent from the current solution and can live
-            // outside the project directory; fall back to the previous snapshot's project
-            // document list so its owning project (and dependents) still widen.
-            if (!affectedIds.Contains(project.Id)
-                && previousProjectDocuments != null
-                && previousProjectDocuments.TryGetValue(project.Name, out var prevPaths)
-                && prevPaths.Any(changedPaths.Contains))
-                affectedIds.Add(project.Id);
-
-            if (affectedIds.Contains(project.Id) || string.IsNullOrEmpty(project.FilePath))
-                continue;
-            if (!includeDependents && previousProjectDocuments != null)
-                continue;
-            var projectDirectory = Path.GetDirectoryName(project.FilePath);
-            if (projectDirectory != null && changedPaths.Any(path =>
-                    Path.GetFullPath(Path.Combine(_gitRoot, path)).StartsWith(
-                        Path.GetFullPath(projectDirectory) + Path.DirectorySeparatorChar,
-                        PathNormalizer.PathComparison)))
-                affectedIds.Add(project.Id);
-        }
+        bool OwnsChangedDocument(string project, IReadOnlyDictionary<string, IReadOnlyList<string>> membership) =>
+            membership.TryGetValue(project, out var paths) && paths.Any(changedPaths.Contains);
 
         if (includeDependents)
         {
@@ -98,11 +77,16 @@ public sealed class DocumentChangeDetector(string gitRoot, IOutputSink output)
             .ToHashSet(StringComparer.Ordinal);
     }
 
-    public static List<DocumentChangeInfo> DetectChanges(WorkspaceInfo workspaceInfo, SnapshotManifest previousManifest)
+    public static List<DocumentChangeInfo> DetectChanges(WorkspaceInfo workspaceInfo, SnapshotManifest previousManifest) =>
+        DetectChanges(workspaceInfo.Documents.Where(pair => !workspaceInfo.GeneratorOriginDocuments.Contains(pair.Key)),
+            previousManifest.DocumentVersions.Where(pair => !previousManifest.GeneratorOriginDocuments.Contains(pair.Key))
+                .ToDictionary());
+
+    internal static List<DocumentChangeInfo> DetectChanges(
+        IEnumerable<KeyValuePair<DocumentId, DocumentVersionId>> currentDocs,
+        IReadOnlyDictionary<DocumentId, DocumentVersionId> previousDocs)
     {
         var results = new List<DocumentChangeInfo>();
-        var currentDocs = workspaceInfo.Documents;
-        var previousDocs = previousManifest.DocumentVersions;
         var processed = new HashSet<DocumentId>();
 
         foreach (var (docId, currentHash) in currentDocs)

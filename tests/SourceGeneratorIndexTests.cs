@@ -18,8 +18,7 @@ public sealed class SourceGeneratorIndexTests(ITestOutputHelper output)
         var full = tree.RunIndex("full");
 
         RecordIncrementalLog(incremental);
-        var differences = ParityDifferences(incremental, full);
-        Assert.True(differences.Length == 0, string.Join(Environment.NewLine, differences));
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(incremental.DbPath, incremental.Snapshot, full.DbPath, full.Snapshot);
         Assert.Contains("widened scope to ", incremental.Log, StringComparison.Ordinal);
     }
 
@@ -121,8 +120,7 @@ public sealed class SourceGeneratorIndexTests(ITestOutputHelper output)
         });
 
         var full = tree.RunIndex("full");
-        var differences = ParityDifferences(incremental, full);
-        Assert.True(differences.Length == 0, string.Join(Environment.NewLine, differences));
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(incremental.DbPath, incremental.Snapshot, full.DbPath, full.Snapshot);
     }
 
     [SkippableFact]
@@ -219,12 +217,4 @@ public sealed class SourceGeneratorIndexTests(ITestOutputHelper output)
         output.WriteLine(index.Log);
         Assert.Contains("Total time (incremental):", index.Log, StringComparison.Ordinal);
     }
-
-    private static string[] ParityDifferences(GeneratorIndex incremental, GeneratorIndex full) =>
-        SnapshotComparison.Compare(incremental.DbPath, incremental.Snapshot, full.DbPath, full.Snapshot)
-            .Where(difference => difference.StartsWith("snapshot_documents:", StringComparison.Ordinal)
-                || difference.StartsWith("edges:", StringComparison.Ordinal)
-                || difference.StartsWith("edge_sites:", StringComparison.Ordinal)
-                || difference.StartsWith("binding_incompleteness:", StringComparison.Ordinal))
-            .ToArray();
 }

@@ -445,6 +445,25 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Navigate_FileLocalConstructorOutranksAnEqualLengthField()
+    {
+        CreateProject(Project, new Dictionary<string, string>
+        {
+            ["Repro.cs"] = """
+                           class Normal { public Normal() {} int fieldLongName = 12; }
+                           file class Local { public Local() {} int fieldLongName = 1; }
+                           """
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+
+        using var store = OpenStore(DbPath);
+        Assert.Equal("M:Normal.#ctor", SymbolId.DocCommentIdOf(
+            store.NavigateToLocation("src/Core/Repro.cs", 1, snapshotId)!.SymbolId));
+        Assert.Equal("M:Local.#ctor;file=src/Core/Repro.cs", SymbolId.DocCommentIdOf(
+            store.NavigateToLocation("src/Core/Repro.cs", 2, snapshotId)!.SymbolId));
+    }
+
+    [Fact]
     public async Task Context_FileLineOnRecordCommentLine_AnchorsTheRecord()
     {
         CreateProject(Project, new Dictionary<string, string>

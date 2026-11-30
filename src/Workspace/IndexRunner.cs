@@ -105,7 +105,7 @@ public static class IndexRunner
             {
                 try
                 {
-                    var incrementalIndexer = new IncrementalIndexer(store, gitRoot, skipAdapters, verbose, sink, skipDiff, force, skipAnalyzers);
+                    var incrementalIndexer = new IncrementalIndexer(store, skipAdapters, verbose, sink, skipDiff, force, skipAnalyzers);
                     var result = await incrementalIndexer.RunIncrementalAsync(
                         solution, workspaceInfo, previousStorageManifest, buildInputs, loadElapsed, cancellationToken);
 
@@ -151,7 +151,7 @@ public static class IndexRunner
         IReadOnlyDictionary<string, string> buildInputs, List<SnapshotTimingRow>? setupTimings, bool verbose, IOutputSink sink,
         bool skipDiff = false, bool force = false, bool skipAnalyzers = false, CancellationToken cancellationToken = default)
     {
-        workspaceInfo = await workspaceInfo.WithGeneratedDocumentsAsync(solution.Projects, cancellationToken);
+        workspaceInfo = await workspaceInfo.WithGeneratedDocumentsAsync(solution.Projects, cancellationToken: cancellationToken);
         var snapshotId = SnapshotIdentity.Create(workspaceInfo, skipAdapters, skipAnalyzers);
         var snapshotIdStr = snapshotId.ToString();
         var workspaceId = workspaceInfo.Id.Value;
