@@ -9,6 +9,43 @@ namespace Lurp.Tests;
 public sealed class SchemaMigrationRoundTripTests : IDisposable
 {
     [Fact]
+    public void A14_MigratedSnapshotReportsGeneratedCompletenessFalse()
+    {
+        const string snapshotId = "00000000000000000000000000000001";
+        CreateDatabaseAtVersion(57);
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO workspaces (workspace_id, git_root, solution_path) VALUES ('w', '/repo', '/repo/test.sln');
+                INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, status)
+                VALUES (@snapshot, 'w', '2026-01-01', 'complete');
+                """;
+            command.Parameters.AddWithValue("@snapshot", snapshotId);
+            command.ExecuteNonQuery();
+        }
+
+        var runner = new MigrationRunner(_dbPath);
+        runner.RunMigrations();
+        using var store = new SqliteIndexStore(_dbPath);
+        store.Open();
+        var snapshot = store.LoadLatestSnapshot();
+        Assert.NotNull(snapshot);
+        Assert.Equal(snapshotId, snapshot.SnapshotId);
+        Assert.False(SnapshotManifest.FromStorageManifest(snapshot).Completeness!.GeneratedTreesIncluded);
+
+        using var verify = TestDatabase.OpenReadOnly(_dbPath);
+        using var query = verify.CreateCommand();
+        query.CommandText = "SELECT * FROM snapshots WHERE snapshot_id = @snapshot;";
+        query.Parameters.AddWithValue("@snapshot", snapshotId);
+        using var row = query.ExecuteReader();
+        Assert.True(row.Read());
+        var columns = Enumerable.Range(0, row.FieldCount).Select(row.GetName);
+        Assert.Contains("generated_trees_included", columns);
+        Assert.Equal(0L, row.GetInt64(row.GetOrdinal("generated_trees_included")));
+    }
+
+    [Fact]
     public void Migration057_DeduplicatesUserNotesAcrossSnapshots()
     {
         CreateDatabaseAtVersion(56);

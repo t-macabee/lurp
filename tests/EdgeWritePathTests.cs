@@ -382,6 +382,28 @@ public sealed class EdgeWritePathTests : IDisposable
         Assert.Equal(10, edge.SourceStartLine);
     }
 
+    [Theory]
+    [InlineData("T:System.Text.RegularExpressions.Generated.MissingRegex|asm1")]
+    [InlineData("T:Microsoft.AspNetCore.OpenApi.Generated.MissingTransformer|asm1")]
+    [InlineData("T:System.Runtime.CompilerServices.InterceptsLocationAttribute|asm1")]
+    public void A12_OrphanCleanupDoesNotClassifyGeneratorNamesAsCompilerSynthesized(string missing)
+    {
+        using var store = OpenStore();
+        const string declared = "T:Ns.Foo|asm1";
+        SaveSnapshotSymbol(declared);
+        store.SaveEdges(SnapshotId,
+        [
+            MakeEdge(declared, missing, "References"),
+            MakeEdge(missing, declared, "References")
+        ]);
+
+        var summary = store.DeleteOrphanEdges(SnapshotId, []);
+
+        Assert.Equal(2, summary.Total);
+        Assert.Equal(0, summary.CompilerSynthesized);
+        Assert.Equal(2, summary.Other);
+    }
+
     [Fact]
     public void DeleteOrphanEdges_OpenApiGeneratedEndpoint_ClassifiedCompilerSynthesized()
     {

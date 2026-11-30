@@ -62,6 +62,15 @@ are committed. Index output belongs outside the fixture tree.
   `ExtractorGate.Tests` is an xUnit project for the test adapter with a
   `[MemberData]` theory. It references MediatR, EF Core, Scrutor and
   xUnit, so a restore needs those packages.
+- `SourceGenerators/` contains the D37 inputs. The Web project uses regex,
+  logging, JSON, options validation, configuration binding, and public Program
+  generators. It references Lib, which has a regex generator input for
+  net9.0 and net10.0. Web also has partial accessors, two file-local helpers,
+  and an additional file. The acceptance tests index a copy into SQLite.
+  A separate Roslyn driver checks the generated hint names and source hashes.
+- `SourceGeneratorSharedDirectory/` has two Web SDK projects in one directory.
+  Each project has its own compile items and restore output. The acceptance
+  test checks that each public Program output gets a distinct document ID.
 - `Directory.Build.props` — turns analyzers and warnings-as-errors off for these
   projects only: the fixtures deliberately use instance members a consumer
   pattern requires, public fields, and other shapes the repo rule set flags.

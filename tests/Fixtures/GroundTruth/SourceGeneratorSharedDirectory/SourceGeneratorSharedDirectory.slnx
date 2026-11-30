@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="First.csproj" />
+  <Project Path="Second.csproj" />
+</Solution>
