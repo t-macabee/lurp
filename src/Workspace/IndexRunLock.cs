@@ -64,5 +64,6 @@ internal static class IndexRunLock
         return Path.Combine(lockDir, lockName);
     }
 
-    public static string GetDatabaseLockFilePath(string databasePath) => NormalizeKey(databasePath) + ".lock";
+    public static string GetDatabaseLockFilePath(string databasePath) =>
+        PathIdentity.Canonicalize(databasePath) + ".lock";
 }

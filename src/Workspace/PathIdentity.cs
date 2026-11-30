@@ -5,9 +5,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Lurp.Workspace;
 
 /// <summary>
-/// Canonical identity of a filesystem path: the final on-disk path with Windows
-/// case-folding applied. This is the single source of the key the run locks and
-/// the default cache directory hash, so a change here moves both.
+/// Resolves filesystem paths and provides stable keys for solution locks and cache directories.
 /// </summary>
 internal static class PathIdentity
 {
@@ -32,9 +30,7 @@ internal static class PathIdentity
     /// substituted drives to their final on-disk path, then apply Windows
     /// case-folding, so two spellings of one path give one key.
     ///
-    /// The key names the run-lock file: a second spelling would let two runs
-    /// write one database. It also hashes the default cache directory, so a
-    /// change here moves every user's index.
+    /// The solution lock and default cache directory use hashes of this key.
     /// </summary>
     public static string CanonicalKey(string path)
     {
@@ -43,14 +39,11 @@ internal static class PathIdentity
     }
 
     /// <summary>
-    /// Resolves the deepest existing ancestor directory through the OS
-    /// (<c>GetFinalPathNameByHandle</c> on Windows, <c>realpath</c> on other
-    /// OSes) and re-appends the not-yet-existing tail. On Windows this folds
-    /// <c>subst</c> drives, junctions, symlinks, 8.3 names, and case variants
-    /// onto one key; on other OSes it resolves symlinks. Falls back to the
-    /// full path when resolution fails.
+    /// Resolves the deepest existing directory to its on-disk path.
+    /// Preserves the spelling of the remaining path components.
+    /// Falls back to the full path when directory resolution fails.
     /// </summary>
-    private static string Canonicalize(string path)
+    internal static string Canonicalize(string path)
     {
         string full;
         try { full = Path.GetFullPath(path); } catch { return path; }

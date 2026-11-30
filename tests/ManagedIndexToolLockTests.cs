@@ -49,8 +49,7 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         CreateProject("LockMcpA", new Dictionary<string, string> { ["A.cs"] = SourceA });
         await RunIndexingSuccessfully();
 
-        var key = IndexRunLock.NormalizeKey(DbPath);
-        using (HoldLock(IndexRunLock.GetDatabaseLockFilePath(key)))
+        using (HoldLock(IndexRunLock.GetDatabaseLockFilePath(DbPath)))
         {
             var indexState = new McpIndexSessionState();
             var sessionContext = CreateSessionContext();
@@ -96,8 +95,7 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         // The refusal must not hold either run lock: both can be taken again.
         var solutionKey = IndexRunLock.NormalizeKey(Path.GetFullPath(SolutionPath));
         using var solutionLock = HoldLock(IndexRunLock.GetLockFilePath(solutionKey));
-        var databaseKey = IndexRunLock.NormalizeKey(DbPath);
-        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(databaseKey));
+        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(DbPath));
 
         // The refused call must not dispose the already-running operation's CTS.
         Assert.False(runningCts.IsCancellationRequested);
@@ -135,8 +133,7 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         // Now both locks should be available.
         var solutionKey = IndexRunLock.NormalizeKey(Path.GetFullPath(SolutionPath));
         using var solutionLock = HoldLock(IndexRunLock.GetLockFilePath(solutionKey));
-        var databaseKey = IndexRunLock.NormalizeKey(DbPath);
-        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(databaseKey));
+        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(DbPath));
     }
 
     [Fact]
@@ -192,8 +189,7 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
 
         var solutionKey = IndexRunLock.NormalizeKey(Path.GetFullPath(SolutionPath));
         using var solutionLock = HoldLock(IndexRunLock.GetLockFilePath(solutionKey));
-        var databaseKey = IndexRunLock.NormalizeKey(DbPath);
-        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(databaseKey));
+        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(DbPath));
 
         Assert.Throws<ObjectDisposedException>(() => current.CancellationTokenSource.Token);
     }

@@ -46,8 +46,7 @@ public sealed class IndexRunLockTests : IntegrationTestBase
 
         try
         {
-            var key = IndexRunLock.NormalizeKey(dbPath);
-            using (HoldLock(IndexRunLock.GetDatabaseLockFilePath(key)))
+            using (HoldLock(IndexRunLock.GetDatabaseLockFilePath(dbPath)))
             {
                 var ex = await Record.ExceptionAsync(() => IndexHandler.Run(
                     [$"--solution={otherSolution}", $"--output-dir={outDir}"], new CapturingOutputSink(), CancellationToken.None));
@@ -81,8 +80,7 @@ public sealed class IndexRunLockTests : IntegrationTestBase
 
         var solutionKey = IndexRunLock.NormalizeKey(Path.GetFullPath(SolutionPath));
         using var solutionLock = HoldLock(IndexRunLock.GetLockFilePath(solutionKey));
-        var databaseKey = IndexRunLock.NormalizeKey(dbPath);
-        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(databaseKey));
+        using var databaseLock = HoldLock(IndexRunLock.GetDatabaseLockFilePath(dbPath));
     }
 
     [Fact]
@@ -141,11 +139,11 @@ public sealed class IndexRunLockTests : IntegrationTestBase
     }
 
     [Fact]
-    public void DatabaseLock_IsBesideDatabase()
+    public void DatabaseLock_PreservesCaseForMissingOutputDirectory()
     {
-        var dbPath = Path.Combine(TestDir, "shared", "index.db");
-        var key = IndexRunLock.NormalizeKey(dbPath);
-        Assert.Equal(dbPath + ".lock", IndexRunLock.GetDatabaseLockFilePath(key));
+        var dbPath = Path.Combine(TestDir, "MyOutput", "index.db");
+        var lockSuffix = Path.DirectorySeparatorChar + Path.Combine("MyOutput", "index.db.lock");
+        Assert.EndsWith(lockSuffix, IndexRunLock.GetDatabaseLockFilePath(dbPath), StringComparison.Ordinal);
     }
 
     [Fact]
