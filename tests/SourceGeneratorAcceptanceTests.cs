@@ -2,6 +2,7 @@ using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
+using Lurp.Workspace;
 using static Lurp.Tests.SourceGeneratorFixture;
 using Xunit.Abstractions;
 
@@ -167,6 +168,21 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         using var full = index.Json("status", $"--solution={fixture.Tree.SolutionPath}");
         Assert.True(full.RootElement.GetProperty("freshness_checked").GetBoolean());
         Assert.True(full.RootElement.GetProperty("is_fresh").GetBoolean(), full.RootElement.ToString());
+
+        var physicalPath = Path.Combine(fixture.Tree.Root, WebRegex);
+        Directory.CreateDirectory(Path.GetDirectoryName(physicalPath)!);
+        try
+        {
+            File.WriteAllText(physicalPath, "internal class PhysicalFile { }");
+            using var store = index.OpenStore();
+            var stamp = WorkspaceFreshness.CheckFreshnessCheap(store, index.Snapshot, FreshnessMode.Hash);
+            Assert.Equal("stale", stamp.State);
+            Assert.Contains(WebRegex, stamp.ChangedDocumentsSample);
+        }
+        finally
+        {
+            File.Delete(physicalPath);
+        }
     }
 
     [Fact]

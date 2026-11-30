@@ -97,7 +97,7 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
         return new SourceSlice(sliced, expandedStart, expandedEnd, totalLines, truncated);
     }
 
-    internal Dictionary<string, string> GetDocumentVersionIdsByPath(string snapshotId)
+    internal Dictionary<string, string> GetDocumentVersionIdsByPath(string snapshotId, bool sourceOnly = false)
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
@@ -105,9 +105,11 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
             FROM snapshot_documents sd
             JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
             JOIN documents d ON d.document_id = dv.document_id
-            WHERE sd.snapshot_id = @snapshotId;
+            WHERE sd.snapshot_id = @snapshotId AND (@sourceOnly = 0 OR dv.origin = @sourceOrigin);
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@sourceOnly", sourceOnly ? 1 : 0);
+        command.Parameters.AddWithValue("@sourceOrigin", DocumentOrigins.Source);
         var result = new Dictionary<string, string>();
         using var reader = command.ExecuteReader();
         while (reader.Read())

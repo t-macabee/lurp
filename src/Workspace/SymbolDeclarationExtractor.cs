@@ -176,8 +176,8 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 EdgeLocationResolver.DeclarationNode(symbol, syntaxNode), sourceString, encoding);
 
             var isGenerated = context.GeneratedDocuments.Contains(documentId.Value);
-            string? generatorIdentity = null;
-            if (isGenerated)
+            var generatorIdentity = context.GetGeneratorIdentity(syntaxTree);
+            if (isGenerated && generatorIdentity == null)
             {
                 if (!_generatorIdentities.TryGetValue(documentId.Value, out generatorIdentity))
                 {

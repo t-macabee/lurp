@@ -8,7 +8,7 @@ public sealed class SymbolExtractor
 
     internal SymbolExtractor(ProjectExtractionInputs inputs, WorkspaceInfo workspaceInfo, string targetFramework)
     {
-        _context = new SymbolExtractionContext(inputs, workspaceInfo.DocumentContents, workspaceInfo.Documents, workspaceInfo.GeneratedDocuments, targetFramework);
+        _context = new SymbolExtractionContext(inputs, workspaceInfo, targetFramework);
     }
 
     public List<SymbolDeclaration> ExtractAll()

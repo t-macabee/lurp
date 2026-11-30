@@ -71,7 +71,7 @@ public static class WorkspaceFreshness
         var snapshotId = metadata.SnapshotId;
         var gitRoot = gitRootOverride ?? metadata.GitRoot;
         var selectedAtUtc = metadata.SelectedAtUtc;
-        var versionsByPath = store.GetDocumentVersionIdsByPath(snapshotId);
+        var versionsByPath = store.GetSourceDocumentVersionIdsByPath(snapshotId);
 
         var changed = new List<string>();
         foreach (var (relativePath, storedVersionId) in versionsByPath)

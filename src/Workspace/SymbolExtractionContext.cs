@@ -4,19 +4,20 @@ namespace Lurp.Workspace;
 
 internal sealed class SymbolExtractionContext(
     ProjectExtractionInputs inputs,
-    IReadOnlyDictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> documentContents,
-    IReadOnlyDictionary<DocumentId, DocumentVersionId> documentVersions,
-    IReadOnlySet<DocumentId> generatedDocuments,
+    WorkspaceInfo workspaceInfo,
     string targetFramework)
     : ExtractionContextBase(inputs)
 {
     private readonly Dictionary<string, DocumentId> _docIdByPath =
-        BuildDocIdByPath(documentContents.Keys);
+        BuildDocIdByPath(workspaceInfo.Documents.Keys.Where(id => !workspaceInfo.GeneratorOriginDocuments.Contains(id)));
 
-    internal IReadOnlyDictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> DocumentContents { get; } = documentContents;
-    internal IReadOnlyDictionary<DocumentId, DocumentVersionId> DocumentVersions { get; } = documentVersions;
-    internal IReadOnlySet<DocumentId> GeneratedDocuments { get; } = generatedDocuments;
+    internal IReadOnlyDictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> DocumentContents => workspaceInfo.DocumentContents;
+    internal IReadOnlyDictionary<DocumentId, DocumentVersionId> DocumentVersions => workspaceInfo.Documents;
+    internal IReadOnlySet<DocumentId> GeneratedDocuments => workspaceInfo.GeneratedDocuments;
     internal string TargetFramework { get; } = targetFramework;
+
+    internal string? GetGeneratorIdentity(SyntaxTree tree) =>
+        workspaceInfo.GeneratedTrees.TryGetValue(tree, out var document) ? document.Generator : null;
 
     private static Dictionary<string, DocumentId> BuildDocIdByPath(IEnumerable<DocumentId> documentIds)
     {
@@ -61,6 +62,9 @@ internal sealed class SymbolExtractionContext(
 
     internal DocumentId? ResolveDocumentId(SyntaxTree syntaxTree)
     {
+        if (workspaceInfo.GeneratedTrees.TryGetValue(syntaxTree, out var generated))
+            return generated.Id;
+
         var filePath = syntaxTree.FilePath;
         if (string.IsNullOrEmpty(filePath))
             return null;

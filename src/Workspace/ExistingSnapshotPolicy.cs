@@ -22,7 +22,8 @@ internal static class ExistingSnapshotPolicy
         string strategy,
         bool force,
         IOutputSink sink,
-        bool needsConfigurationUpgrade = false)
+        bool needsConfigurationUpgrade = false,
+        bool needsGeneratedInventory = false)
     {
         var existing = store.GetExistingSnapshotState(snapshotId, workspaceId);
         if (existing is null)
@@ -37,7 +38,7 @@ internal static class ExistingSnapshotPolicy
 
         var strategyAllowsReuse = string.Equals(strategy, SnapshotBuildStrategies.Incremental, StringComparison.Ordinal) ||
                                   string.Equals(buildStrategy, SnapshotBuildStrategies.Full, StringComparison.Ordinal);
-        if (!force && !needsConfigurationUpgrade && strategyAllowsReuse)
+        if (!force && !needsConfigurationUpgrade && !needsGeneratedInventory && strategyAllowsReuse)
         {
             sink.WriteLine($"Identical complete snapshot {snapshotId} already exists for this workspace; reusing it.");
             return ExistingSnapshotDisposition.Reuse;
@@ -48,6 +49,8 @@ internal static class ExistingSnapshotPolicy
             string message;
             if (needsConfigurationUpgrade)
                 message = $"snapshot '{snapshotId}' is pinned and lacks a configuration hash; it cannot be upgraded while pinned. Clear the pin with --mode=pin-snapshot --clear.";
+            else if (needsGeneratedInventory)
+                message = $"Snapshot '{snapshotId}' is pinned and lacks generated inventory. Clear the pin with --mode=pin-snapshot --clear to rebuild it.";
             else if (!strategyAllowsReuse)
             {
                 var retry = force ? "run with --strategy=incremental without --force." : "run with --strategy=incremental.";
@@ -62,6 +65,8 @@ internal static class ExistingSnapshotPolicy
             sink.WriteLine($"Identical complete snapshot {snapshotId} already exists; --force given, rebuilding it while the existing snapshot remains readable.");
         else if (needsConfigurationUpgrade)
             sink.WriteLine($"Snapshot {snapshotId} exists and lacks a configuration hash; rebuilding it while the existing snapshot remains readable.");
+        else if (needsGeneratedInventory)
+            sink.WriteLine($"Snapshot {snapshotId} lacks generated inventory. Rebuilding it while the existing snapshot remains readable.");
         else
             sink.WriteLine($"Snapshot {snapshotId} exists and an incremental run built it; --strategy=full rebuilds it while the existing snapshot remains readable.");
 

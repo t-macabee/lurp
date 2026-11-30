@@ -418,6 +418,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _documents!.GetDocumentVersionIdsByPath(snapshotId);
     }
 
+    internal Dictionary<string, string> GetSourceDocumentVersionIdsByPath(string snapshotId)
+    {
+        EnsureOpen();
+        return _documents!.GetDocumentVersionIdsByPath(snapshotId, sourceOnly: true);
+    }
+
     public List<string> GetDocumentVersionIdsForDocuments(string snapshotId, IEnumerable<string> documentPaths)
     {
         EnsureOpen();

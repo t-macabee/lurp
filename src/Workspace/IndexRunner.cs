@@ -151,13 +151,15 @@ public static class IndexRunner
         IReadOnlyDictionary<string, string> buildInputs, List<SnapshotTimingRow>? setupTimings, bool verbose, IOutputSink sink,
         bool skipDiff = false, bool force = false, bool skipAnalyzers = false, CancellationToken cancellationToken = default)
     {
+        workspaceInfo = await workspaceInfo.WithGeneratedDocumentsAsync(solution.Projects, cancellationToken);
         var snapshotId = SnapshotIdentity.Create(workspaceInfo, skipAdapters, skipAnalyzers);
         var snapshotIdStr = snapshotId.ToString();
         var workspaceId = workspaceInfo.Id.Value;
 
         var existing = store.LoadSnapshotMetadata(snapshotIdStr);
         var needsConfigurationUpgrade = existing is not null && existing.ConfigurationHash is null;
-        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink, needsConfigurationUpgrade);
+        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink,
+            needsConfigurationUpgrade, needsGeneratedInventory: existing is { GeneratedTreesIncluded: false });
         if (disposition == ExistingSnapshotDisposition.Reuse)
             return (snapshotIdStr, false);
 

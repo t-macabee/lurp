@@ -92,9 +92,9 @@ public sealed class WorkspaceInfo
 
     public WorkspaceId Id { get; }
 
-    public IReadOnlyDictionary<DocumentId, DocumentVersionId> Documents { get; }
+    public IReadOnlyDictionary<DocumentId, DocumentVersionId> Documents { get; private set; }
 
-    public IReadOnlyDictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> DocumentContents { get; }
+    public IReadOnlyDictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> DocumentContents { get; private set; }
 
     public string SdkVersion { get; }
 
@@ -146,19 +146,77 @@ public sealed class WorkspaceInfo
 
     public string ExtractorVersion { get; }
 
-    public IReadOnlySet<DocumentId> GeneratedDocuments { get; }
+    public IReadOnlySet<DocumentId> GeneratedDocuments { get; private set; }
 
-    internal IReadOnlySet<DocumentId> GeneratorOriginDocuments { get; init; } = ImmutableHashSet<DocumentId>.Empty;
+    internal IReadOnlySet<DocumentId> GeneratorOriginDocuments { get; private set; } = ImmutableHashSet<DocumentId>.Empty;
 
-    public bool GeneratedTreesIncluded { get; internal init; }
+    internal IReadOnlyDictionary<SyntaxTree, (DocumentId Id, string Generator)> GeneratedTrees { get; private set; } =
+        ImmutableDictionary<SyntaxTree, (DocumentId, string)>.Empty;
 
-    public IReadOnlyDictionary<string, IReadOnlyList<string>> ProjectDocuments { get; }
+    public bool GeneratedTreesIncluded { get; private set; }
+
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ProjectDocuments { get; private set; }
 
     private readonly Dictionary<string, IReadOnlyList<string>> _excludedDocumentsByName;
 
     public IReadOnlyDictionary<ProjectId, IReadOnlyList<string>> ExcludedDocuments { get; }
 
     public IReadOnlyDictionary<string, string?> ExcludedDocumentsFingerprints { get; }
+
+    internal async Task<WorkspaceInfo> WithGeneratedDocumentsAsync(
+        IEnumerable<Project> projects, CancellationToken cancellationToken = default)
+    {
+        var documents = new Dictionary<DocumentId, DocumentVersionId>(Documents);
+        var contents = new Dictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)>(DocumentContents);
+        var generated = new HashSet<DocumentId>(GeneratedDocuments);
+        var membership = new Dictionary<string, IReadOnlyList<string>>(ProjectDocuments, StringComparer.Ordinal);
+        var claims = new Dictionary<DocumentId, SourceGeneratedDocument>();
+        var trees = new Dictionary<SyntaxTree, (DocumentId Id, string Generator)>();
+
+        foreach (var project in projects.Where(static project => project.Language == LanguageNames.CSharp))
+        {
+            var generatedPaths = new List<string>();
+            foreach (var document in await project.GetSourceGeneratedDocumentsAsync(cancellationToken))
+            {
+                var (id, generator) = GeneratedDocumentIdentity.Create(project, document, Id.GitRoot);
+                if (claims.TryGetValue(id, out var first))
+                    throw new InvalidOperationException(
+                        $"Document ID collision at '{id}' between {DescribeGeneratedDocument(first)} and {DescribeGeneratedDocument(document)}.");
+                if (documents.ContainsKey(id))
+                    throw new InvalidOperationException(
+                        $"Document ID collision at '{id}' between source document '{id}' and {DescribeGeneratedDocument(document)}.");
+
+                var text = await document.GetTextAsync(cancellationToken);
+                if (!TryNormalizeSourceBytes(Encoding.UTF8.GetBytes(text.ToString()), out var normalized))
+                    throw new InvalidOperationException($"Cannot normalize the text of {DescribeGeneratedDocument(document)}.");
+
+                var tree = await document.GetSyntaxTreeAsync(cancellationToken)
+                    ?? throw new InvalidOperationException($"Cannot read the syntax tree of {DescribeGeneratedDocument(document)}.");
+                trees.Add(tree, (id, generator));
+                claims.Add(id, document);
+                documents.Add(id, DocumentVersionId.Compute(id, normalized));
+                contents.Add(id, (normalized, "utf-8", LineBreaks.ComputeLineStartsJson(normalized)));
+                generated.Add(id);
+                generatedPaths.Add(id.RelativePath);
+            }
+
+            if (generatedPaths.Count > 0)
+                membership[project.Name] = [.. membership[project.Name].Concat(generatedPaths).Order(StringComparer.Ordinal)];
+        }
+
+        var result = (WorkspaceInfo)MemberwiseClone();
+        result.Documents = documents;
+        result.DocumentContents = contents;
+        result.GeneratedDocuments = generated;
+        result.GeneratorOriginDocuments = claims.Keys.ToHashSet();
+        result.GeneratedTrees = trees;
+        result.ProjectDocuments = membership;
+        result.GeneratedTreesIncluded = true;
+        return result;
+
+        static string DescribeGeneratedDocument(SourceGeneratedDocument document) =>
+            $"generator document with hint '{document.HintName}' in project '{document.Project.Name}' at '{document.FilePath}'";
+    }
 
     internal static string? FingerprintExcludedDocuments(IReadOnlyList<string> paths, string root)
     {

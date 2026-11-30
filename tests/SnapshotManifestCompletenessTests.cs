@@ -3,6 +3,7 @@ using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using System.Text;
 using RoslynDocumentId = Microsoft.CodeAnalysis.DocumentId;
@@ -40,7 +41,9 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
     [Fact]
     public void FromWorkspace_DiskInventoryHasGeneratedTreesIncludedFalse()
     {
-        var workspace = BuildSingleFileWorkspace();
+        using var roslyn = new AdhocWorkspace();
+        var solution = BuildSingleFileSolution(roslyn);
+        var workspace = new WorkspaceInfo(solution, _tempDir);
 
         var manifest = SnapshotManifest.FromWorkspace(
             workspace, SnapshotIdentity.Create(workspace, new HashSet<string>()));
@@ -50,9 +53,25 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
     }
 
     [Fact]
-    public void CompletedGeneratorInventory_RoundTripsCompletenessAndOrigin()
+    public async Task CompletedGeneratorInventory_RoundTripsCompletenessAndOrigin()
     {
-        var workspace = BuildSingleFileWorkspace(generatedTreesIncluded: true);
+        const string generator = "Lurp.Tests/Lurp.Tests.SnapshotManifestCompletenessTests+CompletenessGenerator";
+        const string generatedPath = "~generated/P/" + generator + "/nested/Generated.cs";
+        using var roslyn = new AdhocWorkspace();
+        var solution = BuildSingleFileSolution(roslyn);
+        var diskInventory = new WorkspaceInfo(solution, _tempDir);
+        var workspace = await diskInventory.WithGeneratedDocumentsAsync(solution.Projects);
+        Assert.False(diskInventory.GeneratedTreesIncluded);
+        Assert.Single(diskInventory.Documents);
+
+        var project = Assert.Single(solution.Projects);
+        var compilation = Assert.IsType<CSharpCompilation>(await project.GetCompilationAsync());
+        var declaration = Assert.Single(CompilationFactExtractor.ExtractAll(
+            compilation, workspace, "snapshot", project.Name, project).Declarations,
+            d => d.SymbolId.DocCommentId == "T:P.Generated");
+        Assert.True(declaration.IsGenerated);
+        Assert.Equal(generator, declaration.GeneratorIdentity);
+
         var manifest = SnapshotManifest.FromWorkspace(
             workspace, SnapshotIdentity.Create(workspace, new HashSet<string>()));
         Assert.True(manifest.Completeness!.GeneratedTreesIncluded);
@@ -66,13 +85,15 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
         store.MarkSnapshotComplete(row.SnapshotId);
 
         var stored = Assert.IsType<SnapshotRow>(store.LoadSnapshot(row.SnapshotId));
-        var document = Assert.Single(stored.Documents);
+        var document = Assert.Single(stored.Documents, d => d.Origin == "generator");
         Assert.True(document.IsGenerated);
-        Assert.Equal("generator", document.Origin);
+        Assert.Equal(generatedPath, document.DocumentId);
+        Assert.Contains(stored.Documents, d => d.DocumentId == "Svc.cs" && d.Origin == "source");
 
         var restored = SnapshotManifest.FromStorageManifest(stored);
         Assert.True(restored.Completeness!.GeneratedTreesIncluded);
-        Assert.Equal("Svc.cs", Assert.Single(restored.GeneratorOriginDocuments).ToString());
+        Assert.Equal(generatedPath, Assert.Single(restored.GeneratorOriginDocuments).ToString());
+        Assert.Contains(generatedPath, restored.ProjectDocuments["P"]);
         Assert.True(store.LoadLatestSnapshot(row.WorkspaceId)!.GeneratedTreesIncluded);
         Assert.True(store.LoadLatestSnapshot()!.GeneratedTreesIncluded);
         var metadata = store.LoadSnapshotMetadata(row.SnapshotId);
@@ -81,13 +102,10 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
     }
 
     /// <summary>
-    ///     Builds a one-file adhoc workspace wrapped in a <see cref="WorkspaceInfo" />.
-    ///     No MSBuild and no external dependency — pure Roslyn, CI-runnable on any
-    ///     platform.
+    ///     Builds a Roslyn solution with one source file and one generator.
     /// </summary>
-    private WorkspaceInfo BuildSingleFileWorkspace(bool generatedTreesIncluded = false)
+    private Solution BuildSingleFileSolution(AdhocWorkspace workspace)
     {
-        using var workspace = new AdhocWorkspace();
         var projectId = ProjectId.CreateNewId();
         var solutionId = SolutionId.CreateNewId();
 
@@ -101,10 +119,12 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
                 "P",
                 "P",
                 LanguageNames.CSharp,
+                filePath: Path.Combine(_tempDir, "P.csproj"),
                 compilationOptions: new CSharpCompilationOptions(
                     OutputKind.DynamicallyLinkedLibrary,
                     nullableContextOptions: NullableContextOptions.Enable),
-                metadataReferences: _platformReferences));
+                metadataReferences: _platformReferences,
+                analyzerReferences: [new GeneratorReference()]));
 
         const string source = """
                               namespace P;
@@ -122,14 +142,23 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
             SourceText.From(source, Encoding.UTF8),
             filePath: docPath);
 
-        workspace.TryApplyChanges(solution);
+        return solution;
+    }
 
-        return new WorkspaceInfo(workspace.CurrentSolution, _tempDir)
-        {
-            GeneratedTreesIncluded = generatedTreesIncluded,
-            GeneratorOriginDocuments = generatedTreesIncluded
-                ? ImmutableHashSet.Create(new Lurp.Workspace.DocumentId("Svc.cs"))
-                : ImmutableHashSet<Lurp.Workspace.DocumentId>.Empty
-        };
+    private sealed class GeneratorReference : AnalyzerReference
+    {
+        public override string? FullPath => null;
+        public override object Id => nameof(CompletenessGenerator);
+        public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [];
+        public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => [];
+        public override ImmutableArray<ISourceGenerator> GetGenerators(string language) =>
+            [new CompletenessGenerator().AsSourceGenerator()];
+    }
+
+    private sealed class CompletenessGenerator : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context) =>
+            context.RegisterPostInitializationOutput(static output =>
+                output.AddSource("nested/Generated.cs", SourceText.From("namespace P; public class Generated { }", Encoding.UTF8)));
     }
 }
