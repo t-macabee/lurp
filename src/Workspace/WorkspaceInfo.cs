@@ -84,7 +84,9 @@ public sealed class WorkspaceInfo
 
         AnalyzerReferenceIdentities = BuildAnalyzerReferenceIdentities(solution);
 
-        AnalyzerConfigHashes = BuildAnalyzerConfigHashes(solution, gitRoot);
+        AnalyzerConfigHashes = BuildTextDocumentHashes(solution, gitRoot, project => project.AnalyzerConfigDocuments);
+
+        AdditionalFileHashes = BuildTextDocumentHashes(solution, gitRoot, project => project.AdditionalDocuments);
 
         CompilationOptionsFingerprints = BuildCompilationOptionsFingerprints(solution);
 
@@ -142,6 +144,13 @@ public sealed class WorkspaceInfo
     ///     the analyzer pass uses.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AnalyzerConfigHashes { get; }
+
+    /// <summary>
+    ///     Per-project additional files mapped from path to content hash, as in
+    ///     <see cref="AnalyzerConfigHashes" />. Source generators and analyzers read
+    ///     them, so a changed file can change generated documents and diagnostics.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AdditionalFileHashes { get; }
 
     public IReadOnlyDictionary<string, string> CompilationOptionsFingerprints { get; }
 
@@ -729,13 +738,13 @@ public sealed class WorkspaceInfo
     }
 
     /// <summary>
-    ///     Per-project analyzer-config documents mapped from their git-root-relative
-    ///     path to the SHA-256 of their content. A file that cannot be read is
-    ///     recorded as <c>unreadable</c> so a later successful read changes the
-    ///     identity instead of hiding the change.
+    ///     Per-project non-source documents mapped from their git-root-relative
+    ///     (or <c>lurp-cache/</c>) path to the SHA-256 of their content. A file that
+    ///     cannot be read is recorded as <c>unreadable</c> so a later successful read
+    ///     changes the identity instead of hiding the change.
     /// </summary>
-    private static Dictionary<string, IReadOnlyDictionary<string, string>> BuildAnalyzerConfigHashes(
-        Solution solution, string gitRoot)
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> BuildTextDocumentHashes(
+        Solution solution, string gitRoot, Func<Project, IEnumerable<TextDocument>> documents)
     {
         var map = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         var cacheRoot = Path.GetFullPath(LurpCache.CacheRoot());
@@ -743,7 +752,7 @@ public sealed class WorkspaceInfo
         foreach (var project in solution.Projects)
         {
             var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            foreach (var document in project.AnalyzerConfigDocuments)
+            foreach (var document in documents(project))
             {
                 if (string.IsNullOrEmpty(document.FilePath))
                     continue;

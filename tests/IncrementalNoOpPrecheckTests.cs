@@ -525,6 +525,8 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 ALTER TABLE snapshots DROP COLUMN analyzers_skipped;
                 ALTER TABLE snapshots DROP COLUMN configuration_hash;
                 ALTER TABLE projects DROP COLUMN excluded_documents_fingerprint;
+                ALTER TABLE document_versions DROP COLUMN origin;
+                ALTER TABLE snapshots DROP COLUMN generated_trees_included;
                 DELETE FROM schema_metadata WHERE version > 52;
                 UPDATE snapshots SET database_schema_version = 52;
                 """;

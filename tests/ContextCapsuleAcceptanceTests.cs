@@ -145,7 +145,7 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
         // extraction pipeline and unlikely to be removed when src/ changes;
         // locations are pinned to the source file that declares the anchor.
         Assert.Contains(capsule.DirectCallees,
-            item => item.FullyQualifiedName == "global::Lurp.Shared.PathNormalizer.ToForwardSlash");
+            item => item.FullyQualifiedName == "global::Lurp.Workspace.DocumentId");
         // S01-F32: one EdgeLocationResolver for each project, built in ExtractAll.
         Assert.Contains(capsule.DirectCallers,
             item => item.FullyQualifiedName == "global::Lurp.Workspace.CompilationFactExtractor.ExtractAll");

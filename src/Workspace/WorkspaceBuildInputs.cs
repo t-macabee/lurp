@@ -93,8 +93,9 @@ internal sealed class WorkspaceBuildInputs
 
     /// <summary>
     ///     Captures the content hashes of build inputs that the directory walk
-    ///     cannot visit: analyzer <c>.dll</c> files and analyzer-config files
-    ///     outside the walked tree. A file under the Lurp cache root is skipped.
+    ///     cannot visit: analyzer <c>.dll</c> files, additional files, and
+    ///     analyzer-config files outside the walked tree. A file under the Lurp
+    ///     cache root is skipped.
     /// </summary>
     public void CaptureExtraInputs(IEnumerable<string?> paths)
     {
@@ -124,8 +125,8 @@ internal sealed class WorkspaceBuildInputs
     ///     Compares the stored input hashes with the current files. The method is
     ///     read-only: it never adds a key to <see cref="_hashes" />. Captured keys are
     ///     checked first so a changed or added file short-circuits. A stored key that the
-    ///     directory walk did not visit (an analyzer <c>.dll</c> file or an unwalked
-    ///     analyzer-config file) is then hashed from disk. A removed input must not
+    ///     directory walk did not visit (an analyzer <c>.dll</c> file, an additional
+    ///     file or an unwalked analyzer-config file) is then hashed from disk. A removed input must not
     ///     stay in the next saved snapshot.
     /// </summary>
     public bool Matches(IReadOnlyDictionary<string, string> stored)

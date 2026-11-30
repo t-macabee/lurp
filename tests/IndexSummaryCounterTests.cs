@@ -116,9 +116,10 @@ public sealed class IndexSummaryCounterTests : IntegrationTestBase
 
         var output = sink.Output.ToString();
         var dropLine = Assert.Single(output.Split('\n'), line => line.Contains("edges_dropped_outside_snapshot_scope:", StringComparison.Ordinal));
-        // Three edges touch Lib.GenC / Lib.GenC.Hidden: App.Caller.Run -> M:Lib.GenC.Hidden (Calls),
-        // App.Caller.Run -> T:Lib.GenC (static-receiver References), and T:Lib.GenC -> M:Lib.GenC.Hidden (Declares).
-        Assert.Contains("excluded_document=3", dropLine, StringComparison.Ordinal);
+        // Two extracted edges touch Lib.GenC / Lib.GenC.Hidden: App.Caller.Run -> M:Lib.GenC.Hidden (Calls)
+        // and App.Caller.Run -> T:Lib.GenC (static-receiver References). T:Lib.GenC -> M:Lib.GenC.Hidden
+        // (Declares) is never extracted: its location is in a tree without a document ID.
+        Assert.Contains("excluded_document=2", dropLine, StringComparison.Ordinal);
         Assert.Contains("other=0", dropLine, StringComparison.Ordinal);
         Assert.DoesNotContain(sink.ErrorLines, line => line.Contains("edges_dropped_reason_other", StringComparison.Ordinal));
     }

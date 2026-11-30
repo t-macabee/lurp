@@ -69,14 +69,17 @@ public static class IndexRunner
         sink.Write("Building workspace info... ");
 
         var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects);
-        // Analyzer binaries and analyzer-config files that the pre-load walk does
-        // not visit are captured here. A named *.globalconfig inside the tree is a
-        // walked input, and a cache-root config file is not a workspace input.
+        // Analyzer binaries, analyzer-config files and additional files that the
+        // pre-load walk does not visit are captured here. A named *.globalconfig
+        // inside the tree is a walked input, and a cache-root file is not a
+        // workspace input.
         capturedBuildInputs.CaptureExtraInputs(
             solution.Projects.SelectMany(p => p.AnalyzerReferences)
                 .OfType<Microsoft.CodeAnalysis.Diagnostics.AnalyzerFileReference>()
                 .Select(r => r.FullPath)
-                .Concat(solution.Projects.SelectMany(p => p.AnalyzerConfigDocuments).Select(d => d.FilePath)));
+                .Concat(solution.Projects
+                    .SelectMany(p => p.AnalyzerConfigDocuments.Concat(p.AdditionalDocuments))
+                    .Select(d => d.FilePath)));
         var buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
 
         sink.WriteLine("done.");

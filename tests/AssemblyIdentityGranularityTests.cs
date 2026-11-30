@@ -238,6 +238,10 @@ public sealed class AssemblyIdentityGranularityTests : IDisposable
 
         workspace.TryApplyChanges(solution);
 
-        return new WorkspaceInfo(workspace.CurrentSolution, _tempDir);
+        // As an index run does: a manifest without the generated inventory forces a
+        // rebuild before the gate compares anything else.
+        var current = workspace.CurrentSolution;
+        return new WorkspaceInfo(current, _tempDir)
+            .WithGeneratedDocumentsAsync(current.Projects).GetAwaiter().GetResult();
     }
 }
