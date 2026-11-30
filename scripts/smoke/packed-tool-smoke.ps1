@@ -558,14 +558,17 @@ try {
         $markerLine = @($mcpMarkerSource.source -split "`r?`n" | Where-Object { $_.Contains('public const string Marker') })
         Assert-True ($markerLine.Count -eq 1 -and $markerLine[0] -ceq '    public const string Marker = "Café — Δ";') "get-source over MCP did not return the exact text Café — Δ: $($mcpMarkerSource.source)"
 
-        # The MCP host logs every tool call to stderr at Trace level. Start-Serve
-        # drains that pipe asynchronously; with the old undrained pipe the logger
-        # blocked after about 4 KB on Windows. Every response has a bounded wait.
+        # serve logs warnings and errors to stderr, so the flood sends unknown
+        # methods: the host warns once per request (~700 bytes at LogLevel.Warning)
+        # and still answers with a bounded JSON-RPC error. Start-Serve drains the
+        # pipe asynchronously; with the old undrained pipe the logger blocked after
+        # about 4 KB on Windows. Every response has a bounded wait.
         $floodCalls = 60
         $floodId = 210
         for ($i = 0; $i -lt $floodCalls; $i++) {
-            Send-McpMessage $pipeServe 'tools/call' @{ name = 'lurp_get_symbol'; arguments = @{} } $floodId
-            $null = Read-McpResponse $pipeServe $floodId ($StderrResponseTimeoutSeconds * 1000)
+            Send-McpMessage $pipeServe 'no/such/method' @{} $floodId
+            $floodResponse = Read-McpResponse $pipeServe $floodId ($StderrResponseTimeoutSeconds * 1000)
+            Assert-True ($floodResponse.error.code -eq -32601) "unknown method answered with $($floodResponse | ConvertTo-Json -Compress -Depth 6)"
             $floodId++
         }
         Send-McpMessage $pipeServe 'tools/list' @{} $floodId
