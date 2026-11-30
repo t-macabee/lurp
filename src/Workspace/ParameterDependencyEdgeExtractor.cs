@@ -28,7 +28,7 @@ internal sealed class ParameterDependencyEdgeExtractor(MemberEdgeExtractionConte
                 var sourceSyntax = context.DeclaringSyntaxOrContainingType(sourceSymbol);
                 var loc = context.GetMemberSourceLocation(sourceSymbol);
                 var signatureTypes = method.Parameters
-                    .Select(param => (Type: param.Type, Location: ParameterTypeLocation(param)))
+                    .Select(param => (Type: param.Type, Location: ParameterTypeLocation(method, param.Ordinal)))
                     .ToList();
                 // B58: a block member's receiver is declared on the block, not in the member's parameter list.
                 if (method.ContainingType is { IsExtension: true, ExtensionParameter: { } receiver })
@@ -59,15 +59,17 @@ internal sealed class ParameterDependencyEdgeExtractor(MemberEdgeExtractionConte
     }
 
     /// <summary>
-    ///     Source location of the parameter's type syntax, or null when the parameter
-    ///     has none (an extension block's receiver).
+    ///     Source location of the type syntax of the parameter at <paramref name="ordinal" />, or
+    ///     null when no stored declaration writes one (an extension block's receiver). Each part
+    ///     of a partial method writes the parameter; the order of
+    ///     <see cref="Lurp.Shared.EdgeLocationResolver.PrimaryDeclaration(ISymbol)" /> picks one.
     /// </summary>
-    private (string? path, int? sl, int? sc, int? el, int? ec)? ParameterTypeLocation(IParameterSymbol parameter)
+    private (string? path, int? sl, int? sc, int? el, int? ec)? ParameterTypeLocation(IMethodSymbol method, int ordinal)
     {
-        foreach (var syntaxRef in parameter.DeclaringSyntaxReferences)
-            if (syntaxRef.GetSyntax() is ParameterSyntax { Type: { } typeSyntax } && !typeSyntax.IsMissing)
-                return context.GetLocationInfo(typeSyntax.GetLocation());
-
-        return null;
+        var references = ExtractionUtils.PartsOf(method)
+            .SelectMany(part => part.Parameters[ordinal].DeclaringSyntaxReferences);
+        return context.LocationResolver.PrimaryDeclaration(references)?.GetSyntax() is ParameterSyntax { Type: { IsMissing: false } typeSyntax }
+            ? context.GetLocationInfo(typeSyntax.GetLocation())
+            : null;
     }
 }

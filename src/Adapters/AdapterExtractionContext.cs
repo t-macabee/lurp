@@ -77,25 +77,27 @@ public sealed class AdapterExtractionContext
     }
 
     /// <summary>
-    ///     True when any declaring part of <paramref name="symbol" /> is in scope. Used by
+    ///     True when any declaring part of <paramref name="symbol" /> is in scope: a part of a
+    ///     partial type, or of a partial method, property or event. Used by
     ///     the symbol-driven adapters, which have no syntax tree at the point they decide
     ///     whether to walk a type.
     /// </summary>
     /// <remarks>
     ///     Any-part rather than all-parts matches the type-level granularity of the
-    ///     Workspace guards, and costs nothing in practice: the incremental extraction
-    ///     scope is already widened to every document declaring a part of a touched type
-    ///     (<c>IncrementalIndexer.ExpandToDeclaringTypeParts</c>), so parts are in scope
-    ///     together or not at all. An implicitly-declared symbol has no document to scope
-    ///     by and stays in scope.
+    ///     Workspace guards. The incremental extraction scope is already widened to every
+    ///     stored document declaring a part of a touched type
+    ///     (<c>IncrementalIndexer.ExpandToDeclaringTypeParts</c>), so stored parts are in scope
+    ///     together or not at all. A part in a file that the snapshot does not store is never
+    ///     in scope. An implicitly-declared symbol has no document to scope by and stays in
+    ///     scope.
     /// </remarks>
     public bool IsSymbolInScope(ISymbol? symbol)
     {
-        if (ScopeDocuments == null || symbol == null)
+        if (symbol == null)
             return true;
 
-        var references = symbol.DeclaringSyntaxReferences;
-        if (references.Length == 0)
+        var references = ExtractionUtils.DeclaringReferencesOf(symbol).ToList();
+        if (references.Count == 0)
             return true;
 
         return references.Any(reference => IsInScope(reference.SyntaxTree));

@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using DocumentId = Lurp.Workspace.DocumentId;
+using ExtractionUtils = Lurp.Workspace.ExtractionUtils;
 
 namespace Lurp.Shared;
 
@@ -30,9 +31,15 @@ public sealed class EdgeLocationResolver
         return (path, lineSpan.StartLinePosition.Line, lineSpan.StartLinePosition.Character, lineSpan.EndLinePosition.Line, lineSpan.EndLinePosition.Character);
     }
 
-    public (string? path, int? sl, int? sc, int? el, int? ec) Resolve(ISymbol symbol)
+    public (string? path, int? sl, int? sc, int? el, int? ec) Resolve(ISymbol symbol) =>
+        ResolveDeclaration(symbol, PrimaryDeclaration(symbol));
+
+    /// <summary>The location of this one part of a partial symbol, not of its other part.</summary>
+    internal (string? path, int? sl, int? sc, int? el, int? ec) ResolvePart(ISymbol part) =>
+        ResolveDeclaration(part, PrimaryDeclaration(part.DeclaringSyntaxReferences));
+
+    private (string? path, int? sl, int? sc, int? el, int? ec) ResolveDeclaration(ISymbol symbol, SyntaxReference? syntaxRef)
     {
-        var syntaxRef = PrimaryDeclaration(symbol);
         if (syntaxRef == null)
             return (null, null, null, null, null);
 
@@ -55,10 +62,17 @@ public sealed class EdgeLocationResolver
         return declaringSyntax;
     }
 
-    /// <summary>Select a stored declaration in stable order. Prefer hand-written documents.</summary>
-    public SyntaxReference? PrimaryDeclaration(ISymbol symbol)
+    /// <summary>
+    ///     Select a stored declaration of any part of <paramref name="symbol" /> in stable order, so
+    ///     each part of a partial member gives the same declaration. Prefer hand-written documents.
+    /// </summary>
+    public SyntaxReference? PrimaryDeclaration(ISymbol symbol) =>
+        PrimaryDeclaration(ExtractionUtils.DeclaringReferencesOf(symbol));
+
+    /// <summary>The first of <paramref name="references" /> in a stored document, in the order above.</summary>
+    internal SyntaxReference? PrimaryDeclaration(IEnumerable<SyntaxReference> references)
     {
-        return symbol.DeclaringSyntaxReferences
+        return references
             .Select(reference => (Reference: reference, Id: ResolveDocumentId(reference.SyntaxTree)))
             .Where(static item => item.Id.HasValue)
             .OrderBy(item => _generatedDocuments.Contains(item.Id!.Value))

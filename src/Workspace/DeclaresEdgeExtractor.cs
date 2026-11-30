@@ -28,16 +28,8 @@ internal sealed class DeclaresEdgeExtractor(MemberEdgeExtractionContext context)
                 if (memberId == null)
                     continue;
 
-                EmitMemberPart(typeId, member, memberId, edges);
-
-                ISymbol? implPart = member switch
-                {
-                    IMethodSymbol { PartialImplementationPart: { } implMethod } => implMethod,
-                    IPropertySymbol { PartialImplementationPart: { } implProperty } => implProperty,
-                    _ => null
-                };
-                if (implPart != null && !SymbolEqualityComparer.Default.Equals(implPart, member))
-                    EmitMemberPart(typeId, implPart, memberId, edges);
+                foreach (var part in ExtractionUtils.PartsOf(member))
+                    EmitMemberPart(typeId, part, memberId, edges);
             }
         }
 
@@ -46,10 +38,11 @@ internal sealed class DeclaresEdgeExtractor(MemberEdgeExtractionContext context)
 
     private void EmitMemberPart(string typeId, ISymbol memberPart, string memberId, List<EdgeRecord> edges)
     {
-        if (!context.IsMemberInScope(memberPart))
+        // One edge per part: the other part does not put this one in scope or locate it.
+        if (!context.IsPartInScope(memberPart))
             return;
 
-        var loc = context.GetMemberSourceLocation(memberPart);
+        var loc = context.GetPartSourceLocation(memberPart);
 
         // An edge without a resolvable document path (a declaration in a
         // tree with no path) is useless for incremental scoping and forces

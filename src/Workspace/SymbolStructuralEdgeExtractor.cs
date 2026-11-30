@@ -17,8 +17,6 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
 
     private bool IsTypeInScope(INamedTypeSymbol typeSymbol)
     {
-        if (context.ScopeDocuments == null)
-            return true;
         return typeSymbol.DeclaringSyntaxReferences.Any(syntaxRef => context.IsInScope(syntaxRef.SyntaxTree));
     }
 

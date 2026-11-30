@@ -134,7 +134,7 @@ public sealed class TestAdapter : IFrameworkAdapter
 
     private static bool IsMethodInScope(IMethodSymbol method, AdapterExtractionContext context)
     {
-        foreach (var syntaxRef in method.DeclaringSyntaxReferences)
+        foreach (var syntaxRef in ExtractionUtils.DeclaringReferencesOf(method))
         {
             if (syntaxRef.GetSyntax() is MethodDeclarationSyntax methodSyntax &&
                 context.IsInScope(methodSyntax.SyntaxTree))

@@ -98,7 +98,7 @@ internal static class ExecutableRoots
 
                     if (method.MethodKind == MethodKind.PropertyGet && method.AssociatedSymbol is IPropertySymbol associatedProperty)
                     {
-                        foreach (var (getter, syntax) in ExtractionUtils.EnumerateExpressionBodiedGetter(method, associatedProperty, context.IsInScope))
+                        foreach (var (getter, syntax) in ExtractionUtils.EnumerateExpressionBodiedGetter(associatedProperty, context.IsInScope))
                         foreach (var root in MethodDeclarationRoots(getter, syntax))
                             yield return root;
                     }
@@ -334,10 +334,10 @@ internal static class ExecutableRoots
         }
     }
 
-    /// <summary>The declaring syntax of <paramref name="symbol" /> that lies in the extraction scope.</summary>
+    /// <summary>The declaring syntax of every part of <paramref name="symbol" /> that lies in the extraction scope.</summary>
     private static IEnumerable<SyntaxNode> InScopeDeclarations(ExtractionContextBase context, ISymbol symbol)
     {
-        foreach (var syntaxRef in symbol.DeclaringSyntaxReferences)
+        foreach (var syntaxRef in ExtractionUtils.DeclaringReferencesOf(symbol))
         {
             if (context.IsInScope(syntaxRef.SyntaxTree))
                 yield return syntaxRef.GetSyntax();

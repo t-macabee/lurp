@@ -117,9 +117,9 @@ internal static class ExcludedDocumentSymbols
     private static bool HasSnapshotDeclaration(ISymbol symbol, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
     {
         var original = symbol.OriginalDefinition;
-        var refs = original.DeclaringSyntaxReferences;
-        if (refs.IsEmpty && original.ContainingType != null)
-            refs = original.ContainingType.OriginalDefinition.DeclaringSyntaxReferences;
+        var refs = ExtractionUtils.DeclaringReferencesOf(original).ToList();
+        if (refs.Count == 0 && original.ContainingType != null)
+            refs = [.. original.ContainingType.OriginalDefinition.DeclaringSyntaxReferences];
 
         return refs.Any(reference => documentIds.ContainsKey(reference.SyntaxTree));
     }

@@ -148,9 +148,12 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
         var metadataJson = BuildMetadataJson(symbol);
 
         var symbolId = new SymbolId(docCommentId, context.AssemblyIdentity, fqn);
-        var isPartial = symbol is INamedTypeSymbol { DeclaringSyntaxReferences.Length: > 1 };
+        // A partial type has all its parts on one symbol. A partial member has a symbol per
+        // part, and the members of a type list only the defining one.
+        var declaringReferences = ExtractionUtils.DeclaringReferencesOf(symbol).ToList();
+        var isPartial = declaringReferences.Count > 1;
 
-        foreach (var syntaxRef in symbol.DeclaringSyntaxReferences)
+        foreach (var syntaxRef in declaringReferences)
         {
             var syntaxNode = syntaxRef.GetSyntax();
             var syntaxTree = syntaxRef.SyntaxTree;

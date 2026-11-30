@@ -168,14 +168,19 @@ internal static class ExtractionUtils
         return method.MethodKind == MethodKind.DelegateInvoke ? delegateType : null;
     }
 
-    /// <summary>Match the tree's document ID against the scope. Pathless trees stay in scope.</summary>
+    /// <summary>
+    ///     The one scope rule of a full and an incremental extraction (D4). A tree with a
+    ///     document ID is in scope when the scope is <c>null</c> or holds that ID. A tree with a
+    ///     file path and no document ID (the snapshot does not store it) is never in scope. A
+    ///     tree with no file path is always in scope.
+    /// </summary>
     internal static bool IsInScope(
         IReadOnlySet<DocumentId>? scopeDocuments, EdgeLocationResolver locations, SyntaxTree? syntaxTree)
     {
-        if (scopeDocuments == null || syntaxTree == null)
+        if (syntaxTree == null)
             return true;
         if (locations.ResolveDocumentId(syntaxTree) is { } id)
-            return scopeDocuments.Contains(id);
+            return scopeDocuments?.Contains(id) ?? true;
 
         return string.IsNullOrEmpty(syntaxTree.FilePath);
     }
@@ -240,7 +245,7 @@ internal static class ExtractionUtils
         IMethodSymbol method,
         Func<SyntaxTree, bool> inScope)
     {
-        foreach (var part in MethodParts(method))
+        foreach (var part in PartsOf(method))
         foreach (var syntaxRef in part.DeclaringSyntaxReferences)
         {
             if (!inScope(syntaxRef.SyntaxTree))
@@ -263,30 +268,32 @@ internal static class ExtractionUtils
         // or indexer is the ArrowExpressionClause, which is not a method
         // body root, so the getter is paired with the property or indexer
         // declaration here.
-        if (property.GetMethod is { } getter)
-        {
-            foreach (var item in EnumerateExpressionBodiedGetter(getter, property, inScope))
-                yield return item;
-        }
+        foreach (var item in EnumerateExpressionBodiedGetter(property, inScope))
+            yield return item;
     }
 
     internal static IEnumerable<(IMethodSymbol method, CSharpSyntaxNode syntax)> EnumerateExpressionBodiedGetter(
-        IMethodSymbol getter,
         IPropertySymbol property,
         Func<SyntaxTree, bool> inScope)
     {
-        foreach (var syntaxRef in property.DeclaringSyntaxReferences)
+        foreach (var part in PartsOf(property))
         {
-            if (!inScope(syntaxRef.SyntaxTree))
+            if (part.GetMethod is not { } getter)
                 continue;
-            switch (syntaxRef.GetSyntax())
+
+            foreach (var syntaxRef in part.DeclaringSyntaxReferences)
             {
-                case PropertyDeclarationSyntax { ExpressionBody: not null } propertyDeclaration:
-                    yield return (getter, propertyDeclaration);
-                    break;
-                case IndexerDeclarationSyntax { ExpressionBody: not null } indexerDeclaration:
-                    yield return (getter, indexerDeclaration);
-                    break;
+                if (!inScope(syntaxRef.SyntaxTree))
+                    continue;
+                switch (syntaxRef.GetSyntax())
+                {
+                    case PropertyDeclarationSyntax { ExpressionBody: not null } propertyDeclaration:
+                        yield return (getter, propertyDeclaration);
+                        break;
+                    case IndexerDeclarationSyntax { ExpressionBody: not null } indexerDeclaration:
+                        yield return (getter, indexerDeclaration);
+                        break;
+                }
             }
         }
     }
@@ -311,24 +318,44 @@ internal static class ExtractionUtils
             if (accessor == null)
                 continue;
 
-            foreach (var syntaxRef in accessor.DeclaringSyntaxReferences)
+            foreach (var part in PartsOf(accessor))
+            foreach (var syntaxRef in part.DeclaringSyntaxReferences)
             {
                 if (!inScope(syntaxRef.SyntaxTree))
                     continue;
                 if (syntaxRef.GetSyntax() is AccessorDeclarationSyntax accessorDeclaration)
-                    yield return (accessor, accessorDeclaration);
+                    yield return (part, accessorDeclaration);
             }
         }
     }
 
-    private static IEnumerable<IMethodSymbol> MethodParts(IMethodSymbol method)
+    /// <summary>The declaring syntax of every part of <paramref name="symbol" /> (<see cref="PartsOf{TSymbol}" />).</summary>
+    internal static IEnumerable<SyntaxReference> DeclaringReferencesOf(ISymbol symbol)
     {
-        yield return method;
-        if (method.PartialImplementationPart is { } implementation &&
-            !SymbolEqualityComparer.Default.Equals(implementation, method))
-            yield return implementation;
-        if (method.PartialDefinitionPart is { } definition &&
-            !SymbolEqualityComparer.Default.Equals(definition, method))
-            yield return definition;
+        return PartsOf(symbol).SelectMany(static part => part.DeclaringSyntaxReferences);
+    }
+
+    /// <summary>
+    ///     <paramref name="symbol" /> and the other part of a partial method (constructors and
+    ///     accessors included), property or event. Each part has its own declaring syntax, and
+    ///     all parts have one symbol ID. Any other symbol is its only part.
+    /// </summary>
+    internal static IEnumerable<TSymbol> PartsOf<TSymbol>(TSymbol symbol)
+        where TSymbol : class, ISymbol
+    {
+        yield return symbol;
+
+        var (implementation, definition) = symbol switch
+        {
+            IMethodSymbol method => ((ISymbol?)method.PartialImplementationPart, (ISymbol?)method.PartialDefinitionPart),
+            IPropertySymbol property => (property.PartialImplementationPart, property.PartialDefinitionPart),
+            IEventSymbol eventSymbol => (eventSymbol.PartialImplementationPart, eventSymbol.PartialDefinitionPart),
+            _ => (null, null)
+        };
+
+        if (implementation is TSymbol implementationPart)
+            yield return implementationPart;
+        if (definition is TSymbol definitionPart)
+            yield return definitionPart;
     }
 }
