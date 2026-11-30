@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -49,7 +50,7 @@ public sealed class WorkspaceInfo
 
         ProjectDocuments = projectDocuments.ToDictionary(
             kvp => kvp.Key,
-            kvp => (IReadOnlyList<string>)[.. kvp.Value.OrderBy(static path => path, StringComparer.Ordinal)],
+            kvp => (IReadOnlyList<string>)[.. kvp.Value.Distinct(StringComparer.Ordinal).OrderBy(static path => path, StringComparer.Ordinal)],
             StringComparer.Ordinal);
 
         ExcludedDocuments = excludedDocuments.ToDictionary(
@@ -153,6 +154,35 @@ public sealed class WorkspaceInfo
     internal IReadOnlyDictionary<SyntaxTree, (DocumentId Id, string Generator)> GeneratedTrees { get; private set; } =
         ImmutableDictionary<SyntaxTree, (DocumentId, string)>.Empty;
 
+    private ConditionalWeakTable<Compilation, Dictionary<SyntaxTree, DocumentId>> _documentIdsByCompilation = new();
+
+    internal IReadOnlyDictionary<SyntaxTree, DocumentId> GetDocumentIds(Compilation compilation) =>
+        _documentIdsByCompilation.GetValue(compilation, BuildCompilationDocumentMap);
+
+    private Dictionary<SyntaxTree, DocumentId> BuildCompilationDocumentMap(Compilation compilation)
+    {
+        var map = new Dictionary<SyntaxTree, DocumentId>();
+        var root = PathNormalizer.NormalizeRoot(Id.GitRoot);
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            if (GeneratedTrees.TryGetValue(tree, out var generated))
+            {
+                map.Add(tree, generated.Id);
+            }
+            else if (!string.IsNullOrEmpty(tree.FilePath))
+            {
+                var id = GetSourceDocumentId(tree.FilePath, root);
+                if (Documents.ContainsKey(id) && !GeneratorOriginDocuments.Contains(id))
+                    map.Add(tree, id);
+            }
+        }
+
+        return map;
+    }
+
+    internal static DocumentId GetSourceDocumentId(string path, string normalizedRoot) =>
+        new(Path.IsPathRooted(path) ? GetRelativePath(path, normalizedRoot) : path);
+
     public bool GeneratedTreesIncluded { get; private set; }
 
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ProjectDocuments { get; private set; }
@@ -210,6 +240,7 @@ public sealed class WorkspaceInfo
         result.GeneratedDocuments = generated;
         result.GeneratorOriginDocuments = claims.Keys.ToHashSet();
         result.GeneratedTrees = trees;
+        result._documentIdsByCompilation = new();
         result.ProjectDocuments = membership;
         result.GeneratedTreesIncluded = true;
         return result;
@@ -266,7 +297,8 @@ public sealed class WorkspaceInfo
             {
                 if (document.FilePath == null) continue;
 
-                var relPath = GetRelativePath(document.FilePath, normalizedRoot);
+                var docId = GetSourceDocumentId(document.FilePath, normalizedRoot);
+                var relPath = docId.RelativePath;
 
                 // Skip build output directories (bin/ and obj/); record repository-local ones as excluded documents.
                 if (BuildOutputPaths.IsBuildOutputPath(relPath))
@@ -275,8 +307,6 @@ public sealed class WorkspaceInfo
                         excludedPaths.Add(relPath);
                     continue;
                 }
-
-                var docId = new DocumentId(relPath);
 
                 var rawBytes = File.ReadAllBytes(document.FilePath);
                 if (!TryNormalizeSourceBytes(rawBytes, out var normalized))
@@ -300,7 +330,10 @@ public sealed class WorkspaceInfo
                 if (GeneratedCode.IsGenerated(relPath, normalized)) generatedDocs.Add(docId);
             }
 
-            projectDocuments[project.Name] = documentPaths;
+            if (projectDocuments.TryGetValue(project.Name, out var paths))
+                paths.AddRange(documentPaths);
+            else
+                projectDocuments.Add(project.Name, documentPaths);
             if (excludedPaths.Count > 0)
                 excludedDocuments[project.Id] = excludedPaths;
         }

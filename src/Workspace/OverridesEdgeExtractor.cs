@@ -99,7 +99,7 @@ internal sealed class OverridesEdgeExtractor(MemberEdgeExtractionContext context
 
     private void EmitEdge(ISymbol member, ISymbol target, string kind, string extractorVersion, List<EdgeRecord> edges)
     {
-        context.RecordFilteredExternal(target, BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(member));
+        context.RecordFilteredExternal(target, context.DeclaringSyntaxOrContainingType(member));
         var sourceId = context.MakeSymbolId(member);
         var targetId = context.MakeSymbolId(target);
         if (sourceId == null || targetId == null)

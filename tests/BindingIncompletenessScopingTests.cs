@@ -31,7 +31,7 @@ public sealed class BindingIncompletenessScopingTests : IntegrationTestBase
         // ON CONFLICT upsert, undercounting the null bucket. The lockstep policy
         // (TRUST_KERNEL R6, EXCLUDE-AND-CARRY-FORWARD) requires the save to drop
         // null/empty-path records so their carried-forward value survives.
-        var scope = new HashSet<string>(StringComparer.Ordinal) { "App/Helper.cs" };
+        var scope = new HashSet<Lurp.Workspace.DocumentId> { new("App/Helper.cs") };
         var records = new[]
         {
             Row("App/Helper.cs", "filtered_external", 3), // in scope — kept

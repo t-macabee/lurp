@@ -33,7 +33,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         if (sourceId == null)
             return;
 
-        var sourceSyntax = BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(typeSymbol);
+        var sourceSyntax = context.DeclaringSyntaxOrContainingType(typeSymbol);
 
         if (typeSymbol.BaseType != null && typeSymbol.BaseType.SpecialType != SpecialType.System_Object && typeSymbol.BaseType.SpecialType != SpecialType.System_ValueType)
         {
@@ -101,7 +101,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
 
         // D14 reads written constraint syntax; a compiler-made member writes none.
         if (member is IMethodSymbol { IsImplicitlyDeclared: false })
-            AddWrittenSignatureReferences(memberId, member, BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(member), edges);
+            AddWrittenSignatureReferences(memberId, member, context.DeclaringSyntaxOrContainingType(member), edges);
 
         if (referencedType is null)
             return;
@@ -110,7 +110,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         // ParameterDependencyEdgeExtractor and OperationShapeExtractor.
         foreach (var used in ExtractionUtils.TypeUses(referencedType))
         {
-            context.RecordFilteredExternal(used, BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(sourceSymbol));
+            context.RecordFilteredExternal(used, context.DeclaringSyntaxOrContainingType(sourceSymbol));
             var usedId = MakeSymbolId(used);
             if (usedId != null) edges.Add(MakeEdge(memberId, usedId, nameof(EdgeKind.References), sourceSymbol));
         }
@@ -168,56 +168,10 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
 
     private EdgeRecord MakeEdge(string sourceId, string targetId, string kind, ISymbol sourceSymbol, bool targetIsBoundary = false)
     {
-        var loc = GetSymbolSourceLocation(sourceSymbol);
-        return new EdgeRecord
-        {
-            SourceSymbolId = sourceId,
-            TargetSymbolId = targetId,
-            Kind = kind,
-            Provenance = Provenance.CompilerProved,
-            SnapshotId = context.SnapshotId,
-            ExtractorVersion = VersionConstants.ExtractorVersion,
-            SourceDocumentPath = loc?.path,
-            SourceStartLine = loc?.startLine,
-            SourceStartColumn = loc?.startColumn,
-            SourceEndLine = loc?.endLine,
-            SourceEndColumn = loc?.endColumn,
-            IsCrossGenerated = IsGeneratedSymbol(sourceSymbol),
-            TargetIsBoundary = targetIsBoundary
-        };
-    }
-
-    private bool IsGeneratedSymbol(ISymbol symbol)
-    {
-        var syntaxRef = EdgeLocationResolver.PrimaryDeclaration(symbol);
-        if (syntaxRef == null)
-            return false;
-        var documentId = context.ResolveDocumentId(syntaxRef.SyntaxTree);
-        if (documentId == null)
-            return false;
-        if (context.GeneratedDocuments.Contains(documentId.Value))
-            return true;
-        return GeneratedFilePaths.IsGenerated(documentId.Value.ToString());
-    }
-
-    private (string? path, int? startLine, int? startColumn, int? endLine, int? endColumn)?
-        GetSymbolSourceLocation(ISymbol symbol)
-    {
-        var syntaxRef = EdgeLocationResolver.PrimaryDeclaration(symbol);
-        var syntaxTree = syntaxRef?.SyntaxTree;
-        if (syntaxRef == null || syntaxTree == null)
-            return null;
-        var documentId = context.ResolveDocumentId(syntaxTree);
-        if (documentId == null)
-            return null;
-        var location = syntaxRef.GetSyntax().GetLocation();
-        if (location == null || !location.IsInSource)
-            return null;
-        var lineSpan = location.GetLineSpan();
-        return (documentId.Value.ToString(),
-            lineSpan.StartLinePosition.Line,
-            lineSpan.StartLinePosition.Character,
-            lineSpan.EndLinePosition.Line,
-            lineSpan.EndLinePosition.Character);
+        var syntax = context.LocationResolver.PrimaryDeclaration(sourceSymbol)?.GetSyntax();
+        return context.MakeEdge(
+            sourceId, targetId, kind, VersionConstants.ExtractorVersion,
+            syntax == null ? null : context.GetLocationInfo(syntax.GetLocation()),
+            targetIsBoundary: targetIsBoundary);
     }
 }

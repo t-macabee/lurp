@@ -1,5 +1,6 @@
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
+using DocumentId = Lurp.Workspace.DocumentId;
 
 namespace Lurp.Adapters;
 
@@ -25,12 +26,12 @@ public sealed class AdapterExtractionContext
     public EdgeLocationResolver LocationResolver => _workspace.LocationResolver;
 
     /// <summary>
-    ///     Absolute, forward-slash-normalized document paths; null means the whole compilation.
+    ///     Document IDs in scope. A null scope includes the whole compilation.
     ///     Honored by every adapter, including <c>EfCoreAdapter</c>, whose annotations carry
     ///     the evidence document and are retired by
     ///     <c>SqliteIndexStore.DeleteFactsByDocumentPaths</c> over the same scope.
     /// </summary>
-    public IReadOnlySet<string>? ScopeDocuments => _workspace.ScopeDocuments;
+    public IReadOnlySet<DocumentId>? ScopeDocuments => _workspace.ScopeDocuments;
 
     /// <summary>
     ///     Collector for unobservable-binding records, shared with the workspace

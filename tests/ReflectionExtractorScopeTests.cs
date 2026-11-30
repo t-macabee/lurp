@@ -1,5 +1,6 @@
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
+using DocumentId = Lurp.Workspace.DocumentId;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace Lurp.Tests;
@@ -18,8 +19,8 @@ public sealed class ReflectionExtractorScopeTests
         var compilation = CSharpCompilation.Create("P", [tree],
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
         var inputs = new ProjectExtractionInputs(
-            compilation, "snap", new EdgeLocationResolver([], [], Path.GetTempPath()),
-            new HashSet<string> { "/repo/Other.cs" }, null, []);
+            compilation, "snap", new EdgeLocationResolver(new Dictionary<SyntaxTree, DocumentId>(), new HashSet<DocumentId>()),
+            new HashSet<DocumentId> { new("Other.cs") }, null, []);
 
         var edges = new ReflectionExtractor(inputs).Extract();
 

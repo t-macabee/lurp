@@ -1,7 +1,7 @@
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
+using DocumentId = Lurp.Workspace.DocumentId;
 
 namespace Lurp.Tests;
 
@@ -25,26 +25,39 @@ public sealed class EdgeLocationOwnerProofTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PrimaryDeclaration_PrefersTheHandWrittenPart(bool designerFirst)
+    public void PrimaryDeclaration_PrefersTheHandWrittenPart(bool generatedFirst)
     {
         var handWritten = CSharpSyntaxTree.ParseText("partial class Initial : System.Object { }", path: Path.Combine(_gitRoot, "Migrations", "Initial.cs"));
-        var designer = CSharpSyntaxTree.ParseText("partial class Initial { }", path: Path.Combine(_gitRoot, "Migrations", "Initial.Designer.cs"));
-        SyntaxTree[] trees = designerFirst ? [designer, handWritten] : [handWritten, designer];
+        var generatedTree = CSharpSyntaxTree.ParseText("partial class Initial { }", path: Path.Combine(_gitRoot, "A.cs"));
+        SyntaxTree[] trees = generatedFirst ? [generatedTree, handWritten] : [handWritten, generatedTree];
         var compilation = CSharpCompilation.Create("P", trees);
 
-        var primary = EdgeLocationResolver.PrimaryDeclaration(compilation.GetTypeByMetadataName("Initial")!);
+        var generated = new DocumentId("~generated/P/Assembly/Generator/A.cs");
+        var locations = new EdgeLocationResolver(new Dictionary<SyntaxTree, DocumentId>
+        {
+            [handWritten] = new("Migrations/Initial.cs"),
+            [generatedTree] = generated
+        }, new HashSet<DocumentId> { generated });
+        var primary = locations.PrimaryDeclaration(compilation.GetTypeByMetadataName("Initial")!);
 
         Assert.Equal(handWritten.FilePath, primary!.SyntaxTree.FilePath);
     }
 
     [Fact]
-    public void PrimaryDeclaration_AllPartsGenerated_UsesOrdinalPathOrder()
+    public void PrimaryDeclaration_AllPartsGenerated_UsesOrdinalDocumentIdOrder()
     {
-        var b = CSharpSyntaxTree.ParseText("partial class G { }", path: "Gen/B.g.cs");
-        var a = CSharpSyntaxTree.ParseText("partial class G { }", path: "Gen/A.g.cs");
+        var b = CSharpSyntaxTree.ParseText("partial class G { }", path: "cache/A.g.cs");
+        var a = CSharpSyntaxTree.ParseText("partial class G { }", path: "cache/B.g.cs");
         var compilation = CSharpCompilation.Create("P", [b, a]);
 
-        var primary = EdgeLocationResolver.PrimaryDeclaration(compilation.GetTypeByMetadataName("G")!);
+        var aId = new DocumentId("Gen/A.g.cs");
+        var bId = new DocumentId("Gen/B.g.cs");
+        var locations = new EdgeLocationResolver(new Dictionary<SyntaxTree, DocumentId>
+        {
+            [a] = aId,
+            [b] = bId
+        }, new HashSet<DocumentId> { aId, bId });
+        var primary = locations.PrimaryDeclaration(compilation.GetTypeByMetadataName("G")!);
 
         Assert.Equal(a.FilePath, primary!.SyntaxTree.FilePath);
     }

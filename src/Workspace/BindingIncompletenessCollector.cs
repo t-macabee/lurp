@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Lurp.Workspace;
 
-public sealed class BindingIncompletenessCollector(string projectName, string gitRoot)
+public sealed class BindingIncompletenessCollector(string projectName, EdgeLocationResolver locations)
 {
     private static readonly HashSet<string> MissingMetadataDiagnosticIds =
         ["CS0012", "CS0234", "CS0246", "CS1069", "CS1705", "CS7069"];
@@ -51,16 +51,16 @@ public sealed class BindingIncompletenessCollector(string projectName, string gi
     ///     capsule, a dead candidate and an incremental pass see it per document. A project
     ///     with no document keeps one project-level row.
     /// </summary>
-    internal void RecordExtractorFailure(string stage, IReadOnlyList<string> documentPaths)
+    internal void RecordExtractorFailure(string stage, IReadOnlyList<DocumentId> documents)
     {
-        if (documentPaths.Count == 0)
+        if (documents.Count == 0)
         {
             Record(BindingIncompletenessReason.ExtractorFailure, null, stage);
             return;
         }
 
-        foreach (var documentPath in documentPaths)
-            Record(BindingIncompletenessReason.ExtractorFailure, documentPath, stage);
+        foreach (var document in documents)
+            Record(BindingIncompletenessReason.ExtractorFailure, document.RelativePath, stage);
     }
 
     /// <summary>
@@ -70,11 +70,8 @@ public sealed class BindingIncompletenessCollector(string projectName, string gi
     /// </summary>
     internal void RecordExcludedDocument(string relativeDocumentPath)
     {
-        var normalized = PathNormalizer.ToForwardSlash(relativeDocumentPath);
-        var key = ((string?)normalized, BindingIncompletenessReason.ExcludedDocument);
-        if (!_sites.TryGetValue(key, out var sites))
-            _sites[key] = sites = new HashSet<string>(StringComparer.Ordinal);
-        sites.Add(normalized);
+        var path = new DocumentId(relativeDocumentPath).RelativePath;
+        Record(BindingIncompletenessReason.ExcludedDocument, path, path);
     }
 
     /// <summary>
@@ -86,26 +83,6 @@ public sealed class BindingIncompletenessCollector(string projectName, string gi
     internal void RecordConventionScan(SyntaxNode node)
     {
         Record(BindingIncompletenessReason.ConventionScan, node);
-    }
-
-    /// <summary>
-    ///     Declaring syntax for <paramref name="symbol" />, falling back to its containing
-    ///     type when the symbol is implicitly declared (default constructor, record
-    ///     synthesized member, auto-property accessor) and so has no syntax of its own.
-    /// </summary>
-    /// <remarks>
-    ///     Without the fallback these records land in a document-less bucket that is a
-    ///     whole-compilation aggregate: no document-scoped delete can retire it and no
-    ///     document-scoped re-extraction can reproduce it, so a scoped incremental pass
-    ///     could not converge on the clean-rebuild value. Same resolution B4 applies to
-    ///     null-path edges in <see cref="ReverseEdgeClosure" />.
-    /// </remarks>
-    internal static SyntaxNode? DeclaringSyntaxOrContainingType(ISymbol? symbol)
-    {
-        if (symbol == null)
-            return null;
-        return symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
-               ?? symbol.ContainingType?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
     }
 
     internal IReadOnlyList<BindingIncompletenessRecord> ToRecords()
@@ -135,14 +112,11 @@ public sealed class BindingIncompletenessCollector(string projectName, string gi
     /// <summary>A node site: its document and its span. A node with no tree is one document-less site.</summary>
     private void Record(string reason, SyntaxNode? node)
     {
-        Record(reason, node?.SyntaxTree.FilePath, node == null ? "" : $"{node.Span.Start}:{node.Span.Length}");
+        Record(reason, locations.ResolveDocumentId(node?.SyntaxTree)?.RelativePath, node == null ? "" : $"{node.Span.Start}:{node.Span.Length}");
     }
 
-    private void Record(string reason, string? filePath, string site)
+    private void Record(string reason, string? documentPath, string site)
     {
-        var documentPath = string.IsNullOrEmpty(filePath)
-            ? null
-            : PathNormalizer.ToGitRelative(filePath, gitRoot);
         var key = (documentPath, reason);
         if (!_sites.TryGetValue(key, out var sites))
             _sites[key] = sites = new HashSet<string>(StringComparer.Ordinal);

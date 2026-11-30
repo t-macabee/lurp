@@ -96,10 +96,10 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         // binding with no edge in the previous snapshot. Widen to the documents of the
         // trigger's project and every project that depends on it. Body-only edits keep
         // the narrow reverse-edge closure.
-        var triggerPaths = await CollectDeclarationChangeTriggersAsync(solution, previousSnapshotId, changedDocs, cancellationToken);
+        var triggerPaths = await CollectDeclarationChangeTriggersAsync(solution, workspaceInfo, previousSnapshotId, changedDocs, cancellationToken);
         var widePaths = triggerPaths.Count == 0
             ? null
-            : GetProjectDocumentPaths(solution, _changeDetector.IdentifyAffectedProjects(solution, triggerPaths, previousRichManifest.ProjectDocuments));
+            : GetProjectDocumentPaths(workspaceInfo, _changeDetector.IdentifyAffectedProjects(solution, triggerPaths, previousRichManifest.ProjectDocuments));
 
         var closure = new ReverseEdgeClosure(_store, _gitRoot);
         var (closurePaths, fellBackToProjectScope) = closure.FindAffectedDocPaths(solution, previousSnapshotId, changedPaths);
@@ -141,10 +141,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             previousRichManifest.ProjectDocuments,
             includeDependents: widePaths != null);
 
-        // Extraction guards compare against SyntaxTree.FilePath, which is absolute
-        // and forward-slash normalized. Passing the git-root-relative form matches
-        // no tree and silently extracts almost nothing, so convert here.
-        var extractionScopeAbsolutePaths = ToAbsoluteNormalizedPaths(extractionScopePaths);
+        var extractionScope = extractionScopePaths.Select(static path => new DocumentId(path)).ToHashSet();
         _output.WriteLine($"{affectedProjects.Count} affected: {string.Join(", ", affectedProjects)}");
 
         sw2.Stop();
@@ -209,7 +206,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             cancellationToken.ThrowIfCancellationRequested();
             var sw6 = Stopwatch.StartNew();
             (totalDeclarations, totalEdges, totalDiagnostics) =
-                ExtractReplacementFacts(workspaceInfo, buildSnapshotId, affectedCompilations, extractionScopeAbsolutePaths, extractionScopePaths);
+                ExtractReplacementFacts(workspaceInfo, buildSnapshotId, affectedCompilations, extractionScope);
             sw6.Stop();
             timings.Add(new SnapshotTimingRow("re_extraction", sw6.ElapsedMilliseconds));
 
@@ -400,8 +397,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
 
     private (int Declarations, int Edges, int Diagnostics) ExtractReplacementFacts(
         WorkspaceInfo workspaceInfo, string newSnapshotIdStr, Dictionary<ProjectId, (Project Project, Compilation Compilation)> affectedCompilations,
-        IReadOnlySet<string> extractionScopeAbsolutePaths,
-        IReadOnlySet<string> extractionScopeRelativePaths)
+        IReadOnlySet<DocumentId> extractionScope)
     {
         _output.WriteLine("Extracting replacement facts for affected projects...");
         int totalDecl = 0, totalEdge = 0, totalDiag = 0;
@@ -420,7 +416,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
                 ]);
             }
 
-            var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScopeAbsolutePaths, _output, skipAnalyzers);
+            var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScope, _output, skipAnalyzers);
             CompilationFactExtractor.ExtractionResult result;
             try
             {
@@ -446,9 +442,9 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             // in the extraction scope (the same set the delete cleared). Records
             // for out-of-scope documents carry forward their copied-forward
             // values unchanged.
-            var scopedBi = ScopeToDocuments(result.BindingIncompleteness, r => r.DocumentPath, extractionScopeRelativePaths);
+            var scopedBi = ScopeToDocuments(result.BindingIncompleteness, r => r.DocumentPath, extractionScope);
             _store.SaveBindingIncompleteness(newSnapshotIdStr, scopedBi);
-            var scopedAnnotations = ScopeToDocuments(result.Annotations, a => a.DocumentPath, extractionScopeRelativePaths);
+            var scopedAnnotations = ScopeToDocuments(result.Annotations, a => a.DocumentPath, extractionScope);
             if (scopedAnnotations.Count > 0)
                 _store.SaveAnnotations(newSnapshotIdStr, scopedAnnotations);
             foreach (var measurement in result.Measurements.Where(_ => verbose))
@@ -555,29 +551,21 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         return [.. _store.GetSymbolIdsByDocumentVersionIds(snapshotId, versionIds)];
     }
 
-    private HashSet<string> GetProjectDocumentPaths(Solution solution, HashSet<string> projectNames)
-    {
-        var paths = new HashSet<string>(PathNormalizer.PathComparer);
-        foreach (var project in solution.Projects)
-        {
-            if (!projectNames.Contains(project.Name))
-                continue;
-            foreach (var document in project.Documents)
-                if (!string.IsNullOrEmpty(document.FilePath))
-                    paths.Add(PathNormalizer.ToGitRelative(document.FilePath, _gitRoot));
-        }
-
-        return paths;
-    }
+    private static HashSet<string> GetProjectDocumentPaths(WorkspaceInfo workspaceInfo, HashSet<string> projectNames) =>
+        projectNames.Where(workspaceInfo.ProjectDocuments.ContainsKey)
+            .SelectMany(name => workspaceInfo.ProjectDocuments[name])
+            .ToHashSet(PathNormalizer.PathComparer);
 
     private async Task<HashSet<string>> CollectDeclarationChangeTriggersAsync(
         Solution solution,
+        WorkspaceInfo workspaceInfo,
         string previousSnapshotId,
         IReadOnlyList<DocumentChangeDetector.DocumentChangeInfo> changedDocs,
         CancellationToken cancellationToken)
     {
         var triggerPaths = new HashSet<string>(PathNormalizer.PathComparer);
-        Dictionary<string, List<Document>>? docsByRelPath = null;
+        ILookup<DocumentId, Document>? sourceDocuments = null;
+        Dictionary<DocumentId, SyntaxTree>? generatedTrees = null;
 
         foreach (var change in changedDocs)
         {
@@ -587,15 +575,24 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
                 continue;
             }
 
-            docsByRelPath ??= BuildSolutionDocumentMap(solution);
-            if (!docsByRelPath.TryGetValue(change.RelativePath, out var docs) || docs.Count == 0)
+            var id = new DocumentId(change.RelativePath);
+            var previousText = _store.GetSource(id.RelativePath, previousSnapshotId);
+            if (workspaceInfo.GeneratorOriginDocuments.Contains(id))
             {
-                triggerPaths.Add(change.RelativePath);
+                generatedTrees ??= workspaceInfo.GeneratedTrees.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
+                if (!generatedTrees.TryGetValue(id, out var tree) || !DeclarationChange.IsBodyOnlyEdit(tree, previousText))
+                    triggerPaths.Add(id.RelativePath);
                 continue;
             }
 
-            var previousText = _store.GetSource(change.RelativePath, previousSnapshotId);
-            foreach (var doc in docs)
+            sourceDocuments ??= BuildSolutionDocumentMap(solution, workspaceInfo);
+            if (!sourceDocuments.Contains(id))
+            {
+                triggerPaths.Add(id.RelativePath);
+                continue;
+            }
+
+            foreach (var doc in sourceDocuments[id])
             {
                 var tree = await doc.GetSyntaxTreeAsync(cancellationToken);
                 if (tree == null || !DeclarationChange.IsBodyOnlyEdit(tree, previousText))
@@ -609,42 +606,14 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         return triggerPaths;
     }
 
-    private Dictionary<string, List<Document>> BuildSolutionDocumentMap(Solution solution)
+    private static ILookup<DocumentId, Document> BuildSolutionDocumentMap(Solution solution, WorkspaceInfo workspaceInfo)
     {
-        var map = new Dictionary<string, List<Document>>(PathNormalizer.PathComparer);
-        foreach (var project in solution.Projects)
-        {
-            foreach (var document in project.Documents)
-            {
-                if (string.IsNullOrEmpty(document.FilePath))
-                    continue;
-
-                var relPath = PathNormalizer.ToGitRelative(document.FilePath, _gitRoot);
-                if (!map.TryGetValue(relPath, out var list))
-                {
-                    list = [];
-                    map[relPath] = list;
-                }
-
-                list.Add(document);
-            }
-        }
-
-        return map;
-    }
-
-    /// <summary>
-    ///     Converts git-root-relative document paths to the absolute, forward-slash
-    ///     form that every extraction scope guard compares against
-    ///     (<c>SyntaxTree.FilePath.Replace('\\', '/')</c>).
-    /// </summary>
-    private HashSet<string> ToAbsoluteNormalizedPaths(IReadOnlySet<string> relativePaths)
-    {
-        var absolute = new HashSet<string>(PathNormalizer.PathComparer);
-        var rootDir = PathNormalizer.NormalizeRoot(_gitRoot) + Path.DirectorySeparatorChar;
-        foreach (var relativePath in relativePaths)
-            absolute.Add(PathNormalizer.ToForwardSlash(Path.GetFullPath(Path.Combine(rootDir, relativePath))));
-        return absolute;
+        var root = PathNormalizer.NormalizeRoot(workspaceInfo.Id.GitRoot);
+        return solution.Projects.SelectMany(static project => project.Documents)
+            .Where(static document => !string.IsNullOrEmpty(document.FilePath))
+            .Select(document => (Id: WorkspaceInfo.GetSourceDocumentId(document.FilePath!, root), Document: document))
+            .Where(entry => workspaceInfo.Documents.ContainsKey(entry.Id))
+            .ToLookup(static entry => entry.Id, static entry => entry.Document);
     }
 
     /// <summary>
@@ -686,13 +655,13 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
     internal static IReadOnlyList<T> ScopeToDocuments<T>(
         IReadOnlyList<T> records,
         Func<T, string?> getDocumentPath,
-        IReadOnlySet<string>? scopeRelativePaths)
+        IReadOnlySet<DocumentId>? scopeDocuments)
     {
-        if (scopeRelativePaths == null)
+        if (scopeDocuments == null)
             return records;
 
         return [.. records
-            .Where(r => getDocumentPath(r) is { } path && scopeRelativePaths.Contains(path))];
+            .Where(r => getDocumentPath(r) is { Length: > 0 } path && scopeDocuments.Contains(new DocumentId(path)))];
     }
 
     private sealed record IncrementalChangeScope(

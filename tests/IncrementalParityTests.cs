@@ -936,7 +936,8 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         var ctx = new CompilationFactExtractor.StageContext(
             "App",
             [],
-            new BindingIncompletenessCollector("App", TestDir),
+            new BindingIncompletenessCollector("App", new EdgeLocationResolver(
+                new Dictionary<Microsoft.CodeAnalysis.SyntaxTree, DocumentId>(), new HashSet<DocumentId>())),
             []);
 
         CompilationFactExtractor.RunStage(

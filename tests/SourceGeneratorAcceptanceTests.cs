@@ -45,6 +45,37 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     }
 
     [Fact]
+    public void G05_GeneratedSitesUseDocumentIds()
+    {
+        var index = fixture.Index;
+        using var connection = TestDatabase.OpenReadOnly(index.DbPath);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH locations(table_name, path) AS (
+              SELECT 'edge_sites', s.document_path
+              FROM edge_sites s JOIN edges e ON e.edge_id = s.edge_id
+              WHERE e.snapshot_id = @snapshot
+              UNION ALL
+              SELECT 'binding_incompleteness', document_path FROM binding_incompleteness WHERE snapshot_id = @snapshot
+              UNION ALL
+              SELECT 'diagnostics', document_path FROM diagnostics WHERE snapshot_id = @snapshot
+            )
+            SELECT table_name, path FROM locations
+            WHERE instr(replace(path, char(92), '/'), @absoluteCache) = 1
+               OR instr(replace(path, char(92), '/'), @relativeCache) = 1
+            ORDER BY table_name, path;
+            """;
+        command.Parameters.AddWithValue("@snapshot", index.Snapshot);
+        command.Parameters.AddWithValue("@absoluteCache", PathNormalizer.ToForwardSlash(index.Cache) + "/");
+        command.Parameters.AddWithValue("@relativeCache", PathNormalizer.ToGitRelative(index.Cache, fixture.Tree.Root) + "/");
+        using var reader = command.ExecuteReader();
+        var leaks = new List<string>();
+        while (reader.Read())
+            leaks.Add($"{reader.GetString(0)}: {reader.GetString(1)}");
+        Assert.True(leaks.Count == 0, string.Join(Environment.NewLine, leaks.Take(10)));
+    }
+
+    [Fact]
     public void A2_GeneratedUsesProtectOptionsAndPayloadFromProvedDead()
     {
         var index = fixture.Index;

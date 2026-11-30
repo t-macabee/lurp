@@ -1,33 +1,24 @@
-using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using System.Diagnostics.CodeAnalysis;
+using DocumentId = Lurp.Workspace.DocumentId;
 
 namespace Lurp.Shared;
 
 public sealed class EdgeLocationResolver
 {
-    private readonly Dictionary<string, string> _documentPathLookup;
-    private readonly HashSet<string> _generatedDocumentPaths;
-    private readonly string _gitRoot;
+    private readonly IReadOnlyDictionary<SyntaxTree, DocumentId> _documentIds;
+    private readonly IReadOnlySet<DocumentId> _generatedDocuments;
 
     public EdgeLocationResolver(
-        IEnumerable<string> documentPaths,
-        IEnumerable<string> generatedDocumentPaths,
-        string gitRoot)
+        IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
+        IReadOnlySet<DocumentId> generatedDocuments)
     {
-        ArgumentNullException.ThrowIfNull(documentPaths);
-        ArgumentNullException.ThrowIfNull(generatedDocumentPaths);
-
-        var paths = documentPaths
-            .Select(static path => PathNormalizer.ToForwardSlash(path))
-            .ToArray();
-        _documentPathLookup = BuildDocumentPathLookup(paths);
-        _generatedDocumentPaths = generatedDocumentPaths
-            .Select(static path => PathNormalizer.ToForwardSlash(path))
-            .ToHashSet(StringComparer.Ordinal);
-        _gitRoot = gitRoot ?? throw new ArgumentNullException(nameof(gitRoot));
+        _documentIds = documentIds ?? throw new ArgumentNullException(nameof(documentIds));
+        _generatedDocuments = generatedDocuments ?? throw new ArgumentNullException(nameof(generatedDocuments));
     }
+
+    internal DocumentId? ResolveDocumentId(SyntaxTree? tree) =>
+        tree != null && _documentIds.TryGetValue(tree, out var id) ? id : null;
 
     public (string? path, int? sl, int? sc, int? el, int? ec) Resolve(Location location)
     {
@@ -35,7 +26,7 @@ public sealed class EdgeLocationResolver
             return (null, null, null, null, null);
 
         var lineSpan = location.GetLineSpan();
-        var path = ResolveDocumentPath(location.SourceTree);
+        var path = ResolveDocumentId(location.SourceTree)?.RelativePath;
         return (path, lineSpan.StartLinePosition.Line, lineSpan.StartLinePosition.Character, lineSpan.EndLinePosition.Line, lineSpan.EndLinePosition.Character);
     }
 
@@ -64,111 +55,19 @@ public sealed class EdgeLocationResolver
         return declaringSyntax;
     }
 
-    /// <summary>
-    ///     Deterministically select the declaring syntax reference used as a symbol's
-    ///     single source location. Roslyn does not guarantee a stable order for
-    ///     <see cref="ISymbol.DeclaringSyntaxReferences" /> across compilations, so a
-    ///     bare <c>FirstOrDefault()</c> can pick a different partial declaration on a
-    ///     full vs. incremental rebuild. A declaration in a generated file sorts after a
-    ///     hand-written one; then (file path, span start) makes the choice reproducible,
-    ///     which the full==incremental parity reference requires.
-    /// </summary>
-    public static SyntaxReference? PrimaryDeclaration(ISymbol symbol)
+    /// <summary>Select a stored declaration in stable order. Prefer hand-written documents.</summary>
+    public SyntaxReference? PrimaryDeclaration(ISymbol symbol)
     {
         return symbol.DeclaringSyntaxReferences
-            .OrderBy(static r => GeneratedCode.IsGenerated(r.SyntaxTree))
-            .ThenBy(static r => r.SyntaxTree.FilePath, StringComparer.Ordinal)
-            .ThenBy(static r => r.Span.Start)
+            .Select(reference => (Reference: reference, Id: ResolveDocumentId(reference.SyntaxTree)))
+            .Where(static item => item.Id.HasValue)
+            .OrderBy(item => _generatedDocuments.Contains(item.Id!.Value))
+            .ThenBy(static item => item.Id!.Value.RelativePath, StringComparer.Ordinal)
+            .ThenBy(static item => item.Reference.Span.Start)
+            .Select(static item => item.Reference)
             .FirstOrDefault();
     }
 
-    public bool IsGenerated(string? path)
-    {
-        if (string.IsNullOrEmpty(path))
-            return false;
-
-        var normalized = PathNormalizer.ToForwardSlash(path);
-        if (_generatedDocumentPaths.Contains(normalized))
-            return true;
-
-        return GeneratedFilePaths.IsGenerated(normalized);
-    }
-
-    private string? ResolveDocumentPath(SyntaxTree? syntaxTree)
-    {
-        if (syntaxTree == null)
-            return null;
-
-        var filePath = syntaxTree.FilePath;
-        if (string.IsNullOrEmpty(filePath))
-            return null;
-
-        var normalized = PathNormalizer.ToForwardSlash(filePath);
-
-        if (TryResolveNormalizedPath(normalized, out var match))
-            return match;
-
-        if (!Path.IsPathRooted(filePath))
-            return normalized;
-
-        return PathNormalizer.ToGitRelative(filePath, _gitRoot);
-    }
-
-    private bool TryResolveNormalizedPath(string normalized, [NotNullWhen(true)] out string? match)
-    {
-        if (_documentPathLookup.TryGetValue(normalized, out match))
-            return true;
-
-        var span = normalized.AsSpan();
-        for (var i = 0; i < span.Length; i++)
-            if (span[i] == '/')
-            {
-                var suffix = span[(i + 1)..].ToString();
-                if (_documentPathLookup.TryGetValue(suffix, out match))
-                    return true;
-            }
-
-        match = null;
-        return false;
-    }
-
-    private static Dictionary<string, string> BuildDocumentPathLookup(IReadOnlyList<string> documentPaths)
-    {
-        var lookup = new Dictionary<string, string>(StringComparer.Ordinal);
-        var suffixClaims = new Dictionary<string, string>(StringComparer.Ordinal);
-        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var path in documentPaths)
-        {
-            lookup[path] = path;
-
-            var span = path.AsSpan();
-            for (var i = 0; i < span.Length; i++)
-                if (span[i] == '/')
-                {
-                    var suffix = span[(i + 1)..].ToString();
-                    if (lookup.ContainsKey(suffix))
-                        continue;
-                    if (ambiguous.Contains(suffix))
-                        continue;
-                    if (suffixClaims.TryGetValue(suffix, out var existing))
-                    {
-                        if (!string.Equals(existing, path, StringComparison.Ordinal))
-                        {
-                            suffixClaims.Remove(suffix);
-                            ambiguous.Add(suffix);
-                        }
-                    }
-                    else
-                    {
-                        suffixClaims[suffix] = path;
-                    }
-                }
-        }
-
-        foreach (var kv in suffixClaims)
-            lookup[kv.Key] = kv.Value;
-
-        return lookup;
-    }
+    public bool IsGenerated(string? path) =>
+        path != null && _generatedDocuments.Contains(new DocumentId(path));
 }

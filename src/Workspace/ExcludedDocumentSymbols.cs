@@ -32,12 +32,13 @@ internal static class ExcludedDocumentSymbols
         var normalizedRoot = PathNormalizer.NormalizeRoot(workspaceInfo.Id.GitRoot);
         var assemblyIdentity = compilation.Assembly.Identity.GetDisplayName();
         var excludedSet = new HashSet<string>(excludedPaths, PathNormalizer.PathComparer);
+        var documentIds = workspaceInfo.GetDocumentIds(compilation);
         var visitedTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
         foreach (var tree in compilation.SyntaxTrees)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(tree.FilePath))
+            if (documentIds.ContainsKey(tree) || string.IsNullOrEmpty(tree.FilePath))
                 continue;
 
             var relPath = PathNormalizer.ToGitRelativeFromNormalizedRoot(tree.FilePath, normalizedRoot);
@@ -52,21 +53,21 @@ internal static class ExcludedDocumentSymbols
                 {
                     case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax:
                         if (semanticModel.GetDeclaredSymbol(node, cancellationToken) is INamedTypeSymbol typeSymbol)
-                            CollectTypeAndMembers(typeSymbol, assemblyIdentity, workspaceInfo, normalizedRoot, visitedTypes, excludedIds);
+                            CollectTypeAndMembers(typeSymbol, assemblyIdentity, documentIds, visitedTypes, excludedIds);
                         break;
                     case BaseFieldDeclarationSyntax fieldDecl:
                         foreach (var variable in fieldDecl.Declaration.Variables)
                         {
                             var fieldSymbol = semanticModel.GetDeclaredSymbol(variable, cancellationToken);
-                            TryAddSymbol(fieldSymbol, assemblyIdentity, workspaceInfo, normalizedRoot, excludedIds);
+                            TryAddSymbol(fieldSymbol, assemblyIdentity, documentIds, excludedIds);
                         }
                         break;
                     case AccessorDeclarationSyntax accessorDecl:
-                        TryAddSymbol(semanticModel.GetDeclaredSymbol(accessorDecl, cancellationToken), assemblyIdentity, workspaceInfo, normalizedRoot, excludedIds);
+                        TryAddSymbol(semanticModel.GetDeclaredSymbol(accessorDecl, cancellationToken), assemblyIdentity, documentIds, excludedIds);
                         break;
                     case MemberDeclarationSyntax memberDecl when memberDecl is not BaseNamespaceDeclarationSyntax:
                         var memberSymbol = semanticModel.GetDeclaredSymbol(memberDecl, cancellationToken);
-                        TryAddSymbol(memberSymbol, assemblyIdentity, workspaceInfo, normalizedRoot, excludedIds);
+                        TryAddSymbol(memberSymbol, assemblyIdentity, documentIds, excludedIds);
                         break;
                 }
             }
@@ -77,8 +78,7 @@ internal static class ExcludedDocumentSymbols
     private static void CollectTypeAndMembers(
         INamedTypeSymbol typeSymbol,
         string assemblyIdentity,
-        WorkspaceInfo workspaceInfo,
-        string normalizedRoot,
+        IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
         HashSet<INamedTypeSymbol> visitedTypes,
         HashSet<string> excludedIds)
     {
@@ -86,28 +86,27 @@ internal static class ExcludedDocumentSymbols
         if (!visitedTypes.Add(originalType))
             return;
 
-        TryAddSymbol(originalType, assemblyIdentity, workspaceInfo, normalizedRoot, excludedIds);
+        TryAddSymbol(originalType, assemblyIdentity, documentIds, excludedIds);
 
         foreach (var member in originalType.GetMembers())
         {
             if (member is INamedTypeSymbol nestedType)
-                CollectTypeAndMembers(nestedType, assemblyIdentity, workspaceInfo, normalizedRoot, visitedTypes, excludedIds);
+                CollectTypeAndMembers(nestedType, assemblyIdentity, documentIds, visitedTypes, excludedIds);
             else
-                TryAddSymbol(member, assemblyIdentity, workspaceInfo, normalizedRoot, excludedIds);
+                TryAddSymbol(member, assemblyIdentity, documentIds, excludedIds);
         }
     }
 
     private static void TryAddSymbol(
         ISymbol? symbol,
         string assemblyIdentity,
-        WorkspaceInfo workspaceInfo,
-        string normalizedRoot,
+        IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
         HashSet<string> excludedIds)
     {
         if (symbol == null)
             return;
 
-        if (HasSnapshotDeclaration(symbol, workspaceInfo, normalizedRoot))
+        if (HasSnapshotDeclaration(symbol, documentIds))
             return;
 
         var id = SymbolIdFactory.Make(symbol, assemblyIdentity);
@@ -115,24 +114,13 @@ internal static class ExcludedDocumentSymbols
             excludedIds.Add(id);
     }
 
-    private static bool HasSnapshotDeclaration(ISymbol symbol, WorkspaceInfo workspaceInfo, string normalizedRoot)
+    private static bool HasSnapshotDeclaration(ISymbol symbol, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
     {
         var original = symbol.OriginalDefinition;
         var refs = original.DeclaringSyntaxReferences;
         if (refs.IsEmpty && original.ContainingType != null)
             refs = original.ContainingType.OriginalDefinition.DeclaringSyntaxReferences;
 
-        foreach (var syntaxRef in refs)
-        {
-            var filePath = syntaxRef.SyntaxTree.FilePath;
-            if (string.IsNullOrEmpty(filePath))
-                continue;
-
-            var relPath = PathNormalizer.ToGitRelativeFromNormalizedRoot(filePath, normalizedRoot);
-            if (workspaceInfo.Documents.ContainsKey(new DocumentId(relPath)))
-                return true;
-        }
-
-        return false;
+        return refs.Any(reference => documentIds.ContainsKey(reference.SyntaxTree));
     }
 }

@@ -49,16 +49,12 @@ internal static class WorkspaceLoadGate
     ///     and reuses the existing incompleteness channel end to end.
     /// </summary>
     internal static List<BindingIncompletenessRecord> DescribeBlindProject(
-        Compilation compilation, string projectName, string gitRoot)
+        string projectName, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
     {
-        var normalizedRoot = PathNormalizer.NormalizeRoot(gitRoot);
-        var records = compilation.SyntaxTrees
-            .Where(static tree => !string.IsNullOrEmpty(tree.FilePath))
-            .Select(tree => PathNormalizer.ToGitRelativeFromNormalizedRoot(tree.FilePath, normalizedRoot))
-            .Where(static relPath => !BuildOutputPaths.IsBuildOutputPath(relPath))
-            .Select(relPath => new BindingIncompletenessRecord(
+        var records = documentIds.Values.Distinct()
+            .Select(id => new BindingIncompletenessRecord(
                 projectName,
-                relPath,
+                id.RelativePath,
                 BindingIncompletenessReason.ProjectUnreadable,
                 1,
                 VersionConstants.ExtractorVersion))

@@ -168,25 +168,16 @@ internal static class ExtractionUtils
         return method.MethodKind == MethodKind.DelegateInvoke ? delegateType : null;
     }
 
-    /// <summary>
-    ///     True when <paramref name="syntaxTree" /> falls inside the extraction scope.
-    ///     A null <paramref name="scopeDocuments" /> means "whole compilation"; a tree
-    ///     with no file path has no document to scope by and stays in scope.
-    /// </summary>
-    /// <remarks>
-    ///     Single definition of the scope predicate shared by
-    ///     <see cref="SymbolExtractionContext" /> and
-    ///     <c>Lurp.Adapters.AdapterExtractionContext</c>: absolute,
-    ///     forward-slash-normalized path compare.
-    /// </remarks>
-    internal static bool IsInScope(IReadOnlySet<string>? scopeDocuments, SyntaxTree? syntaxTree)
+    /// <summary>Match the tree's document ID against the scope. Pathless trees stay in scope.</summary>
+    internal static bool IsInScope(
+        IReadOnlySet<DocumentId>? scopeDocuments, EdgeLocationResolver locations, SyntaxTree? syntaxTree)
     {
         if (scopeDocuments == null || syntaxTree == null)
             return true;
-        var filePath = syntaxTree.FilePath;
-        if (string.IsNullOrEmpty(filePath))
-            return true;
-        return scopeDocuments.Contains(PathNormalizer.ToForwardSlash(filePath));
+        if (locations.ResolveDocumentId(syntaxTree) is { } id)
+            return scopeDocuments.Contains(id);
+
+        return string.IsNullOrEmpty(syntaxTree.FilePath);
     }
 
     /// <summary>

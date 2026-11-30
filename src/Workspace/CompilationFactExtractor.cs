@@ -16,7 +16,7 @@ public static class CompilationFactExtractor
     /// </summary>
     public static ExtractionOptions CreateOptions(
         IReadOnlySet<string>? skipAdapters = null,
-        IReadOnlySet<string>? scopeDocuments = null,
+        IReadOnlySet<DocumentId>? scopeDocuments = null,
         IOutputSink? output = null,
         bool skipAnalyzers = false)
     {
@@ -51,7 +51,7 @@ public static class CompilationFactExtractor
         {
             log?.Invoke(describeFailure(ex.Message));
             ctx.Failures.Add(new ExtractionFailure(stageName, ctx.ProjectName, adapterName, ex.Message, ex));
-            ctx.Incompleteness.RecordExtractorFailure(adapterName == null ? stageName : $"{stageName}:{adapterName}", ctx.DocumentPaths);
+            ctx.Incompleteness.RecordExtractorFailure(adapterName == null ? stageName : $"{stageName}:{adapterName}", ctx.Documents);
         }
     }
 
@@ -74,7 +74,7 @@ public static class CompilationFactExtractor
         {
             log?.Invoke(describeFailure(ex.Message));
             ctx.Failures.Add(new ExtractionFailure(stageName, ctx.ProjectName, adapterName, ex.Message, ex));
-            ctx.Incompleteness.RecordExtractorFailure(adapterName == null ? stageName : $"{stageName}:{adapterName}", ctx.DocumentPaths);
+            ctx.Incompleteness.RecordExtractorFailure(adapterName == null ? stageName : $"{stageName}:{adapterName}", ctx.Documents);
             return onFailure;
         }
     }
@@ -99,18 +99,17 @@ public static class CompilationFactExtractor
 
         var failures = new List<ExtractionFailure>();
         var measurements = new List<ExtractionMeasurement>();
-        var incompleteness = new BindingIncompletenessCollector(projectName, workspaceInfo.Id.GitRoot);
+        var documentIds = workspaceInfo.GetDocumentIds(compilation);
+        var locations = new EdgeLocationResolver(documentIds, workspaceInfo.GeneratedDocuments);
+        var incompleteness = new BindingIncompletenessCollector(projectName, locations);
         foreach (var excludedPath in workspaceInfo.GetExcludedDocuments(project, projectName))
             incompleteness.RecordExcludedDocument(excludedPath);
 
-        var normalizedRoot = PathNormalizer.NormalizeRoot(workspaceInfo.Id.GitRoot);
-        var documentPaths = compilation.SyntaxTrees
-            .Where(tree => !string.IsNullOrEmpty(tree.FilePath)
-                           && ExtractionUtils.IsInScope(scopeDocuments, tree)
-                           && !BuildOutputPaths.IsBuildOutputPath(PathNormalizer.ToGitRelativeFromNormalizedRoot(tree.FilePath, normalizedRoot)))
-            .Select(static tree => tree.FilePath)
+        var documents = documentIds.Values
+            .Where(id => scopeDocuments == null || scopeDocuments.Contains(id))
+            .Distinct()
             .ToList();
-        var ctx = new StageContext(projectName, failures, incompleteness, documentPaths);
+        var ctx = new StageContext(projectName, failures, incompleteness, documents);
 
         var targetFramework = WorkspaceInfo.UnknownValue;
         var open = projectName.LastIndexOf('(');
@@ -123,11 +122,8 @@ public static class CompilationFactExtractor
             targetFramework = mappedTfm;
         }
 
-        var documentIdStrings = workspaceInfo.Documents.Keys.Select(static id => id.ToString()).ToArray();
-        var generatedIdStrings = workspaceInfo.GeneratedDocuments.Select(static id => id.ToString()).ToArray();
         var inputs = new ProjectExtractionInputs(
-            compilation, snapshotId,
-            new EdgeLocationResolver(documentIdStrings, generatedIdStrings, workspaceInfo.Id.GitRoot),
+            compilation, snapshotId, locations,
             scopeDocuments, incompleteness, [], GetSolutionAssemblyIdentities(compilation, workspaceInfo));
 
         var symbolExtractor = new SymbolExtractor(inputs, workspaceInfo, targetFramework);
@@ -185,8 +181,8 @@ public static class CompilationFactExtractor
                 }));
 
         var diagnostics = project != null
-            ? CompilationHelper.GetDiagnostics(project, compilation, logWarning, measurements, options?.SkipAnalyzers ?? false)
-            : CompilationHelper.GetCompilerDiagnostics(projectName, compilation, measurements);
+            ? CompilationHelper.GetDiagnostics(project, compilation, logWarning, measurements, options?.SkipAnalyzers ?? false, locations)
+            : CompilationHelper.GetCompilerDiagnostics(projectName, compilation, measurements, locations);
 
         return new ExtractionResult(declarations, edges, diagnostics, [.. incompleteness.ToRecords()], measurements, annotations, failures);
     }
@@ -263,7 +259,7 @@ public static class CompilationFactExtractor
     public sealed record ExtractionOptions(
         IReadOnlySet<string>? SkipAdapters = null,
         Action<string>? LogWarning = null,
-        IReadOnlySet<string>? ScopeDocuments = null,
+        IReadOnlySet<DocumentId>? ScopeDocuments = null,
         Func<IReadOnlySet<string>?, IFrameworkAdapter[]>? AdapterProvider = null,
         bool SkipAnalyzers = false
     );
@@ -271,8 +267,8 @@ public static class CompilationFactExtractor
     /// <summary>
     ///     Shared state a <see cref="RunStage" /> call records a failure against:
     ///     the project a stage failed for, the accumulated failure list, the
-    ///     binding-incompleteness collector, and the in-scope document paths that
+    ///     binding-incompleteness collector, and the in-scope document IDs that
     ///     receive the <c>extractor_failure</c> site.
     /// </summary>
-    internal sealed record StageContext(string ProjectName, List<ExtractionFailure> Failures, BindingIncompletenessCollector Incompleteness, IReadOnlyList<string> DocumentPaths);
+    internal sealed record StageContext(string ProjectName, List<ExtractionFailure> Failures, BindingIncompletenessCollector Incompleteness, IReadOnlyList<DocumentId> Documents);
 }

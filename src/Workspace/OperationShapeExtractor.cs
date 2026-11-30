@@ -378,7 +378,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             if (ownerId == null)
                 continue;
 
-            var syntax = BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(owner);
+            var syntax = context.DeclaringSyntaxOrContainingType(owner);
             ExtractAttribute(owner, attribute, ownerId, syntax, edges);
         }
     }

@@ -211,7 +211,7 @@ internal sealed class DiagnosticStore
                     // No source location (compilation-wide errors) — no document to be in/out of snapshot.
                     inSnapshot = null;
                 }
-                else if (gitRoot != null)
+                else if (gitRoot != null && Path.IsPathRooted(raw.DocumentPath))
                 {
                     try
                     {
@@ -230,7 +230,7 @@ internal sealed class DiagnosticStore
                 }
                 else
                 {
-                    inSnapshot = false;
+                    inSnapshot = snapshotDocumentPaths.Contains(raw.DocumentPath);
                 }
 
                 all.Add((diagId, new DiagnosticEntry(raw, normalized, inSnapshot)));

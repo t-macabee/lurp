@@ -5,12 +5,15 @@ namespace Lurp.Tests;
 
 public sealed class CompilationFactExtractorRunStageTests
 {
+    private static EdgeLocationResolver EmptyLocations() =>
+        new(new Dictionary<Microsoft.CodeAnalysis.SyntaxTree, DocumentId>(), new HashSet<DocumentId>());
+
     private static CompilationFactExtractor.StageContext NewContext(string projectName = "TestProject")
     {
         return new CompilationFactExtractor.StageContext(projectName,
             [],
-            new BindingIncompletenessCollector(projectName, "/repo"),
-            ["/repo/src/A.cs", "/repo/src/B.cs"]);
+            new BindingIncompletenessCollector(projectName, EmptyLocations()),
+            [new("src/A.cs"), new("src/B.cs")]);
     }
 
     [Fact]
@@ -90,7 +93,7 @@ public sealed class CompilationFactExtractorRunStageTests
     public void RunStage_ProjectWithNoDocument_RecordsOneProjectLevelRow()
     {
         var ctx = new CompilationFactExtractor.StageContext("TestProject", [],
-            new BindingIncompletenessCollector("TestProject", "/repo"), []);
+            new BindingIncompletenessCollector("TestProject", EmptyLocations()), []);
 
         CompilationFactExtractor.RunStage(ctx, "Reflection", null, null, msg => msg,
             () => throw new InvalidOperationException("boom"));

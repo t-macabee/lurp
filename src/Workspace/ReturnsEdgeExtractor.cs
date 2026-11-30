@@ -27,7 +27,7 @@ internal sealed class ReturnsEdgeExtractor(MemberEdgeExtractionContext context) 
                 if (ownerId == null || returnTypeId == null)
                     continue;
 
-                context.RecordFilteredExternal(method.ReturnType, BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(owner));
+                context.RecordFilteredExternal(method.ReturnType, context.DeclaringSyntaxOrContainingType(owner));
 
                 var loc = context.GetMemberSourceLocation(owner);
                 edges.Add(context.MakeEdge(ownerId, returnTypeId, nameof(EdgeKind.Returns),

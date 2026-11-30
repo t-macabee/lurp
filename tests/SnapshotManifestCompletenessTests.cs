@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using System.Text;
+using DocumentId = Lurp.Workspace.DocumentId;
 using RoslynDocumentId = Microsoft.CodeAnalysis.DocumentId;
 
 namespace Lurp.Tests;
@@ -66,9 +67,12 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
 
         var project = Assert.Single(solution.Projects);
         var compilation = Assert.IsType<CSharpCompilation>(await project.GetCompilationAsync());
-        var declaration = Assert.Single(CompilationFactExtractor.ExtractAll(
-            compilation, workspace, "snapshot", project.Name, project).Declarations,
-            d => d.SymbolId.DocCommentId == "T:P.Generated");
+        var options = CompilationFactExtractor.CreateOptions(
+            scopeDocuments: new HashSet<DocumentId> { new(generatedPath) });
+        var extraction = CompilationFactExtractor.ExtractAll(
+            compilation, workspace, "snapshot", project.Name, project, options);
+        var declaration = Assert.Single(extraction.Declarations);
+        Assert.Equal("T:P.Generated", declaration.SymbolId.DocCommentId);
         Assert.True(declaration.IsGenerated);
         Assert.Equal(generator, declaration.GeneratorIdentity);
 
@@ -82,7 +86,17 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
         store.Open();
         var row = manifest.ToStorageManifest(SnapshotBuildStrategies.Full, workspace.DocumentContents);
         store.SaveSnapshot(row);
+        var warning = Assert.Single(extraction.Diagnostics, d => d.Id == "CS1030");
+        Assert.Equal(generatedPath, warning.DocumentPath);
+        store.SaveDiagnostics(row.SnapshotId, [warning]);
         store.MarkSnapshotComplete(row.SnapshotId);
+
+        var diagnostics = store.GetDiagnosticsPage(
+            row.SnapshotId, projectName: null, documentPath: generatedPath, severity: null,
+            excludeHidden: true, id: "CS1030", limit: 10, cursor: null, includeGenerated: true);
+        var item = Assert.Single(diagnostics.Items);
+        Assert.Equal(generatedPath, item.NormalizedDocumentPath);
+        Assert.True(item.InSnapshot);
 
         var stored = Assert.IsType<SnapshotRow>(store.LoadSnapshot(row.SnapshotId));
         var document = Assert.Single(stored.Documents, d => d.Origin == "generator");
@@ -159,6 +173,7 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
     {
         public void Initialize(IncrementalGeneratorInitializationContext context) =>
             context.RegisterPostInitializationOutput(static output =>
-                output.AddSource("nested/Generated.cs", SourceText.From("namespace P; public class Generated { }", Encoding.UTF8)));
+                output.AddSource("nested/Generated.cs", SourceText.From(
+                    "#warning Test diagnostic in generator output\nnamespace P; public class Generated { }", Encoding.UTF8)));
     }
 }

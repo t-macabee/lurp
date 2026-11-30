@@ -25,7 +25,7 @@ internal sealed class ParameterDependencyEdgeExtractor(MemberEdgeExtractionConte
                 if (sourceId == null)
                     continue;
 
-                var sourceSyntax = BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(sourceSymbol);
+                var sourceSyntax = context.DeclaringSyntaxOrContainingType(sourceSymbol);
                 var loc = context.GetMemberSourceLocation(sourceSymbol);
                 var signatureTypes = method.Parameters
                     .Select(param => (Type: param.Type, Location: ParameterTypeLocation(param)))

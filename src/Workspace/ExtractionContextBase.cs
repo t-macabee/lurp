@@ -11,7 +11,7 @@ internal sealed record ProjectExtractionInputs(
     Compilation Compilation,
     string SnapshotId,
     EdgeLocationResolver LocationResolver,
-    IReadOnlySet<string>? ScopeDocuments,
+    IReadOnlySet<DocumentId>? ScopeDocuments,
     BindingIncompletenessCollector? Incompleteness,
     Dictionary<SyntaxTree, SemanticModel> SemanticModelCache,
     IReadOnlySet<AssemblyIdentity>? SolutionAssemblyIdentities = null);
@@ -22,7 +22,7 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
     internal Compilation Compilation { get; } = inputs.Compilation;
     internal string SnapshotId { get; } = inputs.SnapshotId;
     internal string AssemblyIdentity { get; } = inputs.Compilation.Assembly.Identity.GetDisplayName();
-    internal IReadOnlySet<string>? ScopeDocuments { get; } = inputs.ScopeDocuments;
+    internal IReadOnlySet<DocumentId>? ScopeDocuments { get; } = inputs.ScopeDocuments;
     internal BindingIncompletenessCollector? Incompleteness { get; } = inputs.Incompleteness;
     internal EdgeLocationResolver LocationResolver { get; } = inputs.LocationResolver;
 
@@ -39,8 +39,7 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
 
     /// <summary>
     ///     True when <paramref name="documentPath" /> is a generated document, per the
-    ///     shared <see cref="EdgeLocationResolver" /> detection (pre-computed generated
-    ///     set + conventional-name heuristics).
+    ///     snapshot document inventory.
     /// </summary>
     internal bool IsGenerated(string? documentPath)
     {
@@ -49,8 +48,11 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
 
     internal bool IsInScope(SyntaxTree? syntaxTree)
     {
-        return ExtractionUtils.IsInScope(ScopeDocuments, syntaxTree);
+        return ExtractionUtils.IsInScope(ScopeDocuments, LocationResolver, syntaxTree);
     }
+
+    internal DocumentId? ResolveDocumentId(SyntaxTree? syntaxTree) =>
+        LocationResolver.ResolveDocumentId(syntaxTree);
 
     /// <summary>
     ///     True when a declaration of <paramref name="member" /> lies in the extraction scope. A
@@ -82,6 +84,13 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
     internal (string? path, int? sl, int? sc, int? el, int? ec) Resolve(ISymbol symbol)
     {
         return LocationResolver.Resolve(symbol);
+    }
+
+    /// <summary>Use the containing type's location for a member with no declaring syntax.</summary>
+    internal SyntaxNode? DeclaringSyntaxOrContainingType(ISymbol symbol)
+    {
+        var owner = symbol.DeclaringSyntaxReferences.IsEmpty ? symbol.ContainingType : symbol;
+        return owner == null ? null : LocationResolver.PrimaryDeclaration(owner)?.GetSyntax();
     }
 
     internal void RecordUnresolvedBinding(SymbolInfo symbolInfo, SyntaxNode node, SemanticModel semanticModel)

@@ -53,7 +53,7 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
         if (ifaceMemberId == null)
             return;
 
-        context.RecordFilteredExternal(member, BindingIncompletenessCollector.DeclaringSyntaxOrContainingType(type));
+        context.RecordFilteredExternal(member, context.DeclaringSyntaxOrContainingType(type));
 
         var implMember = type.FindImplementationForInterfaceMember(member);
         if (implMember == null)

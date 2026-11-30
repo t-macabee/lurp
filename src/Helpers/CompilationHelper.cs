@@ -46,15 +46,13 @@ internal static class CompilationHelper
         }
     }
 
-    public static List<DiagnosticRecord> GetDiagnostics(string projectName, Compilation compilation)
-    {
-        return GetCompilerDiagnostics(projectName, compilation, measurements: null);
-    }
-
     internal static List<DiagnosticRecord> GetCompilerDiagnostics(
         string projectName,
         Compilation compilation,
-        List<CompilationFactExtractor.ExtractionMeasurement>? measurements)
+        List<CompilationFactExtractor.ExtractionMeasurement>? measurements,
+        EdgeLocationResolver? locations,
+        Project? project = null,
+        string? solutionCache = null)
     {
         var allocatedBefore = measurements != null ? GC.GetAllocatedBytesForCurrentThread() : 0;
         var stopwatch = measurements != null ? Stopwatch.StartNew() : null;
@@ -63,7 +61,7 @@ internal static class CompilationHelper
 
         var diagnostics = compilation.GetDiagnostics();
         foreach (var diag in diagnostics)
-            results.Add(ToRecord(diag, projectName));
+            results.Add(ToRecord(diag, projectName, locations, project, solutionCache));
 
         if (stopwatch != null)
         {
@@ -77,7 +75,8 @@ internal static class CompilationHelper
         return results;
     }
 
-    private static DiagnosticRecord ToRecord(Diagnostic diagnostic, string projectName)
+    private static DiagnosticRecord ToRecord(
+        Diagnostic diagnostic, string projectName, EdgeLocationResolver? locations, Project? project, string? solutionCache)
     {
         var loc = diagnostic.Location;
         int? startLine = null, startColumn = null, endLine = null, endColumn = null;
@@ -86,7 +85,17 @@ internal static class CompilationHelper
         if (loc is { IsInSource: true, SourceTree: not null })
         {
             var span = loc.GetLineSpan();
-            documentPath = loc.SourceTree.FilePath;
+            documentPath = locations?.ResolveDocumentId(loc.SourceTree)?.RelativePath;
+            if (documentPath == null &&
+                (locations == null || project?.GetDocument(loc.SourceTree) is Document and not SourceGeneratedDocument))
+            {
+                var filePath = loc.SourceTree.FilePath;
+                // Keep the obj/ path for redirected build outputs. The diagnostics filter uses it.
+                var cachePath = solutionCache != null && Path.IsPathRooted(filePath)
+                    ? LurpCache.TryGetCacheRelativePath(filePath, solutionCache)
+                    : null;
+                documentPath = cachePath == null ? filePath : PathNormalizer.ToForwardSlash(cachePath);
+            }
             startLine = span.StartLinePosition.Line;
             startColumn = span.StartLinePosition.Character;
             endLine = span.EndLinePosition.Line;
@@ -117,10 +126,14 @@ internal static class CompilationHelper
         Compilation compilation,
         Action<string>? logWarning,
         List<CompilationFactExtractor.ExtractionMeasurement>? measurements,
-        bool skipAnalyzers = false)
+        bool skipAnalyzers = false,
+        EdgeLocationResolver? locations = null)
     {
+        var solutionCache = locations != null && project.Solution.FilePath is { } path
+            ? LurpCache.ResolveSolutionCacheDir(path)
+            : null;
         // Start with compiler diagnostics (covers CS8019/CS8933 etc.)
-        var results = GetCompilerDiagnostics(project.Name, compilation, measurements);
+        var results = GetCompilerDiagnostics(project.Name, compilation, measurements, locations, project, solutionCache);
 
         if (skipAnalyzers || project.AnalyzerReferences.Count == 0)
             return results;
@@ -140,7 +153,7 @@ internal static class CompilationHelper
             var analyzerDiags = withAnalyzers.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
             var analyzerRecords = new List<DiagnosticRecord>();
             foreach (var diag in analyzerDiags)
-                analyzerRecords.Add(ToRecord(diag, project.Name));
+                analyzerRecords.Add(ToRecord(diag, project.Name, locations, project, solutionCache));
             results.AddRange(analyzerRecords);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
