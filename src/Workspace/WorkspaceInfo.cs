@@ -171,7 +171,7 @@ public sealed class WorkspaceInfo
             }
             else if (!string.IsNullOrEmpty(tree.FilePath))
             {
-                var id = GetSourceDocumentId(tree.FilePath, root);
+                var id = DocumentId.FromSourcePath(tree.FilePath, root);
                 if (Documents.ContainsKey(id) && !GeneratorOriginDocuments.Contains(id))
                     map.Add(tree, id);
             }
@@ -179,9 +179,6 @@ public sealed class WorkspaceInfo
 
         return map;
     }
-
-    internal static DocumentId GetSourceDocumentId(string path, string normalizedRoot) =>
-        new(Path.IsPathRooted(path) ? GetRelativePath(path, normalizedRoot) : path);
 
     public bool GeneratedTreesIncluded { get; private set; }
 
@@ -297,7 +294,7 @@ public sealed class WorkspaceInfo
             {
                 if (document.FilePath == null) continue;
 
-                var docId = GetSourceDocumentId(document.FilePath, normalizedRoot);
+                var docId = DocumentId.FromSourcePath(document.FilePath, normalizedRoot);
                 var relPath = docId.RelativePath;
 
                 // Skip build output directories (bin/ and obj/); record repository-local ones as excluded documents.

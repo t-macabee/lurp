@@ -125,6 +125,33 @@ public sealed class SourceGeneratorIndexTests(ITestOutputHelper output)
         Assert.True(differences.Length == 0, string.Join(Environment.NewLine, differences));
     }
 
+    [SkippableFact]
+    public void FileLocalDocumentWithAssemblySeparatorFailsFullAndIncrementalIndex()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Windows file names cannot contain '|'.");
+        using var tree = new SourceGeneratorTree();
+        var before = tree.RunIndex("full");
+        Assert.Equal(0, before.ExitCode);
+
+        const string document = "Web/Invalid|Helper.cs";
+        File.WriteAllText(Path.Combine(tree.Root, document), "file class InvalidHelper { }");
+
+        var full = tree.RunIndex("full");
+        AssertFailure(full);
+
+        var incremental = tree.RunIndex("incremental", before, before.Cache);
+        AssertFailure(incremental);
+        Assert.Contains("Extracting replacement facts for affected projects", incremental.Log, StringComparison.Ordinal);
+        using var store = before.OpenStore();
+        Assert.Equal(before.Snapshot, store.GetLatestSnapshotId());
+
+        static void AssertFailure(GeneratorIndex result)
+        {
+            Assert.True(result.ExitCode != 0, result.Log);
+            Assert.Contains("File-local symbol document 'Web/Invalid|Helper.cs'", result.Log, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void A13a_PhysicalFileCannotClaimAGeneratedDocumentId()
     {

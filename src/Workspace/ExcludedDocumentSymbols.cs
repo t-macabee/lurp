@@ -109,7 +109,7 @@ internal static class ExcludedDocumentSymbols
         if (HasSnapshotDeclaration(symbol, documentIds))
             return;
 
-        var id = SymbolIdFactory.Make(symbol, assemblyIdentity);
+        var id = SymbolIdFactory.Make(symbol, assemblyIdentity, documentIds);
         if (id != null)
             excludedIds.Add(id);
     }

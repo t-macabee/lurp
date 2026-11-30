@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using DocumentId = Lurp.Workspace.DocumentId;
 
 namespace Lurp.Shared;
 
@@ -7,7 +8,8 @@ internal static class SymbolIdFactory
     // Always prefer the symbol's OWN assembly; fall back to the ambient
     // compilation identity only when ContainingAssembly is null (e.g. some
     // constructed/error symbols).
-    internal static string? Make(ISymbol symbol, string ambientAssemblyIdentity)
+    internal static string? Make(
+        ISymbol symbol, string ambientAssemblyIdentity, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
     {
         // Normalize constructed symbols (closed generics like ReferenceCrudController<X,Y,Z>,
         // instantiated generic methods) to their original definition. Only definitions are
@@ -22,11 +24,35 @@ internal static class SymbolIdFactory
             symbol = reducedMethod.ReducedFrom;
         symbol = symbol.OriginalDefinition;
         symbol = NormalizeExtensionBlockMember(symbol);
-        var docCommentId = symbol.GetDocumentationCommentId();
-        if (string.IsNullOrEmpty(docCommentId))
+        var docCommentId = GetDocCommentId(symbol, documentIds);
+        if (docCommentId == null)
             return null;
         var identity = symbol.ContainingAssembly?.Identity.GetDisplayName() ?? ambientAssemblyIdentity;
         return SymbolId.Compose(docCommentId, identity);
+    }
+
+    internal static string? GetDocCommentId(ISymbol symbol, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
+    {
+        var docCommentId = symbol.GetDocumentationCommentId();
+        if (string.IsNullOrEmpty(docCommentId))
+            return null;
+
+        var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
+        while (type?.ContainingType is { } containingType)
+            type = containingType;
+
+        if (type is not { IsFileLocal: true })
+            return docCommentId;
+
+        // Implicit members can have no syntax. Use the file-local type's declaration.
+        var declaration = type.DeclaringSyntaxReferences.FirstOrDefault();
+        if (declaration == null || !documentIds.TryGetValue(declaration.SyntaxTree, out var documentId))
+            return null;
+
+        if (documentId.RelativePath.Contains('|'))
+            throw new InvalidFileLocalDocumentException(documentId);
+
+        return $"{docCommentId};file={documentId}";
     }
 
     /// <summary>
@@ -50,3 +76,6 @@ internal static class SymbolIdFactory
         return member;
     }
 }
+
+internal sealed class InvalidFileLocalDocumentException(DocumentId documentId)
+    : InvalidOperationException($"File-local symbol document '{documentId}' contains the assembly separator '|'.");

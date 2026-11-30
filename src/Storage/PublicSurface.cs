@@ -6,8 +6,9 @@ internal static class PublicSurface
     {
         if (kind != nameof(IndexedSymbolKind.Method))
             return false;
-        var paren = docId.IndexOf('(', StringComparison.Ordinal);
-        var name = paren >= 0 ? docId.AsSpan(0, paren) : docId.AsSpan();
+        var rawId = SymbolId.WithoutFileLocalSuffix(docId);
+        var paren = rawId.IndexOf('(');
+        var name = paren >= 0 ? rawId[..paren] : rawId;
         return name.EndsWith(".#ctor", StringComparison.Ordinal);
     }
 

@@ -8,7 +8,7 @@ internal static class SymbolSearchNames
     {
         // Strip method parameters and generic arity from the stored identity.
         var qualified = docCommentId.Length > 2 && docCommentId[1] == ':'
-            ? docCommentId.AsSpan(2)
+            ? SymbolId.WithoutFileLocalSuffix(docCommentId.AsSpan(2))
             : FqnForms.RemoveTypeParameterLists(fqn).AsSpan();
         var parameters = qualified.IndexOf('(');
         if (parameters >= 0)

@@ -9,6 +9,9 @@ public readonly record struct DocumentId
 
     public string RelativePath { get; }
 
+    internal static DocumentId FromSourcePath(string path, string normalizedRoot) =>
+        new(Path.IsPathRooted(path) ? PathNormalizer.ToGitRelativeFromNormalizedRoot(path, normalizedRoot) : path);
+
     public override string ToString()
     {
         return RelativePath;

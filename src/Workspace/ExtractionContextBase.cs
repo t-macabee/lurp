@@ -120,7 +120,7 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
 
     internal string? MakeSymbolId(ISymbol symbol)
     {
-        return SymbolIdFactory.Make(symbol, AssemblyIdentity);
+        return SymbolIdFactory.Make(symbol, AssemblyIdentity, LocationResolver.DocumentIds);
     }
 
     internal (string? path, int? startLine, int? startColumn, int? endLine, int? endColumn)

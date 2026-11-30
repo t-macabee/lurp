@@ -1,3 +1,4 @@
+using Lurp.Storage;
 using Microsoft.Data.Sqlite;
 
 namespace Lurp.Tests;
@@ -13,6 +14,21 @@ public sealed class SymbolIdentityTests : IntegrationTestBase
     public SymbolIdentityTests()
     {
         _secondDbPath = Path.Combine(TestDir, "second.db");
+    }
+
+    [Fact]
+    public void FileLocalSuffixIsPreservedInOwnerIdsAndExcludedFromNames()
+    {
+        const string file = ";file=src/Foo (test).cs";
+        const string assembly = "|TestProject";
+
+        Assert.Equal("T:Example.Helper" + file + assembly,
+            SymbolId.DeriveContainingTypeSymbolId("M:Example.Helper.Read" + file + assembly));
+        Assert.Equal("T:Example.Helper.Inner" + file + assembly,
+            SymbolId.DeriveContainingTypeSymbolId("P:Example.Helper.Inner.Item(System.Int32)" + file + assembly));
+        Assert.Equal(("Read", "Example.Helper"),
+            SymbolSearchNames.FromDocCommentId("M:Example.Helper.Read" + file, "global::Example.Helper.Read"));
+        Assert.True(PublicSurface.IsInstanceConstructor(nameof(IndexedSymbolKind.Method), "M:Example.Helper.#ctor" + file));
     }
 
 

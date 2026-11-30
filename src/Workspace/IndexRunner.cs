@@ -233,7 +233,7 @@ public static class IndexRunner
                 {
                     result = CompilationFactExtractor.ExtractAll(compilation, workspaceInfo, buildSnapshotId, projectName, project, options);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not (OperationCanceledException or InvalidFileLocalDocumentException))
                 {
                     // A failing project is isolated rather than fatal: discarding the
                     // siblings that extracted cleanly would cost the whole solution for

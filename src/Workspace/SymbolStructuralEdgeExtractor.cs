@@ -29,7 +29,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         if (!IsTypeInScope(typeSymbol))
             return;
 
-        var sourceId = MakeSymbolId(typeSymbol);
+        var sourceId = context.MakeSymbolId(typeSymbol);
         if (sourceId == null)
             return;
 
@@ -38,7 +38,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         if (typeSymbol.BaseType != null && typeSymbol.BaseType.SpecialType != SpecialType.System_Object && typeSymbol.BaseType.SpecialType != SpecialType.System_ValueType)
         {
             context.RecordFilteredExternal(typeSymbol.BaseType, sourceSyntax);
-            var targetId = MakeSymbolId(typeSymbol.BaseType);
+            var targetId = context.MakeSymbolId(typeSymbol.BaseType);
             if (targetId != null)
                 edges.Add(MakeEdge(sourceId, targetId, nameof(EdgeKind.Inherits), typeSymbol,
                     ExtractionUtils.IsOutsideCompilation(typeSymbol.BaseType, context.Compilation)));
@@ -47,7 +47,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         foreach (var iface in typeSymbol.Interfaces)
         {
             context.RecordFilteredExternal(iface, sourceSyntax);
-            var targetId = MakeSymbolId(iface);
+            var targetId = context.MakeSymbolId(iface);
             if (targetId != null)
                 edges.Add(MakeEdge(sourceId, targetId, nameof(EdgeKind.Implements), typeSymbol,
                     ExtractionUtils.IsOutsideCompilation(iface, context.Compilation)));
@@ -58,7 +58,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         foreach (var nested in typeSymbol.GetTypeMembers())
         {
             CollectTypeEdges(nested, edges);
-            var nestedId = MakeSymbolId(nested);
+            var nestedId = context.MakeSymbolId(nested);
             if (nestedId != null) edges.Add(MakeEdge(sourceId, nestedId, nameof(EdgeKind.Contains), typeSymbol));
         }
 
@@ -95,7 +95,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
             _ => null
         };
 
-        var memberId = SymbolIdFactory.Make(sourceSymbol, context.AssemblyIdentity);
+        var memberId = context.MakeSymbolId(sourceSymbol);
         if (memberId is null)
             return;
 
@@ -111,7 +111,7 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         foreach (var used in ExtractionUtils.TypeUses(referencedType))
         {
             context.RecordFilteredExternal(used, context.DeclaringSyntaxOrContainingType(sourceSymbol));
-            var usedId = MakeSymbolId(used);
+            var usedId = context.MakeSymbolId(used);
             if (usedId != null) edges.Add(MakeEdge(memberId, usedId, nameof(EdgeKind.References), sourceSymbol));
         }
     }
@@ -154,16 +154,11 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
             foreach (var type in used)
             {
                 context.RecordFilteredExternal(type, sourceSyntax);
-                var targetId = MakeSymbolId(type);
+                var targetId = context.MakeSymbolId(type);
                 if (targetId != null)
                     edges.Add(MakeEdge(sourceId, targetId, nameof(EdgeKind.References), symbol));
             }
         }
-    }
-
-    private string? MakeSymbolId(ITypeSymbol typeSymbol)
-    {
-        return SymbolIdFactory.Make(typeSymbol, context.AssemblyIdentity);
     }
 
     private EdgeRecord MakeEdge(string sourceId, string targetId, string kind, ISymbol sourceSymbol, bool targetIsBoundary = false)

@@ -1116,7 +1116,7 @@ internal sealed class DeadCandidateStore
             cand.Kind is not (nameof(IndexedSymbolKind.Property) or nameof(IndexedSymbolKind.Field)))
             return false;
 
-        return !cand.Row.DocCommentId.EndsWith(')') &&
+        return SymbolId.WithoutFileLocalSuffix(cand.Row.DocCommentId) is not [.., ')'] &&
                !SymbolMetadata.IsTrue(cand.Metadata, SymbolMetadataKeys.IsStatic) &&
                SymbolId.DeriveContainingTypeSymbolId(cand.SymbolId) is { } enclosing &&
                factsById.TryGetValue(enclosing, out var type) &&

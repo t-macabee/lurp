@@ -47,7 +47,7 @@ public static class CompilationFactExtractor
         {
             stage();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not InvalidFileLocalDocumentException)
         {
             log?.Invoke(describeFailure(ex.Message));
             ctx.Failures.Add(new ExtractionFailure(stageName, ctx.ProjectName, adapterName, ex.Message, ex));
@@ -70,7 +70,7 @@ public static class CompilationFactExtractor
         {
             return stage();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not InvalidFileLocalDocumentException)
         {
             log?.Invoke(describeFailure(ex.Message));
             ctx.Failures.Add(new ExtractionFailure(stageName, ctx.ProjectName, adapterName, ex.Message, ex));

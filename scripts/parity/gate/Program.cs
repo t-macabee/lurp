@@ -10,6 +10,7 @@ using Lurp.Workspace;
 using Microsoft.Build.Locator;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
+using DocumentId = Lurp.Workspace.DocumentId;
 
 namespace Lurp.Parity.Gate;
 
@@ -605,9 +606,16 @@ internal static class Program
 
             using var store = new SqliteIndexStore(dbPath);
             store.OpenReadOnly();
-            var snapshotId = store.GetLatestSnapshotId();
-            if (string.IsNullOrEmpty(snapshotId))
+            var snapshot = store.LoadLatestSnapshot();
+            if (snapshot is null)
                 return Fail("the index has no snapshot.");
+            var snapshotId = snapshot.SnapshotId;
+            var storedDocuments = snapshot.Documents.Select(document => new DocumentId(document.FilePath)).ToHashSet();
+            var normalizedRoot = PathNormalizer.NormalizeRoot(snapshot.GitRoot);
+            var documentIds = new Dictionary<SyntaxTree, DocumentId>();
+
+            string? RecalledDocId(ISymbol symbol) =>
+                SymbolIdFactory.Make(symbol, "", documentIds) is { } id ? DocIdPart(id) : null;
 
             // The persisted edge endpoints carry the assembly identity; Oracle B's
             // resolver returns the doc-comment half, so compare in that space.
@@ -626,11 +634,27 @@ internal static class Program
                 var inScopeTrees = new HashSet<SyntaxTree>();
                 foreach (var document in project.Documents)
                 {
-                    if (document.FilePath is not { } path || IsBuildPath(Path.GetRelativePath(projectDirectory, path)))
+                    if (document.FilePath is not { Length: > 0 } path ||
+                        await document.GetSyntaxTreeAsync().ConfigureAwait(false) is not { } tree)
                         continue;
 
-                    if (await document.GetSyntaxTreeAsync().ConfigureAwait(false) is { } tree && !GeneratedCode.IsGenerated(tree))
+                    var id = DocumentId.FromSourcePath(path, normalizedRoot);
+                    if (storedDocuments.Contains(id))
+                        documentIds[tree] = id;
+
+                    if (!IsBuildPath(Path.GetRelativePath(projectDirectory, path)) && !GeneratedCode.IsGenerated(tree))
                         inScopeTrees.Add(tree);
+                }
+
+                if (project.Language == LanguageNames.CSharp)
+                {
+                    foreach (var document in await project.GetSourceGeneratedDocumentsAsync().ConfigureAwait(false))
+                    {
+                        var (id, _) = GeneratedDocumentIdentity.Create(project, document, snapshot.GitRoot);
+                        if (storedDocuments.Contains(id) &&
+                            await document.GetSyntaxTreeAsync().ConfigureAwait(false) is { } tree)
+                            documentIds[tree] = id;
+                    }
                 }
 
                 foreach (var symbol in compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Member))
@@ -734,14 +758,6 @@ internal static class Program
     /// <summary>The <c>docCommentId</c> half of a persisted <c>docCommentId|assembly</c> symbol id.</summary>
     private static string DocIdPart(string symbolId)
         => SymbolId.DocCommentIdOf(symbolId);
-
-    /// <summary>
-    ///     The doc-comment id the extractor persists for a symbol, taken from the
-    ///     extractor's own <see cref="SymbolIdFactory" /> (reduced extension methods
-    ///     and extension-block members included), without the assembly half.
-    /// </summary>
-    private static string? RecalledDocId(ISymbol symbol) =>
-        SymbolIdFactory.Make(symbol, "") is { } id ? DocIdPart(id) : null;
 
     private static bool TryParse(
         string[] args,

@@ -422,7 +422,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
             {
                 result = CompilationFactExtractor.ExtractAll(compilation, workspaceInfo, newSnapshotIdStr, projectName, project, options);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not (OperationCanceledException or InvalidFileLocalDocumentException))
             {
                 _output.WriteErrorLine($"FAILED: {ex.Message}");
                 throw new FullRebuildRequiredException(
@@ -611,7 +611,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, string gitRoot, H
         var root = PathNormalizer.NormalizeRoot(workspaceInfo.Id.GitRoot);
         return solution.Projects.SelectMany(static project => project.Documents)
             .Where(static document => !string.IsNullOrEmpty(document.FilePath))
-            .Select(document => (Id: WorkspaceInfo.GetSourceDocumentId(document.FilePath!, root), Document: document))
+            .Select(document => (Id: DocumentId.FromSourcePath(document.FilePath!, root), Document: document))
             .Where(entry => workspaceInfo.Documents.ContainsKey(entry.Id))
             .ToLookup(static entry => entry.Id, static entry => entry.Document);
     }

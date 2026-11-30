@@ -139,8 +139,8 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
 
     private void AddSymbolDeclarations(ISymbol symbol, List<SymbolDeclaration> results)
     {
-        var docCommentId = symbol.GetDocumentationCommentId();
-        if (string.IsNullOrEmpty(docCommentId))
+        var docCommentId = SymbolIdFactory.GetDocCommentId(symbol, context.LocationResolver.DocumentIds);
+        if (docCommentId == null)
             return;
 
         var fqn = BuildFullyQualifiedName(symbol);
@@ -263,8 +263,10 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 {
                     metadata[SymbolMetadataKeys.AccessorKind] = accessorKind;
                     var associatedSymbol = blockAccessor?.AssociatedSymbol ?? method.AssociatedSymbol;
-                    var associatedId = associatedSymbol?.GetDocumentationCommentId();
-                    if (!string.IsNullOrEmpty(associatedId))
+                    var associatedId = associatedSymbol == null
+                        ? null
+                        : SymbolIdFactory.GetDocCommentId(associatedSymbol, context.LocationResolver.DocumentIds);
+                    if (associatedId != null)
                         metadata[SymbolMetadataKeys.AssociatedSymbol] = associatedId;
                 }
                 if (ImplementsExternalMember(method))

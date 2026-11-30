@@ -65,6 +65,12 @@ public sealed class SymbolId : IEquatable<SymbolId>
         return pipeIndex > 0 ? symbolId[..pipeIndex] : symbolId;
     }
 
+    internal static ReadOnlySpan<char> WithoutFileLocalSuffix(ReadOnlySpan<char> docCommentId)
+    {
+        var separator = docCommentId.IndexOf(';');
+        return separator >= 0 ? docCommentId[..separator] : docCommentId;
+    }
+
     public string Value { get; }
     public string DocCommentId { get; }
     public string AssemblyIdentity { get; }
@@ -116,14 +122,15 @@ public sealed class SymbolId : IEquatable<SymbolId>
         if (string.IsNullOrEmpty(docCommentId))
             return null;
 
-        if (docCommentId.Length < 3 || docCommentId[1] != ':')
+        var rawId = WithoutFileLocalSuffix(docCommentId);
+        if (rawId.Length < 3 || rawId[1] != ':')
             return null;
 
-        var kind = docCommentId[0];
+        var kind = rawId[0];
         if (kind is 'T' or 'N')
             return null;
 
-        var afterPrefix = docCommentId[2..];
+        var afterPrefix = rawId[2..];
 
         var parenIndex = afterPrefix.IndexOf('(');
         var methodNamePart = parenIndex >= 0 ? afterPrefix[..parenIndex] : afterPrefix;
@@ -132,7 +139,7 @@ public sealed class SymbolId : IEquatable<SymbolId>
         if (lastDot < 0)
             return null;
 
-        return "T:" + methodNamePart[..lastDot];
+        return string.Concat("T:", methodNamePart[..lastDot], docCommentId.AsSpan(rawId.Length));
     }
 
     /// <summary>
