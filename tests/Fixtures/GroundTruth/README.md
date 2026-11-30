@@ -56,7 +56,9 @@ are committed. Index output belongs outside the fixture tree.
   registration, options binding, typed HTTP client and Scrutor scan, MediatR
   request and stream handler, EF Core `DbContext` with a query filter and a
   context that inherits a generic `DbSet<T>`, `[JsonPropertyName]` and
-  `[JsonConstructor]`) and for the `Hides` and `Reflection` extractors;
+  `[JsonConstructor]`) and for the `Hides` and `Reflection` extractors.
+  It also has a hand-written partial event whose implementation
+  `add` accessor calls a method.
   `ExtractorGate.Tests` is an xUnit project for the test adapter with a
   `[MemberData]` theory. It references MediatR, EF Core, Scrutor and
   xUnit, so a restore needs those packages.
