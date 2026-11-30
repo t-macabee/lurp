@@ -22,6 +22,7 @@ public class SnapshotRow
     [JsonIgnore] public IReadOnlyList<string> UnloadedProjects { get; init; } = [];
     public List<string> SkippedAdapters { get; init; } = [];
     public bool AnalyzersSkipped { get; init; }
+    public bool GeneratedTreesIncluded { get; init; }
     public string BuildStrategy { get; init; } = SnapshotBuildStrategies.Incremental;
 
     /// <summary>
@@ -309,6 +310,12 @@ public sealed record SnapshotFailureRow(string SnapshotId, string ReasonCode, st
 
 public sealed record PinnedSnapshotRow(string WorkspaceId, string PinnedSnapshotId, DateTime PinnedAtUtc, string? PreviousPinnedSnapshotId, DateTime? BuiltAtUtc);
 
+internal static class DocumentOrigins
+{
+    internal const string Source = "source";
+    internal const string Generator = "generator";
+}
+
 public class DocumentVersion
 {
     public DocumentVersion()
@@ -329,4 +336,5 @@ public class DocumentVersion
     public int ByteCount => Content?.Length ?? 0;
     public string? LineStarts { get; init; }
     public bool IsGenerated { get; init; }
+    public string Origin { get; init; } = DocumentOrigins.Source;
 }

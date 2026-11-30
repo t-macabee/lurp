@@ -209,7 +209,8 @@ public class MigrationRunner
             new Migration_054_AnalyzersSkipped(),
             new Migration_055_SnapshotExcludedSymbols(),
             new Migration_056_SnapshotConfigurationHash(),
-            new Migration_057_WorkspaceAnnotations()
+            new Migration_057_WorkspaceAnnotations(),
+            new Migration_058_DocumentOriginAndGeneratedCompleteness()
         ];
     }
 }

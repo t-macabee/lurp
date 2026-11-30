@@ -27,6 +27,9 @@ public sealed partial class SnapshotManifest
     public IReadOnlySet<DocumentId> GeneratedDocuments { get; init; }
         = new HashSet<DocumentId>();
 
+    [JsonIgnore]
+    internal IReadOnlySet<DocumentId> GeneratorOriginDocuments { get; init; } = ImmutableHashSet<DocumentId>.Empty;
+
     [JsonPropertyName("sdk_version")] public string SdkVersion { get; init; } = "";
 
     [JsonPropertyName("compiler_version")] public string CompilerVersion { get; init; } = "";
@@ -106,6 +109,7 @@ public sealed partial class SnapshotManifest
             BuiltAtUtc = DateTime.UtcNow,
             DocumentVersions = new Dictionary<DocumentId, DocumentVersionId>(workspace.Documents),
             GeneratedDocuments = new HashSet<DocumentId>(workspace.GeneratedDocuments),
+            GeneratorOriginDocuments = workspace.GeneratorOriginDocuments.ToImmutableHashSet(),
             SdkVersion = workspace.SdkVersion,
             CompilerVersion = workspace.CompilerVersion.ToString(),
             TargetFrameworks = new Dictionary<string, string>(workspace.TargetFrameworks),
@@ -127,7 +131,7 @@ public sealed partial class SnapshotManifest
             PreviousSnapshotId = previousSnapshotId,
             Completeness = new SnapshotCompleteness
             {
-                GeneratedTreesIncluded = false,
+                GeneratedTreesIncluded = workspace.GeneratedTreesIncluded,
                 SkippedAdapters = skipAdapters != null
                     ? [.. skipAdapters.OrderBy(x => x, StringComparer.Ordinal)]
                     : [],
@@ -172,6 +176,7 @@ public sealed partial class SnapshotManifest
                 lineStarts = entry.LineStarts;
             }
 
+            var fromGenerator = GeneratorOriginDocuments.Contains(docId);
             return new DocumentVersion(content ?? [])
             {
                 DocumentId = docPath,
@@ -179,7 +184,8 @@ public sealed partial class SnapshotManifest
                 ContentHash = kvp.Value.Hash,
                 Encoding = encoding,
                 LineStarts = lineStarts,
-                IsGenerated = GeneratedDocuments.Contains(docId)
+                IsGenerated = fromGenerator || GeneratedDocuments.Contains(docId),
+                Origin = fromGenerator ? DocumentOrigins.Generator : DocumentOrigins.Source
             };
         }).ToList();
 
@@ -230,6 +236,7 @@ public sealed partial class SnapshotManifest
             UnloadedProjects = UnloadedProjects,
             SkippedAdapters = Completeness?.SkippedAdapters ?? [],
             AnalyzersSkipped = Completeness?.AnalyzersSkipped ?? false,
+            GeneratedTreesIncluded = Completeness?.GeneratedTreesIncluded ?? false,
             BuildStrategy = buildStrategy,
             ConfigurationHash = ConfigurationHash
         };
@@ -247,7 +254,7 @@ public sealed partial class SnapshotManifest
 
         return new SnapshotCompleteness
         {
-            GeneratedTreesIncluded = false,
+            GeneratedTreesIncluded = storage.GeneratedTreesIncluded,
             SkippedAdapters = storage.SkippedAdapters,
             AnalyzersSkipped = storage.AnalyzersSkipped,
             ActiveTfms = targetFrameworks,
@@ -266,6 +273,7 @@ public sealed partial class SnapshotManifest
 
         var documentVersions = new Dictionary<DocumentId, DocumentVersionId>();
         var generatedDocuments = new HashSet<DocumentId>();
+        var generatorOriginDocuments = new HashSet<DocumentId>();
         foreach (var doc in storage.Documents)
         {
             if (selectedDocuments != null && !selectedDocuments.Contains(doc.FilePath))
@@ -276,6 +284,8 @@ public sealed partial class SnapshotManifest
             documentVersions[docId] = versionId;
             if (doc.IsGenerated)
                 generatedDocuments.Add(docId);
+            if (doc.Origin == DocumentOrigins.Generator)
+                generatorOriginDocuments.Add(docId);
         }
 
         var completeness = StorageCompleteness(storage, selectedProjects);
@@ -320,6 +330,7 @@ public sealed partial class SnapshotManifest
             BuiltAtUtc = storage.CreatedAtUtc,
             DocumentVersions = documentVersions,
             GeneratedDocuments = generatedDocuments,
+            GeneratorOriginDocuments = generatorOriginDocuments,
             SdkVersion = storage.SdkVersion,
             CompilerVersion = storage.CompilerVersion,
             TargetFrameworks = new Dictionary<string, string>(completeness.ActiveTfms),

@@ -148,6 +148,10 @@ public sealed class WorkspaceInfo
 
     public IReadOnlySet<DocumentId> GeneratedDocuments { get; }
 
+    internal IReadOnlySet<DocumentId> GeneratorOriginDocuments { get; init; } = ImmutableHashSet<DocumentId>.Empty;
+
+    public bool GeneratedTreesIncluded { get; internal init; }
+
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ProjectDocuments { get; }
 
     private readonly Dictionary<string, IReadOnlyList<string>> _excludedDocumentsByName;

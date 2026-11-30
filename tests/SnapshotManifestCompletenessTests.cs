@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -7,13 +9,6 @@ using RoslynDocumentId = Microsoft.CodeAnalysis.DocumentId;
 
 namespace Lurp.Tests;
 
-/// <summary>
-///     GAP 3 / GAP 1: <see cref="SnapshotCompleteness.GeneratedTreesIncluded" /> is
-///     declared but never asserted. Both <see cref="SnapshotManifest.FromWorkspace" />
-///     and <see cref="SnapshotManifest.FromStorageManifest" /> hardcode it to false;
-///     this test pins the FromWorkspace branch so the declared completeness seam
-///     cannot silently flip without a failing test.
-/// </summary>
 public sealed class SnapshotManifestCompletenessTests : IDisposable
 {
     private static readonly MetadataReference[] _platformReferences =
@@ -43,7 +38,7 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
     }
 
     [Fact]
-    public void FromWorkspace_GeneratedTreesIncluded_IsFalse()
+    public void FromWorkspace_DiskInventoryHasGeneratedTreesIncludedFalse()
     {
         var workspace = BuildSingleFileWorkspace();
 
@@ -54,12 +49,43 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
         Assert.False(manifest.Completeness.GeneratedTreesIncluded);
     }
 
+    [Fact]
+    public void CompletedGeneratorInventory_RoundTripsCompletenessAndOrigin()
+    {
+        var workspace = BuildSingleFileWorkspace(generatedTreesIncluded: true);
+        var manifest = SnapshotManifest.FromWorkspace(
+            workspace, SnapshotIdentity.Create(workspace, new HashSet<string>()));
+        Assert.True(manifest.Completeness!.GeneratedTreesIncluded);
+
+        var dbPath = Path.Combine(_tempDir, "index.db");
+        new MigrationRunner(dbPath).RunMigrations();
+        using var store = new SqliteIndexStore(dbPath);
+        store.Open();
+        var row = manifest.ToStorageManifest(SnapshotBuildStrategies.Full, workspace.DocumentContents);
+        store.SaveSnapshot(row);
+        store.MarkSnapshotComplete(row.SnapshotId);
+
+        var stored = Assert.IsType<SnapshotRow>(store.LoadSnapshot(row.SnapshotId));
+        var document = Assert.Single(stored.Documents);
+        Assert.True(document.IsGenerated);
+        Assert.Equal("generator", document.Origin);
+
+        var restored = SnapshotManifest.FromStorageManifest(stored);
+        Assert.True(restored.Completeness!.GeneratedTreesIncluded);
+        Assert.Equal("Svc.cs", Assert.Single(restored.GeneratorOriginDocuments).ToString());
+        Assert.True(store.LoadLatestSnapshot(row.WorkspaceId)!.GeneratedTreesIncluded);
+        Assert.True(store.LoadLatestSnapshot()!.GeneratedTreesIncluded);
+        var metadata = store.LoadSnapshotMetadata(row.SnapshotId);
+        Assert.True(metadata!.GeneratedTreesIncluded);
+        Assert.Empty(metadata.Documents);
+    }
+
     /// <summary>
     ///     Builds a one-file adhoc workspace wrapped in a <see cref="WorkspaceInfo" />.
     ///     No MSBuild and no external dependency — pure Roslyn, CI-runnable on any
     ///     platform.
     /// </summary>
-    private WorkspaceInfo BuildSingleFileWorkspace()
+    private WorkspaceInfo BuildSingleFileWorkspace(bool generatedTreesIncluded = false)
     {
         using var workspace = new AdhocWorkspace();
         var projectId = ProjectId.CreateNewId();
@@ -98,6 +124,12 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
 
         workspace.TryApplyChanges(solution);
 
-        return new WorkspaceInfo(workspace.CurrentSolution, _tempDir);
+        return new WorkspaceInfo(workspace.CurrentSolution, _tempDir)
+        {
+            GeneratedTreesIncluded = generatedTreesIncluded,
+            GeneratorOriginDocuments = generatedTreesIncluded
+                ? ImmutableHashSet.Create(new Lurp.Workspace.DocumentId("Svc.cs"))
+                : ImmutableHashSet<Lurp.Workspace.DocumentId>.Empty
+        };
     }
 }

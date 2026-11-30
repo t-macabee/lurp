@@ -8,6 +8,34 @@ namespace Lurp.Tests;
 public sealed class SnapshotComparisonTests : IntegrationTestBase
 {
     [Fact]
+    public async Task Compare_ReportsDifferentDocumentOriginAndGeneratedCompleteness()
+    {
+        var (snapshot, copy) = await IndexAndCopyAsync();
+        foreach (var path in new[] { DbPath, copy })
+        {
+            using var connection = TestDatabase.Open(path);
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE document_versions SET is_generated = 1;";
+            command.ExecuteNonQuery();
+        }
+
+        using (var connection = TestDatabase.Open(copy))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE document_versions SET origin = 'generator';
+                UPDATE snapshots SET generated_trees_included = 1;
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var differences = SnapshotComparison.Compare(DbPath, snapshot, copy, snapshot);
+        Assert.Collection(differences,
+            difference => Assert.StartsWith("snapshots:", difference, StringComparison.Ordinal),
+            difference => Assert.StartsWith("snapshot_documents:", difference, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Compare_ReportsADifferentLineTable()
     {
         var (snapshot, copy) = await IndexAndCopyAsync();

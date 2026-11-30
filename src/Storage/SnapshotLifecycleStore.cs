@@ -82,7 +82,14 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         command.Transaction = transaction;
 
         command.CommandText = """
-            INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, selected_at_utc, sdk_version, compiler_version,database_schema_version, output_schema_version, extractor_version,tool_version, previous_snapshot_id, skipped_adapters, analyzers_skipped, status, build_strategy, configuration_hash) VALUES (@snapshotId, @workspaceId, @builtAtUtc, @builtAtUtc, @sdkVersion, @compilerVersion,@databaseSchemaVersion, @outputSchemaVersion, @extractorVersion,@toolVersion, @previousSnapshotId, @skippedAdapters, @analyzersSkipped, @status, @buildStrategy, @configurationHash);
+            INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, selected_at_utc, sdk_version,
+                compiler_version, database_schema_version, output_schema_version, extractor_version, tool_version,
+                previous_snapshot_id, skipped_adapters, analyzers_skipped, status, build_strategy, configuration_hash,
+                generated_trees_included)
+            VALUES (@snapshotId, @workspaceId, @builtAtUtc, @builtAtUtc, @sdkVersion,
+                @compilerVersion, @databaseSchemaVersion, @outputSchemaVersion, @extractorVersion, @toolVersion,
+                @previousSnapshotId, @skippedAdapters, @analyzersSkipped, @status, @buildStrategy, @configurationHash,
+                @generatedTreesIncluded);
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshot.SnapshotId);
         command.Parameters.AddWithValue("@workspaceId", snapshot.WorkspaceId);
@@ -96,6 +103,7 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         command.Parameters.AddWithValue("@previousSnapshotId", (object?)snapshot.PreviousSnapshotId ?? DBNull.Value);
         command.Parameters.AddWithValue("@skippedAdapters", string.Join(",", snapshot.SkippedAdapters));
         command.Parameters.AddWithValue("@analyzersSkipped", snapshot.AnalyzersSkipped ? 1 : 0);
+        command.Parameters.AddWithValue("@generatedTreesIncluded", snapshot.GeneratedTreesIncluded ? 1 : 0);
         command.Parameters.AddWithValue("@status", SnapshotStatusValues.InProgress);
         command.Parameters.AddWithValue("@buildStrategy", snapshot.BuildStrategy);
         command.Parameters.AddWithValue("@configurationHash", (object?)snapshot.ConfigurationHash ?? DBNull.Value);
@@ -161,9 +169,12 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
         using var versionCommand = _connection.CreateCommand();
         versionCommand.Transaction = transaction;
         versionCommand.CommandText = """
-            INSERT INTO document_versions (document_version_id, document_id, content_hash, content, encoding, byte_count, line_starts, is_generated)
-            VALUES (@documentVersionId, @documentId, @contentHash, @content, @encoding, @byteCount, @lineStarts, @isGenerated)
-            ON CONFLICT(document_version_id) DO UPDATE SET is_generated = excluded.is_generated;
+            INSERT INTO document_versions (document_version_id, document_id, content_hash, content, encoding,
+                byte_count, line_starts, is_generated, origin)
+            VALUES (@documentVersionId, @documentId, @contentHash, @content, @encoding,
+                @byteCount, @lineStarts, @isGenerated, @origin)
+            ON CONFLICT(document_version_id) DO UPDATE SET is_generated = excluded.is_generated
+                WHERE document_versions.origin = excluded.origin;
             """;
 
         using var bindingCommand = _connection.CreateCommand();
@@ -191,7 +202,10 @@ internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
             versionCommand.Parameters.AddWithValue("@byteCount", doc.ByteCount > 0 ? doc.ByteCount : DBNull.Value);
             versionCommand.Parameters.AddWithValue("@lineStarts", string.IsNullOrEmpty(doc.LineStarts) ? DBNull.Value : doc.LineStarts);
             versionCommand.Parameters.AddWithValue("@isGenerated", doc.IsGenerated ? 1 : 0);
-            versionCommand.ExecuteNonQuery();
+            versionCommand.Parameters.AddWithValue("@origin", doc.Origin);
+            if (versionCommand.ExecuteNonQuery() == 0)
+                throw new InvalidOperationException(
+                    $"Document version '{documentVersionId}' already exists with a different origin.");
 
             bindingCommand.Parameters.Clear();
             bindingCommand.Parameters.AddWithValue("@snapshotId", snapshotId);
@@ -375,7 +389,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                        s.sdk_version, s.compiler_version, s.built_at_utc,
                        s.database_schema_version, s.output_schema_version,
                        s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
+                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped,
+                       s.configuration_hash, s.generated_trees_included
                 FROM snapshots s
                 JOIN workspaces w ON w.workspace_id = s.workspace_id
                 WHERE s.status = @status
@@ -388,7 +403,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                        s.sdk_version, s.compiler_version, s.built_at_utc,
                        s.database_schema_version, s.output_schema_version,
                        s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
+                       s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped,
+                       s.configuration_hash, s.generated_trees_included
                 FROM snapshots s
                 JOIN workspaces w ON w.workspace_id = s.workspace_id
                 WHERE s.workspace_id = @workspaceId
@@ -430,6 +446,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             UnloadedProjects = ReadUnloadedProjects(row.SnapshotId),
             SkippedAdapters = row.SkippedAdapters,
             AnalyzersSkipped = row.AnalyzersSkipped,
+            GeneratedTreesIncluded = row.GeneratedTreesIncluded,
             BuildStrategy = row.BuildStrategy,
             ConfigurationHash = row.ConfigurationHash
         };
@@ -443,7 +460,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                    s.sdk_version, s.compiler_version, s.built_at_utc,
                    s.database_schema_version, s.output_schema_version,
                    s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
+                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped,
+                   s.configuration_hash, s.generated_trees_included
             FROM snapshots s
             JOIN workspaces w ON w.workspace_id = s.workspace_id
             WHERE s.snapshot_id = @snapshotId;
@@ -478,6 +496,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             UnloadedProjects = ReadUnloadedProjects(row.SnapshotId),
             SkippedAdapters = row.SkippedAdapters,
             AnalyzersSkipped = row.AnalyzersSkipped,
+            GeneratedTreesIncluded = row.GeneratedTreesIncluded,
             BuildStrategy = row.BuildStrategy,
             ConfigurationHash = row.ConfigurationHash
         };
@@ -497,7 +516,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                    s.sdk_version, s.compiler_version, s.built_at_utc,
                    s.database_schema_version, s.output_schema_version,
                    s.extractor_version, s.tool_version, s.previous_snapshot_id,
-                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped, s.configuration_hash
+                   s.skipped_adapters, s.build_strategy, s.selected_at_utc, s.analyzers_skipped,
+                   s.configuration_hash, s.generated_trees_included
             FROM snapshots s
             JOIN workspaces w ON w.workspace_id = s.workspace_id
             WHERE s.snapshot_id = @snapshotId;
@@ -529,6 +549,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             Projects = projects,
             SkippedAdapters = row.SkippedAdapters,
             AnalyzersSkipped = row.AnalyzersSkipped,
+            GeneratedTreesIncluded = row.GeneratedTreesIncluded,
             BuildStrategy = row.BuildStrategy,
             ConfigurationHash = row.ConfigurationHash
         };
@@ -577,6 +598,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             PreviousSnapshotId = previousSnapshotId,
             SkippedAdapters = skippedAdapters,
             AnalyzersSkipped = analyzersSkipped,
+            GeneratedTreesIncluded = reader.GetBoolean(17),
             BuildStrategy = buildStrategy,
             ConfigurationHash = configurationHash
         };
@@ -588,7 +610,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
         using var command = _connection.CreateCommand();
         command.CommandText = """
             SELECT d.document_id, d.relative_path, dv.content_hash, dv.encoding,
-                   dv.line_starts, dv.is_generated
+                   dv.line_starts, dv.is_generated, dv.origin
             FROM snapshot_documents sd
             JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
             JOIN documents d ON d.document_id = dv.document_id
@@ -605,7 +627,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                 FilePath = reader.GetString(1),
                 ContentHash = reader.GetString(2),
                 Encoding = reader.IsDBNull(3) ? "" : reader.GetString(3),
-                IsGenerated = reader.GetInt32(5) != 0
+                IsGenerated = reader.GetInt32(5) != 0,
+                Origin = reader.GetString(6)
             });
         }
 

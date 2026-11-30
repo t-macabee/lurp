@@ -13,7 +13,7 @@ public static class SnapshotComparison
         ["snapshots"] = (
             ["status", "payload_pruned", "failure_reason_code", "tool_version", "database_schema_version",
              "output_schema_version", "extractor_version", "sdk_version", "compiler_version", "skipped_adapters",
-             "analyzers_skipped"],
+             "analyzers_skipped", "generated_trees_included"],
             ["snapshot_id", // The comparison checks the requested IDs separately.
              "built_at_utc", "selected_at_utc", "build_strategy", "previous_snapshot_id", // Index history
              "configuration_hash", // Includes workspace identity.
@@ -24,7 +24,7 @@ public static class SnapshotComparison
         ["snapshot_documents"] = ([], ["snapshot_id", "document_version_id"]),
         ["documents"] = (["relative_path"], ["document_id"]),
         ["document_versions"] = (
-            ["content_hash", "is_generated", "line_starts", "encoding", "byte_count", "content"],
+            ["content_hash", "is_generated", "line_starts", "encoding", "byte_count", "content", "origin"],
             ["document_version_id", "document_id"]),
         ["snapshot_declarations"] = ([], ["snapshot_id", "declaration_id"]),
         ["declarations"] = (
@@ -245,7 +245,7 @@ public static class SnapshotComparison
         command.CommandText = """
             SELECT status, payload_pruned, failure_reason_code, tool_version, database_schema_version,
                    output_schema_version, extractor_version, sdk_version, compiler_version, skipped_adapters,
-                   analyzers_skipped
+                   analyzers_skipped, generated_trees_included
             FROM snapshots
             WHERE snapshot_id = @snapshotId;
             """;
@@ -259,7 +259,8 @@ public static class SnapshotComparison
             reader.GetString(0), reader.GetInt32(1) != 0, reader.IsDBNull(2) ? null : reader.GetString(2),
             reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4), reader.GetInt32(5),
             reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
-            reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9), reader.GetInt32(10) != 0)];
+            reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9), reader.GetInt32(10) != 0,
+            reader.GetBoolean(11))];
     }
 
     public static List<DocumentSnapshot> ReadDocuments(string dbPath, string snapshotId)
@@ -268,7 +269,8 @@ public static class SnapshotComparison
 
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT d.relative_path, dv.content_hash, dv.is_generated, dv.line_starts, dv.encoding, dv.byte_count, dv.content
+            SELECT d.relative_path, dv.content_hash, dv.is_generated, dv.line_starts, dv.encoding, dv.byte_count,
+                   dv.content, dv.origin
             FROM snapshot_documents sd
             JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
             JOIN documents d ON d.document_id = dv.document_id
@@ -287,7 +289,8 @@ public static class SnapshotComparison
                 reader.IsDBNull(3) ? null : reader.GetString(3),
                 reader.IsDBNull(4) ? null : reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetInt64(5),
-                reader.IsDBNull(6) ? null : Convert.ToHexStringLower(SHA256.HashData((byte[])reader.GetValue(6)))));
+                reader.IsDBNull(6) ? null : Convert.ToHexStringLower(SHA256.HashData((byte[])reader.GetValue(6))),
+                reader.GetString(7)));
 
         return result;
     }
@@ -676,10 +679,10 @@ public static class SnapshotComparison
     private sealed record SnapshotMetadata(
         string Status, bool PayloadPruned, string? FailureReasonCode, string? ToolVersion, int DatabaseSchemaVersion,
         int OutputSchemaVersion, string? ExtractorVersion, string? SdkVersion, string? CompilerVersion, string SkippedAdapters,
-        bool AnalyzersSkipped);
+        bool AnalyzersSkipped, bool GeneratedTreesIncluded);
 
     public sealed record DocumentSnapshot(string RelativePath, string ContentHash, bool IsGenerated,
-        string? LineStarts, string? Encoding, long? ByteCount, string? ContentSha256);
+        string? LineStarts, string? Encoding, long? ByteCount, string? ContentSha256, string Origin);
 
     private sealed record SymbolIdentity(string SymbolId, string? DocCommentId, string? AssemblyIdentity, string? Kind);
 

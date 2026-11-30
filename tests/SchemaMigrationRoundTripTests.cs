@@ -20,6 +20,10 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
                 INSERT INTO workspaces (workspace_id, git_root, solution_path) VALUES ('w', '/repo', '/repo/test.sln');
                 INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, status)
                 VALUES (@snapshot, 'w', '2026-01-01', 'complete');
+                INSERT INTO documents (document_id, relative_path) VALUES ('A.Designer.cs', 'A.Designer.cs');
+                INSERT INTO document_versions (document_version_id, document_id, content_hash, is_generated)
+                VALUES ('dv', 'A.Designer.cs', 'hash', 1);
+                INSERT INTO snapshot_documents (snapshot_id, document_version_id) VALUES (@snapshot, 'dv');
                 """;
             command.Parameters.AddWithValue("@snapshot", snapshotId);
             command.ExecuteNonQuery();
@@ -38,11 +42,19 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
         using var query = verify.CreateCommand();
         query.CommandText = "SELECT * FROM snapshots WHERE snapshot_id = @snapshot;";
         query.Parameters.AddWithValue("@snapshot", snapshotId);
-        using var row = query.ExecuteReader();
-        Assert.True(row.Read());
-        var columns = Enumerable.Range(0, row.FieldCount).Select(row.GetName);
-        Assert.Contains("generated_trees_included", columns);
-        Assert.Equal(0L, row.GetInt64(row.GetOrdinal("generated_trees_included")));
+        using (var row = query.ExecuteReader())
+        {
+            Assert.True(row.Read());
+            var columns = Enumerable.Range(0, row.FieldCount).Select(row.GetName);
+            Assert.Contains("generated_trees_included", columns);
+            Assert.Equal(0L, row.GetInt64(row.GetOrdinal("generated_trees_included")));
+        }
+
+        var document = Assert.Single(snapshot.Documents);
+        Assert.True(document.IsGenerated);
+        Assert.Equal("source", document.Origin);
+        query.CommandText = "SELECT origin FROM document_versions WHERE document_version_id = 'dv';";
+        Assert.Equal("source", query.ExecuteScalar());
     }
 
     [Fact]
@@ -63,7 +75,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
             command.ExecuteNonQuery();
         }
         new MigrationRunner(_dbPath).RunMigrations();
-        Assert.Equal(57, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        Assert.Equal(MigrationRunner.LatestVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
         using var store = new SqliteIndexStore(_dbPath);
         store.Open();
         Assert.Equal(["one", "two"], store.GetAnnotations("s1").Select(a => a.Value).Order());
