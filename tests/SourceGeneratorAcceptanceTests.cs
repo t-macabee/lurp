@@ -234,6 +234,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     {
         var index = fixture.Index;
         output.WriteLine(index.Log);
+        Assert.Contains("other=0)", index.Log, StringComparison.Ordinal);
         using var store = index.OpenStore();
 
         // These source reads bind to JSON generator declarations.
