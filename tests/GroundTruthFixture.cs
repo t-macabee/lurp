@@ -26,6 +26,8 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
     public List<ExtractedFact> Facts { get; } = [];
     public List<(string Project, Compilation Compilation)> Compilations { get; } = [];
     public List<CompilationFactExtractor.ExtractionResult> Results { get; } = [];
+    public IReadOnlyDictionary<string, (string Path, byte[] Content)> DocumentSources { get; private set; } =
+        new Dictionary<string, (string Path, byte[] Content)>(StringComparer.Ordinal);
     public Solution? Solution { get; private set; }
     public int DeclaredCount { get; private set; }
     public IReadOnlyList<string> DeclaredSample { get; private set; } = [];
@@ -50,6 +52,10 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
         Solution = ConfigureSolution(await workspace.OpenSolutionAsync(SolutionPath));
         var diskInventory = new WorkspaceInfo(Solution, treeRoot);
         var workspaceInfo = await diskInventory.WithGeneratedDocumentsAsync(Solution.Projects);
+        DocumentSources = workspaceInfo.Documents.ToDictionary(
+            entry => entry.Value.ToString(),
+            entry => (entry.Value.DocumentPath, workspaceInfo.DocumentContents[entry.Key].Content),
+            StringComparer.Ordinal);
 
         var declared = new HashSet<string>(StringComparer.Ordinal);
         var perProject = new List<(Compilation Compilation, List<EdgeRecord> Edges, List<SymbolDeclaration> Declarations)>();

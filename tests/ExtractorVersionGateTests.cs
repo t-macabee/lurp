@@ -26,11 +26,14 @@ public sealed class ExtractorVersionGateTests(
     [Fact]
     public void EveryExtractorVersion_MatchesItsRecordedOutput()
     {
-        var results = new GroundTruthFixtureBase[] { callShapes, crossProject, gate }
-            .SelectMany(fixture => fixture.Results)
-            .ToList();
+        GroundTruthFixtureBase[] fixtures = [callShapes, crossProject, gate];
+        var results = fixtures.SelectMany(fixture => fixture.Results).ToList();
+        var sources = new Dictionary<string, (string Path, byte[] Content)>(StringComparer.Ordinal);
+        foreach (var (version, source) in fixtures.SelectMany(fixture => fixture.DocumentSources))
+            sources.TryAdd(version, source);
+
         var problems = new List<string>();
-        var actual = ComputeRows(results, problems);
+        var actual = ComputeRows(results, sources, problems);
 
         var snapshotDir = Path.Combine(TestRepoRoot.Find(), "tests", "Snapshots");
         var gatePath = Path.Combine(snapshotDir, "extractor-versions.txt");
@@ -73,7 +76,10 @@ public sealed class ExtractorVersionGateTests(
             $"Extractor version gate (D103, VERSIONING.md) failed:\n  {string.Join("\n  ", problems)}\nActual rows: {actualPath}");
     }
 
-    internal static List<GateRow> ComputeRows(IReadOnlyList<CompilationFactExtractor.ExtractionResult> results, List<string> problems)
+    internal static List<GateRow> ComputeRows(
+        IReadOnlyList<CompilationFactExtractor.ExtractionResult> results,
+        IReadOnlyDictionary<string, (string Path, byte[] Content)> sources,
+        List<string> problems)
     {
         var registry = ExtractorRegistry.All;
         foreach (var duplicate in registry.GroupBy(e => e.Version, StringComparer.Ordinal).Where(g => g.Count() > 1))
@@ -87,7 +93,15 @@ public sealed class ExtractorVersionGateTests(
         var rows = new List<GateRow>();
         var all = new List<string>();
         all.AddRange(edges.Select(e => "E\u001f" + e.ExtractorVersion + "\u001f" + EdgeRow(e)));
-        all.AddRange(results.SelectMany(r => r.Declarations).Select(d => "D\u001f" + DeclarationRow(d)));
+        foreach (var declarations in results.SelectMany(r => r.Declarations).GroupBy(d => d.DocumentVersionId, StringComparer.Ordinal))
+        {
+            var (path, content) = sources[declarations.Key];
+            // SDK generators can use the host line ending.
+            var text = Encoding.UTF8.GetString(content).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            var lineStarts = LineBreaks.ComputeLineStarts(content);
+            all.AddRange(declarations.Select(d => "D\u001f" + DeclarationRow(d, path, hash, lineStarts)));
+        }
         all.AddRange(results.SelectMany(r => r.BindingIncompleteness).Select(b => "B\u001f" + Join(b.ProjectName, b.DocumentPath, b.Reason, b.Count, b.ExtractorVersion)));
         all.AddRange(results.SelectMany(r => r.Annotations).Select(a => "A\u001f" + Join(a.SymbolId, a.Kind, a.Value, a.DocumentPath)));
         rows.Add(MakeRow(AggregateName, VersionConstants.ExtractorVersion, all));
@@ -103,9 +117,23 @@ public sealed class ExtractorVersionGateTests(
             e.SourceStartLine, e.SourceStartColumn, e.SourceEndLine, e.SourceEndColumn, e.IsCrossGenerated,
             e.TypeArgumentsJson, e.ReceiverTypeConstraintsJson, e.SourceIsBoundary, e.TargetIsBoundary);
 
-    private static string DeclarationRow(SymbolDeclaration d) =>
-        Join(d.SymbolId.Value, d.Kind, d.DocumentVersionId, d.FullSpan, d.SignatureSpan, d.BodySpan, d.NameSpan,
+    private static string DeclarationRow(SymbolDeclaration d, string path, string hash, int[] lineStarts) =>
+        Join(d.SymbolId.Value, d.Kind, path, hash,
+            SpanRow(d.FullSpan, lineStarts), SpanRow(d.SignatureSpan, lineStarts),
+            SpanRow(d.BodySpan, lineStarts), SpanRow(d.NameSpan, lineStarts),
             d.IsPartial, d.MetadataJson, d.IsGenerated, d.GeneratorIdentity, d.TargetFramework);
+
+    private static string SpanRow(DeclarationSpan span, int[] lineStarts) =>
+        Join(Position(span.Start, lineStarts), Position(span.End, lineStarts));
+
+    private static string? Position(int? offset, int[] lineStarts)
+    {
+        if (offset is not int value)
+            return null;
+
+        var line = SourceLineMap.FindLineIndex(lineStarts, value);
+        return string.Create(CultureInfo.InvariantCulture, $"{line}:{value - lineStarts[line]}");
+    }
 
     private static string Join(params object?[] values) =>
         string.Join("\u001f", values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "␀"));
@@ -129,4 +157,43 @@ public sealed class ExtractorVersionGateTests(
             .ToDictionary(r => r.Name, StringComparer.Ordinal);
 
     internal sealed record GateRow(string Name, string Version, int Rows, string Hash);
+}
+
+public sealed class ExtractorVersionGateLineEndingTests
+{
+    [Fact]
+    public void ComputeRows_MatchesForLfAndCrLfDeclarations()
+    {
+        var lf = ComputeRows("// Generated\nclass C\n{\n}\n", 13, 20, 21, 24);
+        var crlf = ComputeRows("// Generated\r\nclass C\r\n{\r\n}\r\n", 14, 21, 23, 27);
+        Assert.Equal(lf, crlf);
+    }
+
+    private static List<ExtractorVersionGateTests.GateRow> ComputeRows(
+        string text, int start, int signatureEnd, int bodyStart, int end)
+    {
+        var id = new DocumentId("Generator/C.g.cs");
+        var content = Encoding.UTF8.GetBytes(text);
+        var version = DocumentVersionId.Compute(id, content).ToString();
+        var declaration = new SymbolDeclaration
+        {
+            SymbolId = new SymbolId("T:C", "App", "global::C"),
+            DocumentVersionId = version,
+            FullSpan = new DeclarationSpan(start, end),
+            SignatureSpan = new DeclarationSpan(start, signatureEnd),
+            BodySpan = new DeclarationSpan(bodyStart, end),
+            NameSpan = new DeclarationSpan(start + 6, start + 7),
+            IsGenerated = true
+        };
+        var result = new CompilationFactExtractor.ExtractionResult([declaration], [], [], [], [], [], []);
+        var sources = new Dictionary<string, (string Path, byte[] Content)>(StringComparer.Ordinal)
+        {
+            [version] = (id.RelativePath, content)
+        };
+        var problems = new List<string>();
+        var rows = ExtractorVersionGateTests.ComputeRows([result], sources, problems);
+        Assert.Empty(problems);
+        Assert.Equal(1, Assert.Single(rows, row => row.Name == ExtractorVersionGateTests.AggregateName).Rows);
+        return rows;
+    }
 }
