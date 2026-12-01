@@ -250,6 +250,7 @@ public abstract class IntegrationTestBase : IDisposable
 
         using var workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(SolutionPath));
         var solution = await workspace.OpenSolutionAsync(SolutionPath);
+        solution = CompilerDocumentationMode.Apply(solution);
         var workspaceInfo = new WorkspaceInfo(solution, TestDir);
 
         var previousManifest = store.LoadLatestSnapshot(workspaceInfo.Id.Value)

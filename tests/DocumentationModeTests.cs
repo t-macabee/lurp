@@ -65,6 +65,22 @@ public sealed class DocumentationModeTests
         Assert.Equal((Project: expected, Trees: expected), (Project: project.ParseOptions!.DocumentationMode, Trees: treeMode));
     }
 
+    [Theory]
+    [InlineData(DocumentationMode.Parse, DocumentationMode.None)]
+    [InlineData(DocumentationMode.None, DocumentationMode.None)]
+    [InlineData(DocumentationMode.Diagnose, DocumentationMode.Diagnose)]
+    public void A4_CompilerModePreservesOtherParseOptions(DocumentationMode input, DocumentationMode expected)
+    {
+        using var workspace = new AdhocWorkspace();
+        var project = workspace.AddProject("P", LanguageNames.CSharp);
+        var options = new CSharpParseOptions(LanguageVersion.CSharp12, input, preprocessorSymbols: ["TEST_SYMBOL"]);
+        var solution = project.WithParseOptions(options).Solution;
+
+        var result = CompilerDocumentationMode.Apply(solution);
+
+        Assert.Equal(options.WithDocumentationMode(expected), result.GetProject(project.Id)!.ParseOptions);
+    }
+
     [Fact]
     public void A5_DocumentationModeChangesFingerprintAndConfigurationIdentity()
     {

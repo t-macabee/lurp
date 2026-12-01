@@ -8,10 +8,9 @@ namespace Lurp.Workspace;
 
 /// <summary>
 ///     Owns workspace acquisition for indexing: MSBuild registration, workspace
-///     creation, <c>OpenSolutionAsync</c>, language-version recovery, and workspace
-///     disposal. <see cref="IndexRunner" /> consumes only the recovered
-///     <see cref="LoadedSolution" />; extraction (full or incremental) never sees the
-///     raw workspace output.
+///     creation, solution loading, language-version recovery, and disposal.
+///     After MSBuild loads the solution, C# projects in <c>Parse</c> mode use
+///     <c>None</c> to match the compiler. Extraction uses the recovered solution.
 /// </summary>
 internal sealed class WorkspaceLoader : IDisposable
 {
@@ -108,6 +107,7 @@ internal sealed class WorkspaceLoader : IDisposable
     {
         _workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(solutionPath));
         var solution = await _workspace.OpenSolutionAsync(solutionPath, cancellationToken: cancellationToken);
+        solution = CompilerDocumentationMode.Apply(solution);
         _loadDiagnostics = _workspace.Diagnostics;
         return solution;
     }

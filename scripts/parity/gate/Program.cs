@@ -603,6 +603,7 @@ internal static class Program
 
             using var workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(solution));
             var msbuildSolution = await workspace.OpenSolutionAsync(solution).ConfigureAwait(false);
+            msbuildSolution = CompilerDocumentationMode.Apply(msbuildSolution);
 
             using var store = new SqliteIndexStore(dbPath);
             store.OpenReadOnly();

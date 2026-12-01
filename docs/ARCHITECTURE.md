@@ -19,10 +19,13 @@ the non-negotiable rules, and what the system explicitly does not do. It is a
 
 It loads a .NET solution through Roslyn, discovers types and dependencies,
 tracks stale semantic data, and assembles bounded context capsules for agent
-tasks. A project that evaluated correctly is never changed; language-version
-recovery runs only after a failed evaluation and uses the explicit
-`LangVersion`, else the target-framework default (from the project file or
-`Directory.Build.props`), else `LatestMajor`. All capabilities share one
+tasks. Language-version recovery runs only after a failed evaluation. It uses
+the explicit `LangVersion` if available, then the target-framework default from
+the project file or `Directory.Build.props`, and then `LatestMajor` as a fallback.
+After Roslyn opens the solution, Lurp changes C# projects in documentation mode
+`Parse` to `None`. The compiler uses `None` for projects that do not generate an
+XML documentation file. Lurp keeps `Diagnose` for projects that generate one.
+All capabilities share one
 document identity, one symbol identity, one workspace snapshot, one freshness
 model, one persistent database, and one query interface.
 
@@ -61,7 +64,8 @@ has two parts:
   analyzer configs and additional files, the excluded-document fingerprint, the
   compilation-options fingerprint, and `InternalsVisibleTo` targets. Reference
   identities include file names and content hashes. Compilation options include
-  diagnostic settings, the language version, and preprocessor symbols.
+  diagnostic settings, the language version, the documentation mode, and
+  preprocessor symbols.
 - The documents part contains each project's document paths and each document's
   path and content hash.
 

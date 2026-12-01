@@ -191,6 +191,7 @@ public sealed class CleanRebuildEquivalenceTest : IDisposable
 
         using var workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(_solutionPath));
         var solution = await workspace.OpenSolutionAsync(_solutionPath);
+        solution = CompilerDocumentationMode.Apply(solution);
         var workspaceInfo = new WorkspaceInfo(solution, _testDir);
 
         var previousManifest = store.LoadLatestSnapshot(workspaceInfo.Id.Value);

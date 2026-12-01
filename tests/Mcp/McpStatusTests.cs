@@ -305,6 +305,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
             using var workspace = Microsoft.CodeAnalysis.MSBuild.MSBuildWorkspace.Create(
                 Lurp.Workspace.LurpCache.CreateWorkspaceGlobalProperties(SolutionPath));
             var solution = await workspace.OpenSolutionAsync(SolutionPath);
+            solution = CompilerDocumentationMode.Apply(solution);
             var gitRoot = Path.GetDirectoryName(Path.GetFullPath(SolutionPath))!;
             var workspaceInfo = new Lurp.Workspace.WorkspaceInfo(solution, gitRoot);
             var result = Lurp.Workspace.WorkspaceFreshness.CheckFreshness(workspaceInfo, store);

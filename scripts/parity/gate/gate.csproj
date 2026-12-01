@@ -42,6 +42,7 @@
     <Compile Include="..\..\..\src\Shared\SymbolIdFactory.cs" Link="SymbolIdFactory.cs" />
     <Compile Include="..\..\..\src\Shared\DocumentId.cs" Link="DocumentId.cs" />
     <Compile Include="..\..\..\src\Shared\GeneratedDocumentIdentity.cs" Link="GeneratedDocumentIdentity.cs" />
+    <Compile Include="..\..\..\src\Workspace\CompilerDocumentationMode.cs" Link="CompilerDocumentationMode.cs" />
     <Compile Include="..\..\..\src\Workspace\GeneratedCode.cs" Link="GeneratedCode.cs" />
     <Compile Include="..\..\..\src\Workspace\LurpCache.cs" Link="LurpCache.cs" />
     <Compile Include="..\..\..\src\Workspace\IndexRunLock.cs" Link="IndexRunLock.cs" />

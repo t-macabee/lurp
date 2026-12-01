@@ -379,6 +379,7 @@ public sealed class WorkspaceInfo
 
         foreach (var project in solution.Projects)
         {
+            var documentationMode = project.ParseOptions?.DocumentationMode ?? DocumentationMode.Parse;
             var documentPaths = new List<string>();
             var excludedPaths = new List<string>();
             foreach (var document in project.Documents)
@@ -415,7 +416,7 @@ public sealed class WorkspaceInfo
                 contentMap[docId] = (normalized, "utf-8", lineStarts);
                 documentPaths.Add(relPath);
 
-                if (GeneratedCode.IsGenerated(relPath, normalized)) generatedDocs.Add(docId);
+                if (GeneratedCode.IsGenerated(relPath, normalized, documentationMode)) generatedDocs.Add(docId);
             }
 
             if (projectDocuments.TryGetValue(project.Name, out var paths))
@@ -829,8 +830,8 @@ public sealed class WorkspaceInfo
     /// <summary>
     ///     Per-project fingerprint of the compilation inputs that shape which code
     ///     is compiled: optimization level, unsafe allowance, nullable context,
-    ///     platform, diagnostic settings, language version, and sorted preprocessor
-    ///     symbols. Serialized as a deterministic string.
+    ///     platform, diagnostic settings, language version, documentation mode,
+    ///     and sorted preprocessor symbols. The result is a deterministic string.
     /// </summary>
     private static Dictionary<string, string> BuildCompilationOptionsFingerprints(Solution solution)
     {
@@ -857,6 +858,7 @@ public sealed class WorkspaceInfo
             if (parseOptions != null)
             {
                 parts.Add($"langVersion={parseOptions.LanguageVersion}");
+                parts.Add($"documentationMode={parseOptions.DocumentationMode}");
                 parts.Add($"defines={string.Join(",", parseOptions.PreprocessorSymbolNames.OrderBy(x => x, StringComparer.Ordinal))}");
             }
 

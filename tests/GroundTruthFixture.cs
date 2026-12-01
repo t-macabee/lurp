@@ -49,7 +49,8 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
         TestProcess.RestoreSolution(SolutionPath);
 
         var workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(SolutionPath));
-        Solution = ConfigureSolution(await workspace.OpenSolutionAsync(SolutionPath));
+        var solution = await workspace.OpenSolutionAsync(SolutionPath);
+        Solution = ConfigureSolution(CompilerDocumentationMode.Apply(solution));
         var diskInventory = new WorkspaceInfo(Solution, treeRoot);
         var workspaceInfo = await diskInventory.WithGeneratedDocumentsAsync(Solution.Projects);
         DocumentSources = workspaceInfo.Documents.ToDictionary(

@@ -12,6 +12,13 @@ Lurp records both parts of partial members and gives each file-local symbol an I
 
 An edit to an MSBuild `AdditionalFiles` input changes the configuration identity and forces a full rebuild. Analyzers and source generators can read these files.
 
+## C# documentation mode
+
+Lurp now uses the compiler's documentation mode for C# projects that do not
+generate an XML documentation file. This makes the output of source generators
+that read documentation comments match the build output. The documentation mode
+is part of the snapshot's configuration identity.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |

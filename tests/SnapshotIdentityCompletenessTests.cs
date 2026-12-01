@@ -1045,6 +1045,7 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
     {
         using var workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(SolutionPath));
         var solution = await workspace.OpenSolutionAsync(SolutionPath);
+        solution = CompilerDocumentationMode.Apply(solution);
         return new WorkspaceInfo(solution, TestDir);
     }
 }

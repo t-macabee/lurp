@@ -18,7 +18,7 @@ source with evidence levels each time.
 ## [What the model sees](https://t-macabee.github.io/lurp/MODEL_VIEW.html)
 
 A point-in-time map of one Lurp 4.2.0 index (extractor 1.16.0) of
-[eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects):
+[eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `0c47454`, 7 projects):
 the evidence level of every edge, the DI, routing and EF Core surfaces, and the
 full edge ledgers behind them. [`scripts/model-view/`](scripts/model-view/)
 regenerates it.
