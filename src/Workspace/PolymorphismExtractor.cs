@@ -32,11 +32,8 @@ public sealed class PolymorphismExtractor
 
     public List<EdgeRecord> ExtractAll()
     {
-        var allTypes = _context.GetAllNamedTypes().ToList();
-
-        // Filter to types declared in scope documents when the scope is set
-        if (_context.ScopeDocuments != null)
-            allTypes = [.. allTypes.Where(t => _context.IsTypeInScope(t))];
+        // Use the document scope for both full and incremental extraction.
+        var allTypes = _context.GetAllNamedTypes().Where(_context.IsTypeInScope).ToList();
 
         var edges = new List<EdgeRecord>();
         edges.AddRange(new InterfaceDispatchExtractor(_context).Extract(allTypes));

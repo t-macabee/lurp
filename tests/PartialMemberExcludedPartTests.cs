@@ -81,6 +81,35 @@ public sealed class PartialMemberExcludedPartTests : IntegrationTestBase
             () => AssertStoredRows("full", cleanDbPath, full));
     }
 
+    [Fact]
+    public async Task ExcludedImplementingType_DoesNotContributeDispatchEdges()
+    {
+        const string baseSource = "namespace Core; public class Base { public int M() => 1; }";
+        const string source = "M:Core.IFoo.M|";
+        const string target = "M:Core.Base.M|";
+
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["IFoo.cs"] = "namespace Core; public interface IFoo { int M(); }",
+            ["Base.cs"] = baseSource
+        });
+        AddUnstoredPart("Core", "ExcludedDerived.cs", "namespace Core; public class ExcludedDerived : Base, IFoo { }");
+        RestoreSolution();
+        var first = await RunFullIndexAsync(DbPath);
+
+        WriteFile("Core", "Base.cs", baseSource.Replace("=> 1", "=> 2", StringComparison.Ordinal));
+        var incremental = await RunIncrementalIndexAsync();
+        var cleanDbPath = Path.Combine(TestDir, "clean.db");
+        var full = await RunFullIndexAsync(cleanDbPath);
+        Assert.NotEqual(first, incremental);
+
+        Assert.Multiple(
+            () => Assert.Equal([], SnapshotComparison.Compare(DbPath, incremental, cleanDbPath, full)),
+            () => AssertRows("initial", "dispatch sites", [], Sites(DbPath, first, "MayDispatchTo", source, target, "s.start_line")),
+            () => AssertRows("incremental", "dispatch sites", [], Sites(DbPath, incremental, "MayDispatchTo", source, target, "s.start_line")),
+            () => AssertRows("full", "dispatch sites", [], Sites(cleanDbPath, full, "MayDispatchTo", source, target, "s.start_line")));
+    }
+
     private static void AssertStoredRows(string run, string dbPath, string snapshot)
     {
         const string code = "src/Core/C.cs";
