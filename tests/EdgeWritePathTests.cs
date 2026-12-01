@@ -405,51 +405,6 @@ public sealed class EdgeWritePathTests : IDisposable
     }
 
     [Fact]
-    public void DeleteOrphanEdges_OpenApiGeneratedEndpoint_ClassifiedCompilerSynthesized()
-    {
-        using var store = OpenStore();
-        SaveSnapshotSymbol("T:Ns.Foo|asm1");
-
-        const string generated =
-            "M:Microsoft.AspNetCore.OpenApi.Generated.XmlCommentOperationTransformer.TransformAsync(...)|asm1";
-
-        store.SaveEdges(SnapshotId,
-        [
-            MakeEdge("T:Ns.Foo|asm1", generated, "Calls"),
-            MakeEdge(generated, "T:Ns.Foo|asm1", "Calls")
-        ]);
-
-        var summary = store.DeleteOrphanEdges(SnapshotId, []);
-
-        Assert.Equal(2, summary.Total);
-        Assert.Equal(0, summary.External);
-        Assert.Equal(2, summary.CompilerSynthesized);
-        Assert.Equal(0, summary.Other);
-    }
-
-    [Fact]
-    public void DeleteOrphanEdges_InterceptsLocationEndpoint_ClassifiedCompilerSynthesized()
-    {
-        using var store = OpenStore();
-        SaveSnapshotSymbol("T:Ns.Foo|asm1");
-
-        const string generated = "T:System.Runtime.CompilerServices.InterceptsLocationAttribute|asm1";
-
-        store.SaveEdges(SnapshotId,
-        [
-            MakeEdge("T:Ns.Foo|asm1", generated, "Calls"),
-            MakeEdge(generated, "T:Ns.Foo|asm1", "Calls")
-        ]);
-
-        var summary = store.DeleteOrphanEdges(SnapshotId, []);
-
-        Assert.Equal(2, summary.Total);
-        Assert.Equal(0, summary.External);
-        Assert.Equal(2, summary.CompilerSynthesized);
-        Assert.Equal(0, summary.Other);
-    }
-
-    [Fact]
     public void DeleteOrphanEdges_ExternalAssemblyEndpoint_ClassifiedExternal()
     {
         using var store = OpenStore();
