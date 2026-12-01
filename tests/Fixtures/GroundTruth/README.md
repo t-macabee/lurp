@@ -114,9 +114,8 @@ are committed. Index output belongs outside the fixture tree.
 | Spread element, collection expression of a type with `Add` | `ShapeImplicitCallers.FromSpread`, `SpreadField`, `FromCollectionAdd` |
 | Inferred lambda parameter and return types | `ShapeCallers.FromInferredLambdaParameter`, `FromInferredLambdaReturn` |
 
-Source-generated code and Razor/Blazor stay permanent declared boundaries; their
-registry entries and existing provenance tests cover them, and neither can be
-represented as a hand-written source row in the corpus.
+The `SourceGenerators` corpus checks the C# output that Roslyn generates from
+its inputs. The corpora have no Razor markup inputs.
 
 ## Measured while building the corpus (2026-10-03, local Release build)
 

@@ -190,6 +190,12 @@ Observed: (1) no source-generator packages in any `.csproj`; (2) all `.g.cs` und
 
 Update 2026-08-07 (Gap #9): `IsCrossGenerated` now reaches polymorphism and reflection lineages (`MayDispatchTo`, `StaticallyCalls`, all four reflection kinds), parity with member-edge/adapter lineages. The generated *set* is authoritative by path (`DocumentId.ToString()` = git-relative path, same form `EdgeLocationResolver.IsGenerated` normalizes).
 
+Reassessment 2026-12-01 (D37): Lurp indexes the source-generated C# that Roslyn
+produces. Schema 58 stores the document origin and records whether the snapshot
+includes generated trees. Lurp omits generator diagnostics and mappings back
+to generator inputs. The `source_generators` and `razor_blazor` boundaries
+describe the current limits.
+
 ---
 
 ## Fix log (Aug–Oct 2026; full narratives in commit history)

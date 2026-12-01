@@ -61,14 +61,16 @@ internal static class DeclaredBoundaries
         ),
         new(
             "source_generators",
-            "Source-generated code is not executed or indexed (generated trees are excluded and obj/ output is " +
-            "path-filtered), so symbols, calls, and registrations declared only by a source generator are " +
-            "absent from the graph."
+            "Source generators run, and their output is indexed as generated documents. " +
+            "Generator diagnostics, including generator failures (CS8784, CS8785), are not stored: " +
+            "Roslyn 5.6 exposes them only through a non-public workspace API. A failed generator can show as " +
+            "`compiler_error` binding incompleteness in user code that uses its missing output. " +
+            "The mapping from generated code back to its input (for example `#line` directives) is not modeled."
         ),
         new(
             "razor_blazor",
-            "Razor (.cshtml) and Blazor components are not parsed: only C# documents in the solution's " +
-            "compilations are indexed, so component event handlers and render-tree calls are absent from the graph."
+            "Generated C# from the Razor source generator is indexed as generated documents. " +
+            "`.razor` and `.cshtml` source and the mapping from generated code back to markup are not modeled."
         ),
         new(
             "minimal_api_endpoints",

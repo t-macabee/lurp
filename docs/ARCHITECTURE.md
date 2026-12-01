@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.2.0, schema v57, extractor 1.15.0, CLI/MCP contract v9, output schema v8<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.2.0, schema v58, extractor 1.16.0, CLI/MCP contract v9, output schema v8<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -57,11 +57,11 @@ has two parts:
   each extractor and adapter version, unloaded project paths, skipped adapters,
   and the skip-analyzers flag. For each project, it contains the target framework,
   assembly name, project file path, project references, metadata reference
-  identities, analyzer reference identities, analyzer config paths and content
-  hashes, excluded-document fingerprint, compilation-options fingerprint, and
-  `InternalsVisibleTo` targets. Reference identities include file names and
-  content hashes. Compilation options include diagnostic settings, the language
-  version, and preprocessor symbols.
+  identities, analyzer reference identities, paths and content hashes for
+  analyzer configs and additional files, the excluded-document fingerprint, the
+  compilation-options fingerprint, and `InternalsVisibleTo` targets. Reference
+  identities include file names and content hashes. Compilation options include
+  diagnostic settings, the language version, and preprocessor symbols.
 - The documents part contains each project's document paths and each document's
   path and content hash.
 
@@ -145,7 +145,7 @@ Stored edges carry one of six provenance levels, ranked in this order:
 
 | Level | Meaning |
 |---|---|
-| `compiler_proved` | The compiler resolves the relationship. Examples include calls, inheritance and field reads. |
+| `compiler_proved` | The compiler resolves the relationship. Examples include calls, inheritance and field reads in source and generated documents. If the compiler resolves an interceptor for an invocation, Lurp records a `Calls` edge to the interceptor and keeps the edge to the bound method. |
 | `framework_derived` | A framework adapter records a relationship. The adapters record DI `Registers`, ASP.NET Core `RoutesTo` and middleware `Calls`/`Constructs`, MediatR `Handles`, EF Core `MapsTo` and `References` to navigation targets and applied configurations, test `TestedBy` and reflected setup `References`, and serialization context `References`. |
 | `possible` | `MayDispatchTo` marks a possible dispatch target when a type implements an interface member through a member of its base class. The base class declares the implementation. |
 | `convention` | Lurp infers the relationship from a convention such as an assembly scan. |
@@ -331,8 +331,8 @@ entry, not a new extractor.
 | `mediatr_pipeline_behavior` | MediatR pipeline behavior (IPipelineBehavior) is not modeled: the implementing type was detected but no edge was emitted. Pipeline behaviors affect all requests passing through the pipeline. |
 | `mediatr_exception_handler` | MediatR exception handler (IRequestExceptionHandler) is not modeled: the implementing type was detected but no edge was emitted. |
 | `mediatr_pre_post_processor` | MediatR pre/post processor (IRequestPreProcessor or IRequestPostProcessor) is not modeled: the implementing type was detected but no edge was emitted. |
-| `source_generators` | Source-generated code is not executed or indexed (generated trees are excluded and obj/ output is path-filtered), so symbols, calls, and registrations declared only by a source generator are absent from the graph. |
-| `razor_blazor` | Razor (.cshtml) and Blazor components are not parsed: only C# documents in the solution's compilations are indexed, so component event handlers and render-tree calls are absent from the graph. |
+| `source_generators` | Source generators run, and their output is indexed as generated documents. Generator diagnostics, including generator failures (CS8784, CS8785), are not stored: Roslyn 5.6 exposes them only through a non-public workspace API. A failed generator can show as `compiler_error` binding incompleteness in user code that uses its missing output. The mapping from generated code back to its input (for example `#line` directives) is not modeled. |
+| `razor_blazor` | Generated C# from the Razor source generator is indexed as generated documents. `.razor` and `.cshtml` source and the mapping from generated code back to markup are not modeled. |
 | `minimal_api_endpoints` | Minimal API endpoints, non-controller ASP.NET Core surfaces (MapGet/MapPost, endpoint filters, SignalR hubs, gRPC services) and conventional routes (MapControllerRoute) are not modeled: the ASP.NET Core adapter recognizes only types that ASP.NET Core's ControllerFeatureProvider accepts, so endpoint-to-handler and conventional routes are absent from the graph. |
 | `multi_target_union` | Multi-target projects are indexed as one union snapshot over every declared target framework: the declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but reads do not surface the per-symbol set, so a construct present in only one target framework cannot be told apart by a consumer from one present in all of them. |
 | `non_csharp_projects` | F# and VB projects are out of scope: MSBuildWorkspace skips non-C# languages and the skip is reported as a warning, so symbols and relationships declared in those projects are absent from the graph. |
@@ -345,6 +345,7 @@ entry, not a new extractor.
 | Term | Meaning |
 |---|---|
 | **snapshot** | One immutable view of a solution; content-addressed |
+| **generated document** | A source generator's C# output. It has `origin = generator` and a stable document ID under `~generated` in its project directory. A physical compile item that matches a generated-code pattern has `origin = source`. |
 | **capsule** | Token-bounded neighborhood assembled for an agent task |
 | **tier** | A category within a capsule; may be `budget_exhausted` |
 | **evidence / provenance** | The 6-level ladder (`compiler_proved` → `runtime_unknown`) |
