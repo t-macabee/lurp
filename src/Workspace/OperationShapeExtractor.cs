@@ -440,9 +440,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     }
 
     /// <summary>
-    ///     An explicit invocation: the call (with the receiver-type constraints of the call
-    ///     site), the <c>ExtensionReceiver</c> of a reduced extension call, the type named as a
-    ///     static receiver, and the method's type arguments.
+    ///     Records the bound call with its receiver constraints and any interceptor call.
+    ///     Records the reduced extension receiver, static receiver type and method type arguments.
     /// </summary>
     private void AddInvocation(
         ISymbol owner,
@@ -455,6 +454,9 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         var method = invocation.TargetMethod;
         AddCall(ownerId, method, syntax, edges, GetReceiverTypeConstraints(invocation, owner, model),
             IsBaseAccess(invocation.Instance));
+        if (syntax is InvocationExpressionSyntax callSite && model.GetInterceptorMethod(callSite) is { } interceptor)
+            AddEdge(ownerId, interceptor, nameof(EdgeKind.Calls), callSite, edges);
+
         AddExtensionReceiver(invocation, edges);
         AddStaticReceiverReference(ownerId, invocation, method, model, edges);
         foreach (var typeArgument in method.TypeArguments)
