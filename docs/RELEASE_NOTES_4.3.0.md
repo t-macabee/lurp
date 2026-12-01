@@ -17,7 +17,9 @@ An edit to an MSBuild `AdditionalFiles` input changes the configuration identity
 Lurp now uses the compiler's documentation mode for C# projects that do not
 generate an XML documentation file. This makes the output of source generators
 that read documentation comments match the build output. The documentation mode
-is part of the snapshot's configuration identity.
+is part of the snapshot's configuration identity. Compiler diagnostics follow the
+same mode: `CS8019` ("Unnecessary using directive") now appears only when XML
+documentation output is enabled (`GenerateDocumentationFile=true`).
 
 ## Versions
 

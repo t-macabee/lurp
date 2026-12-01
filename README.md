@@ -156,7 +156,7 @@ Task-first lookup for things you already know Lurp can do but not which mode doe
 
 | Task | Command |
 |---|---|
-| Find unused `using` directives | `lurp --mode=diagnostics --severity=hidden --id=CS8019 --output-dir=./out` |
+| Find unused `using` directives (requires `GenerateDocumentationFile=true`) | `lurp --mode=diagnostics --severity=hidden --id=CS8019 --output-dir=./out` |
 | Confirm the installed build matches these docs | `lurp --version` |
 | Find dead-code candidates (public API and tests are never `proved_dead`; see [CLI Reference](docs/CLI_REFERENCE.md#--modedead-candidates)) | `lurp --mode=dead-candidates --output-dir=./out` |
 | Search source text literally (not symbol search) | `lurp --mode=grep --query=<text> --output-dir=./out` |

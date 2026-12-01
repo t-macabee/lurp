@@ -428,6 +428,26 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
                     }
                 }
                 """
+        }, msbuildProperties: new Dictionary<string, string>
+        {
+            ["GenerateDocumentationFile"] = "true",
+            ["NoWarn"] = "CS1591"
+        });
+
+        // Roslyn suppresses CS8019 in DocumentationMode.None, so the same source in a
+        // project without GenerateDocumentationFile has no compiler-level unused-using
+        // diagnostic. Index both projects together so one run covers both sides.
+        CreateProject("UnusedUsingNoDocsProj", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                using System.Text;
+
+                namespace UnusedUsingNoDocsProj {
+                    public class Foo {
+                        public void M1() { }
+                    }
+                }
+                """
         });
         await RunFullIndexAsync(DbPath);
 
@@ -452,6 +472,11 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
             "Expected a CS8019 diagnostic located in Models.cs for the unused `using System.Text;`.");
         Assert.Equal("Hidden", unused.GetProperty("severity").GetString());
         Assert.Equal(1, unused.GetProperty("start_line").GetInt32());
+
+        var noDocsJson = tool.LurpDiagnostics(project: "UnusedUsingNoDocsProj", id: "CS8019", severity: "all", limit: 500);
+        using var noDocsDoc = JsonDocument.Parse(noDocsJson);
+
+        Assert.Empty(noDocsDoc.RootElement.GetProperty("diagnostics").EnumerateArray());
     }
 
     [Fact]
@@ -499,24 +524,23 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
     [Fact]
     public async Task Diagnostics_GeneratedDocument_ExcludedByDefault_IncludedWithFlag()
     {
-        // A ModelSnapshot.cs (EF Core migration scaffold) with an unused `using` should
+        // A ModelSnapshot.cs (EF Core migration scaffold) with an unused local should
         // be treated as generated for --include-generated purposes, same as *.Designer.cs.
+        // Use CS0219 rather than CS8019 so the test does not depend on the project's
+        // GenerateDocumentationFile setting (Roslyn only emits CS8019 in documentation mode).
         CreateProject("GenDiagProj", new Dictionary<string, string>
         {
             ["Models.cs"] = """
-                using System.Text;
-
                 namespace GenDiagProj {
                     public class Foo {
-                        public void M1() { }
+                        public void M1() { int unused = 0; }
                     }
                 }
                 """,
             ["FooContextModelSnapshot.cs"] = """
-                using System.Text;
-
                 namespace GenDiagProj {
                     public class FooContextModelSnapshot {
+                        public void M1() { int unused = 0; }
                     }
                 }
                 """
@@ -526,7 +550,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var defaultJson = tool.LurpDiagnostics(project: "GenDiagProj", id: "CS8019", severity: "all", limit: 500);
+        var defaultJson = tool.LurpDiagnostics(project: "GenDiagProj", id: "CS0219", limit: 500);
         using var defaultDoc = JsonDocument.Parse(defaultJson);
         Assert.False(defaultDoc.RootElement.GetProperty("include_generated").GetBoolean());
         var defaultDocs = defaultDoc.RootElement.GetProperty("diagnostics").EnumerateArray()
@@ -535,7 +559,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         Assert.DoesNotContain(defaultDocs, p => p != null && p.EndsWith("ModelSnapshot.cs", StringComparison.Ordinal));
         Assert.Contains(defaultDocs, p => p != null && p.EndsWith("Models.cs", StringComparison.Ordinal));
 
-        var includedJson = tool.LurpDiagnostics(project: "GenDiagProj", id: "CS8019", severity: "all", limit: 500, include_generated: true);
+        var includedJson = tool.LurpDiagnostics(project: "GenDiagProj", id: "CS0219", limit: 500, include_generated: true);
         using var includedDoc = JsonDocument.Parse(includedJson);
         Assert.True(includedDoc.RootElement.GetProperty("include_generated").GetBoolean());
         var includedDocs = includedDoc.RootElement.GetProperty("diagnostics").EnumerateArray()
