@@ -11,6 +11,14 @@ public sealed class SnapshotComparisonTests : IntegrationTestBase
     public async Task Compare_ReportsDifferentDocumentOriginAndGeneratedCompleteness()
     {
         var (snapshot, copy) = await IndexAndCopyAsync();
+        using (var connection = TestDatabase.Open(DbPath))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT generated_trees_included FROM snapshots WHERE snapshot_id = @snapshot;";
+            command.Parameters.AddWithValue("@snapshot", snapshot);
+            Assert.Equal(1L, Assert.IsType<long>(command.ExecuteScalar()));
+        }
+
         foreach (var path in new[] { DbPath, copy })
         {
             using var connection = TestDatabase.Open(path);
@@ -24,8 +32,9 @@ public sealed class SnapshotComparisonTests : IntegrationTestBase
             using var command = connection.CreateCommand();
             command.CommandText = """
                 UPDATE document_versions SET origin = 'generator';
-                UPDATE snapshots SET generated_trees_included = 1;
+                UPDATE snapshots SET generated_trees_included = 0 WHERE snapshot_id = @snapshot;
                 """;
+            command.Parameters.AddWithValue("@snapshot", snapshot);
             command.ExecuteNonQuery();
         }
 
