@@ -106,10 +106,10 @@ internal sealed class DiagnosticStore
     /// <summary>
     ///     Paged, keyset-based read over diagnostics. Ordered by <c>diagnostic_id</c>.
     ///     Supports pushdown filtering by project, severity, and id in SQL.
-    ///     Document-path filtering and <c>in_snapshot</c> computation happen in memory
-    ///     after normalization — the stored <c>document_path</c> column holds the raw
-    ///     Roslyn absolute path today, so the document filter cannot push into SQL
-    ///     until the column itself is normalized (option (a), deferred).
+    ///     Schema 58 and later store relative <c>DocumentId</c> values in
+    ///     <c>document_path</c>. Older snapshots can contain rooted paths.
+    ///     This method normalizes rooted paths before it filters by document path
+    ///     and calculates <c>in_snapshot</c> in memory.
     /// </summary>
     public DiagnosticsPage GetDiagnosticsPage(
         string snapshotId,

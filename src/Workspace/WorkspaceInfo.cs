@@ -370,7 +370,7 @@ public sealed class WorkspaceInfo
     {
         var map = new Dictionary<DocumentId, DocumentVersionId>();
         var contentMap = new Dictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)>();
-        var generatedDocs = new HashSet<DocumentId>(DocumentIdComparer.Instance);
+        var generatedDocs = new HashSet<DocumentId>();
         var projectDocuments = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var excludedDocuments = new Dictionary<ProjectId, List<string>>();
         var normalizedRoot = PathNormalizer.NormalizeRoot(gitRoot);
@@ -864,20 +864,5 @@ public sealed class WorkspaceInfo
         }
 
         return map;
-    }
-
-    private sealed class DocumentIdComparer : IEqualityComparer<DocumentId>
-    {
-        public static readonly DocumentIdComparer Instance = new();
-
-        public bool Equals(DocumentId x, DocumentId y)
-        {
-            return x.RelativePath == y.RelativePath;
-        }
-
-        public int GetHashCode(DocumentId obj)
-        {
-            return obj.RelativePath?.GetHashCode() ?? 0;
-        }
     }
 }

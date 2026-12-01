@@ -414,7 +414,7 @@ internal sealed class UncertaintyDetector
     {
         return SymbolId.TryParse(classId, out var parsed)
                && parsed.DocCommentId.StartsWith("T:", StringComparison.Ordinal)
-            ? parsed.DocCommentId["T:".Length..]
+            ? SymbolId.WithoutFileLocalSuffix(parsed.DocCommentId.AsSpan("T:".Length)).ToString()
             : classId;
     }
 
