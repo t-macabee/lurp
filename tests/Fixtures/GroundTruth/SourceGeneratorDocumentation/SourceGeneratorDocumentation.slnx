@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="DocsOff/DocsOff.csproj" />
+  <Project Path="DocsOn/DocsOn.csproj" />
+</Solution>

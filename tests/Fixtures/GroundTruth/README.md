@@ -73,6 +73,11 @@ are committed. Index output belongs outside the fixture tree.
 - `SourceGeneratorSharedDirectory/` has two Web SDK projects in one directory.
   Each project has its own compile items and restore output. The acceptance
   test checks that each public Program output gets a distinct document ID.
+- `SourceGeneratorDocumentation/` contains two net10.0 projects that use the
+  ASP.NET Core OpenAPI generator. Both projects document the `Answer` method.
+  `DocsOn` enables XML documentation output. `DocsOff` uses the compiler default.
+  The compiler emits one OpenAPI documentation cache entry for `DocsOn` and zero
+  for `DocsOff`.
 - `Directory.Build.props` — turns analyzers and warnings-as-errors off for these
   projects only: the fixtures deliberately use instance members a consumer
   pattern requires, public fields, and other shapes the repo rule set flags.
