@@ -56,22 +56,32 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
               FROM edge_sites s JOIN edges e ON e.edge_id = s.edge_id
               WHERE e.snapshot_id = @snapshot
               UNION ALL
+              SELECT 'edges', source_document_path FROM edges WHERE snapshot_id = @snapshot
+              UNION ALL
               SELECT 'binding_incompleteness', document_path FROM binding_incompleteness WHERE snapshot_id = @snapshot
               UNION ALL
               SELECT 'diagnostics', document_path FROM diagnostics WHERE snapshot_id = @snapshot
             )
             SELECT table_name, path FROM locations
-            WHERE instr(replace(path, char(92), '/'), @absoluteCache) = 1
-               OR instr(replace(path, char(92), '/'), @relativeCache) = 1
+            WHERE path IS NOT NULL
             ORDER BY table_name, path;
             """;
         command.Parameters.AddWithValue("@snapshot", index.Snapshot);
-        command.Parameters.AddWithValue("@absoluteCache", PathNormalizer.ToForwardSlash(index.Cache) + "/");
-        command.Parameters.AddWithValue("@relativeCache", PathNormalizer.ToGitRelative(index.Cache, fixture.Tree.Root) + "/");
+        var cacheRoot = OperatingSystem.IsLinux() ? Path.Combine(index.Cache, "lurp") : LurpCache.CacheRoot();
+        var absoluteCache = PathNormalizer.ToForwardSlash(cacheRoot) + "/";
+        var relativeCache = PathNormalizer.ToGitRelative(cacheRoot, fixture.Tree.Root) + "/";
         using var reader = command.ExecuteReader();
         var leaks = new List<string>();
         while (reader.Read())
-            leaks.Add($"{reader.GetString(0)}: {reader.GetString(1)}");
+        {
+            var storedPath = reader.GetString(1);
+            var path = PathNormalizer.ToForwardSlash(storedPath);
+            if (path.StartsWith(absoluteCache, PathNormalizer.PathComparison) ||
+                path.StartsWith(relativeCache, PathNormalizer.PathComparison))
+            {
+                leaks.Add($"{reader.GetString(0)}: {storedPath}");
+            }
+        }
         Assert.True(leaks.Count == 0, string.Join(Environment.NewLine, leaks.Take(10)));
     }
 
