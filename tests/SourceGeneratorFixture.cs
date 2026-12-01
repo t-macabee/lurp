@@ -1,11 +1,8 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Lurp.Storage;
 using Lurp.Workspace;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.MSBuild;
 
 namespace Lurp.Tests;
 
@@ -56,46 +53,63 @@ public sealed class SourceGeneratorFixture : IAsyncLifetime
         string solutionPath, IReadOnlyList<string>? expectedIds = null)
     {
         expectedIds ??= ExpectedDocumentIds;
-        IntegrationHarness.EnsureMSBuildRegistered();
-        using var workspace = MSBuildWorkspace.Create();
-        var solution = await workspace.OpenSolutionAsync(solutionPath);
-        var outputs = new Dictionary<string, string>(StringComparer.Ordinal);
+        var solutionDirectory = Path.GetDirectoryName(solutionPath)!;
+        var layouts = XDocument.Load(solutionPath).Descendants("Project")
+            .Select(project => (string)project.Attribute("Path")!)
+            .SelectMany(path => GetGeneratedLayouts(solutionDirectory, path))
+            .ToArray();
 
-        foreach (var project in solution.Projects)
+        // Remove old output before the build so this run can detect missing files.
+        foreach (var (directory, _) in layouts)
         {
-            var compilation = Assert.IsType<CSharpCompilation>(await project.GetCompilationAsync());
-            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
 
-            // Use the workspace for compiler inputs. Remove its generated trees before replay.
-            var generated = await project.GetSourceGeneratedDocumentsAsync();
-            var trees = await Task.WhenAll(generated.Select(async doc => (await doc.GetSyntaxTreeAsync())!));
-            var analyzers = project.AnalyzerOptions;
-            var driver = CSharpGeneratorDriver.Create(
-                project.AnalyzerReferences.SelectMany(reference => reference.GetGenerators(project.Language)),
-                analyzers.AdditionalFiles, Assert.IsType<CSharpParseOptions>(project.ParseOptions),
-                analyzers.AnalyzerConfigOptionsProvider);
-            var run = driver.RunGenerators(compilation.RemoveSyntaxTrees(trees)).GetRunResult();
-            Assert.DoesNotContain(run.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var (exitCode, stdout, stderr) = TestProcess.Run("dotnet",
+            ["build", solutionPath, "--no-restore", "--no-incremental", "-c", "Debug",
+                "-p:EmitCompilerGeneratedFiles=true"], TimeSpan.FromMinutes(2));
+        Assert.True(exitCode == 0, $"Oracle build failed ({exitCode})\n{stdout}\n{stderr}");
 
-            foreach (var result in run.Results)
+        var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (directory, prefix) in layouts)
+        {
+            if (!Directory.Exists(directory))
+                continue;
+
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
             {
-                Assert.Null(result.Exception);
-                var type = result.Generator.GetGeneratorType();
-                foreach (var source in result.GeneratedSources)
-                {
-                    var key = $"{project.Name}/{type.Assembly.GetName().Name}/{type.FullName}/{source.HintName.Replace('\\', '/')}";
-                    Assert.True(WorkspaceInfo.TryNormalizeSourceBytesForFreshnessCheck(
-                        Encoding.UTF8.GetBytes(source.SourceText.ToString()), out var bytes));
-                    outputs.Add(key, Convert.ToHexStringLower(SHA256.HashData(bytes)));
-                }
+                var relativePath = Path.GetRelativePath(directory, file).Replace('\\', '/');
+                var rawBytes = await File.ReadAllBytesAsync(file);
+                Assert.True(WorkspaceInfo.TryNormalizeSourceBytesForFreshnessCheck(rawBytes, out var bytes), file);
+                outputs.Add(prefix + relativePath, Convert.ToHexStringLower(SHA256.HashData(bytes)));
             }
         }
 
-        Assert.Equal(expectedIds.Select(OracleKey).Order(StringComparer.Ordinal),
-            outputs.Keys.Order(StringComparer.Ordinal));
-        return expectedIds.Order(StringComparer.Ordinal).Select(id => (id, outputs[OracleKey(id)])).ToArray();
+        Assert.Equal(expectedIds.Order(StringComparer.Ordinal), outputs.Keys);
+        return outputs.Select(output => (output.Key, output.Value)).ToArray();
+    }
 
-        static string OracleKey(string id) => id[(id.IndexOf("~generated/", StringComparison.Ordinal) + "~generated/".Length)..];
+    private static IEnumerable<(string Directory, string Prefix)> GetGeneratedLayouts(
+        string solutionDirectory, string relativeProjectPath)
+    {
+        var projectPath = Path.Combine(solutionDirectory, relativeProjectPath);
+        var projectDirectory = Path.GetDirectoryName(projectPath)!;
+        var relativeDirectory = Path.GetRelativePath(solutionDirectory, projectDirectory).Replace('\\', '/');
+        var projectName = Path.GetFileNameWithoutExtension(projectPath);
+        var properties = XDocument.Load(projectPath).Descendants("PropertyGroup").Elements();
+        var frameworks = properties.Single(property => property.Name.LocalName is "TargetFramework" or "TargetFrameworks")
+            .Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        // The root-level fixture puts each project's intermediates in its own obj subdirectory.
+        var intermediate = relativeDirectory == "." ? Path.Combine("obj", projectName) : "obj";
+        var prefix = relativeDirectory == "." ? "" : relativeDirectory + "/";
+        foreach (var framework in frameworks)
+        {
+            var key = frameworks.Length == 1 ? projectName : $"{projectName}({framework})";
+            yield return (Path.Combine(projectDirectory, intermediate, "Debug", framework, "generated"),
+                $"{prefix}~generated/{key}/");
+        }
     }
 }
 

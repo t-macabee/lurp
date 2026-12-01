@@ -69,7 +69,8 @@ are committed. Index output belongs outside the fixture tree.
   generators. It references Lib, which has a regex generator input for
   net9.0 and net10.0. Web also has partial accessors, two file-local helpers,
   and an additional file. The acceptance tests index a copy into SQLite.
-  A separate Roslyn driver checks the generated hint names and source hashes.
+  The oracle checks generated document IDs and source hashes against files that
+  `dotnet build --no-restore -p:EmitCompilerGeneratedFiles=true` emits in the indexed tree.
 - `SourceGeneratorSharedDirectory/` has two Web SDK projects in one directory.
   Each project has its own compile items and restore output. The acceptance
   test checks that each public Program output gets a distinct document ID.

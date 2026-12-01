@@ -19,7 +19,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     private const string BindCaller = "M:GeneratedInputs.BindCaller(Microsoft.Extensions.Configuration.IConfiguration)" + WebAssembly;
 
     [Fact]
-    public async Task A1_GeneratedDocumentsMatchDriverReplay()
+    public async Task A1_GeneratedDocumentsMatchCompilerOutput()
     {
         var expected = await RunOracleAsync(fixture.Tree.SolutionPath);
         var index = fixture.Index;
