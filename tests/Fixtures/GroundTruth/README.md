@@ -59,6 +59,8 @@ are committed. Index output belongs outside the fixture tree.
   `[JsonConstructor]`) and for the `Hides` and `Reflection` extractors.
   It also has a hand-written partial event whose implementation
   `add` accessor calls a method.
+  The configuration binder generates an interceptor for a `Get<T>()` call.
+  The regex generator implements a `[GeneratedRegex]` partial method.
   `ExtractorGate.Tests` is an xUnit project for the test adapter with a
   `[MemberData]` theory. It references MediatR, EF Core, Scrutor and
   xUnit, so a restore needs those packages.

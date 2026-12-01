@@ -20,6 +20,8 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
 
     protected abstract string SolutionRelativePath { get; }
 
+    protected virtual Solution ConfigureSolution(Solution solution) => solution;
+
     public string SolutionPath { get; private set; } = "";
     public List<ExtractedFact> Facts { get; } = [];
     public List<(string Project, Compilation Compilation)> Compilations { get; } = [];
@@ -45,7 +47,7 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
         TestProcess.RestoreSolution(SolutionPath);
 
         var workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(SolutionPath));
-        Solution = await workspace.OpenSolutionAsync(SolutionPath);
+        Solution = ConfigureSolution(await workspace.OpenSolutionAsync(SolutionPath));
         var diskInventory = new WorkspaceInfo(Solution, treeRoot);
         var workspaceInfo = await diskInventory.WithGeneratedDocumentsAsync(Solution.Projects);
 
@@ -188,6 +190,19 @@ public sealed class CrossProjectGroundTruthFixture : GroundTruthFixtureBase
 public sealed class ExtractorGateFixture : GroundTruthFixtureBase
 {
     protected override string SolutionRelativePath => Path.Combine("ExtractorGate", "ExtractorGate.slnx");
+
+    protected override Solution ConfigureSolution(Solution solution)
+    {
+        var app = solution.Projects.Single(project => project.AssemblyName == "ExtractorGate.App");
+        var options = app.CompilationOptions!;
+        var resolver = (SourceFileResolver)options.SourceReferenceResolver!;
+        var appDirectory = Path.GetDirectoryName(app.FilePath!)!;
+
+        // The binder writes the input path in a comment. Map its path before the first generator run.
+        var pathMap = resolver.PathMap.Add(new KeyValuePair<string, string>(appDirectory, "/_/ExtractorGate/App/"));
+        var mappedResolver = new SourceFileResolver(resolver.SearchPaths, resolver.BaseDirectory, pathMap);
+        return app.WithCompilationOptions(options.WithSourceReferenceResolver(mappedResolver)).Solution;
+    }
 }
 
 /// <summary>

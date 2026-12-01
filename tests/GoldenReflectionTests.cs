@@ -19,7 +19,7 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
     {
         Assert.Equal(kind, edge.Kind);
         Assert.Equal(provenance, edge.Provenance);
-        Assert.Equal("reflection-v4", edge.ExtractorVersion);
+        Assert.Equal("reflection-v5", edge.ExtractorVersion);
         Assert.NotNull(edge.SourceDocumentPath);
         Assert.EndsWith(Doc, edge.SourceDocumentPath);
         Assert.Equal(sourceFqn, edge.SourceSymbolId);
@@ -248,7 +248,7 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
 
         var nameCandidate = extraction.SingleEdge("ReflectionNameCandidate", "global::N.User.Use", "global::N.Target.Run",
             Provenance.NameCandidate);
-        Assert.Equal("reflection-v4", nameCandidate.ExtractorVersion);
+        Assert.Equal("reflection-v5", nameCandidate.ExtractorVersion);
     }
 
     [Fact]

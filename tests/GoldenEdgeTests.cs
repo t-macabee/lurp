@@ -56,7 +56,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Calls", "global::N.Calculator.Compute", "global::N.Calculator.Add");
-        AssertEdgeContract(edge, "Calls", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(edge, "Calls", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("Calls", ("global::N.Calculator.Compute", "global::N.Calculator.Add"));
     }
 
@@ -196,7 +196,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Constructs", "global::N.Factory.Create", "global::N.Widget");
-        AssertEdgeContract(edge, "Constructs", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(edge, "Constructs", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("Constructs", ("global::N.Factory.Create", "global::N.Widget"));
     }
 
@@ -238,7 +238,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Overrides", "global::N.Derived.Do", "global::N.Base.Do");
-        AssertEdgeContract(edge, "Overrides", Provenance.CompilerProved, "overrides-v2", Doc);
+        AssertEdgeContract(edge, "Overrides", Provenance.CompilerProved, "overrides-v3", Doc);
         extraction.AssertEdgeSet("Overrides", ("global::N.Derived.Do", "global::N.Base.Do"));
     }
 
@@ -269,7 +269,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Overrides", "global::N.C.Ev", "global::N.A.Ev");
-        AssertEdgeContract(edge, "Overrides", Provenance.CompilerProved, "overrides-v2", Doc);
+        AssertEdgeContract(edge, "Overrides", Provenance.CompilerProved, "overrides-v3", Doc);
         extraction.AssertEdgeSet("Overrides", ("global::N.C.Ev", "global::N.A.Ev"));
     }
 
@@ -342,7 +342,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Reads", "global::N.Counter.GetValue", "global::N.Counter._value");
-        AssertEdgeContract(edge, "Reads", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(edge, "Reads", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("Reads", ("global::N.Counter.GetValue", "global::N.Counter._value"));
     }
 
@@ -359,7 +359,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Writes", "global::N.Counter.SetValue", "global::N.Counter._value");
-        AssertEdgeContract(edge, "Writes", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(edge, "Writes", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("Writes", ("global::N.Counter.SetValue", "global::N.Counter._value"));
     }
 
@@ -459,7 +459,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Returns", "global::N.Producer.Produce", "global::N.Result");
-        AssertEdgeContract(edge, "Returns", Provenance.CompilerProved, "returns-v2", Doc);
+        AssertEdgeContract(edge, "Returns", Provenance.CompilerProved, "returns-v3", Doc);
         extraction.AssertEdgeSet("Returns", ("global::N.Producer.Produce", "global::N.Result"));
     }
 
@@ -481,7 +481,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         var edge = Assert.Single(throws);
         Assert.Equal(extraction.ResolveId("global::N.Guard.Validate"), edge.SourceSymbolId);
         Assert.StartsWith("T:System.ArgumentNullException|", edge.TargetSymbolId);
-        AssertEdgeContract(edge, "Throws", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(edge, "Throws", Provenance.CompilerProved, "operation-shapes-v3", Doc);
     }
 
     [Fact]
@@ -532,10 +532,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var method = extraction.SingleEdge("Declares", "global::N.Container", "global::N.Container.Method");
-        AssertEdgeContract(method, "Declares", Provenance.CompilerProved, "declares-v2", Doc);
+        AssertEdgeContract(method, "Declares", Provenance.CompilerProved, "declares-v3", Doc);
 
         var field = extraction.SingleEdge("Declares", "global::N.Container", "global::N.Container._field");
-        AssertEdgeContract(field, "Declares", Provenance.CompilerProved, "declares-v2", Doc);
+        AssertEdgeContract(field, "Declares", Provenance.CompilerProved, "declares-v3", Doc);
 
         // D38: the implicit constructor has no declaring syntax, so Lurp does not store it.
         extraction.AssertEdgeSet("Declares",
@@ -558,7 +558,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         // Explicitly-declared constructors surface as method declarations whose
         // FQN is the containing type name twice: global::N.Service.Service.
         var edge = extraction.SingleEdge("References", "global::N.Service.Service", "global::N.Logger");
-        AssertEdgeContract(edge, "References", Provenance.CompilerProved, "parameter-deps-v2", Doc);
+        AssertEdgeContract(edge, "References", Provenance.CompilerProved, "parameter-deps-v3", Doc);
         extraction.AssertEdgeSet("References", ("global::N.Service.Service", "global::N.Logger"));
     }
 
@@ -575,7 +575,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         // The delegate type owns its signature: a delegate's implicit Invoke names its
         // parameter types in the delegate declaration, so the edge source is Handler.
         var edge = extraction.SingleEdge("References", "global::N.Handler", "global::N.Payload");
-        AssertEdgeContract(edge, "References", Provenance.CompilerProved, "parameter-deps-v2", Doc);
+        AssertEdgeContract(edge, "References", Provenance.CompilerProved, "parameter-deps-v3", Doc);
 
         var invokeId = extraction.ResolveId("global::N.Handler.Invoke");
         Assert.DoesNotContain(extraction.Result.Edges,
@@ -649,7 +649,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
 
         // D38: the location of a member without syntax of its own is the declaration of its type.
         var clone = extraction.Result.Edges.Single(e => e.Kind == "Overrides" && e.SourceSymbolId.StartsWith("M:N.RDer.{Clone}$|", StringComparison.Ordinal));
-        AssertEdgeContract(clone, "Overrides", Provenance.CompilerProved, "overrides-v2", Doc);
+        AssertEdgeContract(clone, "Overrides", Provenance.CompilerProved, "overrides-v3", Doc);
         Assert.Equal((2, 0), (clone.SourceStartLine, clone.SourceStartColumn));
     }
 
@@ -675,7 +675,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         extraction.AssertDocIdEdgeSet("References", ("T:N.Handler", "T:N.Payload"), ("T:N.Handler", "T:N.Result"));
 
         var returns = extraction.SingleEdge("Returns", "global::N.Handler", "global::N.Result");
-        AssertEdgeContract(returns, "Returns", Provenance.CompilerProved, "returns-v2", Doc);
+        AssertEdgeContract(returns, "Returns", Provenance.CompilerProved, "returns-v3", Doc);
     }
 
     [Fact]
@@ -694,10 +694,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         // B58: a local function is not a snapshot symbol, so its parameter and return
         // types are References edges from the enclosing member.
         var fromParameter = extraction.SingleEdge("References", "global::N.Host.M", "global::N.P");
-        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
 
         var fromReturn = extraction.SingleEdge("References", "global::N.Host.M", "global::N.R");
-        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("References", ("global::N.Host.M", "global::N.P"), ("global::N.Host.M", "global::N.R"));
 
         // A local function is neither a declared symbol nor a type, so it can be neither
@@ -733,7 +733,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         foreach (var implementation in new[] { "global::N.PExtensions.Size", "global::N.PExtensions.get_Length", "global::N.PExtensions.Make" })
         {
             var edge = extraction.SingleEdge("References", implementation, "global::N.P");
-            AssertEdgeContract(edge, "References", Provenance.CompilerProved, "parameter-deps-v2", Doc);
+            AssertEdgeContract(edge, "References", Provenance.CompilerProved, "parameter-deps-v3", Doc);
         }
 
         extraction.AssertEdgeSet("References",
@@ -776,10 +776,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         // B63: a lambda names its explicitly typed parameters and its explicit return type in the
         // source, so the enclosing member is the References source for each of them.
         var fromParameter = extraction.SingleEdge("References", "global::N.Host.M", "global::N.P");
-        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
 
         var fromReturn = extraction.SingleEdge("References", "global::N.Host.M", "global::N.R");
-        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("References", ("global::N.Host.M", "global::N.P"), ("global::N.Host.M", "global::N.R"));
     }
 
@@ -883,10 +883,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
 
         var receiver =
             extraction.SingleEdge("ExtensionReceiver", "global::N.Target", "global::N.TargetExtensions.Extend");
-        AssertEdgeContract(receiver, "ExtensionReceiver", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(receiver, "ExtensionReceiver", Provenance.CompilerProved, "operation-shapes-v3", Doc);
 
         var call = extraction.SingleEdge("Calls", "global::N.Consumer.Use", "global::N.TargetExtensions.Extend");
-        AssertEdgeContract(call, "Calls", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(call, "Calls", Provenance.CompilerProved, "operation-shapes-v3", Doc);
         extraction.AssertEdgeSet("ExtensionReceiver", ("global::N.Target", "global::N.TargetExtensions.Extend"));
         extraction.AssertEdgeSet("Calls", ("global::N.Consumer.Use", "global::N.TargetExtensions.Extend"));
     }
@@ -901,7 +901,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("MayDispatchTo", "global::N.IService.Execute", "global::N.Service.Execute");
-        AssertEdgeContract(edge, "MayDispatchTo", Provenance.CompilerProved, "polymorphism-v2", Doc);
+        AssertEdgeContract(edge, "MayDispatchTo", Provenance.CompilerProved, "polymorphism-v3", Doc);
         extraction.AssertEdgeSet("MayDispatchTo", ("global::N.IService.Execute", "global::N.Service.Execute"));
     }
 
@@ -997,7 +997,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("StaticallyCalls", "global::N.Handler.Handle", "global::N.IRepo.Save");
-        AssertEdgeContract(edge, "StaticallyCalls", Provenance.CompilerProved, "operation-shapes-v2", Doc);
+        AssertEdgeContract(edge, "StaticallyCalls", Provenance.CompilerProved, "operation-shapes-v3", Doc);
 
         extraction.AssertEdgeSet("StaticallyCalls", ("global::N.Handler.Handle", "global::N.IRepo.Save"));
 
