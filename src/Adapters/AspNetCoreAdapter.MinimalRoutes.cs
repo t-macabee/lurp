@@ -19,7 +19,6 @@ public sealed partial class AspNetCoreAdapter
         private const int MaxDepth = 32;
         private const int MaxValueDepth = 128;
         private const int MaxSteps = 4096;
-        private static readonly Summary EmptySummary = new([], []);
         private readonly Dictionary<IMethodSymbol, Body?> _bodies = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<IMethodSymbol, Summary> _summaries = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<Compilation, bool> _endpointCompilations = new(ReferenceEqualityComparer.Instance);
@@ -502,8 +501,6 @@ public sealed partial class AspNetCoreAdapter
         {
             if (_summaries.TryGetValue(method, out var summary))
                 return summary;
-            if (!CanContainEndpoints(method))
-                return EmptySummary;
 
             var frame = new Frame(body);
             var routes = new List<IInvocationOperation>();
