@@ -618,59 +618,151 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
             .Select(method => method.ToDisplayString()));
     }
 
+    [Fact]
+    public async Task P1_Guard_FollowsRoutesThroughARouteFreeProject()
+    {
+        const string leaf = """
+            public static class Leaf
+            {
+                public static void Register(IEndpointRouteBuilder builder) => builder.MapGet("/deep", Handler);
+                private static string Handler() => "";
+            }
+            """;
+        const string middle = """
+            public static class Middle
+            {
+                public static void Forward(IEndpointRouteBuilder builder) => Leaf.Register(builder);
+            }
+            """;
+        const string web = """
+            public static class Setup
+            {
+                public static void Register(WebApplication app) => Middle.Forward(app);
+            }
+            """;
+
+        var result = await ExtractProjectChain(("Leaf", leaf), ("Middle", middle), ("Web", web));
+
+        Assert.Equal("route://GET /deep", Assert.Single(GetRoutes(result)));
+    }
+
+    [Fact]
+    public async Task P1_Guard_ReadsGroupPrefixFromARouteFreeProject()
+    {
+        const string groups = """
+            public static class Groups
+            {
+                public static RouteGroupBuilder MakeGroup(IEndpointRouteBuilder b) => b.MapGroup("/v1");
+            }
+            """;
+        const string web = """
+            public static class Setup
+            {
+                public static void Register(WebApplication app) => Groups.MakeGroup(app).MapGet("/items", Handler);
+                private static string Handler() => "";
+            }
+            """;
+
+        var result = await ExtractProjectChain(("Groups", groups), ("Web", web));
+
+        Assert.Equal("route://GET /v1/items", Assert.Single(GetRoutes(result)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("/null-cond")]
+    [InlineData("/static-import")]
+    [InlineData("/verbatim")]
+    public async Task P1_Guard_ReadsStaticConditionalAndVerbatimRouteCalls(string? path)
+    {
+        (string Path, string Statement)[] calls =
+        [
+            ("/null-cond", """app?.MapGet("/null-cond", Handler);"""),
+            ("/static-import", """EndpointRouteBuilderExtensions.MapGet(app!, "/static-import", Handler);"""),
+            ("/verbatim", """app!.@MapGet("/verbatim", Handler);""")
+        ];
+        // Test each call alone so that a second call cannot enable route extraction.
+        var selected = calls.Where(call => path == null || call.Path == path).ToArray();
+        var statements = string.Join("\n", selected.Select(call => call.Statement));
+        var extraction = await Extract($$"""
+            #nullable enable
+
+            public static class Setup
+            {
+                public static void Register(WebApplication? app)
+                {
+                    {{statements}}
+                }
+
+                private static string Handler() => "";
+            }
+            """);
+
+        Assert.Equal(selected.Select(call => $"route://GET {call.Path}"), extraction.Routes);
+    }
+
+    [Fact]
+    public async Task P1_Guard_EmitsFilterActivationWithoutRouteCalls()
+    {
+        var result = await ExtractProjectChain(("Web", """
+            #nullable enable
+            using System.Threading.Tasks;
+
+            public sealed class MyFilter : IEndpointFilter
+            {
+                public MyFilter() { }
+
+                public ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+                    => next(context);
+            }
+
+            public static class Setup
+            {
+                public static void AddFilter(RouteGroupBuilder group) => group.AddEndpointFilter<MyFilter>();
+            }
+            """));
+
+        Assert.Empty(GetRoutes(result));
+        var activation = result.Edges.Where(edge => edge.Provenance == "framework_derived" &&
+                edge.SourceSymbolId.StartsWith("M:Setup.AddFilter(", StringComparison.Ordinal))
+            .Select(edge => (edge.Kind, edge.TargetSymbolId.Split('|')[0])).Order();
+        Assert.Equal(new[]
+        {
+            ("Calls", "M:MyFilter.#ctor"),
+            ("Calls", "M:MyFilter.InvokeAsync(Microsoft.AspNetCore.Http.EndpointFilterInvocationContext,Microsoft.AspNetCore.Http.EndpointFilterDelegate)"),
+            ("Constructs", "T:MyFilter")
+        }, activation);
+    }
+
     private async Task<(CompilationFactExtractor.ExtractionResult Result, List<IMethodSymbol> BuiltBodies)>
         ExtractAppWithBodyProbe(string libSource, string appSource)
     {
-        using var workspace = new AdhocWorkspace();
-        workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(),
-            Path.Combine(_root, "Routes.slnx")));
-        var references = MinimalApiFilterOverloadTests.FrameworkReferences();
-        var lib = AddProject("Lib", libSource);
-        var app = AddProject("App", appSource, new ProjectReference(lib.Id));
-        var compilation = Assert.IsType<CSharpCompilation>(
-            await workspace.CurrentSolution.GetProject(app.Id)!.GetCompilationAsync());
-        var libReference = Assert.Single(compilation.References.OfType<CompilationReference>(),
-            reference => reference.Compilation.AssemblyName == lib.AssemblyName);
-        foreach (var projectCompilation in new[] { compilation, libReference.Compilation })
-        {
-            Assert.NotNull(projectCompilation.GetTypeByMetadataName("Microsoft.AspNetCore.Routing.IEndpointRouteBuilder"));
-            Assert.Empty(projectCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        }
-
         var builtBodies = new List<IMethodSymbol>();
         AspNetCoreAdapter.BuiltBodyProbe.Value = builtBodies.Add;
-        CompilationFactExtractor.ExtractionResult result;
         try
         {
-            result = CompilationFactExtractor.ExtractAll(compilation,
-                new WorkspaceInfo(workspace.CurrentSolution, _root), "routes", app.Name,
-                CompilationFactExtractor.CreateOptions());
+            var result = await ExtractProjectChain(("Lib", libSource), ("App", appSource));
+            return (result, builtBodies);
         }
         finally
         {
             AspNetCoreAdapter.BuiltBodyProbe.Value = null;
         }
-
-        Assert.Empty(result.StageFailures);
-        return (result, builtBodies);
-
-        Project AddProject(string name, string source, params ProjectReference[] projectReferences)
-        {
-            var project = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
-                name, name, LanguageNames.CSharp,
-                compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-                projectReferences: projectReferences, metadataReferences: references));
-            var fileName = name + ".cs";
-            var path = Path.Combine(_root, fileName);
-            File.WriteAllText(path, source);
-            workspace.AddDocument(DocumentInfo.Create(RoslynDocumentId.CreateNewId(project.Id), fileName,
-                filePath: path,
-                loader: TextLoader.From(TextAndVersion.Create(SourceText.From(source), VersionStamp.Create()))));
-            return project;
-        }
     }
 
     private async Task<Extraction> Extract(string source)
+    {
+        var result = await ExtractProjectChain(("Routes", source));
+        return new Extraction(GetRoutes(result), result.Annotations.ToArray());
+    }
+
+    private static string[] GetRoutes(CompilationFactExtractor.ExtractionResult result) =>
+        result.Edges.Where(edge => edge.Kind == "RoutesTo").Select(edge => edge.SourceSymbolId)
+            .Distinct().Order(StringComparer.Ordinal).ToArray();
+
+    // Each project references the project before it. Extract only the last project.
+    private async Task<CompilationFactExtractor.ExtractionResult> ExtractProjectChain(
+        params (string Name, string Source)[] projects)
     {
         const string imports = """
             using System;
@@ -679,28 +771,44 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
             using Microsoft.AspNetCore.Routing;
             using Microsoft.AspNetCore.Routing.Patterns;
             """;
-        var path = Path.Combine(_root, "Routes.cs");
-        var text = imports + "\n" + source;
-        await File.WriteAllTextAsync(path, text);
         using var workspace = new AdhocWorkspace();
         workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(),
             Path.Combine(_root, "Routes.slnx")));
-        var project = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
-            "Routes", "Routes", LanguageNames.CSharp,
-            compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-            parseOptions: new CSharpParseOptions(LanguageVersion.CSharp14),
-            metadataReferences: MinimalApiFilterOverloadTests.FrameworkReferences()));
-        var document = workspace.AddDocument(DocumentInfo.Create(RoslynDocumentId.CreateNewId(project.Id), "Routes.cs",
-            filePath: path,
-            loader: TextLoader.From(TextAndVersion.Create(SourceText.From(text), VersionStamp.Create()))));
-        var compilation = Assert.IsType<CSharpCompilation>(await document.Project.GetCompilationAsync());
-        Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var references = MinimalApiFilterOverloadTests.FrameworkReferences();
+        var projectReferences = Array.Empty<ProjectReference>();
+        foreach (var (name, source) in projects)
+        {
+            var project = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
+                name, name, LanguageNames.CSharp,
+                compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+                parseOptions: new CSharpParseOptions(LanguageVersion.CSharp14),
+                projectReferences: projectReferences, metadataReferences: references));
+            var fileName = name + ".cs";
+            var path = Path.Combine(_root, fileName);
+            var text = imports + "\n" + source;
+            await File.WriteAllTextAsync(path, text);
+            workspace.AddDocument(DocumentInfo.Create(RoslynDocumentId.CreateNewId(project.Id), fileName, filePath: path,
+                loader: TextLoader.From(TextAndVersion.Create(SourceText.From(text), VersionStamp.Create()))));
+            projectReferences = [new ProjectReference(project.Id)];
+        }
+
+        var rootProject = workspace.CurrentSolution.GetProject(Assert.Single(projectReferences).ProjectId)!;
+        var compilation = Assert.IsType<CSharpCompilation>(await rootProject.GetCompilationAsync());
+        Compilation current = compilation;
+        for (var index = projects.Length - 1; index >= 0; index--)
+        {
+            Assert.Equal(projects[index].Name, current.AssemblyName);
+            Assert.NotNull(current.GetTypeByMetadataName("Microsoft.AspNetCore.Routing.IEndpointRouteBuilder"));
+            Assert.Empty(current.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+            if (index > 0)
+                current = Assert.Single(current.References.OfType<CompilationReference>()).Compilation;
+            else
+                Assert.Empty(current.References.OfType<CompilationReference>());
+        }
+
         var result = CompilationFactExtractor.ExtractAll(compilation, new WorkspaceInfo(workspace.CurrentSolution, _root),
-            "routes", project.Name, CompilationFactExtractor.CreateOptions());
+            "routes", rootProject.Name, CompilationFactExtractor.CreateOptions());
         Assert.Empty(result.StageFailures);
-        return new Extraction(
-            result.Edges.Where(edge => edge.Kind == "RoutesTo").Select(edge => edge.SourceSymbolId)
-                .Distinct().Order(StringComparer.Ordinal).ToArray(),
-            result.Annotations.ToArray());
+        return result;
     }
 }
