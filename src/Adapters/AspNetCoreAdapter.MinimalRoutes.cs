@@ -18,7 +18,6 @@ public sealed partial class AspNetCoreAdapter
         private readonly Dictionary<IMethodSymbol, Body?> _bodies = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<IMethodSymbol, Summary> _summaries = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<IMethodSymbol, bool> _reachesDeferredRoute = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<Compilation, bool> _endpointCompilations = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<IMethodSymbol, Compilation?> _declaringCompilations = new(SymbolEqualityComparer.Default);
 
         public sealed class Body(ISymbol owner, IOperation[] roots)
@@ -308,10 +307,9 @@ public sealed partial class AspNetCoreAdapter
                 !method.IsAbstract && method.ContainingType.TypeKind != TypeKind.Interface;
         }
 
-        // D9, M08: a compilation without Microsoft.AspNetCore.Routing.IEndpointRouteBuilder cannot
-        // bind a Minimal API registration, so nothing below such a callee registers a route. Skip its
-        // body and summary. Handler target collection still goes through GetBody (D5).
-        private bool CanContainEndpoints(IMethodSymbol method)
+        // D9, P1: Check for route calls in the declaring compilation and its project references.
+        // Skip deferred route analysis when this graph has no route calls.
+        private bool CanReachRoutes(IMethodSymbol method)
         {
             var definition = BodyKey(method);
             if (!_declaringCompilations.TryGetValue(definition, out var compilation))
@@ -320,29 +318,18 @@ public sealed partial class AspNetCoreAdapter
                 _declaringCompilations.Add(definition, compilation);
             }
 
-            return compilation == null || HasEndpoints(compilation);
+            return compilation != null && ReachesRoutes(compilation, context);
         }
 
         private Compilation? DeclaringCompilation(IMethodSymbol method)
         {
             foreach (var reference in method.DeclaringSyntaxReferences)
             {
-                if (context.GetDeclaringSemanticModel(reference.SyntaxTree) is { } model)
-                    return model.Compilation;
+                if (context.GetDeclaringCompilation(reference.SyntaxTree) is { } compilation)
+                    return compilation;
             }
 
             return null;
-        }
-
-        private bool HasEndpoints(Compilation compilation)
-        {
-            if (!_endpointCompilations.TryGetValue(compilation, out var hasEndpoints))
-            {
-                hasEndpoints = compilation.GetTypeByMetadataName(EndpointRouteBuilder) != null;
-                _endpointCompilations.Add(compilation, hasEndpoints);
-            }
-
-            return hasEndpoints;
         }
 
         private Body? GetBody(IMethodSymbol method)
@@ -537,7 +524,7 @@ public sealed partial class AspNetCoreAdapter
                 if (graph.ContainsKey(current) || _reachesDeferredRoute.ContainsKey(current))
                     continue;
 
-                if (!AllowsSummary(current) || !CanContainEndpoints(current) || GetBody(current) is not { } body)
+                if (!AllowsSummary(current) || !CanReachRoutes(current) || GetBody(current) is not { } body)
                 {
                     graph[current] = new Summary([], []);
                     continue;

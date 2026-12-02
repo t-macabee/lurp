@@ -72,7 +72,8 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         if (!hasMiddleware && !hasEndpoints)
             return;
 
-        var routes = hasEndpoints ? new MinimalRoutes(context, edges) : null;
+        var routes = hasEndpoints && ReachesRoutes(context.Compilation, context)
+            ? new MinimalRoutes(context, edges) : null;
         foreach (var (owner, roots) in BodyGroups(context))
         {
             if (context.MakeSymbolId(owner) is not { } ownerId)
