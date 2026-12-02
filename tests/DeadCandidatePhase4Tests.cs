@@ -95,15 +95,15 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
             new(Id("Serializer.OnRead"), "serialization_contract", "included", "src/App/App.cs"),
             new(SymbolId.Compose("M:Sample.Serializer.#ctor", SymbolId.Parse(Id("Serializer")).AssemblyIdentity),
                 "serialization_contract", "included", "src/App/App.cs"),
-            new(Id("Options"), "options_binding", "configured", "src/App/App.cs")
+            new(Id("Options"), "options_binding", "configured", "src/App/App.cs"),
+            new(Id("Controller"), "framework_activation", "mvc_controller", "src/App/App.cs")
         ]);
         store.SaveEdges(snapshot,
         [
             Edge(Id("Context.Set"), Id("Entity"), EdgeKind.MapsTo),
             Edge(Id("Configuration"), Id("Entity"), EdgeKind.MapsTo),
             Edge(Id("Context"), Id("Service"), EdgeKind.Registers),
-            Edge(Id("Context"), Id("Handler.Handle"), EdgeKind.Handles),
-            Edge("route://get/sample", Id("Controller.Action"), EdgeKind.RoutesTo)
+            Edge(Id("Context"), Id("Handler.Handle"), EdgeKind.Handles)
         ]);
 
         var includePublic = accessibility == "public";
