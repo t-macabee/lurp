@@ -21,6 +21,12 @@ internal static class FrameworkTypes
                (assemblyName == null || named.ContainingAssembly?.Name == assemblyName);
     }
 
+    internal static bool IsConstructedWith(ITypeSymbol type, string fullMetadataName, string argumentMetadataName)
+    {
+        return type is INamedTypeSymbol { TypeArguments: [var argument] } &&
+               Is(type, fullMetadataName) && Is(argument, argumentMetadataName);
+    }
+
     /// <summary>
     ///     True when <paramref name="type" /> or any of its base types has the full metadata name
     ///     <paramref name="fullMetadataName" />.

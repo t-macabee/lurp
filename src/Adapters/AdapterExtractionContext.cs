@@ -12,6 +12,7 @@ namespace Lurp.Adapters;
 public sealed class AdapterExtractionContext
 {
     private readonly AdapterWorkspaceContext _workspace;
+    private readonly Dictionary<SyntaxTree, SemanticModel?> _referencedModels = new(ReferenceEqualityComparer.Instance);
 
     internal AdapterExtractionContext(ProjectExtractionInputs inputs)
     {
@@ -62,10 +63,33 @@ public sealed class AdapterExtractionContext
         if (Compilation.ContainsSyntaxTree(tree))
             return GetSemanticModel(tree);
 
-        foreach (var reference in Compilation.References.OfType<CompilationReference>())
+        if (!_referencedModels.TryGetValue(tree, out var model))
         {
-            if (reference.Compilation.ContainsSyntaxTree(tree))
-                return reference.Compilation.GetSemanticModel(tree);
+            model = FindReferencedSemanticModel(tree);
+            _referencedModels.Add(tree, model);
+        }
+
+        return model;
+    }
+
+    private SemanticModel? FindReferencedSemanticModel(SyntaxTree tree)
+    {
+        var visited = new HashSet<Compilation>(ReferenceEqualityComparer.Instance) { Compilation };
+        var pending = new Queue<Compilation>();
+        pending.Enqueue(Compilation);
+        while (pending.TryDequeue(out var current))
+        {
+            foreach (var reference in current.References.OfType<CompilationReference>())
+            {
+                var referenced = reference.Compilation;
+                if (!visited.Add(referenced))
+                    continue;
+
+                if (referenced.ContainsSyntaxTree(tree))
+                    return referenced.GetSemanticModel(tree);
+
+                pending.Enqueue(referenced);
+            }
         }
 
         return null;

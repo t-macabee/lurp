@@ -7,7 +7,7 @@ using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Adapters;
 
-public sealed class AspNetCoreAdapter : IFrameworkAdapter
+public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
 {
     private const string AdapterVersion = "aspnetcore-v4";
 
@@ -50,48 +50,177 @@ public sealed class AspNetCoreAdapter : IFrameworkAdapter
             }
         }
 
-        ExtractMiddleware(context, edges);
+        ExtractBodyEdges(context, edges);
         return edges;
     }
 
-    private static void ExtractMiddleware(AdapterExtractionContext context, List<EdgeRecord> edges)
+    private const string MiddlewareExtensions = "Microsoft.AspNetCore.Builder.UseMiddlewareExtensions";
+    private const string EndpointRouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
+
+    private static void ExtractBodyEdges(AdapterExtractionContext context, List<EdgeRecord> edges)
     {
-        const string extensions = "Microsoft.AspNetCore.Builder.UseMiddlewareExtensions";
-        if (context.Compilation.GetTypeByMetadataName(extensions) == null)
+        var hasMiddleware = context.Compilation.GetTypeByMetadataName(MiddlewareExtensions) != null;
+        var hasEndpoints = context.Compilation.GetTypeByMetadataName(EndpointRouteBuilder) != null;
+        if (!hasMiddleware && !hasEndpoints)
             return;
 
-        foreach (var (owner, node) in context.Bodies())
+        var routes = hasEndpoints ? new MinimalRoutes(context, edges) : null;
+        foreach (var (owner, roots) in BodyGroups(context))
         {
             if (context.MakeSymbolId(owner) is not { } ownerId)
                 continue;
 
-            var model = context.GetSemanticModel(node.SyntaxTree);
-            foreach (var root in ExecutableRoots.Operations(node, model))
-            foreach (var call in root.DescendantsAndSelf().OfType<IInvocationOperation>())
+            var operations = roots.SelectMany(node =>
+                ExecutableRoots.Operations(node, context.GetSemanticModel(node.SyntaxTree))).ToArray();
+            var body = routes == null ? null : MinimalRoutes.CreateBody(owner, operations);
+            var calls = body?.Calls ?? operations.SelectMany(root => root.DescendantsAndSelf()).OfType<IInvocationOperation>();
+            foreach (var call in calls)
             {
-                if (call.TargetMethod.Name != "UseMiddleware" ||
-                    !FrameworkTypes.Is(FrameworkTypes.DeclaringType(call.TargetMethod), extensions))
-                    continue;
-
-                var middleware = call.TargetMethod.TypeArguments.FirstOrDefault() ??
-                    (call.Arguments.FirstOrDefault(a => a.Parameter?.Name == "middleware")?.Value as ITypeOfOperation)?.TypeOperand;
-                if (middleware is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type ||
-                    !context.IsSolutionSymbol(type) || context.MakeSymbolId(type) is not { } typeId)
-                    continue;
-
-                var location = context.LocationResolver.Resolve(call.Syntax.GetLocation());
-                edges.Add(context.MakeEdge(ownerId, typeId, nameof(EdgeKind.Constructs),
-                    Provenance.FrameworkDerived, AdapterVersion, location));
-
-                var methods = MiddlewareInvokers(type);
-                foreach (var method in methods.Concat(type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared &&
-                             c.DeclaredAccessibility == Accessibility.Public)))
-                {
-                    if (context.MakeSymbolId(method) is { } methodId)
-                        edges.Add(context.MakeEdge(ownerId, methodId, nameof(EdgeKind.Calls),
-                            Provenance.FrameworkDerived, AdapterVersion, location));
-                }
+                if (ClassifyCall(call.TargetMethod, hasMiddleware, hasEndpoints) == FrameworkCall.Middleware)
+                    AddMiddlewareEdges(call, ownerId, context, edges);
+                if (body != null)
+                    routes!.Record(call, body);
             }
+        }
+    }
+
+    private static IEnumerable<(ISymbol Owner, IEnumerable<SyntaxNode> Roots)> BodyGroups(AdapterExtractionContext context)
+    {
+        var globalStatements = new List<(ISymbol Owner, SyntaxNode Node)>();
+        foreach (var (owner, node) in context.Bodies())
+        {
+            if (node is GlobalStatementSyntax)
+                globalStatements.Add((owner, node));
+            else
+                yield return (owner, new[] { node });
+        }
+
+        foreach (var ownerGroup in globalStatements.GroupBy(body => body.Owner, SymbolEqualityComparer.Default))
+        foreach (var treeGroup in ownerGroup.GroupBy(body => body.Node.SyntaxTree))
+            yield return (treeGroup.First().Owner, treeGroup.Select(body => body.Node));
+    }
+
+    private enum FrameworkCall
+    {
+        None,
+        Middleware,
+        Route,
+        MapGroup,
+        UseEndpoints,
+        AddEndpointFilter
+    }
+
+    private static FrameworkCall ClassifyCall(IMethodSymbol target, bool hasMiddleware, bool hasEndpoints)
+    {
+        var method = (target.ReducedFrom ?? target).OriginalDefinition;
+        var declaringType = method.ContainingType;
+        if (hasMiddleware && method.Name == "UseMiddleware" && FrameworkTypes.Is(declaringType, MiddlewareExtensions))
+            return FrameworkCall.Middleware;
+
+        if (!hasEndpoints)
+            return FrameworkCall.None;
+
+        var parameters = method.Parameters;
+        switch (method.Name)
+        {
+            case "UseEndpoints":
+                return FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.EndpointRoutingApplicationBuilderExtensions") &&
+                    parameters is [var app, var configure] &&
+                    FrameworkTypes.Is(app.Type, "Microsoft.AspNetCore.Builder.IApplicationBuilder") &&
+                    FrameworkTypes.IsConstructedWith(configure.Type, "System.Action`1", EndpointRouteBuilder)
+                    ? FrameworkCall.UseEndpoints : FrameworkCall.None;
+            case "AddEndpointFilter":
+                return FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Http.EndpointFilterExtensions") &&
+                    method.IsGenericMethod && parameters.Length == 1 &&
+                    method.TypeParameters[^1].ConstraintTypes.Any(type => FrameworkTypes.Is(type, "Microsoft.AspNetCore.Http.IEndpointFilter"))
+                    ? FrameworkCall.AddEndpointFilter : FrameworkCall.None;
+            case "MapGet":
+            case "MapPost":
+            case "MapPut":
+            case "MapDelete":
+            case "MapPatch":
+            case "MapMethods":
+            case "Map":
+            case "MapFallback":
+            case "MapGroup":
+                return ClassifyMap(method);
+            default:
+                return FrameworkCall.None;
+        }
+    }
+
+    private static FrameworkCall ClassifyMap(IMethodSymbol method)
+    {
+        const string routePattern = "Microsoft.AspNetCore.Routing.Patterns.RoutePattern";
+        const string requestDelegate = "Microsoft.AspNetCore.Http.RequestDelegate";
+
+        var parameters = method.Parameters;
+        if (parameters.IsEmpty || !FrameworkTypes.Is(parameters[0].Type, EndpointRouteBuilder))
+            return FrameworkCall.None;
+
+        var declaringType = method.ContainingType;
+        if (method.Name == "MapFallback")
+        {
+            var fallbackHandler = FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.FallbackEndpointRouteBuilderExtensions")
+                ? requestDelegate
+                : FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions")
+                    ? "System.Delegate" : null;
+            if (fallbackHandler == null)
+                return FrameworkCall.None;
+
+            return parameters switch
+            {
+                [_, var handler] when FrameworkTypes.Is(handler.Type, fallbackHandler) => FrameworkCall.Route,
+                [_, var pattern, var handler] when pattern.Type.SpecialType == SpecialType.System_String &&
+                    FrameworkTypes.Is(handler.Type, fallbackHandler) => FrameworkCall.Route,
+                _ => FrameworkCall.None
+            };
+        }
+
+        if (!FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions") ||
+            parameters.Length < 2)
+            return FrameworkCall.None;
+
+        var isStringPattern = parameters[1].Type.SpecialType == SpecialType.System_String;
+        var hasPattern = isStringPattern || FrameworkTypes.Is(parameters[1].Type, routePattern);
+        if (method.Name == "MapGroup")
+            return parameters.Length == 2 && hasPattern ? FrameworkCall.MapGroup : FrameworkCall.None;
+
+        var handlerType = parameters[^1].Type;
+        if (handlerType.SpecialType != SpecialType.System_Delegate && !FrameworkTypes.Is(handlerType, requestDelegate))
+            return FrameworkCall.None;
+
+        return method.Name switch
+        {
+            "Map" when parameters.Length == 3 && hasPattern => FrameworkCall.Route,
+            "MapMethods" when parameters.Length == 4 && isStringPattern &&
+                FrameworkTypes.IsConstructedWith(parameters[2].Type, "System.Collections.Generic.IEnumerable`1", "System.String") => FrameworkCall.Route,
+            "MapGet" or "MapPost" or "MapPut" or "MapDelete" or "MapPatch"
+                when parameters.Length == 3 && isStringPattern => FrameworkCall.Route,
+            _ => FrameworkCall.None
+        };
+    }
+
+    private static void AddMiddlewareEdges(IInvocationOperation call, string ownerId,
+        AdapterExtractionContext context, List<EdgeRecord> edges)
+    {
+        var middleware = call.TargetMethod.TypeArguments.FirstOrDefault() ??
+            (call.Arguments.FirstOrDefault(a => a.Parameter?.Name == "middleware")?.Value as ITypeOfOperation)?.TypeOperand;
+        if (middleware is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type ||
+            !context.IsSolutionSymbol(type) || context.MakeSymbolId(type) is not { } typeId)
+            return;
+
+        var location = context.LocationResolver.Resolve(call.Syntax.GetLocation());
+        edges.Add(context.MakeEdge(ownerId, typeId, nameof(EdgeKind.Constructs),
+            Provenance.FrameworkDerived, AdapterVersion, location));
+
+        var methods = MiddlewareInvokers(type);
+        foreach (var method in methods.Concat(type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared &&
+                     c.DeclaredAccessibility == Accessibility.Public)))
+        {
+            if (context.MakeSymbolId(method) is { } methodId)
+                edges.Add(context.MakeEdge(ownerId, methodId, nameof(EdgeKind.Calls),
+                    Provenance.FrameworkDerived, AdapterVersion, location));
         }
     }
 
@@ -568,10 +697,7 @@ public sealed class AspNetCoreAdapter : IFrameworkAdapter
                 return collection.Elements.Select(element => ReadRouteArgument(element, arguments, context, fields)).ToArray();
             case IFieldReferenceOperation { Field.IsStatic: true, Field.IsReadOnly: true } field:
                 fields ??= new HashSet<IFieldSymbol>(SymbolEqualityComparer.Default);
-                if (field.Field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not VariableDeclaratorSyntax
-                    { Initializer.Value: { } expression } ||
-                    context.GetDeclaringSemanticModel(expression.SyntaxTree)?.GetOperation(expression) is not { } fieldValue ||
-                    !fields.Add(field.Field))
+                if (ReadFieldInitializer(field.Field, context, fields) is not { } fieldValue)
                     return null;
 
                 try
@@ -580,9 +706,21 @@ public sealed class AspNetCoreAdapter : IFrameworkAdapter
                 }
                 finally
                 {
-                    fields.Remove(field.Field);
+                    fields.Remove(field.Field.OriginalDefinition);
                 }
         }
+
+        return null;
+    }
+
+    private static IOperation? ReadFieldInitializer(
+        IFieldSymbol field, AdapterExtractionContext context, HashSet<IFieldSymbol> active)
+    {
+        if (field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is VariableDeclaratorSyntax
+            { Initializer.Value: { } expression } &&
+            context.GetDeclaringSemanticModel(expression.SyntaxTree)?.GetOperation(expression) is { } value &&
+            active.Add(field.OriginalDefinition))
+            return value;
 
         return null;
     }

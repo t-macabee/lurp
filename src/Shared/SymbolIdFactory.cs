@@ -9,7 +9,8 @@ internal static class SymbolIdFactory
     // compilation identity only when ContainingAssembly is null (e.g. some
     // constructed/error symbols).
     internal static string? Make(
-        ISymbol symbol, string ambientAssemblyIdentity, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
+        ISymbol symbol, string ambientAssemblyIdentity, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
+        Func<SyntaxTree, DocumentId?>? workspaceDocumentLookup = null)
     {
         // Normalize constructed symbols (closed generics like ReferenceCrudController<X,Y,Z>,
         // instantiated generic methods) to their original definition. Only definitions are
@@ -24,14 +25,15 @@ internal static class SymbolIdFactory
             symbol = reducedMethod.ReducedFrom;
         symbol = symbol.OriginalDefinition;
         symbol = NormalizeExtensionBlockMember(symbol);
-        var docCommentId = GetDocCommentId(symbol, documentIds);
+        var docCommentId = GetDocCommentId(symbol, documentIds, workspaceDocumentLookup);
         if (docCommentId == null)
             return null;
         var identity = symbol.ContainingAssembly?.Identity.GetDisplayName() ?? ambientAssemblyIdentity;
         return SymbolId.Compose(docCommentId, identity);
     }
 
-    internal static string? GetDocCommentId(ISymbol symbol, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds)
+    internal static string? GetDocCommentId(
+        ISymbol symbol, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds, Func<SyntaxTree, DocumentId?>? workspaceDocumentLookup = null)
     {
         var docCommentId = symbol.GetDocumentationCommentId();
         if (string.IsNullOrEmpty(docCommentId))
@@ -46,8 +48,15 @@ internal static class SymbolIdFactory
 
         // Implicit members can have no syntax. Use the file-local type's declaration.
         var declaration = type.DeclaringSyntaxReferences.FirstOrDefault();
-        if (declaration == null || !documentIds.TryGetValue(declaration.SyntaxTree, out var documentId))
+        if (declaration == null)
             return null;
+
+        if (!documentIds.TryGetValue(declaration.SyntaxTree, out var documentId))
+        {
+            if (workspaceDocumentLookup?.Invoke(declaration.SyntaxTree) is not { } workspaceId)
+                return null;
+            documentId = workspaceId;
+        }
 
         if (documentId.RelativePath.Contains('|'))
             throw new InvalidFileLocalDocumentException(documentId);

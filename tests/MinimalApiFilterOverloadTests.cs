@@ -110,7 +110,7 @@ public sealed class MinimalApiFilterOverloadTests : IDisposable
     private static CSharpCompilationOptions CompilationOptions() =>
         new(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
 
-    private static MetadataReference[] FrameworkReferences()
+    internal static MetadataReference[] FrameworkReferences()
     {
         var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
         var pack = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", "packs", "Microsoft.AspNetCore.App.Ref"));

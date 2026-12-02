@@ -132,14 +132,11 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         SemanticModel model,
         List<EdgeRecord> edges)
     {
+        var targets = new List<OperationTarget>();
         foreach (var operation in root.DescendantsAndSelf())
         {
             switch (operation)
             {
-                case IInvocationOperation invocation:
-                    AddInvocation(owner, ownerId, invocation, model, edges);
-                    break;
-
                 // A binding that failed (missing member, overload resolution failure)
                 // or that binds at run time (dynamic) has no target the graph can name.
                 // A nameof argument is a compile-time name, not a binding.
@@ -172,57 +169,10 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                             AddTypeUses(ownerId, nestedType, operation.Syntax, edges);
                     }
 
-                    if (creation.Constructor is { IsImplicitlyDeclared: false } constructor)
-                        AddCall(ownerId, constructor, operation.Syntax, edges);
                     break;
 
                 case IThrowOperation { Exception: { } thrown }:
                     AddThrows(ownerId, thrown, operation.Syntax, edges);
-                    break;
-
-                // D125: a 'with' expression calls the record clone method.
-                case IWithOperation { CloneMethod: { } cloneMethod }:
-                    AddCall(ownerId, cloneMethod, operation.Syntax, edges);
-                    break;
-
-                case IMethodReferenceOperation methodReference:
-                    AddMethodGroupRef(ownerId, methodReference.Method, operation.Syntax, edges);
-                    AddStaticReceiverReference(ownerId, operation, methodReference.Method, model, edges);
-                    break;
-
-                case IInterpolatedStringAppendOperation append when append.AppendCall is IInvocationOperation appendCall:
-                    AddCall(ownerId, appendCall.TargetMethod, operation.Syntax, edges);
-                    break;
-
-                case IAwaitOperation awaitOperation
-                    when awaitOperation.Syntax is AwaitExpressionSyntax awaitSyntax:
-                    AddAwaitPattern(ownerId, awaitSyntax, model, edges);
-                    break;
-
-                case IForEachLoopOperation
-                    when operation.Syntax is CommonForEachStatementSyntax loopSyntax:
-                    AddForeachPattern(ownerId, loopSyntax, model, edges);
-                    break;
-
-                case ISpreadOperation when operation.Syntax is SpreadElementSyntax spreadSyntax:
-                    if (SpeculativePatterns.ForEach(model, spreadSyntax.Expression) is { } spreadInfo)
-                        AddEnumerationPattern(ownerId, spreadInfo, operation.Syntax, edges);
-                    break;
-
-                case IUsingDeclarationOperation usingDeclaration:
-                    AddUsingDispose(ownerId, usingDeclaration.DeclarationGroup, usingDeclaration.IsAsynchronous,
-                        operation.Syntax, edges);
-                    break;
-
-                case IUsingOperation usingOperation:
-                    AddUsingDispose(ownerId, usingOperation.Resources, usingOperation.IsAsynchronous,
-                        operation.Syntax, edges);
-                    break;
-
-                case IDeconstructionAssignmentOperation deconstruction
-                    when deconstruction.Syntax is AssignmentExpressionSyntax assignmentSyntax:
-                    AddDeconstructionCalls(ownerId, model.GetDeconstructionInfo(assignmentSyntax),
-                        assignmentSyntax, edges);
                     break;
 
                 case IPropertyReferenceOperation propertyReference:
@@ -240,68 +190,12 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                     AddStaticReceiverReference(ownerId, operation, eventReference.Event, model, edges);
                     break;
 
-                case IUnaryOperation unary when unary.OperatorMethod != null:
-                    AddCall(ownerId, unary.OperatorMethod, operation.Syntax, edges);
-                    break;
-
-                case IBinaryOperation binary when binary.OperatorMethod != null:
-                    AddCall(ownerId, binary.OperatorMethod, operation.Syntax, edges);
-                    AddCall(ownerId, ShortCircuitOperator(binary), operation.Syntax, edges);
-                    break;
-
-                case ICompoundAssignmentOperation compound when compound.OperatorMethod != null:
-                    AddCall(ownerId, compound.OperatorMethod, operation.Syntax, edges);
-                    break;
-
-                case IIncrementOrDecrementOperation increment when increment.OperatorMethod != null:
-                    AddCall(ownerId, increment.OperatorMethod, operation.Syntax, edges);
-                    break;
-
-                case IConversionOperation conversion:
-                    if (conversion.OperatorMethod != null)
-                        AddCall(ownerId, conversion.OperatorMethod, operation.Syntax, edges);
-                    if (!conversion.IsImplicit)
-                        AddTypeUses(ownerId, conversion.Type, operation.Syntax, edges);
-                    break;
-
-                // B19: implicit calls the syntax switch never sees. Each reads a
-                // member Roslyn bound for the shape.
                 case IRecursivePatternOperation recursivePattern:
                     AddTypeUses(ownerId, recursivePattern.MatchedType, operation.Syntax, edges);
-                    if (recursivePattern.DeconstructSymbol is IMethodSymbol deconstruct)
-                        AddCall(ownerId, deconstruct, operation.Syntax, edges);
                     break;
 
-                case IListPatternOperation listPattern:
-                    AddMemberBySymbolKind(ownerId, listPattern.LengthSymbol, operation.Syntax, edges);
-                    AddMemberBySymbolKind(ownerId, listPattern.IndexerSymbol, operation.Syntax, edges);
-                    break;
-
-                case ISlicePatternOperation { SliceSymbol: { } sliceSymbol }:
-                    AddMemberBySymbolKind(ownerId, sliceSymbol, operation.Syntax, edges);
-                    break;
-
-                case IImplicitIndexerReferenceOperation implicitIndexer:
-                    AddMemberBySymbolKind(ownerId, implicitIndexer.LengthSymbol, operation.Syntax, edges);
-                    if (implicitIndexer.IndexerSymbol is IPropertySymbol indexerProperty)
-                        AddMemberAccess(owner, ownerId, indexerProperty, implicitIndexer, edges);
-                    else
-                        AddCall(ownerId, implicitIndexer.IndexerSymbol as IMethodSymbol, operation.Syntax, edges);
-                    break;
-
-                case ICollectionExpressionOperation { ConstructMethod: { } constructMethod } collection:
-                    if (constructMethod.MethodKind == MethodKind.Constructor)
-                    {
-                        AddConstructs(ownerId, constructMethod.ContainingType, operation.Syntax, edges);
-                        if (!constructMethod.IsImplicitlyDeclared)
-                            AddCall(ownerId, constructMethod, operation.Syntax, edges);
-                        AddCollectionAdds(ownerId, collection, model, edges);
-                    }
-                    else
-                    {
-                        AddCall(ownerId, constructMethod, operation.Syntax, edges);
-                    }
-
+                case ICollectionExpressionOperation { ConstructMethod: { MethodKind: MethodKind.Constructor } constructor }:
+                    AddConstructs(ownerId, constructor.ContainingType, operation.Syntax, edges);
                     break;
 
                 // B30: every source type named in a body is a References target;
@@ -352,6 +246,47 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                     foreach (var parameter in anonymousFunction.Symbol.Parameters)
                         AddTypeUses(ownerId, parameter.Type, operation.Syntax, edges);
                     AddTypeUses(ownerId, anonymousFunction.Symbol.ReturnType, operation.Syntax, edges);
+                    break;
+            }
+
+            CollectOperationTargets(operation, model, targets);
+            foreach (var (symbol, syntax, kind) in targets)
+            {
+                switch (kind)
+                {
+                    case OperationTargetKind.Invocation:
+                        var invocation = (IInvocationOperation)operation;
+                        AddCall(ownerId, (IMethodSymbol?)symbol, syntax, edges,
+                            GetReceiverTypeConstraints(invocation, owner, model), IsBaseAccess(invocation.Instance));
+                        break;
+                    case OperationTargetKind.Call:
+                        AddCall(ownerId, (IMethodSymbol?)symbol, syntax, edges);
+                        break;
+                    case OperationTargetKind.Interceptor when symbol != null:
+                        AddEdge(ownerId, symbol, nameof(EdgeKind.Calls), syntax, edges);
+                        break;
+                    case OperationTargetKind.MethodGroup when symbol is IMethodSymbol method && IsMemberMethod(method):
+                        AddEdge(ownerId, method, nameof(EdgeKind.MethodGroupRef), syntax, edges);
+                        break;
+                    case OperationTargetKind.Read:
+                        AddMemberRead(ownerId, symbol as IPropertySymbol, syntax, edges);
+                        break;
+                }
+            }
+
+            switch (operation)
+            {
+                case IInvocationOperation invocation:
+                    AddInvocationDependencies(ownerId, invocation, model, edges);
+                    break;
+                case IMethodReferenceOperation methodReference:
+                    AddStaticReceiverReference(ownerId, operation, methodReference.Method, model, edges);
+                    break;
+                case IConversionOperation { IsImplicit: false } conversion:
+                    AddTypeUses(ownerId, conversion.Type, operation.Syntax, edges);
+                    break;
+                case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol indexerProperty }:
+                    AddMemberAccess(owner, ownerId, indexerProperty, operation, edges);
                     break;
             }
         }
@@ -439,12 +374,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         Emit(edges, ownerId, targetId, kind, syntax, target, receiverConstraintsJson);
     }
 
-    /// <summary>
-    ///     Records the bound call with its receiver constraints and any interceptor call.
-    ///     Records the reduced extension receiver, static receiver type and method type arguments.
-    /// </summary>
-    private void AddInvocation(
-        ISymbol owner,
+    private void AddInvocationDependencies(
         string ownerId,
         IInvocationOperation invocation,
         SemanticModel model,
@@ -452,11 +382,6 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     {
         var syntax = invocation.Syntax;
         var method = invocation.TargetMethod;
-        AddCall(ownerId, method, syntax, edges, GetReceiverTypeConstraints(invocation, owner, model),
-            IsBaseAccess(invocation.Instance));
-        if (syntax is InvocationExpressionSyntax callSite && model.GetInterceptorMethod(callSite) is { } interceptor)
-            AddEdge(ownerId, interceptor, nameof(EdgeKind.Calls), callSite, edges);
-
         AddExtensionReceiver(invocation, edges);
         AddStaticReceiverReference(ownerId, invocation, method, model, edges);
         foreach (var typeArgument in method.TypeArguments)
@@ -528,22 +453,19 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string? receiverConstraintsJson = null,
         bool throughBase = false)
     {
-        if (method == null)
-            return;
-
-        // Local functions cannot be invoked outside their lexical method and are
-        // never declared as snapshot symbols, so a Calls edge to one would orphan
-        // out; anonymous-function symbols are compiler constructs, not members.
-        if (method.MethodKind is MethodKind.AnonymousFunction or MethodKind.LocalFunction)
-            return;
-
-        if (method is { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true })
+        if (method == null || !IsCallTarget(method))
             return;
 
         AddEdge(ownerId, method, nameof(EdgeKind.Calls), syntax, edges, receiverConstraintsJson);
         if (!throughBase)
             AddDispatchMarker(ownerId, method, syntax, edges);
     }
+
+    private static bool IsCallTarget(IMethodSymbol method) =>
+        IsMemberMethod(method) && method is not { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true };
+
+    private static bool IsMemberMethod(IMethodSymbol method) =>
+        method.MethodKind is not (MethodKind.AnonymousFunction or MethodKind.LocalFunction);
 
     /// <summary>
     ///     D22: an access whose target can dispatch at run time (<see cref="ExtractionUtils.IsDispatchPoint" />)
@@ -627,20 +549,6 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                                       SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, selected.ReturnType));
     }
 
-    private void AddMethodGroupRef(
-        string ownerId,
-        IMethodSymbol? method,
-        SyntaxNode syntax,
-        List<EdgeRecord> edges)
-    {
-        if (method == null)
-            return;
-        if (method.MethodKind is MethodKind.AnonymousFunction or MethodKind.LocalFunction)
-            return;
-
-        AddEdge(ownerId, method, nameof(EdgeKind.MethodGroupRef), syntax, edges);
-    }
-
     private void AddConstructs(
         string ownerId,
         ITypeSymbol type,
@@ -695,7 +603,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     ///     a ref return, a ref reassignment) read and write. A ref readonly alias, an in
     ///     argument and every other use read. An event: '+=' and '-=' write.
     /// </summary>
-    private static (bool Reads, bool Writes) ClassifyAccess(IOperation operation, ISymbol owner)
+    internal static (bool Reads, bool Writes) ClassifyAccess(IOperation operation, ISymbol owner)
     {
         switch (operation.Parent)
         {
@@ -820,34 +728,18 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         AddCall(ownerId, resolved, primaryBase, edges);
     }
 
-    private void AddUsingDispose(
-        string ownerId,
-        IOperation? resources,
-        bool isAsync,
-        SyntaxNode syntax,
-        List<EdgeRecord> edges)
+    private static IEnumerable<IMethodSymbol?> GetDisposeMethods(
+        IOperation? resources, bool isAsync, Compilation compilation)
     {
-        var resourceTypes = new List<ITypeSymbol>();
-        switch (resources)
+        if (resources is IVariableDeclarationGroupOperation group)
         {
-            // D10: the static type of the resource is the type of each declared local.
-            case IVariableDeclarationGroupOperation group:
-                foreach (var declaration in group.Declarations)
-                foreach (var declarator in declaration.Declarators)
-                    resourceTypes.Add(declarator.Symbol.Type);
-
-                break;
-            default:
-                if (resources?.Type is { } resourceType)
-                    resourceTypes.Add(resourceType);
-                break;
+            foreach (var declaration in group.Declarations)
+            foreach (var declarator in declaration.Declarators)
+                yield return ResolveDisposeMethod(declarator.Symbol.Type, isAsync, compilation);
         }
-
-        foreach (var resourceType in resourceTypes)
+        else if (resources?.Type is { } type)
         {
-            var disposeMethod = ResolveDisposeMethod(resourceType, isAsync);
-            if (disposeMethod != null)
-                AddCall(ownerId, disposeMethod, syntax, edges);
+            yield return ResolveDisposeMethod(type, isAsync, compilation);
         }
     }
 
@@ -857,7 +749,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     ///     parameter resolves through its effective base class, else to the interface method. A nullable
     ///     value type disposes its underlying type. <c>dynamic</c> has no target.
     /// </summary>
-    private IMethodSymbol? ResolveDisposeMethod(ITypeSymbol type, bool isAsync)
+    private static IMethodSymbol? ResolveDisposeMethod(ITypeSymbol type, bool isAsync, Compilation compilation)
     {
         var methodName = isAsync ? "DisposeAsync" : "Dispose";
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
@@ -868,8 +760,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                 .FirstOrDefault(method => method is { IsStatic: false, Parameters.Length: 0 });
 
         var disposableType = isAsync
-            ? context.Compilation.GetTypeByMetadataName("System.IAsyncDisposable")
-            : context.Compilation.GetSpecialType(SpecialType.System_IDisposable);
+            ? compilation.GetTypeByMetadataName("System.IAsyncDisposable")
+            : compilation.GetSpecialType(SpecialType.System_IDisposable);
         if (disposableType is null || disposableType.TypeKind == TypeKind.Error)
             return null;
         var interfaceMethod = disposableType.GetMembers(methodName).OfType<IMethodSymbol>()
@@ -914,59 +806,144 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         return null;
     }
 
-    private void AddAwaitPattern(
-        string ownerId,
-        AwaitExpressionSyntax syntax,
-        SemanticModel model,
-        List<EdgeRecord> edges)
+    private enum OperationTargetKind { Call, Invocation, Interceptor, MethodGroup, Read }
+
+    private readonly record struct OperationTarget(ISymbol? Symbol, SyntaxNode Syntax, OperationTargetKind Kind);
+
+    /// <summary>Get call and method group targets before symbol ID and solution checks.</summary>
+    internal static IEnumerable<IMethodSymbol> CollectCallTargets(IEnumerable<IOperation> operations, SemanticModel model)
     {
-        var info = model.GetAwaitExpressionInfo(syntax);
-        AddCall(ownerId, info.GetAwaiterMethod, syntax, edges);
-        AddCall(ownerId, info.GetResultMethod, syntax, edges);
-        AddMemberRead(ownerId, info.IsCompletedProperty, syntax, edges);
+        var targets = new List<OperationTarget>();
+        foreach (var operation in operations)
+        {
+            CollectOperationTargets(operation, model, targets);
+            foreach (var (symbol, _, kind) in targets)
+            {
+                if (symbol is IMethodSymbol method && kind switch
+                    {
+                        OperationTargetKind.Call => IsCallTarget(method),
+                        OperationTargetKind.Invocation => IsCallTarget(method) || method.MethodKind == MethodKind.LocalFunction,
+                        OperationTargetKind.MethodGroup => method.MethodKind != MethodKind.AnonymousFunction,
+                        OperationTargetKind.Interceptor => true,
+                        _ => false
+                    })
+                    yield return method;
+            }
+        }
     }
 
-    private void AddForeachPattern(
-        string ownerId,
-        CommonForEachStatementSyntax syntax,
-        SemanticModel model,
-        List<EdgeRecord> edges)
+    private static void CollectOperationTargets(IOperation operation, SemanticModel model, List<OperationTarget> targets)
     {
-        AddEnumerationPattern(ownerId, model.GetForEachStatementInfo(syntax), syntax, edges);
-
-        // A foreach deconstruction ('foreach (var (a, b) in pairs)') has its own
-        // Deconstruct calls, reached through the same Nested recursion as an
-        // assignment deconstruction.
-        if (syntax is ForEachVariableStatementSyntax variableSyntax)
-            AddDeconstructionCalls(ownerId, model.GetDeconstructionInfo(variableSyntax), variableSyntax,
-                edges);
+        targets.Clear();
+        var syntax = operation.Syntax;
+        const OperationTargetKind call = OperationTargetKind.Call;
+        const OperationTargetKind read = OperationTargetKind.Read;
+        switch (operation)
+        {
+            case IInvocationOperation invocation:
+                targets.Add(new OperationTarget(invocation.TargetMethod, syntax, OperationTargetKind.Invocation));
+                if (syntax is InvocationExpressionSyntax callSite)
+                    targets.Add(new OperationTarget(model.GetInterceptorMethod(callSite), syntax, OperationTargetKind.Interceptor));
+                break;
+            case IObjectCreationOperation creation:
+                targets.Add(new OperationTarget(creation.Constructor, syntax, call));
+                break;
+            case IWithOperation with:
+                targets.Add(new OperationTarget(with.CloneMethod, syntax, call));
+                break;
+            case IMethodReferenceOperation reference:
+                targets.Add(new OperationTarget(reference.Method, syntax, OperationTargetKind.MethodGroup));
+                break;
+            case IInterpolatedStringAppendOperation { AppendCall: IInvocationOperation append }:
+                targets.Add(new OperationTarget(append.TargetMethod, syntax, call));
+                break;
+            case IAwaitOperation when syntax is AwaitExpressionSyntax awaitSyntax:
+                var awaitInfo = model.GetAwaitExpressionInfo(awaitSyntax);
+                targets.Add(new OperationTarget(awaitInfo.GetAwaiterMethod, syntax, call));
+                targets.Add(new OperationTarget(awaitInfo.GetResultMethod, syntax, call));
+                targets.Add(new OperationTarget(awaitInfo.IsCompletedProperty, syntax, read));
+                break;
+            case IForEachLoopOperation when syntax is CommonForEachStatementSyntax loop:
+                AddEnumerationTargets(model.GetForEachStatementInfo(loop), syntax, targets);
+                if (loop is ForEachVariableStatementSyntax variable)
+                {
+                    foreach (var method in GetDeconstructionMethods(model.GetDeconstructionInfo(variable)))
+                        targets.Add(new OperationTarget(method, syntax, call));
+                }
+                break;
+            case ISpreadOperation when syntax is SpreadElementSyntax spread:
+                if (SpeculativePatterns.ForEach(model, spread.Expression) is { } enumeration)
+                    AddEnumerationTargets(enumeration, syntax, targets);
+                break;
+            case IUsingDeclarationOperation declaration:
+                foreach (var method in GetDisposeMethods(declaration.DeclarationGroup, declaration.IsAsynchronous, model.Compilation))
+                    targets.Add(new OperationTarget(method, syntax, call));
+                break;
+            case IUsingOperation use:
+                foreach (var method in GetDisposeMethods(use.Resources, use.IsAsynchronous, model.Compilation))
+                    targets.Add(new OperationTarget(method, syntax, call));
+                break;
+            case IDeconstructionAssignmentOperation when syntax is AssignmentExpressionSyntax assignment:
+                foreach (var method in GetDeconstructionMethods(model.GetDeconstructionInfo(assignment)))
+                    targets.Add(new OperationTarget(method, syntax, call));
+                break;
+            case IUnaryOperation unary:
+                targets.Add(new OperationTarget(unary.OperatorMethod, syntax, call));
+                break;
+            case IBinaryOperation { OperatorMethod: { } method } binary:
+                targets.Add(new OperationTarget(method, syntax, call));
+                targets.Add(new OperationTarget(ShortCircuitOperator(binary), syntax, call));
+                break;
+            case ICompoundAssignmentOperation compound:
+                targets.Add(new OperationTarget(compound.OperatorMethod, syntax, call));
+                break;
+            case IIncrementOrDecrementOperation increment:
+                targets.Add(new OperationTarget(increment.OperatorMethod, syntax, call));
+                break;
+            case IConversionOperation conversion:
+                targets.Add(new OperationTarget(conversion.OperatorMethod, syntax, call));
+                break;
+            case IRecursivePatternOperation { DeconstructSymbol: IMethodSymbol deconstruct }:
+                targets.Add(new OperationTarget(deconstruct, syntax, call));
+                break;
+            case IListPatternOperation list:
+                targets.Add(new OperationTarget(list.LengthSymbol, syntax, MemberTargetKind(list.LengthSymbol)));
+                targets.Add(new OperationTarget(list.IndexerSymbol, syntax, MemberTargetKind(list.IndexerSymbol)));
+                break;
+            case ISlicePatternOperation slice:
+                targets.Add(new OperationTarget(slice.SliceSymbol, syntax, MemberTargetKind(slice.SliceSymbol)));
+                break;
+            case IImplicitIndexerReferenceOperation indexer:
+                targets.Add(new OperationTarget(indexer.LengthSymbol, syntax, MemberTargetKind(indexer.LengthSymbol)));
+                targets.Add(new OperationTarget(indexer.IndexerSymbol as IMethodSymbol, syntax, call));
+                break;
+            case ICollectionExpressionOperation { ConstructMethod: { } constructMethod } collection:
+                targets.Add(new OperationTarget(constructMethod, syntax, call));
+                if (constructMethod.MethodKind == MethodKind.Constructor)
+                {
+                    foreach (var add in GetCollectionAddMethods(collection, model))
+                        targets.Add(new OperationTarget(add, syntax, call));
+                }
+                break;
+        }
     }
 
-    /// <summary>The implicit members of a foreach enumeration (also of a spread element).</summary>
-    private void AddEnumerationPattern(
-        string ownerId,
-        ForEachStatementInfo info,
-        SyntaxNode syntax,
-        List<EdgeRecord> edges)
+    private static OperationTargetKind MemberTargetKind(ISymbol? member) =>
+        member is IMethodSymbol ? OperationTargetKind.Call : OperationTargetKind.Read;
+
+    private static void AddEnumerationTargets(ForEachStatementInfo info, SyntaxNode syntax, List<OperationTarget> targets)
     {
-        AddCall(ownerId, info.GetEnumeratorMethod, syntax, edges);
-        AddCall(ownerId, info.MoveNextMethod, syntax, edges);
-        AddMemberRead(ownerId, info.CurrentProperty, syntax, edges);
-        AddCall(ownerId, info.DisposeMethod, syntax, edges);
+        targets.Add(new OperationTarget(info.GetEnumeratorMethod, syntax, OperationTargetKind.Call));
+        targets.Add(new OperationTarget(info.MoveNextMethod, syntax, OperationTargetKind.Call));
+        targets.Add(new OperationTarget(info.CurrentProperty, syntax, OperationTargetKind.Read));
+        targets.Add(new OperationTarget(info.DisposeMethod, syntax, OperationTargetKind.Call));
     }
 
-    /// <summary>
-    ///     C#: a collection expression of a type with an applicable <c>Add</c> calls <c>Add</c> for
-    ///     each expression element and for each item of a spread element.
-    /// </summary>
-    private void AddCollectionAdds(
-        string ownerId,
-        ICollectionExpressionOperation collection,
-        SemanticModel model,
-        List<EdgeRecord> edges)
+    private static IEnumerable<IMethodSymbol?> GetCollectionAddMethods(
+        ICollectionExpressionOperation collection, SemanticModel model)
     {
         if (collection.Type is not { } collectionType)
-            return;
+            yield break;
 
         foreach (var element in collection.Elements)
         {
@@ -977,37 +954,16 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                 _ => element.Syntax as ExpressionSyntax
             };
             if (argument != null)
-                AddCall(ownerId, SpeculativePatterns.AddMethod(model, collection.Syntax.SpanStart, collectionType, argument),
-                    collection.Syntax, edges);
+                yield return SpeculativePatterns.AddMethod(model, collection.Syntax.SpanStart, collectionType, argument);
         }
     }
 
-    private void AddDeconstructionCalls(
-        string ownerId,
-        DeconstructionInfo info,
-        SyntaxNode syntax,
-        List<EdgeRecord> edges)
+    private static IEnumerable<IMethodSymbol?> GetDeconstructionMethods(DeconstructionInfo info)
     {
-        AddCall(ownerId, info.Method, syntax, edges);
+        yield return info.Method;
         foreach (var nested in info.Nested)
-            AddDeconstructionCalls(ownerId, nested, syntax, edges);
-    }
-
-    private void AddMemberBySymbolKind(
-        string ownerId,
-        ISymbol? member,
-        SyntaxNode syntax,
-        List<EdgeRecord> edges)
-    {
-        switch (member)
-        {
-            case IPropertySymbol property:
-                AddMemberRead(ownerId, property, syntax, edges);
-                break;
-            case IMethodSymbol method:
-                AddCall(ownerId, method, syntax, edges);
-                break;
-        }
+        foreach (var method in GetDeconstructionMethods(nested))
+            yield return method;
     }
 
     /// <summary>

@@ -174,19 +174,25 @@ public sealed class WorkspaceInfo
         var root = PathNormalizer.NormalizeRoot(Id.GitRoot);
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (GeneratedTrees.TryGetValue(tree, out var generated))
-            {
-                map.Add(tree, generated.Id);
-            }
-            else if (!string.IsNullOrEmpty(tree.FilePath))
-            {
-                var id = DocumentId.FromSourcePath(tree.FilePath, root);
-                if (Documents.ContainsKey(id) && !GeneratorOriginDocuments.Contains(id))
-                    map.Add(tree, id);
-            }
+            if (ResolveDocumentId(tree, root) is { } id)
+                map.Add(tree, id);
         }
 
         return map;
+    }
+
+    internal DocumentId? ResolveDocumentId(SyntaxTree tree) =>
+        ResolveDocumentId(tree, PathNormalizer.NormalizeRoot(Id.GitRoot));
+
+    private DocumentId? ResolveDocumentId(SyntaxTree tree, string root)
+    {
+        if (GeneratedTrees.TryGetValue(tree, out var generated))
+            return generated.Id;
+        if (string.IsNullOrEmpty(tree.FilePath))
+            return null;
+
+        var id = DocumentId.FromSourcePath(tree.FilePath, root);
+        return Documents.ContainsKey(id) && !GeneratorOriginDocuments.Contains(id) ? id : null;
     }
 
     public bool GeneratedTreesIncluded { get; private set; }

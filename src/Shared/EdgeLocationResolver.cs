@@ -9,17 +9,28 @@ public sealed class EdgeLocationResolver
 {
     internal IReadOnlyDictionary<SyntaxTree, DocumentId> DocumentIds { get; }
     private readonly IReadOnlySet<DocumentId> _generatedDocuments;
+    internal Func<SyntaxTree, DocumentId?>? WorkspaceDocumentLookup { get; }
 
     public EdgeLocationResolver(
         IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
         IReadOnlySet<DocumentId> generatedDocuments)
+        : this(documentIds, generatedDocuments, null)
+    {
+    }
+
+    internal EdgeLocationResolver(
+        IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
+        IReadOnlySet<DocumentId> generatedDocuments,
+        Func<SyntaxTree, DocumentId?>? workspaceDocumentLookup)
     {
         DocumentIds = documentIds ?? throw new ArgumentNullException(nameof(documentIds));
         _generatedDocuments = generatedDocuments ?? throw new ArgumentNullException(nameof(generatedDocuments));
+        WorkspaceDocumentLookup = workspaceDocumentLookup;
     }
 
     internal DocumentId? ResolveDocumentId(SyntaxTree? tree) =>
-        tree != null && DocumentIds.TryGetValue(tree, out var id) ? id : null;
+        tree == null ? null :
+        DocumentIds.TryGetValue(tree, out var id) ? id : WorkspaceDocumentLookup?.Invoke(tree);
 
     public (string? path, int? sl, int? sc, int? el, int? ec) Resolve(Location location)
     {
