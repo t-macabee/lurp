@@ -3002,11 +3002,6 @@
   ],
   "excluded": [
     {
-      "id": "excluded-minimal-api-endpoint",
-      "boundary": "minimal_api_endpoints",
-      "reason": "Program.cs app.MapGet(\"/shape\", ...) wires an endpoint to a handler; the ASP.NET Core adapter recognizes only Controller-derived types, so the route-to-handler edge is not modeled. The handler body's call to CoreApi.MinimalApiTarget is still a fact."
-    },
-    {
       "id": "excluded-hosted-service-lifecycle",
       "boundary": "di_hosted_service",
       "reason": "AddHostedService<ShapeHostedService> resolves the concrete type (Registers edge, runtime_unknown provenance) but the hosted-service activation lifecycle is not captured."

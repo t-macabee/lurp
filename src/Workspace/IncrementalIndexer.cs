@@ -159,8 +159,13 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         var extractionScopePaths = ExpandToDeclaringTypeParts(previousSnapshotId, extractionScopeSeed);
         var affectedProjects = DocumentChangeDetector.IdentifyAffectedProjects(
             solution, extractionScopePaths, workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments,
-            includeDependents: false);
+            includeDependents: fellBackToProjectScope);
         affectedProjects.UnionWith(wideProjects);
+        if (fellBackToProjectScope)
+        {
+            extractionScopeSeed.UnionWith(GetProjectDocumentPaths(workspaceInfo, affectedProjects));
+            extractionScopePaths = ExpandToDeclaringTypeParts(previousSnapshotId, extractionScopeSeed);
+        }
 
         var extractionScope = extractionScopePaths.Select(static path => new DocumentId(path)).ToHashSet();
         _output.WriteLine($"{affectedProjects.Count} affected: {string.Join(", ", affectedProjects)}");

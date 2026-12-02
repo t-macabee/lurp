@@ -74,10 +74,16 @@ internal static class DeclaredBoundaries
         ),
         new(
             "minimal_api_endpoints",
-            "Minimal API endpoints, non-controller ASP.NET Core surfaces (MapGet/MapPost, endpoint filters, " +
-            "SignalR hubs, gRPC services) and conventional routes (MapControllerRoute) are not modeled: the " +
-            "ASP.NET Core adapter recognizes only types that ASP.NET Core's ControllerFeatureProvider accepts, " +
-            "so endpoint-to-handler and conventional routes are absent from the graph."
+            "Minimal API routes are modeled for Map, MapGet, MapPost, MapPut, MapDelete, MapPatch, MapMethods and MapFallback with MapGroup prefixes. " +
+            "Lurp reads constants, static readonly field initializers, single-assignment locals, and the arguments of statically bound solution methods and the group prefixes returned by them. " +
+            "A route part that it cannot read is the segment `?`. " +
+            "No route is recorded when the handler is a delegate value that Lurp cannot resolve, or when the registration is reached only through a virtual or interface call, a delegate or reflection. " +
+            "Lurp records the route of the bound call, not the route that a source-generator interceptor registers. " +
+            "Filters added with AddEndpointFilter<T> are modeled; filter instances, filter delegates and filter factories are not."
+        ),
+        new(
+            "aspnetcore_other_endpoints",
+            "SignalR hubs (MapHub), gRPC services (MapGrpcService), health checks (MapHealthChecks), Razor Pages, static assets, other library endpoint extensions, and conventional controller routes (MapControllerRoute) are not modeled: no RoutesTo edge is recorded for them."
         ),
         new(
             "multi_target_union",

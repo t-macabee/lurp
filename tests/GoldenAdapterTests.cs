@@ -1333,6 +1333,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
     {
         var expectedIds = new[]
         {
+            "aspnetcore_other_endpoints",
             "di_external_extension",
             "di_hosted_service",
             "di_options",
