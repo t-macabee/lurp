@@ -8,11 +8,7 @@ namespace Lurp.Adapters;
 
 public sealed partial class AspNetCoreAdapter
 {
-    /// <summary>
-    ///     Test seam (D9, M08): reports each callee whose summary lookup was skipped because the
-    ///     compilation that declares it cannot contain <c>IEndpointRouteBuilder</c>.
-    /// </summary>
-    internal static readonly AsyncLocal<Action<IMethodSymbol>?> SkippedSummaryProbe = new();
+    internal static readonly AsyncLocal<Action<IMethodSymbol>?> BuiltBodyProbe = new();
 
     private sealed class MinimalRoutes(AdapterExtractionContext context, List<EdgeRecord> edges)
     {
@@ -21,6 +17,7 @@ public sealed partial class AspNetCoreAdapter
         private const int MaxSteps = 4096;
         private readonly Dictionary<IMethodSymbol, Body?> _bodies = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<IMethodSymbol, Summary> _summaries = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<IMethodSymbol, bool> _reachesDeferredRoute = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<Compilation, bool> _endpointCompilations = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<IMethodSymbol, Compilation?> _declaringCompilations = new(SymbolEqualityComparer.Default);
 
@@ -323,11 +320,7 @@ public sealed partial class AspNetCoreAdapter
                 _declaringCompilations.Add(definition, compilation);
             }
 
-            if (compilation == null || HasEndpoints(compilation))
-                return true;
-
-            SkippedSummaryProbe.Value?.Invoke(definition);
-            return false;
+            return compilation == null || HasEndpoints(compilation);
         }
 
         private Compilation? DeclaringCompilation(IMethodSymbol method)
@@ -376,6 +369,7 @@ public sealed partial class AspNetCoreAdapter
 
                 var owner = model.GetDeclaredSymbol(syntax) as IMethodSymbol ?? implementation;
                 body = CreateBody(owner, [executable]);
+                BuiltBodyProbe.Value?.Invoke(owner);
                 break;
             }
 
@@ -524,31 +518,101 @@ public sealed partial class AspNetCoreAdapter
             return summary;
         }
 
-        // Return false only when the method and its reachable helpers have no deferred calls.
-        private bool Inline(IInvocationOperation call, Frame caller, IInvocationOperation site, Budget budget,
+        // A method is worth inlining only when one of its reachable bodies has a deferred mapping
+        // call. Resolve that once, for the whole call graph, so a cycle without such a call
+        // settles to false once instead of being walked again at every call site.
+        private bool ReachesDeferredRoute(IMethodSymbol method)
+        {
+            if (_reachesDeferredRoute.TryGetValue(method, out var reaches))
+                return reaches;
+
+            // Walk only the part of the call graph that is not settled yet. A method that is
+            // already in the memo keeps its stored value, so an earlier root does not walk its
+            // subgraph again.
+            var graph = new Dictionary<IMethodSymbol, Summary>(SymbolEqualityComparer.Default);
+            var pending = new Stack<IMethodSymbol>();
+            pending.Push(method);
+            while (pending.TryPop(out var current))
+            {
+                if (graph.ContainsKey(current) || _reachesDeferredRoute.ContainsKey(current))
+                    continue;
+
+                if (!AllowsSummary(current) || !CanContainEndpoints(current) || GetBody(current) is not { } body)
+                {
+                    graph[current] = new Summary([], []);
+                    continue;
+                }
+
+                var summary = GetSummary(current, body);
+                graph[current] = summary;
+                foreach (var next in summary.Calls.Select(Definition))
+                {
+                    if (!graph.ContainsKey(next) && !_reachesDeferredRoute.ContainsKey(next))
+                        pending.Push(next);
+                }
+            }
+
+            // A method reaches a deferred route when it has one itself or calls a method that
+            // does. Seed those and mark callers over the reverse edges, so each method and each
+            // call edge is visited once and cycles settle in the same pass.
+            var callers = new Dictionary<IMethodSymbol, List<IMethodSymbol>>(SymbolEqualityComparer.Default);
+            var reachable = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+            var pendingReachable = new Stack<IMethodSymbol>();
+            foreach (var (candidate, summary) in graph)
+            {
+                if (summary.Routes.Length != 0 && reachable.Add(candidate))
+                    pendingReachable.Push(candidate);
+
+                foreach (var next in summary.Calls.Select(Definition))
+                {
+                    if (!callers.TryGetValue(next, out var list))
+                        callers[next] = list = [];
+                    list.Add(candidate);
+
+                    // A settled callee already tells whether it reaches a deferred route.
+                    if (_reachesDeferredRoute.TryGetValue(next, out var nextReaches) && nextReaches &&
+                        reachable.Add(next))
+                        pendingReachable.Push(next);
+                }
+            }
+
+            while (pendingReachable.TryPop(out var current))
+            {
+                if (!callers.TryGetValue(current, out var currentCallers))
+                    continue;
+                foreach (var caller in currentCallers)
+                {
+                    if (reachable.Add(caller))
+                        pendingReachable.Push(caller);
+                }
+            }
+
+            foreach (var candidate in graph.Keys)
+                _reachesDeferredRoute[candidate] = reachable.Contains(candidate);
+            return _reachesDeferredRoute[method];
+        }
+
+        // Emit the routes of a method that reaches a deferred call and recurse into its summary's
+        // calls. A method that is not worth inlining, or that the budget stops, contributes nothing.
+        private void Inline(IInvocationOperation call, Frame caller, IInvocationOperation site, Budget budget,
             int depth, Frame[] earlierCallers)
         {
             var method = Definition(call);
-            if (!AllowsSummary(method) || !CanContainEndpoints(method))
-                return false;
+            if (!ReachesDeferredRoute(method))
+                return;
             if (depth >= MaxDepth || ++budget.Steps > MaxSteps || !budget.Methods.Add(method))
-                return true;
+                return;
 
             try
             {
-                if (GetBody(method) is not { } body)
-                    return false;
-
+                var body = GetBody(method)!;
                 var summary = GetSummary(method, body);
-                if (summary.Routes.Length == 0 && summary.Calls.Length == 0)
-                    return false;
-
                 var frame = Bind(call, caller, body);
                 var earlierFrames = earlierCallers.Select(earlier => Bind(call, earlier, body)).ToArray();
                 foreach (var route in summary.Routes)
                 {
                     if (++budget.Steps > MaxSteps)
-                        return true;
+                        return;
                     // Keep the route at an inner site if its values resolve in that body.
                     if (earlierFrames.All(earlier => EvaluateRoute(route, earlier).Deferred))
                         Emit(EvaluateRoute(route, frame), site);
@@ -556,16 +620,8 @@ public sealed partial class AspNetCoreAdapter
 
                 // The root context of a local function is the root context of the body that declares it.
                 var innerCallers = earlierFrames.Append(new Frame(frame.Body)).ToArray();
-                var candidates = new List<IInvocationOperation>();
                 foreach (var next in summary.Calls)
-                {
-                    if (Inline(next, frame, site, budget, depth + 1, innerCallers))
-                        candidates.Add(next);
-                }
-
-                if (candidates.Count < summary.Calls.Length)
-                    _summaries[method] = summary with { Calls = candidates.ToArray() };
-                return summary.Routes.Length > 0 || candidates.Count > 0;
+                    Inline(next, frame, site, budget, depth + 1, innerCallers);
             }
             finally
             {

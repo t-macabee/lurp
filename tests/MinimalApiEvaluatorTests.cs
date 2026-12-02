@@ -501,95 +501,174 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
 
     private sealed record Extraction(string[] Routes, AnnotationRecord[] Annotations);
 
-    // D9, M08: a callee declared in a compilation without IEndpointRouteBuilder cannot bind a
-    // Minimal API registration, so its summary lookup returns empty before its body is built. The
-    // walk also stops at that compilation's own callees. Handlers of the web project still resolve.
     [Fact]
-    public async Task A12_SkipsSummaryLookupWhereTheCalleeCompilationHasNoEndpointRouting()
+    public async Task A12_SettlesCyclesThatReachADeferredMappingCall()
     {
-        const string coreSource = """
-            namespace Core;
-
-            public static class Library
-            {
-                public static string Handle(int value) => Format(value);
-                public static string Format(int value) => value.ToString();
-            }
-            """;
-        const string webSource = """
-            using Core;
-            using Microsoft.AspNetCore.Builder;
-
+        var routes = (await Extract("""
             public static class Setup
             {
+                static string Handler() => "";
+                static void A(WebApplication app, string pattern)
+                {
+                    B(app, pattern);
+                    app.MapGet(pattern, Handler);
+                }
+                static void B(WebApplication app, string pattern) => A(app, pattern);
                 public static void Register(WebApplication app)
                 {
-                    Library.Handle(1);
-                    app.MapGet("/kept", () => Library.Handle(2));
+                    A(app, "/first");
+                    B(app, "/second");
                 }
+            }
+            """)).Routes;
+        Assert.Equal(["route://GET /first", "route://GET /second"], routes.Order(StringComparer.Ordinal));
+    }
+
+    // F1: a helper cluster with no deferred mapping call must not consume the step budget before
+    // the mapping call beside it. Otherwise the 4096 steps run out in the cluster and the route is
+    // lost. Expected value written by hand from D2.
+    [Fact]
+    public async Task A12_DoesNotSpendTheStepBudgetOnAClusterWithoutADeferredMappingCall()
+    {
+        var routes = (await Extract("""
+            public static class Setup
+            {
+                static string Handler() => "";
+                static void C1(int value) { C2(value); C3(value); C4(value); C5(value); C6(value); C7(value); C8(value); }
+                static void C2(int value) { C1(value); C3(value); C4(value); C5(value); C6(value); C7(value); C8(value); }
+                static void C3(int value) { C1(value); C2(value); C4(value); C5(value); C6(value); C7(value); C8(value); }
+                static void C4(int value) { C1(value); C2(value); C3(value); C5(value); C6(value); C7(value); C8(value); }
+                static void C5(int value) { C1(value); C2(value); C3(value); C4(value); C6(value); C7(value); C8(value); }
+                static void C6(int value) { C1(value); C2(value); C3(value); C4(value); C5(value); C7(value); C8(value); }
+                static void C7(int value) { C1(value); C2(value); C3(value); C4(value); C5(value); C6(value); C8(value); }
+                static void C8(int value) { C1(value); C2(value); C3(value); C4(value); C5(value); C6(value); C7(value); }
+                static void M(WebApplication app, string pattern) => app.MapGet(pattern, Handler);
+                static void H(WebApplication app, string pattern)
+                {
+                    C1(1);
+                    M(app, pattern);
+                }
+                public static void Register(WebApplication app) => H(app, "/kept");
+            }
+            """)).Routes;
+        Assert.Equal(["route://GET /kept"], routes);
+    }
+
+    [Fact]
+    public async Task P1_SkipsCalleeBodiesWhenNeitherProjectRegistersRoutes()
+    {
+        const string libSource = """
+            public static class Lib
+            {
+                public static int Helper(int x) => Other(x);
+                private static int Other(int y) => y;
+            }
+            """;
+        const string appSource = """
+            public static class App
+            {
+                public static int Run() => Local(Lib.Helper(1));
+                private static int Local(int x) => x;
             }
             """;
 
+        var (_, builtBodies) = await ExtractAppWithBodyProbe(libSource, appSource);
+
+        Assert.Empty(builtBodies.Select(method => method.ToDisplayString()));
+    }
+
+    [Fact]
+    public async Task P1_SkipsCalleeBodiesInLibraryWithOnlyCustomMapCalls()
+    {
+        const string libSource = """
+            public static class Lib
+            {
+                public static int Helper(int x)
+                {
+                    Mapper.Map(x, x);
+                    Mapper.Map<int>(x);
+                    return Other(x);
+                }
+
+                private static int Other(int y) => y;
+            }
+
+            internal static class Mapper
+            {
+                public static void Map(object a, object b) { }
+                public static void Map<T>(object a) { }
+            }
+            """;
+        const string appSource = """
+            using Microsoft.AspNetCore.Builder;
+
+            public static class App
+            {
+                public static void Register(WebApplication app) => app.MapGet("/ping", Handler);
+                private static string Handler() => "pong";
+                public static int Run() => Lib.Helper(1);
+            }
+            """;
+
+        var (result, builtBodies) = await ExtractAppWithBodyProbe(libSource, appSource);
+
+        var route = Assert.Single(result.Edges, edge => edge.Kind == "RoutesTo");
+        Assert.Equal("route://GET /ping", route.SourceSymbolId);
+        Assert.Empty(builtBodies.Where(method => method.ContainingAssembly.Name == "Lib")
+            .Select(method => method.ToDisplayString()));
+    }
+
+    private async Task<(CompilationFactExtractor.ExtractionResult Result, List<IMethodSymbol> BuiltBodies)>
+        ExtractAppWithBodyProbe(string libSource, string appSource)
+    {
         using var workspace = new AdhocWorkspace();
         workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(),
-            Path.Combine(_root, "Referenced.slnx")));
-        var core = AddProject("Core", PlatformReferences(), coreSource);
-        var web = AddProject("Web", MinimalApiFilterOverloadTests.FrameworkReferences(), webSource,
-            new ProjectReference(core.Id));
-        Assert.Null(Assert.IsType<CSharpCompilation>(
-                await workspace.CurrentSolution.GetProject(core.Id)!.GetCompilationAsync())
-            .GetTypeByMetadataName("Microsoft.AspNetCore.Routing.IEndpointRouteBuilder"));
+            Path.Combine(_root, "Routes.slnx")));
+        var references = MinimalApiFilterOverloadTests.FrameworkReferences();
+        var lib = AddProject("Lib", libSource);
+        var app = AddProject("App", appSource, new ProjectReference(lib.Id));
+        var compilation = Assert.IsType<CSharpCompilation>(
+            await workspace.CurrentSolution.GetProject(app.Id)!.GetCompilationAsync());
+        var libReference = Assert.Single(compilation.References.OfType<CompilationReference>(),
+            reference => reference.Compilation.AssemblyName == lib.AssemblyName);
+        foreach (var projectCompilation in new[] { compilation, libReference.Compilation })
+        {
+            Assert.NotNull(projectCompilation.GetTypeByMetadataName("Microsoft.AspNetCore.Routing.IEndpointRouteBuilder"));
+            Assert.Empty(projectCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        }
 
-        var document = Assert.Single(workspace.CurrentSolution.GetProject(web.Id)!.Documents);
-        var compilation = Assert.IsType<CSharpCompilation>(await document.Project.GetCompilationAsync());
-        Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-
-        var skipped = new List<IMethodSymbol>();
-        AspNetCoreAdapter.SkippedSummaryProbe.Value = symbol => skipped.Add(symbol);
+        var builtBodies = new List<IMethodSymbol>();
+        AspNetCoreAdapter.BuiltBodyProbe.Value = builtBodies.Add;
         CompilationFactExtractor.ExtractionResult result;
         try
         {
             result = CompilationFactExtractor.ExtractAll(compilation,
-                new WorkspaceInfo(workspace.CurrentSolution, _root), "referenced", web.Name,
+                new WorkspaceInfo(workspace.CurrentSolution, _root), "routes", app.Name,
                 CompilationFactExtractor.CreateOptions());
         }
         finally
         {
-            AspNetCoreAdapter.SkippedSummaryProbe.Value = null;
+            AspNetCoreAdapter.BuiltBodyProbe.Value = null;
         }
 
         Assert.Empty(result.StageFailures);
-        var route = Assert.Single(result.Edges, edge => edge.Kind == "RoutesTo");
-        Assert.Equal("route://GET /kept", route.SourceSymbolId);
-        Assert.Equal("M:Core.Library.Handle(System.Int32)", route.TargetSymbolId.Split('|')[0]);
-        // Handle is summarized once per call site and skipped each time; Format stays untouched
-        // because the skipped compilation's bodies are never walked.
-        Assert.Equal(["Handle"], skipped.Select(method => method.Name).Distinct());
-        Assert.All(skipped, method => Assert.Equal("Core", method.ContainingAssembly.Name));
+        return (result, builtBodies);
 
-        Project AddProject(string name, MetadataReference[] references, string source,
-            params ProjectReference[] projectReferences)
+        Project AddProject(string name, string source, params ProjectReference[] projectReferences)
         {
-            var path = Path.Combine(_root, $"{name}.cs");
-            File.WriteAllText(path, source);
             var project = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
                 name, name, LanguageNames.CSharp,
                 compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-                parseOptions: new CSharpParseOptions(LanguageVersion.CSharp14),
-                metadataReferences: references));
-            workspace.AddDocument(DocumentInfo.Create(RoslynDocumentId.CreateNewId(project.Id), $"{name}.cs",
+                projectReferences: projectReferences, metadataReferences: references));
+            var fileName = name + ".cs";
+            var path = Path.Combine(_root, fileName);
+            File.WriteAllText(path, source);
+            workspace.AddDocument(DocumentInfo.Create(RoslynDocumentId.CreateNewId(project.Id), fileName,
                 filePath: path,
                 loader: TextLoader.From(TextAndVersion.Create(SourceText.From(source), VersionStamp.Create()))));
-            foreach (var reference in projectReferences)
-                Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.AddProjectReference(project.Id, reference)));
-            return workspace.CurrentSolution.GetProject(project.Id)!;
+            return project;
         }
     }
-
-    private static MetadataReference[] PlatformReferences() =>
-        [.. ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(path => MetadataReference.CreateFromFile(path))];
 
     private async Task<Extraction> Extract(string source)
     {
