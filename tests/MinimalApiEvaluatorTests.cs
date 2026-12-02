@@ -211,6 +211,34 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public async Task A12_BindsExtensionReceiverForStaticCalls()
+    {
+        var routes = (await Extract("""
+            public static class Setup
+            {
+                public static void Register(WebApplication app)
+                {
+                    Extensions.MapExt(app.MapGroup("/static-ext"), "/s");
+                    app.MapGroup("/ext").MapExt("/instance");
+                }
+            }
+            public static class Extensions
+            {
+                static string Handler() => "";
+                extension(IEndpointRouteBuilder group)
+                {
+                    public void MapExt(string pattern) => group.MapGet(pattern, Handler);
+                }
+            }
+            """)).Routes;
+        string[] expected =
+        {
+            "route://GET /ext/instance", "route://GET /static-ext/s"
+        };
+        Assert.Equal(expected.Order(StringComparer.Ordinal), routes);
+    }
+
+    [Fact]
     public async Task A12_LimitsReturnEvaluationInliningAndHandlerTraversal()
     {
         var chain = string.Join("\n", Enumerable.Range(0, 80).Select(index => $"""

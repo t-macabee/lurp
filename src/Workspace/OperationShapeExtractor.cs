@@ -806,29 +806,26 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         return null;
     }
 
-    private enum OperationTargetKind { Call, Invocation, Interceptor, MethodGroup, Read }
+    internal enum OperationTargetKind { Call, Invocation, Interceptor, MethodGroup, Read }
 
-    private readonly record struct OperationTarget(ISymbol? Symbol, SyntaxNode Syntax, OperationTargetKind Kind);
+    internal readonly record struct OperationTarget(ISymbol? Symbol, SyntaxNode Syntax, OperationTargetKind Kind);
 
-    /// <summary>Get call and method group targets before symbol ID and solution checks.</summary>
-    internal static IEnumerable<IMethodSymbol> CollectCallTargets(IEnumerable<IOperation> operations, SemanticModel model)
+    /// <summary>Adds call and method group targets before symbol ID and solution checks.</summary>
+    internal static void CollectCallTargets(
+        IOperation operation, SemanticModel model, List<OperationTarget> targets, List<IMethodSymbol> methods)
     {
-        var targets = new List<OperationTarget>();
-        foreach (var operation in operations)
+        CollectOperationTargets(operation, model, targets);
+        foreach (var (symbol, _, kind) in targets)
         {
-            CollectOperationTargets(operation, model, targets);
-            foreach (var (symbol, _, kind) in targets)
-            {
-                if (symbol is IMethodSymbol method && kind switch
-                    {
-                        OperationTargetKind.Call => IsCallTarget(method),
-                        OperationTargetKind.Invocation => IsCallTarget(method) || method.MethodKind == MethodKind.LocalFunction,
-                        OperationTargetKind.MethodGroup => method.MethodKind != MethodKind.AnonymousFunction,
-                        OperationTargetKind.Interceptor => true,
-                        _ => false
-                    })
-                    yield return method;
-            }
+            if (symbol is IMethodSymbol method && kind switch
+                {
+                    OperationTargetKind.Call => IsCallTarget(method),
+                    OperationTargetKind.Invocation => IsCallTarget(method) || method.MethodKind == MethodKind.LocalFunction,
+                    OperationTargetKind.MethodGroup => method.MethodKind != MethodKind.AnonymousFunction,
+                    OperationTargetKind.Interceptor => true,
+                    _ => false
+                })
+                methods.Add(method);
         }
     }
 

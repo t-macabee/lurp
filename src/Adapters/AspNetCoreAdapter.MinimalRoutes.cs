@@ -399,8 +399,22 @@ public sealed partial class AspNetCoreAdapter
                 BindParameter(parameter.OriginalDefinition, argument.Value);
             }
 
-            if (body.Owner.ContainingType.ExtensionParameter is { } receiver && call.Instance is { } instance)
-                bindings[receiver.OriginalDefinition] = new Value(instance, caller);
+            if (body.Owner.ContainingType.ExtensionParameter is { } receiver)
+            {
+                if (call.Instance is { } instance)
+                {
+                    bindings[receiver.OriginalDefinition] = new Value(instance, caller);
+                }
+                // A static-form call binds the outer implementation method. The receiver is not a
+                // parameter of the block method, so it arrives as argument zero of the outer method.
+                else if (body.Owner is IMethodSymbol declaration && !method.ContainingType.IsExtension &&
+                    method.Parameters.Length == declaration.Parameters.Length + 1 &&
+                    Argument(call, 0) is { } instanceArgument)
+                {
+                    bindings[receiver.OriginalDefinition] = new Value(instanceArgument, caller);
+                }
+            }
+
             return new Frame(body, bindings);
 
             void BindParameter(IParameterSymbol parameter, IOperation operation)
@@ -614,12 +628,16 @@ public sealed partial class AspNetCoreAdapter
         private IEnumerable<IMethodSymbol> CollectTargets(
             Stack<IOperation> pending, HashSet<IMethodSymbol> visited)
         {
+            var operationTargets = new List<OperationShapeExtractor.OperationTarget>();
+            var callTargets = new List<IMethodSymbol>();
             while (pending.TryPop(out var operation))
             {
                 if (context.GetDeclaringSemanticModel(operation.Syntax.SyntaxTree) is not { } model)
                     continue;
 
-                foreach (var target in OperationShapeExtractor.CollectCallTargets([operation], model))
+                callTargets.Clear();
+                OperationShapeExtractor.CollectCallTargets(operation, model, operationTargets, callTargets);
+                foreach (var target in callTargets)
                 {
                     if (target.MethodKind != MethodKind.LocalFunction)
                     {
