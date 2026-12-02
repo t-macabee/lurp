@@ -174,6 +174,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 ## Limitations
 
+- **ASP.NET Core endpoints.** Lurp models Minimal API routes and uses `?` for a route part it cannot read. It does not model SignalR, gRPC, health checks, Razor Pages or conventional controller routes.
 - **Windows and Linux only**: macOS is not tested.
 - **Multi-target projects are indexed as a union**: one snapshot per index run holds every target framework the solution declares. The declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but CLI/MCP reads do not surface the per-symbol set, so a member present in only one target framework cannot be told apart by a consumer from one present in all of them.
 - **Source generators.** Lurp indexes C# output from source generators as generated documents. Use `--include-generated` to include them in reads that hide generated code by default. Lurp omits generator diagnostics and does not map generated code back to its inputs. Lurp indexes gitignored compile items. It excludes compile items under `bin/` and `obj/` and counts them in `excluded_document` completeness rows.

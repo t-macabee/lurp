@@ -493,7 +493,7 @@ def draw_routing_surface(svg, index, top, drawn):
                 col.append(("node", (child, head)))
     col_w = min(480, 1420 // max(len(columns), 1))
     height = 60 + max(len(c) for c in columns) * row_h + 20
-    svg.region(20, top, 1460, height, "Routing surface · controllers that own routes, under their in-solution bases")
+    svg.region(20, top, 1460, height, "Routing surface · types that own route handlers, under their in-solution bases")
 
     # Links between columns run in a lane above the first row, so they never cross a label.
     lane = top + 50
@@ -678,7 +678,7 @@ def render(index, log, info, style, out_path, contract):
         ledger("Inherits: class hierarchy", names, index.of_kind("Inherits")),
         ledger("Implements: interface contracts", names, index.of_kind("Implements")),
         ledger("MapsTo: EF Core entity mappings", names, index.of_kind("MapsTo")),
-        ledger("RoutesTo: ASP.NET route → action", names, index.of_kind("RoutesTo")),
+        ledger("RoutesTo: ASP.NET route → handler", names, index.of_kind("RoutesTo")),
     ]
     file_rows = [[td(str(i), "mono muted"), td(esc(shown_path(info, path)), "mono"), td(num(n), "num")] for i, (path, n) in enumerate(index.files, 1)]
     ledgers.append(f'    <details class="ledger">\n      <summary><span>All {num(len(index.files))} indexed files, by declaration count</span></summary>\n'
@@ -733,7 +733,7 @@ def render(index, log, info, style, out_path, contract):
         {svg}
       </div>
     </div>
-    <p class="chart-footnote">This view draws {num(drawn_count)} of the {num(total_symbols)} indexed symbols: the registration sites outside test projects and the types they register, the controllers that own routes and their in-solution bases, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
+    <p class="chart-footnote">This view draws {num(drawn_count)} of the {num(total_symbols)} indexed symbols: the registration sites outside test projects and the types they register, the types that own route handlers and their in-solution bases, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
   </section>
 
   <section class="stats-grid">

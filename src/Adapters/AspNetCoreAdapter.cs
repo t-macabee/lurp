@@ -9,11 +9,11 @@ namespace Lurp.Adapters;
 
 public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
 {
-    private const string AdapterVersion = "aspnetcore-v4";
+    private const string AdapterVersion = "aspnetcore-v5";
 
     public string Name => "ASP.NET Core";
     public string Version => AdapterVersion;
-    public string Description => "ASP.NET Core controller action routes and middleware";
+    public string Description => "ASP.NET Core controller action routes, Minimal API routes, middleware and endpoint filters";
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {

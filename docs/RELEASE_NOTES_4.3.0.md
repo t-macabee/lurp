@@ -21,6 +21,12 @@ is part of the snapshot's configuration identity. Compiler diagnostics follow th
 same mode: `CS8019` ("Unnecessary using directive") now appears only when XML
 documentation output is enabled (`GenerateDocumentationFile=true`).
 
+## Minimal API routes
+
+Lurp recognizes `MapGet`, `MapPost`, `MapPut`, `MapDelete`, `MapPatch`, `MapMethods`, `Map`, `MapFallback` and `MapGroup` registrations. Route IDs use `route://<METHOD> /<template>`. Lurp joins group prefixes and the endpoint pattern, and uses `?` for a part or verb it cannot read. A route points to a named handler or to solution callees of an anonymous handler. Its site is the mapping call or the outermost inlined helper call.
+
+Lurp records the construction and entry-point calls of endpoint filters. MVC activation now identifies the concrete controller when it inherits its actions. This can change `--include-public` dead-candidate results to `framework_convention`.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |
