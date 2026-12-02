@@ -483,7 +483,7 @@ internal sealed class DeadCandidateStore
                 convention_edges(kind, source_id, target_id) AS MATERIALIZED (
                     SELECT kind, source_symbol_id, target_symbol_id
                     FROM edges
-                    WHERE snapshot_id = @snapshotId AND kind IN (@mapsTo, @registers, @handles, @routesTo)
+                    WHERE snapshot_id = @snapshotId AND kind IN (@mapsTo, @registers, @handles)
                 ),
                 mappings(source_id, target_id) AS MATERIALIZED (
                     SELECT source_id, target_id FROM convention_edges WHERE kind = @mapsTo
@@ -507,6 +507,7 @@ internal sealed class DeadCandidateStore
                 (kind = 'serialization_contract' AND (value = 'included' OR value LIKE 'name=%'))
                 OR (kind = 'options_binding' AND value = 'configured')
                 OR kind = 'unmodeled_mediatr_pattern'
+                OR (kind = 'framework_activation' AND value = 'mvc_controller')
             )
             UNION ALL
             SELECT DISTINCT kind, target_id FROM convention_edges WHERE kind <> @mapsTo;
@@ -516,7 +517,6 @@ internal sealed class DeadCandidateStore
         cmd.Parameters.AddWithValue("@inherits", nameof(EdgeKind.Inherits));
         cmd.Parameters.AddWithValue("@registers", nameof(EdgeKind.Registers));
         cmd.Parameters.AddWithValue("@handles", nameof(EdgeKind.Handles));
-        cmd.Parameters.AddWithValue("@routesTo", nameof(EdgeKind.RoutesTo));
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -529,10 +529,11 @@ internal sealed class DeadCandidateStore
                 case "serialization_contract": facts.SerializationTargets.Add(symbolId); break;
                 case "options_binding": facts.OptionsTypes.Add(symbolId); break;
                 case "unmodeled_mediatr_pattern": facts.UnmodeledMediatRTypes.Add(symbolId); break;
+                case "framework_activation":
                 case nameof(EdgeKind.Registers) when symbolId.StartsWith("T:", StringComparison.Ordinal):
                     facts.FrameworkActivatedTypes.Add(symbolId);
                     break;
-                case nameof(EdgeKind.Handles) or nameof(EdgeKind.RoutesTo):
+                case nameof(EdgeKind.Handles):
                     if (SymbolId.DeriveContainingTypeSymbolId(symbolId) is { } typeId)
                         facts.FrameworkActivatedTypes.Add(typeId);
                     break;
@@ -1087,7 +1088,8 @@ internal sealed class DeadCandidateStore
 
     private static bool IsFrameworkConvention(CandidateFacts cand, ConventionFacts conventions)
     {
-        if (conventions.UnmodeledMediatRTypes.Contains(cand.SymbolId))
+        if (conventions.FrameworkActivatedTypes.Contains(cand.SymbolId) ||
+            conventions.UnmodeledMediatRTypes.Contains(cand.SymbolId))
             return true;
 
         var memberId = cand.AssociatedSymbolId ?? cand.SymbolId;

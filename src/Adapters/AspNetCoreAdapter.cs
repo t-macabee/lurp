@@ -18,6 +18,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
         var edges = new List<EdgeRecord>();
+        var annotations = new List<AnnotationRecord>();
 
         foreach (var type in context.GetAllNamedTypes())
         {
@@ -28,6 +29,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
                 continue;
 
             var overridden = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+            var edgeCount = edges.Count;
 
             for (var current = type; current != null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
             {
@@ -48,14 +50,20 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
                     ProcessControllerAction(type, method, context, edges);
                 }
             }
+
+            if (edges.Count > edgeCount &&
+                context.LocationResolver.Resolve(type).path is { Length: > 0 } documentPath &&
+                context.MakeSymbolId(type) is { } typeId)
+                annotations.Add(new AnnotationRecord(typeId, "framework_activation", "mvc_controller", documentPath));
         }
 
         ExtractBodyEdges(context, edges);
-        return edges;
+        return new AdapterExtractionResult(edges, annotations);
     }
 
     private const string MiddlewareExtensions = "Microsoft.AspNetCore.Builder.UseMiddlewareExtensions";
     private const string EndpointRouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
+    private const string EndpointFilter = "Microsoft.AspNetCore.Http.IEndpointFilter";
 
     private static void ExtractBodyEdges(AdapterExtractionContext context, List<EdgeRecord> edges)
     {
@@ -76,8 +84,16 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
             var calls = body?.Calls ?? operations.SelectMany(root => root.DescendantsAndSelf()).OfType<IInvocationOperation>();
             foreach (var call in calls)
             {
-                if (ClassifyCall(call.TargetMethod, hasMiddleware, hasEndpoints) == FrameworkCall.Middleware)
-                    AddMiddlewareEdges(call, ownerId, context, edges);
+                switch (ClassifyCall(call.TargetMethod, hasMiddleware, hasEndpoints))
+                {
+                    case FrameworkCall.Middleware:
+                        AddMiddlewareEdges(call, ownerId, context, edges);
+                        break;
+                    case FrameworkCall.AddEndpointFilter:
+                        AddActivationEdges(call.TargetMethod.TypeArguments[^1], call, ownerId, context, edges,
+                            type => EndpointFilterInvokers(type, context));
+                        break;
+                }
                 if (body != null)
                     routes!.Record(call, body);
             }
@@ -132,7 +148,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
             case "AddEndpointFilter":
                 return FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Http.EndpointFilterExtensions") &&
                     method.IsGenericMethod && parameters.Length == 1 &&
-                    method.TypeParameters[^1].ConstraintTypes.Any(type => FrameworkTypes.Is(type, "Microsoft.AspNetCore.Http.IEndpointFilter"))
+                    method.TypeParameters[^1].ConstraintTypes.Any(type => FrameworkTypes.Is(type, EndpointFilter))
                     ? FrameworkCall.AddEndpointFilter : FrameworkCall.None;
             case "MapGet":
             case "MapPost":
@@ -206,7 +222,13 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
     {
         var middleware = call.TargetMethod.TypeArguments.FirstOrDefault() ??
             (call.Arguments.FirstOrDefault(a => a.Parameter?.Name == "middleware")?.Value as ITypeOfOperation)?.TypeOperand;
-        if (middleware is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type ||
+        AddActivationEdges(middleware, call, ownerId, context, edges, MiddlewareInvokers);
+    }
+
+    private static void AddActivationEdges(ITypeSymbol? activationType, IInvocationOperation call, string ownerId,
+        AdapterExtractionContext context, List<EdgeRecord> edges, Func<INamedTypeSymbol, IEnumerable<IMethodSymbol>> getInvokers)
+    {
+        if (activationType is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type ||
             !context.IsSolutionSymbol(type) || context.MakeSymbolId(type) is not { } typeId)
             return;
 
@@ -214,14 +236,22 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         edges.Add(context.MakeEdge(ownerId, typeId, nameof(EdgeKind.Constructs),
             Provenance.FrameworkDerived, AdapterVersion, location));
 
-        var methods = MiddlewareInvokers(type);
-        foreach (var method in methods.Concat(type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared &&
+        foreach (var method in getInvokers(type).Concat(type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared &&
                      c.DeclaredAccessibility == Accessibility.Public)))
         {
             if (context.MakeSymbolId(method) is { } methodId)
                 edges.Add(context.MakeEdge(ownerId, methodId, nameof(EdgeKind.Calls),
                     Provenance.FrameworkDerived, AdapterVersion, location));
         }
+    }
+
+    private static IEnumerable<IMethodSymbol> EndpointFilterInvokers(INamedTypeSymbol type, AdapterExtractionContext context)
+    {
+        var contract = type.AllInterfaces.FirstOrDefault(i => FrameworkTypes.Is(i, EndpointFilter));
+        if (contract?.GetMembers("InvokeAsync").FirstOrDefault() is { } member &&
+            type.FindImplementationForInterfaceMember(member) is IMethodSymbol method &&
+            context.IsSolutionSymbol(method))
+            yield return method;
     }
 
     private static IEnumerable<IMethodSymbol> MiddlewareInvokers(INamedTypeSymbol type)
