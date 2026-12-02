@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Endpoints/Endpoints.csproj" />
+  <Project Path="Web/Web.csproj" />
+</Solution>

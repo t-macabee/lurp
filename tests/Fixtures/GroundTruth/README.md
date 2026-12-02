@@ -126,6 +126,40 @@ are committed. Index output belongs outside the fixture tree.
 The `SourceGenerators` corpus checks the C# output that Roslyn generates from
 its inputs. The corpora have no Razor markup inputs.
 
+## Minimal API routes
+
+`MinimalApis` covers direct, grouped, and cross-project endpoint registrations,
+endpoint filters, and MVC routes. `MinimalApisFallback` has two callers of
+`Leaf.MakeGroup` in `Endpoints`. The `Web` project calls one of them through
+`Facade`. Change the `"/before"` constant in `Leaf.cs` to test project widening.
+
+Both solutions restored on scratch copies with all NuGet sources disabled.
+On a fresh copy of `MinimalApis`, run this command from the solution directory
+with `LURP_MINIMAL_API_ROUTE` unset:
+
+```sh
+dotnet run --project Web -p:EnableRequestDelegateGenerator=false -- --lurp-endpoints
+```
+
+Each line gives the raw route template, HTTP methods, handler, and order,
+separated by tabs. A `-` in the handler field means there is no method metadata.
+The run produced 29 lines. Each line matched the path and method set in the
+Design section 6 oracle table. The table below records the comparison in
+output order.
+
+| Output lines | Design rows, in output order |
+| --- | --- |
+| 1–4 | R15, R16, R17, R20 |
+| 5–9 | R1, R2, R3, R4, R5 |
+| 10–13 | R6, R7, R8, R9 |
+| 14–18 | R10, R11, R12, R13, R14 |
+| 19–22 | R21, R25, R18, R19 |
+| 23–27 | R22 GET, R22 DELETE, R23 GET, R23 DELETE, R24 |
+| 28–29 | R26, R27 |
+
+R8 reported `Handlers.SecondChoice`. R14 had no method metadata. R10 and R11
+had order `2147483647`. All other lines had order `0`.
+
 ## Measured while building the corpus (2026-10-03, local Release build)
 
 Recorded before the Phase 7 fixes; only the items needed to review the golden are
