@@ -734,6 +734,62 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
         }, activation);
     }
 
+    private const string LeafWebSource = """
+        public static class Setup
+        {
+            public static void Register(WebApplication app) => Leaf.Register(app);
+        }
+        """;
+
+    [Fact]
+    public async Task P2_Guard_ReadsUnicodeEscapedRouteNameFromARouteFreeProject()
+    {
+        const string leaf = """
+            public static class Leaf
+            {
+                public static void Register(IEndpointRouteBuilder builder) => builder.\u004dapGet("/escaped", Handler);
+                private static string Handler() => "";
+            }
+            """;
+
+        var result = await ExtractProjectChain(("Leaf", leaf), ("Web", LeafWebSource));
+
+        Assert.Equal("route://GET /escaped", Assert.Single(GetRoutes(result)));
+    }
+
+    [Fact]
+    public async Task P2_Guard_ReadsRouteNameWithFormattingCharacterFromARouteFreeProject()
+    {
+        // U+200B is a formatting character. The compiler drops it from the identifier value.
+        var leaf = """
+            public static class Leaf
+            {
+                public static void Register(IEndpointRouteBuilder builder) => builder.Ma@@pGet("/formatted", Handler);
+                private static string Handler() => "";
+            }
+            """.Replace("@@", "\u200B");
+
+        var result = await ExtractProjectChain(("Leaf", leaf), ("Web", LeafWebSource));
+
+        Assert.Equal("route://GET /formatted", Assert.Single(GetRoutes(result)));
+    }
+
+    [Fact]
+    public async Task P2_Guard_IgnoresBareMapHelperInARouteFreeProject()
+    {
+        const string leaf = """
+            public static class Leaf
+            {
+                public static void Register(IEndpointRouteBuilder builder) => Map("/helper");
+                private static void Map(string path) { }
+            }
+            """;
+
+        var result = await ExtractProjectChain(("Leaf", leaf), ("Web", LeafWebSource));
+
+        Assert.Empty(GetRoutes(result));
+    }
+
     private async Task<(CompilationFactExtractor.ExtractionResult Result, List<IMethodSymbol> BuiltBodies)>
         ExtractAppWithBodyProbe(string libSource, string appSource)
     {
