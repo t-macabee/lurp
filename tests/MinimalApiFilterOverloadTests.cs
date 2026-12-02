@@ -115,8 +115,11 @@ public sealed class MinimalApiFilterOverloadTests : IDisposable
         var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
         var pack = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", "packs", "Microsoft.AspNetCore.App.Ref"));
         var framework = Directory.EnumerateDirectories(pack)
-            .Select(path => Path.Combine(path, "ref", "net10.0"))
-            .Where(Directory.Exists).OrderDescending(StringComparer.Ordinal).First();
+            .Select(path => (Path: path, Version: Version.TryParse(Path.GetFileName(path), out var version) ? version : null))
+            .Where(item => item.Version != null)
+            .OrderByDescending(item => item.Version)
+            .Select(item => Path.Combine(item.Path, "ref", "net10.0"))
+            .First(Directory.Exists);
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
         return platform.Concat(Directory.EnumerateFiles(framework, "*.dll"))

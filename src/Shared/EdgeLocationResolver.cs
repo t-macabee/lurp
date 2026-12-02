@@ -28,9 +28,11 @@ public sealed class EdgeLocationResolver
         WorkspaceDocumentLookup = workspaceDocumentLookup;
     }
 
+    // Site lookup stays inside the current compilation. The workspace fallback exists only for
+    // building the IDs of file-scoped symbols (SymbolIdFactory.Make); using it here would let a
+    // foreign project's tree count as in scope and site an edge outside this project.
     internal DocumentId? ResolveDocumentId(SyntaxTree? tree) =>
-        tree == null ? null :
-        DocumentIds.TryGetValue(tree, out var id) ? id : WorkspaceDocumentLookup?.Invoke(tree);
+        tree == null ? null : DocumentIds.TryGetValue(tree, out var id) ? id : null;
 
     public (string? path, int? sl, int? sc, int? el, int? ec) Resolve(Location location)
     {

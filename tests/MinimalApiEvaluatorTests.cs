@@ -1,3 +1,4 @@
+using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -16,7 +17,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
     [Fact]
     public async Task A12_ReadsTemplatesVerbsAndHandlers()
     {
-        var routes = await Extract("""
+        var routes = (await Extract("""
             public static class Setup
             {
                 static readonly string Prefix = "/readonly/";
@@ -49,7 +50,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
                 }
                 static Func<string> Changing() => Handler;
             }
-            """);
+            """)).Routes;
         string[] expected =
         {
             "route://? /null", "route://? /spread", "route://? /unknown", "route://ANY /?", "route://ANY /{*path:nonfile}",
@@ -62,7 +63,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
     [Fact]
     public async Task A12_UsesOnlyInitializersWithoutOtherWrites()
     {
-        var routes = await Extract("""
+        var routes = (await Extract("""
             public static class Setup
             {
                 static RouteGroupBuilder Field = null!;
@@ -93,7 +94,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
                     app.UseEndpoints(endpoints => endpoints.MapGet("/legacy", Handler));
                 }
             }
-            """);
+            """)).Routes;
         string[] expected =
         {
             "route://GET /?", "route://GET /?/alias", "route://GET /?/assignment",
@@ -105,7 +106,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
     [Fact]
     public async Task A12_UsesStaticDispatchAndChecksEveryReturn()
     {
-        var routes = await Extract("""
+        var routes = (await Extract("""
             public class Base
             {
                 public virtual RouteGroupBuilder Group(WebApplication app) => app.MapGroup("/base");
@@ -149,7 +150,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
                     Nested(app).MapGet("/lambda-boundary", Handler);
                 }
             }
-            """);
+            """)).Routes;
         string[] expected =
         {
             "route://GET /?/cycle", "route://GET /?/open", "route://GET /closed/sealed-override",
@@ -162,7 +163,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
     [Fact]
     public async Task A12_MapsOnlyBoundDeferredCallsAndFollowsLocalHandlers()
     {
-        var routes = await Extract("""
+        var routes = (await Extract("""
             public interface ISetup
             {
                 void Add(IEndpointRouteBuilder group);
@@ -200,7 +201,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
                     public void AddFromBlock(string pattern) => group.MapGet(pattern, Handler);
                 }
             }
-            """);
+            """)).Routes;
         string[] expected =
         {
             "route://GET /app", "route://GET /bound/generic", "route://GET /ext/block", "route://GET /handler"
@@ -217,7 +218,7 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
             """));
         var locals = string.Join("\n", Enumerable.Range(0, 80).Select(index =>
             $"string Local{index}() => Local{index + 1}();"));
-        var routes = await Extract($$"""
+        var routes = (await Extract($$"""
             public static class Setup
             {
                 static string Handler() => "";
@@ -233,15 +234,15 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
                     string Local80() => Handler();
                 }
             }
-            """);
-        Assert.Equal("route://GET /?/leaf", Assert.Single(routes));
+            """)).Routes;
+        Assert.Equal(["route://GET /?/leaf", "route://GET /local"], routes.Order(StringComparer.Ordinal));
     }
 
     [Fact]
     public async Task A12_LargeGroupBodyDegradesToUnknownAndKeepsTheHandler()
     {
         var statements = string.Concat(Enumerable.Repeat("Environment.GetEnvironmentVariable(\"IGNORE\");\n", 4200));
-        var routes = await Extract($$"""
+        var routes = (await Extract($$"""
             public static class Setup
             {
                 static RouteGroupBuilder Group(WebApplication app)
@@ -252,21 +253,129 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
                 static string Handle() => "";
                 public static void Register(WebApplication app) => Group(app).MapGet("/item", Handle);
             }
-            """);
+            """)).Routes;
         Assert.Equal("route://GET /?/item", Assert.Single(routes));
     }
 
     [Fact]
     public async Task A12_ConcreteControllerWithoutActionsHasNoRoute()
     {
-        Assert.Empty(await Extract("""
+        var extraction = await Extract("""
             [Microsoft.AspNetCore.Mvc.Route("empty")]
             public class EmptyController : Microsoft.AspNetCore.Mvc.ControllerBase
             {
                 [Microsoft.AspNetCore.Mvc.NonAction]
                 public string Helper() => "";
             }
-            """));
+            """);
+        Assert.Empty(extraction.Routes);
+        Assert.Empty(extraction.Annotations);
+    }
+
+    [Fact]
+    public async Task A12_BindsLocalFunctionParametersAtEachCall()
+    {
+        var extraction = await Extract("""
+            public static class Setup
+            {
+                static string Handler() => "";
+                public static void Helper(IEndpointRouteBuilder e)
+                {
+                    void Local(IEndpointRouteBuilder x) => x.MapGet("/local", Handler);
+                    Local(e);
+                }
+                public static void Register(WebApplication app) => Helper(app.MapGroup("/g"));
+            }
+            """);
+        Assert.Equal(["route://GET /g/local"], extraction.Routes);
+    }
+
+    [Fact]
+    public async Task A12_FollowsCapturingLocalFunctionBodies()
+    {
+        var extraction = await Extract("""
+            public static class Setup
+            {
+                static string Handler() => "";
+                public static void Capture(IEndpointRouteBuilder e)
+                {
+                    void L() => e.MapGet("/cap", Handler);
+                    L();
+                }
+                public static void Register(WebApplication app) => Capture(app.MapGroup("/c"));
+            }
+            """);
+        Assert.Equal(["route://GET /c/cap"], extraction.Routes);
+    }
+
+    // D4, D6: a local function reads captured values of the body that declares it, and its own
+    // parameters bind at each call. Hand derivation: Capture gets "/c" and L binds p = "/a", so the
+    // route is /c/a at the Register call. Register binds g = "/g" and p = "/b", so the route is /g/b.
+    [Fact]
+    public async Task A12_LocalFunctionReadsCapturedValuesAndItsParameters()
+    {
+        var extraction = await Extract("""
+            public static class Setup
+            {
+                static string Handler() => "";
+                public static void Capture(IEndpointRouteBuilder e)
+                {
+                    void L(string p) => e.MapGet(p, Handler);
+                    L("/a");
+                }
+                public static void Register(WebApplication app)
+                {
+                    Capture(app.MapGroup("/c"));
+                    var g = app.MapGroup("/g");
+                    void M(string p) => g.MapGet(p, Handler);
+                    M("/b");
+                }
+            }
+            """);
+        Assert.Equal(["route://GET /c/a", "route://GET /g/b"], extraction.Routes);
+    }
+
+    // D4: the definition part of a partial method can hold a parameter default and no body.
+    // The inlined body is the implementation part, in either source order of the two parts.
+    // Hand derivation: p takes its default "/d".
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A12_InlinesThePartialImplementationWhenTheDefinitionHasADefault(bool definitionFirst)
+    {
+        const string definition = """static partial void Map(IEndpointRouteBuilder e, string p = "/d");""";
+        const string implementation = "static partial void Map(IEndpointRouteBuilder e, string p) { e.MapGet(p, Handler); }";
+        var (first, second) = definitionFirst ? (definition, implementation) : (implementation, definition);
+        var extraction = await Extract($$"""
+            public static partial class Setup
+            {
+                static string Handler() => "";
+                {{first}}
+                {{second}}
+                public static void Register(WebApplication app) => Map(app.MapGroup("/g"));
+            }
+            """);
+        Assert.Equal(["route://GET /g/d"], extraction.Routes);
+    }
+
+    // D5: every solution target of an anonymous handler gets an edge, however large the handler.
+    // Target is the only solution target, so the route exists only when the walk reaches it.
+    [Fact]
+    public async Task A12_KeepsTheTargetsOfALargeHandler()
+    {
+        var statements = string.Concat(Enumerable.Repeat("Environment.GetEnvironmentVariable(\"IGNORE\");\n", 1500));
+        var extraction = await Extract($$"""
+            public static class Setup
+            {
+                static string Target() => "";
+                public static void Register(WebApplication app) => app.MapGet("/big", () =>
+                {
+                    {{statements}}
+                    return Target();
+                });
+            }
+            """);
+        Assert.Equal(["route://GET /big"], extraction.Routes);
     }
 
     [Fact]
@@ -361,7 +470,9 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
             """;
     }
 
-    private async Task<string[]> Extract(string source)
+    private sealed record Extraction(string[] Routes, AnnotationRecord[] Annotations);
+
+    private async Task<Extraction> Extract(string source)
     {
         const string imports = """
             using System;
@@ -389,7 +500,9 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
         var result = CompilationFactExtractor.ExtractAll(compilation, new WorkspaceInfo(workspace.CurrentSolution, _root),
             "routes", project.Name, CompilationFactExtractor.CreateOptions());
         Assert.Empty(result.StageFailures);
-        return result.Edges.Where(edge => edge.Kind == "RoutesTo").Select(edge => edge.SourceSymbolId)
-            .Distinct().Order(StringComparer.Ordinal).ToArray();
+        return new Extraction(
+            result.Edges.Where(edge => edge.Kind == "RoutesTo").Select(edge => edge.SourceSymbolId)
+                .Distinct().Order(StringComparer.Ordinal).ToArray(),
+            result.Annotations.ToArray());
     }
 }

@@ -81,10 +81,13 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
             var operations = roots.SelectMany(node =>
                 ExecutableRoots.Operations(node, context.GetSemanticModel(node.SyntaxTree))).ToArray();
             var body = routes == null ? null : MinimalRoutes.CreateBody(owner, operations);
+            if (body != null)
+                routes!.Register(body);
             var calls = body?.Calls ?? operations.SelectMany(root => root.DescendantsAndSelf()).OfType<IInvocationOperation>();
             foreach (var call in calls)
             {
-                switch (ClassifyCall(call.TargetMethod, hasMiddleware, hasEndpoints))
+                var kind = ClassifyCall(call.TargetMethod, hasMiddleware, hasEndpoints);
+                switch (kind)
                 {
                     case FrameworkCall.Middleware:
                         AddMiddlewareEdges(call, ownerId, context, edges);
@@ -95,7 +98,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
                         break;
                 }
                 if (body != null)
-                    routes!.Record(call, body);
+                    routes!.Record(call, body, kind);
             }
         }
     }

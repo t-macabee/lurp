@@ -23,6 +23,7 @@ public sealed partial class AspNetCoreAdapter
             public List<IInvocationOperation> Calls { get; } = [];
             public Dictionary<ILocalSymbol, IOperation> Initializers { get; } = new(SymbolEqualityComparer.Default);
             public HashSet<IParameterSymbol> EndpointParameters { get; } = new(SymbolEqualityComparer.Default);
+            public HashSet<IParameterSymbol> LocalFunctionParameters { get; } = new(SymbolEqualityComparer.Default);
         }
 
         private sealed record Frame(Body Body, Dictionary<IParameterSymbol, Value>? Bindings = null);
@@ -63,6 +64,10 @@ public sealed partial class AspNetCoreAdapter
                             UnwrapHandler(Argument(call, 1)) is IAnonymousFunctionOperation lambda)
                             body.EndpointParameters.Add(lambda.Symbol.Parameters[0].OriginalDefinition);
                         break;
+                    case ILocalFunctionOperation localFunction:
+                        foreach (var parameter in localFunction.Symbol.Parameters)
+                            body.LocalFunctionParameters.Add(parameter.OriginalDefinition);
+                        break;
                 }
             }
 
@@ -71,10 +76,22 @@ public sealed partial class AspNetCoreAdapter
             return body;
         }
 
-        public void Record(IInvocationOperation call, Body body)
+        // Reuse a main-walk body only when it holds the method's own body. Another root of the
+        // same owner (a parameter default of a partial definition part) is not the inlined body.
+        public void Register(Body body)
+        {
+            if (body.Owner is IMethodSymbol method && body.Roots.Any(root => root is IMethodBodyOperation))
+                _bodies.TryAdd(BodyKey(method), body);
+        }
+
+        // A call binds the definition part of a partial method; its body is the implementation part.
+        private static IMethodSymbol BodyKey(IMethodSymbol method) =>
+            (method.PartialImplementationPart ?? method).OriginalDefinition;
+
+        public void Record(IInvocationOperation call, Body body, FrameworkCall kind)
         {
             var frame = new Frame(body);
-            if (Kind(call) == FrameworkCall.Route)
+            if (kind == FrameworkCall.Route)
             {
                 Emit(EvaluateRoute(call, frame), call);
                 return;
@@ -89,17 +106,8 @@ public sealed partial class AspNetCoreAdapter
         private static IMethodSymbol Definition(IInvocationOperation call) =>
             (call.TargetMethod.ReducedFrom ?? call.TargetMethod).OriginalDefinition;
 
-        private static IOperation? Argument(IInvocationOperation call, int ordinal)
-        {
-            if (call.TargetMethod.ReducedFrom != null)
-            {
-                if (ordinal == 0)
-                    return call.Instance;
-                ordinal--;
-            }
-
-            return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
-        }
+        private static IOperation? Argument(IInvocationOperation call, int ordinal) =>
+            call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
 
         private static IOperation? UnwrapHandler(IOperation? operation)
         {
@@ -192,7 +200,7 @@ public sealed partial class AspNetCoreAdapter
                         return Array.Empty<string>();
                     if (frame.Bindings?.TryGetValue(parameter, out var bound) == true)
                         return Evaluate(bound.Operation, bound.Frame, kind, budget, depth + 1);
-                    if (IsBodyParameter(parameter, frame.Body.Owner))
+                    if (IsBodyParameter(parameter, frame.Body))
                         budget.Deferred = true;
                     return null;
                 case IFieldReferenceOperation { Field.IsStatic: true, Field.IsReadOnly: true } field
@@ -276,12 +284,17 @@ public sealed partial class AspNetCoreAdapter
                     FrameworkTypes.Is(contract, "Microsoft.AspNetCore.Builder.IEndpointConventionBuilder")) ||
                 type is ITypeParameterSymbol nested && HasConventionConstraint(nested));
 
-        private static bool IsBodyParameter(IParameterSymbol parameter, ISymbol owner) =>
-            owner is IMethodSymbol method &&
-            (method.Parameters.Any(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, parameter)) ||
-             SymbolEqualityComparer.Default.Equals(method.ContainingType.ExtensionParameter?.OriginalDefinition, parameter) ||
-             SymbolEqualityComparer.Default.Equals(method.PartialDefinitionPart?.Parameters.ElementAtOrDefault(parameter.Ordinal),
-                 parameter));
+        private static bool IsBodyParameter(IParameterSymbol parameter, Body body)
+        {
+            if (body.LocalFunctionParameters.Contains(parameter))
+                return true;
+
+            return body.Owner is IMethodSymbol method &&
+                (method.Parameters.Any(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, parameter)) ||
+                 SymbolEqualityComparer.Default.Equals(method.ContainingType.ExtensionParameter?.OriginalDefinition, parameter) ||
+                 SymbolEqualityComparer.Default.Equals(method.PartialDefinitionPart?.Parameters.ElementAtOrDefault(parameter.Ordinal),
+                     parameter));
+        }
 
         private bool CanInline(IInvocationOperation call)
         {
@@ -292,10 +305,10 @@ public sealed partial class AspNetCoreAdapter
 
         private Body? GetBody(IMethodSymbol method)
         {
-            if (_bodies.TryGetValue(method, out var body))
+            var implementation = BodyKey(method);
+            if (_bodies.TryGetValue(implementation, out var body))
                 return body;
 
-            var implementation = method.PartialImplementationPart ?? method;
             foreach (var reference in implementation.DeclaringSyntaxReferences)
             {
                 var syntax = reference.GetSyntax();
@@ -317,27 +330,24 @@ public sealed partial class AspNetCoreAdapter
                 break;
             }
 
-            _bodies.Add(method, body);
+            _bodies.Add(implementation, body);
             return body;
         }
 
         private static Frame Bind(IInvocationOperation call, Frame caller, Body body)
         {
             var method = Definition(call);
+            if (method.MethodKind == MethodKind.LocalFunction)
+                return BindLocalFunction(call, caller);
+
             var bindings = new Dictionary<IParameterSymbol, Value>(SymbolEqualityComparer.Default);
             foreach (var argument in call.Arguments)
             {
                 if (argument.Parameter is not { } parameter)
                     continue;
 
-                var original = call.TargetMethod.ReducedFrom == null ? parameter.OriginalDefinition :
-                    method.Parameters.FirstOrDefault(candidate => candidate.Name == parameter.Name);
-                if (original != null)
-                    BindParameter(original, argument.Value);
+                BindParameter(parameter.OriginalDefinition, argument.Value);
             }
-
-            if (call.TargetMethod.ReducedFrom != null && call.Instance is { } reducedReceiver)
-                BindParameter(method.Parameters[0], reducedReceiver);
 
             if (body.Owner.ContainingType.ExtensionParameter is { } receiver && call.Instance is { } instance)
                 bindings[receiver.OriginalDefinition] = new Value(instance, caller);
@@ -352,6 +362,23 @@ public sealed partial class AspNetCoreAdapter
                     declaration.Parameters.FirstOrDefault(candidate => candidate.Name == name) is { } declared)
                     bindings[declared.OriginalDefinition] = new Value(operation, caller);
             }
+        }
+
+        // Only the body that declares a local function can call it, so the caller's frame holds the
+        // captured locals and parameters. Keep that frame and add the local function's parameters.
+        // The local function and its caller share one compilation, so the parameter symbols match.
+        private static Frame BindLocalFunction(IInvocationOperation call, Frame caller)
+        {
+            var bindings = caller.Bindings == null
+                ? new Dictionary<IParameterSymbol, Value>(SymbolEqualityComparer.Default)
+                : new Dictionary<IParameterSymbol, Value>(caller.Bindings, SymbolEqualityComparer.Default);
+            foreach (var argument in call.Arguments)
+            {
+                if (argument.Parameter is { } parameter)
+                    bindings[parameter.OriginalDefinition] = new Value(argument.Value, caller);
+            }
+
+            return caller with { Bindings = bindings };
         }
 
         private string[]? EvaluateReturns(IInvocationOperation call, Frame caller, Budget budget, int depth)
@@ -388,14 +415,15 @@ public sealed partial class AspNetCoreAdapter
             }
         }
 
-        private static IEnumerable<IOperation> Walk(IOperation root, bool includeLambdas)
+        private static IEnumerable<IOperation> Walk(IOperation root, bool includeLambdas, bool includeLocalFunctions = false)
         {
             var pending = new Stack<IOperation>();
             pending.Push(root);
             while (pending.TryPop(out var operation))
             {
                 yield return operation;
-                if (operation is ILocalFunctionOperation || !includeLambdas && operation is IAnonymousFunctionOperation)
+                if ((operation is ILocalFunctionOperation && !includeLocalFunctions) ||
+                    (!includeLambdas && operation is IAnonymousFunctionOperation))
                     continue;
 
                 foreach (var child in operation.ChildOperations.Reverse())
@@ -414,7 +442,8 @@ public sealed partial class AspNetCoreAdapter
             var frame = new Frame(body);
             var routes = new List<IInvocationOperation>();
             var calls = new List<IInvocationOperation>();
-            foreach (var call in body.Roots.SelectMany(root => Walk(root, includeLambdas: true)).OfType<IInvocationOperation>())
+            foreach (var call in body.Roots.SelectMany(root =>
+                         Walk(root, includeLambdas: true, includeLocalFunctions: true)).OfType<IInvocationOperation>())
             {
                 if (Kind(call) == FrameworkCall.Route)
                 {
@@ -462,7 +491,8 @@ public sealed partial class AspNetCoreAdapter
                         Emit(EvaluateRoute(route, frame), site);
                 }
 
-                var innerCallers = earlierFrames.Append(new Frame(body)).ToArray();
+                // The root context of a local function is the root context of the body that declares it.
+                var innerCallers = earlierFrames.Append(new Frame(frame.Body)).ToArray();
                 var candidates = new List<IInvocationOperation>();
                 foreach (var next in summary.Calls)
                 {
@@ -505,53 +535,61 @@ public sealed partial class AspNetCoreAdapter
             if (handler is IMethodReferenceOperation { Method: { MethodKind: not MethodKind.LocalFunction } named })
                 return [named];
 
-            var budget = new Budget();
             return handler switch
             {
-                IAnonymousFunctionOperation lambda => CollectTargets(lambda.Body, budget, 0),
-                IMethodReferenceOperation local => CollectLocalTargets(local.Method, budget, 0),
+                IAnonymousFunctionOperation lambda => CollectTargets(lambda.Body),
+                IMethodReferenceOperation local => CollectLocalTargets(local.Method),
                 _ => []
             };
         }
 
-        private IEnumerable<IMethodSymbol> CollectTargets(IOperation root, Budget budget, int depth)
+        private IEnumerable<IMethodSymbol> CollectTargets(IOperation root)
         {
-            if (context.GetDeclaringSemanticModel(root.Syntax.SyntaxTree) is not { } model ||
-                depth >= MaxDepth || ++budget.Steps > MaxSteps)
-                yield break;
-
-            foreach (var target in OperationShapeExtractor.CollectCallTargets(Operations(), model))
-            {
-                if (target.MethodKind != MethodKind.LocalFunction)
-                {
-                    yield return target;
-                    continue;
-                }
-
-                foreach (var nested in CollectLocalTargets(target, budget, depth + 1))
-                    yield return nested;
-            }
-
-            IEnumerable<IOperation> Operations()
-            {
-                foreach (var operation in Walk(root, includeLambdas: true))
-                {
-                    if (++budget.Steps > MaxSteps)
-                        yield break;
-                    yield return operation;
-                }
-            }
+            var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+            return CollectTargets(new Stack<IOperation>([root]), visited);
         }
 
-        private IEnumerable<IMethodSymbol> CollectLocalTargets(IMethodSymbol method, Budget budget, int depth)
+        private IEnumerable<IMethodSymbol> CollectLocalTargets(IMethodSymbol method)
         {
-            if (depth >= MaxDepth || !budget.Methods.Add(method.OriginalDefinition) ||
-                GetBody(method.OriginalDefinition) is not { } body)
-                yield break;
+            var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method.OriginalDefinition };
+            if (GetBody(method.OriginalDefinition) is not { } body)
+                return [];
 
-            foreach (var root in body.Roots)
-            foreach (var target in CollectTargets(root, budget, depth))
-                yield return target;
+            return CollectTargets(new Stack<IOperation>(body.Roots.Reverse()), visited);
+        }
+
+        // The operation tree is finite, so the visited set is enough to end the walk.
+        private IEnumerable<IMethodSymbol> CollectTargets(
+            Stack<IOperation> pending, HashSet<IMethodSymbol> visited)
+        {
+            while (pending.TryPop(out var operation))
+            {
+                if (context.GetDeclaringSemanticModel(operation.Syntax.SyntaxTree) is not { } model)
+                    continue;
+
+                foreach (var target in OperationShapeExtractor.CollectCallTargets([operation], model))
+                {
+                    if (target.MethodKind != MethodKind.LocalFunction)
+                    {
+                        yield return target;
+                        continue;
+                    }
+
+                    if (!visited.Add(target.OriginalDefinition) ||
+                        GetBody(target.OriginalDefinition) is not { } local)
+                        continue;
+
+                    foreach (var root in local.Roots.Reverse())
+                        pending.Push(root);
+                }
+
+                // A local function's body is reached only through a call to it, so the
+                // visited set also guards recursive local functions.
+                if (operation is ILocalFunctionOperation)
+                    continue;
+                foreach (var child in operation.ChildOperations.Reverse())
+                    pending.Push(child);
+            }
         }
     }
 }
