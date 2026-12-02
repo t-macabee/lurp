@@ -1,3 +1,4 @@
+using Lurp.Adapters;
 using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
@@ -471,6 +472,96 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
     }
 
     private sealed record Extraction(string[] Routes, AnnotationRecord[] Annotations);
+
+    // D9, M08: a callee declared in a compilation without IEndpointRouteBuilder cannot bind a
+    // Minimal API registration, so its summary lookup returns empty before its body is built. The
+    // walk also stops at that compilation's own callees. Handlers of the web project still resolve.
+    [Fact]
+    public async Task A12_SkipsSummaryLookupWhereTheCalleeCompilationHasNoEndpointRouting()
+    {
+        const string coreSource = """
+            namespace Core;
+
+            public static class Library
+            {
+                public static string Handle(int value) => Format(value);
+                public static string Format(int value) => value.ToString();
+            }
+            """;
+        const string webSource = """
+            using Core;
+            using Microsoft.AspNetCore.Builder;
+
+            public static class Setup
+            {
+                public static void Register(WebApplication app)
+                {
+                    Library.Handle(1);
+                    app.MapGet("/kept", () => Library.Handle(2));
+                }
+            }
+            """;
+
+        using var workspace = new AdhocWorkspace();
+        workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(),
+            Path.Combine(_root, "Referenced.slnx")));
+        var core = AddProject("Core", PlatformReferences(), coreSource);
+        var web = AddProject("Web", MinimalApiFilterOverloadTests.FrameworkReferences(), webSource,
+            new ProjectReference(core.Id));
+        Assert.Null(Assert.IsType<CSharpCompilation>(
+                await workspace.CurrentSolution.GetProject(core.Id)!.GetCompilationAsync())
+            .GetTypeByMetadataName("Microsoft.AspNetCore.Routing.IEndpointRouteBuilder"));
+
+        var document = Assert.Single(workspace.CurrentSolution.GetProject(web.Id)!.Documents);
+        var compilation = Assert.IsType<CSharpCompilation>(await document.Project.GetCompilationAsync());
+        Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var skipped = new List<IMethodSymbol>();
+        AspNetCoreAdapter.SkippedSummaryProbe.Value = symbol => skipped.Add(symbol);
+        CompilationFactExtractor.ExtractionResult result;
+        try
+        {
+            result = CompilationFactExtractor.ExtractAll(compilation,
+                new WorkspaceInfo(workspace.CurrentSolution, _root), "referenced", web.Name,
+                CompilationFactExtractor.CreateOptions());
+        }
+        finally
+        {
+            AspNetCoreAdapter.SkippedSummaryProbe.Value = null;
+        }
+
+        Assert.Empty(result.StageFailures);
+        var route = Assert.Single(result.Edges, edge => edge.Kind == "RoutesTo");
+        Assert.Equal("route://GET /kept", route.SourceSymbolId);
+        Assert.Equal("M:Core.Library.Handle(System.Int32)", route.TargetSymbolId.Split('|')[0]);
+        // Handle is summarized once per call site and skipped each time; Format stays untouched
+        // because the skipped compilation's bodies are never walked.
+        Assert.Equal(["Handle"], skipped.Select(method => method.Name).Distinct());
+        Assert.All(skipped, method => Assert.Equal("Core", method.ContainingAssembly.Name));
+
+        Project AddProject(string name, MetadataReference[] references, string source,
+            params ProjectReference[] projectReferences)
+        {
+            var path = Path.Combine(_root, $"{name}.cs");
+            File.WriteAllText(path, source);
+            var project = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
+                name, name, LanguageNames.CSharp,
+                compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+                parseOptions: new CSharpParseOptions(LanguageVersion.CSharp14),
+                metadataReferences: references));
+            workspace.AddDocument(DocumentInfo.Create(RoslynDocumentId.CreateNewId(project.Id), $"{name}.cs",
+                filePath: path,
+                loader: TextLoader.From(TextAndVersion.Create(SourceText.From(source), VersionStamp.Create()))));
+            foreach (var reference in projectReferences)
+                Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.AddProjectReference(project.Id, reference)));
+            return workspace.CurrentSolution.GetProject(project.Id)!;
+        }
+    }
+
+    private static MetadataReference[] PlatformReferences() =>
+        [.. ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(path => MetadataReference.CreateFromFile(path))];
 
     private async Task<Extraction> Extract(string source)
     {

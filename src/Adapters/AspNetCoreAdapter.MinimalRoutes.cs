@@ -8,13 +8,22 @@ namespace Lurp.Adapters;
 
 public sealed partial class AspNetCoreAdapter
 {
+    /// <summary>
+    ///     Test seam (D9, M08): reports each callee whose summary lookup was skipped because the
+    ///     compilation that declares it cannot contain <c>IEndpointRouteBuilder</c>.
+    /// </summary>
+    internal static readonly AsyncLocal<Action<IMethodSymbol>?> SkippedSummaryProbe = new();
+
     private sealed class MinimalRoutes(AdapterExtractionContext context, List<EdgeRecord> edges)
     {
         private const int MaxDepth = 32;
         private const int MaxValueDepth = 128;
         private const int MaxSteps = 4096;
+        private static readonly Summary EmptySummary = new([], []);
         private readonly Dictionary<IMethodSymbol, Body?> _bodies = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<IMethodSymbol, Summary> _summaries = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<Compilation, bool> _endpointCompilations = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<IMethodSymbol, Compilation?> _declaringCompilations = new(SymbolEqualityComparer.Default);
 
         public sealed class Body(ISymbol owner, IOperation[] roots)
         {
@@ -303,6 +312,47 @@ public sealed partial class AspNetCoreAdapter
                 !method.IsAbstract && method.ContainingType.TypeKind != TypeKind.Interface;
         }
 
+        // D9, M08: a compilation without Microsoft.AspNetCore.Routing.IEndpointRouteBuilder cannot
+        // bind a Minimal API registration, so nothing below such a callee registers a route. Skip its
+        // body and summary. Handler target collection still goes through GetBody (D5).
+        private bool CanContainEndpoints(IMethodSymbol method)
+        {
+            var definition = BodyKey(method);
+            if (!_declaringCompilations.TryGetValue(definition, out var compilation))
+            {
+                compilation = DeclaringCompilation(definition);
+                _declaringCompilations.Add(definition, compilation);
+            }
+
+            if (compilation == null || HasEndpoints(compilation))
+                return true;
+
+            SkippedSummaryProbe.Value?.Invoke(definition);
+            return false;
+        }
+
+        private Compilation? DeclaringCompilation(IMethodSymbol method)
+        {
+            foreach (var reference in method.DeclaringSyntaxReferences)
+            {
+                if (context.GetDeclaringSemanticModel(reference.SyntaxTree) is { } model)
+                    return model.Compilation;
+            }
+
+            return null;
+        }
+
+        private bool HasEndpoints(Compilation compilation)
+        {
+            if (!_endpointCompilations.TryGetValue(compilation, out var hasEndpoints))
+            {
+                hasEndpoints = compilation.GetTypeByMetadataName(EndpointRouteBuilder) != null;
+                _endpointCompilations.Add(compilation, hasEndpoints);
+            }
+
+            return hasEndpoints;
+        }
+
         private Body? GetBody(IMethodSymbol method)
         {
             var implementation = BodyKey(method);
@@ -438,6 +488,8 @@ public sealed partial class AspNetCoreAdapter
         {
             if (_summaries.TryGetValue(method, out var summary))
                 return summary;
+            if (!CanContainEndpoints(method))
+                return EmptySummary;
 
             var frame = new Frame(body);
             var routes = new List<IInvocationOperation>();
@@ -466,7 +518,7 @@ public sealed partial class AspNetCoreAdapter
             int depth, Frame[] earlierCallers)
         {
             var method = Definition(call);
-            if (!AllowsSummary(method))
+            if (!AllowsSummary(method) || !CanContainEndpoints(method))
                 return false;
             if (depth >= MaxDepth || ++budget.Steps > MaxSteps || !budget.Methods.Add(method))
                 return true;
