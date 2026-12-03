@@ -13,23 +13,13 @@ namespace Lurp.Tests;
 /// </summary>
 internal static class IntegrationHarness
 {
-    private static readonly object MSBuildRegistrationLock = new();
-
     /// <summary>
-    ///     Registers the MSBuild that ships with the .NET SDK. The test project itself
+    ///     Registers the MSBuild that ships with the .NET SDK through the production
+    ///     registration, which keeps the instance for later readers. The test project itself
     ///     cannot be built without that SDK, so registration cannot fail on a supported
     ///     platform: any exception is a real failure and must not be turned into a skip.
     /// </summary>
-    public static void EnsureMSBuildRegistered()
-    {
-        lock (MSBuildRegistrationLock)
-        {
-            if (MSBuildLocator.IsRegistered)
-                return;
-
-            MSBuildLocator.RegisterDefaults();
-        }
-    }
+    public static VisualStudioInstance EnsureMSBuildRegistered() => MSBuildRegistration.RegisterOrThrow();
 
     public static async Task<string> RunFullIndexAsync(string dbPath, string solutionPath)
     {

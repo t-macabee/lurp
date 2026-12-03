@@ -134,7 +134,7 @@ dotnet run --project src -- --mode=index --solution=path/to/Your.slnx --output-d
 
 Environment variables `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to
 `--solution=` and `--output-dir=`. Requires .NET 10 SDK (the root `global.json`
-pins one exact version, see CONTRIBUTING; Roslyn 5.6 requires `net10.0`).
+pins one exact version, see CONTRIBUTING; Lurp hosts Roslyn 5.12 and targets `net10.0`).
 
 **Installing a local build as the global tool:** if you pack a local build and its
 version number matches the version already on nuget.org, `dotnet tool install
@@ -179,7 +179,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 - **ASP.NET Core endpoints.** Lurp models Minimal API routes and uses `?` for a route part it cannot read. It does not model SignalR, gRPC, health checks, Razor Pages or conventional controller routes.
 - **Windows and Linux only**: macOS is not tested.
 - **Multi-target projects are indexed as a union**: one snapshot per index run holds every target framework the solution declares. The declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but CLI/MCP reads do not surface the per-symbol set, so a member present in only one target framework cannot be told apart by a consumer from one present in all of them.
-- **Source generators.** Lurp indexes C# output from source generators as generated documents. Use `--include-generated` to include them in reads that hide generated code by default. Lurp omits generator diagnostics and does not map generated code back to its inputs. Lurp indexes gitignored compile items. It excludes compile items under `bin/` and `obj/` and counts them in `excluded_document` completeness rows.
+- **Source generators.** Lurp indexes C# output from source generators as generated documents. Use `--include-generated` to include them in reads that hide generated code by default. Lurp omits generator diagnostics and does not map generated code back to its inputs. When the hosted Roslyn does not load an analyzer or generator assembly, Lurp writes a warning and records `analyzer_load_failed` binding incompleteness for its project, because that assembly's diagnostics and generated code are missing. Lurp indexes gitignored compile items. It excludes compile items under `bin/` and `obj/` and counts them in `excluded_document` completeness rows.
 - **Additional files.** A change to a project's additional files changes the configuration identity and forces a full rebuild.
 - **Reflection string-literal candidates are `name_candidate`**, not `compiler_proved`.
 - **3-snapshot retention**: the 3 newest complete snapshots and their document versions are retained; older ones are pruned automatically, except a snapshot pinned via `pin-snapshot`, which is kept in addition and does not take a slot.

@@ -25,7 +25,8 @@ public sealed class WorkspaceInfo
     public WorkspaceInfo(Solution solution, string gitRoot, IOutputSink? output = null)
         : this(solution, gitRoot, output, []) { }
 
-    internal WorkspaceInfo(Solution solution, string gitRoot, IOutputSink? output, IReadOnlyList<string> unloadedProjects)
+    internal WorkspaceInfo(Solution solution, string gitRoot, IOutputSink? output, IReadOnlyList<string> unloadedProjects,
+        IReadOnlyDictionary<string, int>? analyzerLoadFailures = null)
     {
         var sink = output ?? ConsoleOutputSink.Instance;
         Id = WorkspaceId.Create(gitRoot, solution.FilePath ?? "");
@@ -45,6 +46,7 @@ public sealed class WorkspaceInfo
 
         ProjectPaths = BuildProjectPathMap(solution, gitRoot);
         UnloadedProjects = unloadedProjects;
+        AnalyzerLoadFailures = analyzerLoadFailures ?? new Dictionary<string, int>();
 
         InternalsVisibleTo = BuildInternalsVisibleToMap(solution);
 
@@ -116,6 +118,12 @@ public sealed class WorkspaceInfo
     public IReadOnlyDictionary<string, string> ProjectPaths { get; }
 
     public IReadOnlyList<string> UnloadedProjects { get; }
+
+    /// <summary>
+    ///     Roslyn project name to the number of analyzer or generator assemblies that the hosted
+    ///     Roslyn did not load. Persisted as project-scoped <c>analyzer_load_failed</c> rows.
+    /// </summary>
+    public IReadOnlyDictionary<string, int> AnalyzerLoadFailures { get; }
 
     /// <summary>
     ///     D48 / D171: per-project sorted, distinct <c>InternalsVisibleTo</c> target assembly

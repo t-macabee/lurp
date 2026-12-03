@@ -19,6 +19,13 @@ public static class BindingIncompletenessReason
     /// </summary>
     public const string ConventionScan = "convention_scan";
 
+    /// <summary>
+    ///     An analyzer or generator assembly of the project did not load. Its generated code and
+    ///     diagnostics are missing, so absence in that project proves nothing. One project-scoped
+    ///     row per project; the count is the number of assemblies.
+    /// </summary>
+    public const string AnalyzerLoadFailed = "analyzer_load_failed";
+
     /// <summary>The whole project failed to load or extract; no binding over it was observable.</summary>
     public const string ProjectUnreadable = "project_unreadable";
 
@@ -44,7 +51,8 @@ public static class BindingIncompletenessReason
             UnresolvedMetadata,
             UnsupportedSyntax,
             ExtractorFailure,
-            ProjectUnreadable
+            ProjectUnreadable,
+            AnalyzerLoadFailed
         };
 
     /// <summary>
@@ -73,6 +81,8 @@ public static class BindingIncompletenessReason
                 $"{count} extractor failure(s) were recorded while producing the snapshot for {scope}. Some relations may be missing.",
             ProjectUnreadable =>
                 $"{count} binding(s) in {scope} could not be completed because the project was unreadable.",
+            AnalyzerLoadFailed =>
+                $"{count} analyzer or generator assembly(ies) in {scope} did not load. Their diagnostics and generated code are missing from the snapshot, so relations to that code may be missing.",
             ConventionScan =>
                 $"{count} binding(s) in {scope} are convention-scan sites with an open match set.",
             ExcludedDocument =>

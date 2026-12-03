@@ -63,8 +63,10 @@ internal static class DeclaredBoundaries
             "source_generators",
             "Source generators run, and their output is indexed as generated documents. " +
             "Generator diagnostics, including generator failures (CS8784, CS8785), are not stored: " +
-            "Roslyn 5.6 exposes them only through a non-public workspace API. A failed generator can show as " +
+            "Roslyn 5.12 exposes them only through a non-public workspace API. A failed generator can show as " +
             "`compiler_error` binding incompleteness in user code that uses its missing output. " +
+            "An analyzer or generator assembly that the hosted Roslyn does not load is reported as a warning " +
+            "and as `analyzer_load_failed` binding incompleteness for its project. " +
             "The mapping from generated code back to its input (for example `#line` directives) is not modeled."
         ),
         new(

@@ -7,8 +7,11 @@
   so local and CI builds use the same compiler and the same analyzer rules.
   A new SDK, a patch included, can add analyzer rules, and Release builds treat
   warnings as errors. Dependabot proposes each SDK update as a pull request, so
-  CI checks the new rules before they reach `main`. Roslyn 5.6 requires
-  `net10.0`. Install that version with `dotnet-install.sh` or from Microsoft's
+  CI checks the new rules before they reach `main`. Lurp hosts Roslyn 5.12
+  and targets `net10.0`. The hosted Roslyn must not be older than the compiler
+  of the pinned SDK, because Roslyn does not load an SDK generator (Razor) that
+  references a newer compiler. `RoslynHostVersionTests` fails when an SDK update
+  breaks this rule. Install that version with `dotnet-install.sh` or from Microsoft's
   package feed.
 - PowerShell 7 (`pwsh`) on every OS. The tests start it (`McpStdioClientTests`),
   and the CI and smoke scripts run under it.

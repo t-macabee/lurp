@@ -68,7 +68,7 @@ public static class IndexRunner
         var swWorkspaceInfo = Stopwatch.StartNew();
         sink.Write("Building workspace info... ");
 
-        var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects);
+        var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects, loaded.AnalyzerLoadFailures);
         // Analyzer binaries, analyzer-config files and additional files that the
         // pre-load walk does not visit are captured here. A named *.globalconfig
         // inside the tree is a walked input, and a cache-root file is not a
@@ -211,6 +211,15 @@ public static class IndexRunner
             {
                 store.SaveBindingIncompleteness(buildSnapshotId, workspaceInfo.UnloadedProjects.Select(path =>
                     new BindingIncompletenessRecord(path, null, BindingIncompletenessReason.ProjectUnreadable, 1, VersionConstants.ExtractorVersion)));
+            }
+
+            // Project-scoped rows: incremental runs copy them forward unchanged, and a change to
+            // an analyzer, the compiler or the SDK forces a full run.
+            if (workspaceInfo.AnalyzerLoadFailures.Count > 0)
+            {
+                store.SaveBindingIncompleteness(buildSnapshotId, workspaceInfo.AnalyzerLoadFailures.Select(failure =>
+                    new BindingIncompletenessRecord(failure.Key, null, BindingIncompletenessReason.AnalyzerLoadFailed, failure.Value,
+                        VersionConstants.ExtractorVersion)));
             }
 
             await foreach (var (project, compilation) in CompilationHelper.GetAllAsync(

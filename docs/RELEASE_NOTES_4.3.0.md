@@ -8,6 +8,22 @@ Lurp resolves NuGet references in solutions that use the MSBuild artifacts
 layout. The restore check uses the evaluated `ProjectAssetsFile` for each
 project file. The timings table reports this check as `restore_gate`.
 
+## Roslyn 5.12 and analyzers that do not load
+
+Lurp now hosts Roslyn 5.12. Roslyn 5.6 did not load the Razor source generator of
+SDK 10.0.404, because that generator references a newer compiler (5.9). Razor
+component types are now indexed, and the false compiler errors for them are gone.
+Analyzer diagnostics can change, because Lurp now loads the SDK analyzers that
+reference the newer compiler.
+
+When the hosted Roslyn does not load an analyzer or generator assembly, the index
+run writes one warning for each assembly and project. The snapshot records one
+`analyzer_load_failed` binding-incompleteness row for each such project, with the
+number of assemblies as its count. `analyzer_load_failed` is an unobservable reason:
+dead-candidates reports each candidate of that project as `unresolved`, reason
+`binding_incompleteness`, and capsule tiers that depend on the project are
+`unresolved`.
+
 ## Source generator output
 
 Lurp indexes C# source that Roslyn source generators produce. Generated documents have stable IDs. Use `--include-generated` to show generated declarations in queries that support this option.
