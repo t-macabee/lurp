@@ -2,6 +2,12 @@
 
 Run a full index after the upgrade. The full index stores source generator output and records that the snapshot includes generated trees.
 
+## NuGet restore assets
+
+Lurp resolves NuGet references in solutions that use the MSBuild artifacts
+layout. The restore check uses the evaluated `ProjectAssetsFile` for each
+project file. The timings table reports this check as `restore_gate`.
+
 ## Source generator output
 
 Lurp indexes C# source that Roslyn source generators produce. Generated documents have stable IDs. Use `--include-generated` to show generated declarations in queries that support this option.

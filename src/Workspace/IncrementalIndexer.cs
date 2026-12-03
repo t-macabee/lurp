@@ -24,7 +24,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
 
     internal async Task<IncrementalResult> RunIncrementalAsync(Solution solution, WorkspaceInfo workspaceInfo,
         SnapshotRow previousManifest, IReadOnlyDictionary<string, string>? buildInputs, long solutionLoadMs,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyList<string>? unrestoredProjects = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var swConfig = Stopwatch.StartNew();
@@ -210,11 +210,17 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             cancellationToken.ThrowIfCancellationRequested();
             var sw5 = Stopwatch.StartNew();
 
-            var unrestoredProjects = WorkspaceLoadGate.GetUnrestoredProjectNames(solution);
+            unrestoredProjects ??= solution.FilePath is { } solutionPath
+                ? WorkspaceLoadGate.GetUnrestoredProjectNames(solution, solutionPath, _output, cancellationToken)
+                : [];
             if (unrestoredProjects.Count > 0)
             {
+                var affectedProjectFiles = solution.Projects
+                    .Where(project => affectedProjects.Contains(project.Name) && project.FilePath != null)
+                    .Select(project => Path.GetFileNameWithoutExtension(project.FilePath))
+                    .ToHashSet(PathNormalizer.PathComparer);
                 var affectedUnrestored = unrestoredProjects
-                    .Where(n => affectedProjects.Contains(n))
+                    .Where(affectedProjectFiles.Contains)
                     .OrderBy(static n => n, StringComparer.Ordinal)
                     .ToList();
                 if (affectedUnrestored.Count > 0)

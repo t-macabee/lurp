@@ -120,7 +120,9 @@ elsewhere. The MSBuild design-time intermediates go to that cache folder,
 unless the project moves its own intermediate path or assigns
 `CustomBeforeMicrosoftCommonTargets` in its project file; then the design-time
 files stay in the project's own `obj/` and the run reports
-`intermediate_redirect_not_applied`.
+`intermediate_redirect_not_applied`. MSBuild reads restore assets from the
+evaluated `ProjectAssetsFile`. The default layout uses `obj/`. The artifacts
+layout uses `artifacts/obj/<project>/`.
 
 <details>
 <summary>Build from source & environment variables</summary>
@@ -181,7 +183,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 - **Additional files.** A change to a project's additional files changes the configuration identity and forces a full rebuild.
 - **Reflection string-literal candidates are `name_candidate`**, not `compiler_proved`.
 - **3-snapshot retention**: the 3 newest complete snapshots and their document versions are retained; older ones are pruned automatically, except a snapshot pinned via `pin-snapshot`, which is kept in addition and does not take a slot.
-- **Restore first**: an unrestored project still indexes, with a warning, but `MSBuildWorkspace` cannot resolve its references, so edges are missing and diagnostics are wrong. Run `dotnet restore` before `--mode=index`.
+- **Restore first.** Run `dotnet restore` before `--mode=index`. Lurp checks the evaluated `ProjectAssetsFile` for each project file. If the file is missing, Lurp warns and continues. Missing references can cause missing edges and incorrect diagnostics.
 - **NuGet audit warnings look like load failures**: `MSBuildWorkspace` reports a NuGet vulnerability warning as a failure-level workspace diagnostic, so the index run prints `WARNING: workspace load reported N failure-level diagnostic(s)` with the package message. Such a warning does not stop the index.
 
 ## Performance

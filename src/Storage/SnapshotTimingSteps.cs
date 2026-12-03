@@ -7,6 +7,7 @@ public static class SnapshotTimingSteps
     public const string PlannerStatistics = "planner_statistics";
     public const string PruneSnapshots = "prune_snapshots";
     public const string WorkspaceInfo = "workspace_info";
+    public const string RestoreGate = "restore_gate";
     public const string IncrementalPrecheck = "incremental_precheck";
     public const string ConfigurationCheck = "configuration_check";
 

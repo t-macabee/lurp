@@ -40,6 +40,17 @@ public sealed class CustomBeforeHookTests
     }
 
     [Fact]
+    public async Task LurpRedirect_KeepsTheSolutionsOwnCustomAfterDirectoryBuildProps()
+    {
+        var scenario = await RunScenarioAsync(HookPlacement.AfterDirectoryBuildProps);
+
+        AssertControlHookApplied(scenario.Control);
+        Assert.True(scenario.Lurp.HookedMethod,
+            "CustomAfterDirectoryBuildProps must set LURP_HOOK in the Lurp compilation.");
+        Assert.Empty(scenario.Lurp.RedirectWarnings);
+    }
+
+    [Fact]
     public async Task LurpRedirect_AppliesWhenTheSolutionHasNoHook()
     {
         var scenario = await RunScenarioAsync(HookPlacement.None);
@@ -80,6 +91,7 @@ public sealed class CustomBeforeHookTests
     private enum HookPlacement
     {
         DirectoryBuildProps,
+        AfterDirectoryBuildProps,
         ProjectBody,
         None
     }
@@ -94,6 +106,11 @@ public sealed class CustomBeforeHookTests
         {
             WriteFixture(testDir, placement);
             TestProcess.RestoreSolution(solutionPath);
+            if (placement == HookPlacement.AfterDirectoryBuildProps)
+            {
+                var build = TestProcess.Run("dotnet", ["build", solutionPath, "--no-restore"], TimeSpan.FromMinutes(2));
+                Assert.True(build.ExitCode == 0, build.Stdout + build.Stderr);
+            }
 
             var control = await ProbeControlAsync(solutionPath);
             var sink = new CapturingOutputSink();
@@ -191,6 +208,15 @@ public sealed class CustomBeforeHookTests
                 "  </PropertyGroup>",
                 "</Project>");
         }
+        if (placement == HookPlacement.AfterDirectoryBuildProps)
+        {
+            WriteFile(root, "Directory.Build.props",
+                "<Project>",
+                "  <PropertyGroup>",
+                @"    <CustomAfterDirectoryBuildProps>$(MSBuildThisFileDirectory)hooks/solution-hook.targets</CustomAfterDirectoryBuildProps>",
+                "  </PropertyGroup>",
+                "</Project>");
+        }
 
         if (placement != HookPlacement.None)
         {
@@ -210,6 +236,11 @@ public sealed class CustomBeforeHookTests
         }
 
         WriteFile(root, @"Fx/Fx.csproj", ProjectXml(placement));
+        if (placement == HookPlacement.AfterDirectoryBuildProps)
+            WriteFile(root, "Fx/BuildOracle.cs",
+                "#if !LURP_HOOK",
+                "#error Directory.Build.props must load the hook",
+                "#endif");
         WriteFile(root, @"Fx/Class1.cs",
             "namespace Fx;",
             "",

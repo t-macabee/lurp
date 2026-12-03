@@ -1,3 +1,8 @@
+using Microsoft.Build.Definition;
+using Microsoft.Build.Evaluation;
+using Microsoft.Build.Evaluation.Context;
+using Microsoft.Build.Exceptions;
+using Microsoft.Build.Execution;
 using Microsoft.CodeAnalysis;
 
 namespace Lurp.Workspace;
@@ -73,31 +78,71 @@ internal static class WorkspaceLoadGate
     }
 
     /// <summary>
-    ///     Returns project names whose <c>obj/project.assets.json</c> is missing.
+    ///     Returns project names whose evaluated <c>ProjectAssetsFile</c> is missing.
     ///     Without this file MSBuildWorkspace cannot resolve project-to-project or
     ///     package references, producing phantom diagnostics and silently dropping
     ///     edges — even when <see cref="Classify" /> would not flag the project as
     ///     blind because the SDK/resolved corlib is present.
     /// </summary>
-    internal static List<string> GetUnrestoredProjectNames(Solution solution)
+    internal static List<string> GetUnrestoredProjectNames(
+        Solution solution, string solutionPath, IOutputSink output, CancellationToken cancellationToken = default)
     {
+        var globalProperties = LurpCache.CreateWorkspaceGlobalProperties(solutionPath);
+        // Roslyn supplies SolutionDir when it opens a solution.
+        var solutionDir = Path.GetDirectoryName(Path.GetFullPath(solutionPath))!;
+        globalProperties["SolutionDir"] = Path.EndsInDirectorySeparator(solutionDir)
+            ? solutionDir
+            : solutionDir + Path.DirectorySeparatorChar;
+        var projectPaths = solution.Projects.Select(project => project.FilePath).OfType<string>()
+            .Distinct(PathNormalizer.PathComparer).ToArray();
+        var results = new (bool Missing, string? Error)[projectPaths.Length];
+        var context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
+
+        // Each worker owns its collection. They share the evaluation cache.
+        Parallel.For(0, projectPaths.Length,
+            new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 },
+            () => new ProjectOptions
+            {
+                ProjectCollection = new ProjectCollection(),
+                GlobalProperties = globalProperties,
+                EvaluationContext = context
+            },
+            (index, _, options) =>
+            {
+                results[index] = CheckRestoreAssets(projectPaths[index], options);
+                return options;
+            },
+            options => options.ProjectCollection.Dispose());
+
         var unrestored = new List<string>();
-
-        foreach (var project in solution.Projects)
+        for (var index = 0; index < projectPaths.Length; index++)
         {
-            if (project.FilePath == null)
-                continue;
-
-            var projectDir = Path.GetDirectoryName(project.FilePath);
-            if (projectDir == null)
-                continue;
-
-            var assetsPath = Path.Combine(projectDir, "obj", "project.assets.json");
-            if (!File.Exists(assetsPath))
-                unrestored.Add(project.Name);
+            var path = projectPaths[index];
+            var (missing, error) = results[index];
+            if (error != null)
+                output.WriteErrorLine($"WARNING: Could not check restore assets for '{path}'. {error}");
+            if (missing)
+                unrestored.Add(Path.GetFileNameWithoutExtension(path));
         }
 
         return unrestored;
+    }
+
+    private static (bool Missing, string? Error) CheckRestoreAssets(string path, ProjectOptions options)
+    {
+        try
+        {
+            // Read the evaluated property without creating an editable project model.
+            var project = ProjectInstance.FromFile(path, options);
+            var assetsPath = project.GetPropertyValue("ProjectAssetsFile");
+            var missing = string.IsNullOrEmpty(assetsPath) ||
+                          !File.Exists(Path.Combine(project.Directory, assetsPath));
+            return (missing, null);
+        }
+        catch (InvalidProjectFileException ex)
+        {
+            return (false, ex.Message);
+        }
     }
 
     /// <summary>
@@ -119,7 +164,7 @@ internal static class WorkspaceLoadGate
     internal static string DescribeUnrestored(IReadOnlyCollection<string> unrestoredProjects)
     {
         var names = string.Join(", ", unrestoredProjects.OrderBy(static name => name, StringComparer.Ordinal));
-        return $"obj/project.assets.json missing for: {names}. "
+        return $"project.assets.json missing for: {names}. "
                + "Run 'dotnet restore' on the solution before indexing — "
                + "without it MSBuildWorkspace cannot resolve project-to-project references, "
                + "which produces phantom diagnostics and silently drops edges.";

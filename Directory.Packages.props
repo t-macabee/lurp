@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <!-- src/Lurp + src/Storage -->
+    <PackageVersion Include="Microsoft.Build" Version="18.8.2" /> <!-- Compile-only API for project evaluation. MSBuildLocator loads the SDK copy. -->
     <PackageVersion Include="Microsoft.Build.Framework" Version="18.8.2" /> <!-- Compile-only surface of the workspace loader; runtime assets are excluded in src/Lurp.csproj so MSBuildLocator loads the SDK's own MSBuild assemblies. -->
     <PackageVersion Include="Microsoft.Build.Locator" Version="1.11.2" /> <!-- Binds the process to the installed MSBuild the target solution needs; the only MSBuild source allowed in the tool package. -->
     <PackageVersion Include="Microsoft.NET.StringTools" Version="18.8.2" /> <!-- Transitive MSBuild dependency pulled in by Microsoft.Build.Framework; runtime copy is excluded in src/Lurp.csproj so MSBuildLocator's SDK copy is the only one loaded. -->

@@ -85,11 +85,16 @@ public static class IndexRunner
         sink.WriteLine("done.");
         swWorkspaceInfo.Stop();
 
-        var unrestoredProjects = WorkspaceLoadGate.GetUnrestoredProjectNames(solution);
+        var swRestoreGate = Stopwatch.StartNew();
+        var unrestoredProjects = WorkspaceLoadGate.GetUnrestoredProjectNames(solution, solutionPath, sink, cancellationToken);
+        swRestoreGate.Stop();
+        var restoreGateTiming = new SnapshotTimingRow(SnapshotTimingSteps.RestoreGate, swRestoreGate.ElapsedMilliseconds);
         if (unrestoredProjects.Count > 0)
         {
+            var projectCount = solution.Projects.Select(project => project.FilePath).OfType<string>()
+                .Distinct(PathNormalizer.PathComparer).Count();
             sink.WriteErrorLine();
-            sink.WriteErrorLine($"WARNING: {unrestoredProjects.Count} of {solution.Projects.Count()} project(s) have not been restored:");
+            sink.WriteErrorLine($"WARNING: {unrestoredProjects.Count} of {projectCount} project(s) have not been restored:");
             foreach (var name in unrestoredProjects.OrderBy(static n => n, StringComparer.Ordinal))
                 sink.WriteErrorLine($"  - {name}");
             sink.WriteErrorLine(WorkspaceLoadGate.DescribeUnrestored(unrestoredProjects));
@@ -110,13 +115,14 @@ public static class IndexRunner
                 {
                     var incrementalIndexer = new IncrementalIndexer(store, skipAdapters, verbose, sink, skipDiff, force, skipAnalyzers);
                     var result = await incrementalIndexer.RunIncrementalAsync(
-                        solution, workspaceInfo, previousStorageManifest, buildInputs, loadElapsed, cancellationToken);
+                        solution, workspaceInfo, previousStorageManifest, buildInputs, loadElapsed, cancellationToken, unrestoredProjects);
 
                     WriteIncrementalSummary(store, sink, result);
                     store.MarkSnapshotSelected(result.NewSnapshotId, runStartedAtUtc, result.SnapshotWritten ? null : buildInputs);
                     var incrementalTimings = new List<SnapshotTimingRow>
                     {
-                        new(SnapshotTimingSteps.WorkspaceInfo, swWorkspaceInfo.ElapsedMilliseconds)
+                        new(SnapshotTimingSteps.WorkspaceInfo, swWorkspaceInfo.ElapsedMilliseconds),
+                        restoreGateTiming
                     };
                     if (precheckMs is { } precheckElapsed)
                         incrementalTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, precheckElapsed));
@@ -134,7 +140,8 @@ public static class IndexRunner
         var setupTimings = new List<SnapshotTimingRow>
         {
             new("solution_load", loadElapsed),
-            new(SnapshotTimingSteps.WorkspaceInfo, swWorkspaceInfo.ElapsedMilliseconds)
+            new(SnapshotTimingSteps.WorkspaceInfo, swWorkspaceInfo.ElapsedMilliseconds),
+            restoreGateTiming
         };
         if (precheckMs is { } fullPrecheckElapsed)
             setupTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, fullPrecheckElapsed));

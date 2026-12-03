@@ -14,12 +14,12 @@ internal static class LurpCache
     private const string RedirectTargetsFileName = "intermediate-redirect.targets";
     private const string RedirectPropsFileName = "intermediate-redirect.props";
 
-    // Two files, imported in two stages. Stage 1 (a props file, imported right after
-    // the solution's Directory.Build.props through the CustomAfterDirectoryBuildProps
-    // global property) remembers the solution's own CustomBeforeMicrosoftCommonTargets
-    // value and points that property at the hook. Stage 2 (the hook) imports the
-    // remembered file -- or, when the solution set none, the machine-wide default, with
-    // the SDK's own path text -- then sets IntermediateOutputPath and OutputPath.
+    // Stage 1 uses CustomAfterMicrosoftCommonProps. It imports the machine-wide
+    // default props file and saves the current CustomBeforeMicrosoftCommonTargets.
+    // It runs after Directory.Build.props and the NuGet props imports. The SDK
+    // uses CustomAfterDirectoryBuildProps to enable the artifacts layout.
+    // Stage 2 imports the saved targets file or the machine-wide default targets
+    // file. It then sets IntermediateOutputPath and OutputPath.
     //
     // The pair exists because a global property replaces the solution's own value at
     // Microsoft.Common.CurrentVersion.targets:38, and the import at :43 then reads the
@@ -37,7 +37,7 @@ internal static class LurpCache
     // OutputPath is redirected too: PrepareForBuild makes $(OutDir), which would
     // otherwise leave empty bin/<config>/<tfm> directories in the target tree.
     //
-    // Known limits: (a) a solution that sets CustomAfterDirectoryBuildProps itself loses
+    // Known limits: (a) a solution that sets CustomAfterMicrosoftCommonProps itself loses
     // that value to Lurp's global -- the redirect still applies and the loss is not
     // detected; (b) a project that assigns CustomBeforeMicrosoftCommonTargets in its own
     // body keeps that hook and loses the redirect -- WorkspaceLoader reports it as the
@@ -46,6 +46,8 @@ internal static class LurpCache
     // the chained-value branch is exercised by the tests.
     private const string RedirectPropsContent = """
         <Project>
+          <Import Project="$(MSBuildExtensionsPath)\v$(MSBuildToolsVersion)\Custom.After.Microsoft.Common.props"
+                  Condition="Exists('$(MSBuildExtensionsPath)\v$(MSBuildToolsVersion)\Custom.After.Microsoft.Common.props')" />
           <PropertyGroup>
             <_LurpPreviousCustomBefore>$(CustomBeforeMicrosoftCommonTargets)</_LurpPreviousCustomBefore>
             <CustomBeforeMicrosoftCommonTargets>$(LurpHookFile)</CustomBeforeMicrosoftCommonTargets>
@@ -119,11 +121,11 @@ internal static class LurpCache
     /// <summary>
     ///     Global properties for <c>MSBuildWorkspace.Create</c> that redirect every
     ///     project's design-time intermediates into the cache instead of the target
-    ///     tree. The <c>CustomAfterDirectoryBuildProps</c> props file (stage 1) chains
+    ///     tree. The <c>CustomAfterMicrosoftCommonProps</c> props file (stage 1) chains
     ///     the solution's own <c>CustomBeforeMicrosoftCommonTargets</c> into
     ///     <c>LurpHookFile</c> (stage 2) before replacing it.
-    ///     <c>MSBuildProjectExtensionsPath</c> is deliberately left alone: it still
-    ///     points at the real <c>obj/</c>, so restore assets resolve. The redirect
+    ///     MSBuild uses the project's <c>MSBuildProjectExtensionsPath</c> to find
+    ///     restore assets. The redirect
     ///     folder is named <c>obj</c> so relocated generated documents are still
     ///     classified as build output by the existing path filter.
     /// </summary>
@@ -133,7 +135,7 @@ internal static class LurpCache
         var hookFile = EnsureRedirectFile(cacheDir, RedirectTargetsFileName, RedirectTargetsContent);
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["CustomAfterDirectoryBuildProps"] = EnsureRedirectFile(cacheDir, RedirectPropsFileName, RedirectPropsContent),
+            ["CustomAfterMicrosoftCommonProps"] = EnsureRedirectFile(cacheDir, RedirectPropsFileName, RedirectPropsContent),
             ["LurpHookFile"] = hookFile,
             ["LurpIntermediateRootDir"] = Path.Combine(cacheDir, "obj")
         };
