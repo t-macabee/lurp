@@ -21,9 +21,9 @@ public sealed class McpPinningTests : IntegrationTestBase
         var snapshot2 = await RunFullIndexNoDeleteAsync(DbPath);
         Assert.NotEqual(snapshot1, snapshot2);
 
-        string docPath;
+        const string docPath = "src/PinnedProj/A.cs";
         using (var store = OpenStore(DbPath))
-            docPath = Assert.Single(store.GetDocumentVersionIdsByPath(snapshot1).Keys);
+            Assert.Contains(docPath, store.GetDocumentVersionIdsByPath(snapshot1).Keys);
         var timings = new TimingsTool(session);
         var source = new GetSourceTool(session);
         foreach (var json in new[] { timings.LurpTimings(snapshot_id: "latest"),

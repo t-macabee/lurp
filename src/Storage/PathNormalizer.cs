@@ -42,6 +42,22 @@ public static class PathNormalizer
         path.StartsWith('/') || (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':');
 
     /// <summary>
+    ///     The <paramref name="fullPath" /> relative to <paramref name="directory" />, in
+    ///     <see cref="Path.DirectorySeparatorChar" /> form, or <see langword="null" /> when the
+    ///     path lies outside that directory. <see cref="Path.GetRelativePath" /> compares with
+    ///     the OS case rule, and the <c>..</c> test runs on
+    ///     <see cref="Path.DirectorySeparatorChar" />, which is what that method emits.
+    /// </summary>
+    public static string? TryGetRelativePathInside(string fullPath, string directory)
+    {
+        var relativePath = Path.GetRelativePath(directory, fullPath);
+        return Path.IsPathRooted(relativePath) || relativePath == ".." ||
+               relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            ? null
+            : relativePath;
+    }
+
+    /// <summary>
     ///     Convert an absolute path to git-root-relative, forward-slashed form. The
     ///     git root is fully resolved and its trailing separators trimmed before the
     ///     relative computation, so callers may pass an unnormalized root.

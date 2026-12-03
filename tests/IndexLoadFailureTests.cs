@@ -47,10 +47,17 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
             Assert.NotEmpty(store.GetDeclarationsOutline("src/Sibling/Sibling.cs", id, false, 100, null)!.Items);
             var paths = store.GetBindingIncompleteness(id, "P")
                 .Where(row => row.Reason == BindingIncompletenessReason.ProjectUnreadable)
-                .Select(row => row.DocumentPath).OrderBy(path => path).ToArray();
-            Assert.Equal(2, paths.Length);
-            Assert.Equal("src/P/Changed.cs", paths[0]);
-            Assert.Equal("src/P/Other.cs", paths[1]);
+                .Select(row => row.DocumentPath!).Order(StringComparer.Ordinal).ToArray();
+            // One row per compile item of P: its two source files and the three files that the SDK
+            // writes into the intermediate directory (GenerateAssemblyInfo, GenerateGlobalUsings and
+            // the TargetFrameworkMoniker attributes of Microsoft.Common.CurrentVersion.targets).
+            Assert.Equal([
+                "src/P/Changed.cs",
+                "src/P/Other.cs",
+                "src/P/~generated/P/msbuild/obj/.NETCoreApp,Version=v10.0.AssemblyAttributes.cs",
+                "src/P/~generated/P/msbuild/obj/P.AssemblyInfo.cs",
+                "src/P/~generated/P/msbuild/obj/P.GlobalUsings.g.cs"
+            ], paths);
         }
         finally
         {

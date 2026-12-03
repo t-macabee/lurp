@@ -27,7 +27,11 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
 
         // Check inventory first so schema 57 fails on missing documents.
         var inventory = store.GetDocumentVersionIdsByPath(index.Snapshot);
-        var actual = inventory.Keys.Where(id => id.Contains("/~generated/", StringComparison.Ordinal))
+        // The oracle is the compiler's source-generator output. MSBuild-written intermediate items
+        // share the ~generated prefix but come from MSBuild targets, not from generators.
+        var actual = inventory.Keys.Where(id => id.Contains("/~generated/", StringComparison.Ordinal) &&
+                                                !id.Contains($"/{GeneratedDocumentIdentity.MsBuildIntermediateGenerator}/",
+                                                    StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);
         Assert.Equal(expected.Select(document => document.Id), actual);
         Assert.Equal(expected.Select(document => $"{document.Id}:{document.Hash}"),

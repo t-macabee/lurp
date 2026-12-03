@@ -217,7 +217,9 @@ internal sealed class WorkspaceBuildInputs
             extension.Equals(".props", StringComparison.OrdinalIgnoreCase) ||
             extension.Equals(".targets", StringComparison.OrdinalIgnoreCase) ||
             extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase))
+            extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase) ||
+            // A gRPC schema: Grpc.Tools turns it into compile items in the intermediate directory.
+            extension.Equals(".proto", StringComparison.OrdinalIgnoreCase))
             return true;
 
         var fileName = Path.GetFileName(path);

@@ -34,6 +34,10 @@ internal static class LurpCache
     // properties from $(IntermediateOutputPath), so generated files (TargetRefPath, TFM
     // attributes, app.config) go back into the target tree.
     //
+    // The redirect folder of a project is <project name>-<hash of the project file path>, so two
+    // projects with one name in different folders do not share one intermediate directory and
+    // overwrite each other's MSBuild-written compile items (AssemblyInfo.cs and others).
+    //
     // OutputPath is redirected too: PrepareForBuild makes $(OutDir), which would
     // otherwise leave empty bin/<config>/<tfm> directories in the target tree.
     //
@@ -63,8 +67,9 @@ internal static class LurpCache
           </PropertyGroup>
           <Import Project="$(_LurpChain)" Condition="Exists('$(_LurpChain)')" />
           <PropertyGroup>
-            <IntermediateOutputPath>$(LurpIntermediateRootDir)\$(MSBuildProjectName)\$(TargetFramework)\</IntermediateOutputPath>
-            <OutputPath>$(LurpIntermediateRootDir)\$(MSBuildProjectName)\$(TargetFramework)\bin\</OutputPath>
+            <_LurpProjectDir>$(MSBuildProjectName)-$([MSBuild]::StableStringHash($(MSBuildProjectFullPath)))</_LurpProjectDir>
+            <IntermediateOutputPath>$(LurpIntermediateRootDir)\$(_LurpProjectDir)\$(TargetFramework)\</IntermediateOutputPath>
+            <OutputPath>$(LurpIntermediateRootDir)\$(_LurpProjectDir)\$(TargetFramework)\bin\</OutputPath>
           </PropertyGroup>
         </Project>
         """;
@@ -99,20 +104,12 @@ internal static class LurpCache
     ///     The <paramref name="fullPath" /> relative to <paramref name="cacheRoot" />
     ///     (from <see cref="CacheRoot" />), or <see langword="null" /> when the path
     ///     lies outside the cache root. Callers that test many paths resolve the root
-    ///     once and pass it in, so the containment rule lives here and cannot drift
-    ///     between the build-input capture and the analyzer-config map.
-    ///     <see cref="Path.GetRelativePath" /> compares with the OS case rule, and the
-    ///     <c>..</c> test runs on <see cref="Path.DirectorySeparatorChar" />, which is
-    ///     what that method emits.
+    ///     once and pass it in. The containment rule is
+    ///     <see cref="PathNormalizer.TryGetRelativePathInside" />, which the intermediate
+    ///     document map of <see cref="WorkspaceInfo" /> shares.
     /// </summary>
-    public static string? TryGetCacheRelativePath(string fullPath, string cacheRoot)
-    {
-        var relativePath = Path.GetRelativePath(cacheRoot, fullPath);
-        return Path.IsPathRooted(relativePath) || relativePath == ".." ||
-               relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            ? null
-            : relativePath;
-    }
+    public static string? TryGetCacheRelativePath(string fullPath, string cacheRoot) =>
+        PathNormalizer.TryGetRelativePathInside(fullPath, cacheRoot);
 
     /// <summary>Whether <paramref name="fullPath" /> lies under <paramref name="cacheRoot" />.</summary>
     public static bool IsInsideCacheRoot(string fullPath, string cacheRoot) =>

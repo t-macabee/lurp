@@ -76,6 +76,11 @@ public static class WorkspaceFreshness
         var changed = new List<string>();
         foreach (var (relativePath, storedVersionId) in versionsByPath)
         {
+            // An MSBuild-written intermediate item has a virtual ~generated id and no file in
+            // the repository. Only a workspace load can read it (CheckDocuments).
+            if (GeneratedDocumentIdentity.IsGeneratedPath(relativePath))
+                continue;
+
             var fullPath = Path.GetFullPath(Path.Combine(gitRoot, relativePath));
 
             if (!File.Exists(fullPath))
@@ -321,23 +326,29 @@ public static class WorkspaceFreshness
             yield return new SnapshotMismatch(MismatchKind.SdkChanged, $"Workspace identity mismatch: current '{current.Id.Value}' vs stored '{stored.WorkspaceId.Value}'.", null, $"{current.Id.Value} → {stored.WorkspaceId.Value}");
     }
 
+    /// <summary>
+    ///     Compares every compile item of the loaded workspace with the stored snapshot.
+    ///     Source-generator output is skipped: a workspace that did not run the generators
+    ///     has none of it. Generated-looking source files and MSBuild-written intermediate
+    ///     items are compile items, so they are compared.
+    /// </summary>
     private static IEnumerable<SnapshotMismatch> CheckDocuments(WorkspaceInfo current, SnapshotManifest stored)
     {
         var currentDocs = current.Documents;
         var storedDocs = stored.DocumentVersions;
-        var currentGenerated = current.GeneratedDocuments;
-        var storedGenerated = stored.GeneratedDocuments;
+        var currentGenerator = current.GeneratorOriginDocuments;
+        var storedGenerator = stored.GeneratorOriginDocuments;
 
         foreach (var (docId, _) in storedDocs)
         {
-            if (currentGenerated.Contains(docId) || storedGenerated.Contains(docId))
+            if (currentGenerator.Contains(docId) || storedGenerator.Contains(docId))
                 continue;
             if (!currentDocs.ContainsKey(docId)) yield return new SnapshotMismatch(MismatchKind.DocumentRemoved, $"Document removed: '{docId}'.", docId, null);
         }
 
         foreach (var (docId, currentHash) in currentDocs)
         {
-            if (currentGenerated.Contains(docId) || storedGenerated.Contains(docId))
+            if (currentGenerator.Contains(docId) || storedGenerator.Contains(docId))
                 continue;
             if (!storedDocs.TryGetValue(docId, out var storedHash))
                 yield return new SnapshotMismatch(MismatchKind.DocumentAdded, $"Document added: '{docId}'.", docId, $"hash (new) = {currentHash}");

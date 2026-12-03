@@ -39,6 +39,41 @@ Lurp indexes C# source that Roslyn source generators produce. Generated document
 
 Lurp records both parts of partial members and gives each file-local symbol an ID that includes its declaring document. When the compiler resolves an interceptor, Lurp records a call edge to the interceptor and keeps the edge to the bound method.
 
+## MSBuild-written compile items
+
+Lurp now indexes a compile item that an MSBuild target writes into the project's
+intermediate directory, for example `AssemblyInfo.cs`, `GlobalUsings.g.cs`, gRPC
+`Grpc.Tools` output and Aspire `*.ProjectMetadata.g.cs`. Before, Lurp excluded these
+items, because the intermediate directory is under `obj/`. Edges to their types were
+dropped and counted as `other`.
+
+Each such item is a generated document (`is_generated` is true, `origin` is `source`).
+Its ID is `<project dir>/~generated/<project>/msbuild/obj/<path in the intermediate directory>`,
+so it does not hold the cache path. Default reads hide these documents; use
+`--include-generated` to show them. Every snapshot ID changes, because each project
+has an `AssemblyInfo.cs` and a `GlobalUsings.g.cs`.
+
+A compile item under `bin/`, or under `obj/` outside the intermediate directory, stays
+excluded and counted in `excluded_document` rows.
+
+The redirected intermediate folder of a project is now
+`obj/<project>-<path hash>/<tfm>/` in the Lurp cache. Before, it was
+`obj/<project>/<tfm>/`, so two projects with the same name in different folders
+shared one folder and overwrote each other's MSBuild-written files.
+
+Incremental indexing detects a changed intermediate item, also when no `.cs` file
+changed (for example after an edit of a target or of a `.proto` file). The incremental
+precheck tracks `.proto` files as build inputs. The full freshness check
+(`status --solution=`) now compares every compile item of the loaded workspace,
+including the intermediate items and the source files whose name or leading comment
+marks them as generated. Only source-generator output is skipped. The cheap read
+freshness check skips the intermediate items, because they have no file in the
+repository.
+
+Changed descriptions: the `diagnostics` flag `--include-generated` and the
+`lurp_diagnostics` tool name these items. The declared boundary `source_generators`
+states the rule.
+
 ## Additional files
 
 An edit to an MSBuild `AdditionalFiles` input changes the configuration identity and forces a full rebuild. Analyzers and source generators can read these files.

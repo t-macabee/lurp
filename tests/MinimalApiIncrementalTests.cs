@@ -10,7 +10,9 @@ public sealed class MinimalApiIncrementalTests(ITestOutputHelper output)
     private const string Library = "Endpoints/LibraryEndpoints.cs";
     private const string GetBook = "M:Endpoints.LibraryHandlers.GetBook(System.Int32)" + Endpoints;
     private const string DeleteBook = "M:Endpoints.LibraryHandlers.DeleteBook(System.Int32)" + Endpoints;
-    private const string ReadItem = "M:Endpoints.Facade.ReadItem" + Endpoints;
+    // MinimalApisFallback/Endpoints sets GenerateAssemblyInfo=false, so the compiler gives it version 0.0.0.0.
+    private const string ReadItem =
+        "M:Endpoints.Facade.ReadItem|Endpoints, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null";
 
     [Fact]
     public void A9_RootEditReplacesLibraryRoutes()

@@ -30,8 +30,10 @@ public static class BindingIncompletenessReason
     public const string ProjectUnreadable = "project_unreadable";
 
     /// <summary>
-    ///     A compile item under <c>bin/</c> or <c>obj/</c> was excluded from the
-    ///     snapshot (declared boundary <c>source_generators</c>, D4). Not in
+    ///     A compile item under <c>bin/</c>, or under <c>obj/</c> outside the project's
+    ///     intermediate directory, was excluded from the snapshot (declared boundary
+    ///     <c>source_generators</c>, D4). An item in the intermediate directory is indexed
+    ///     as a generated document instead. Not in
     ///     <see cref="UnobservableReasons" /> or <see cref="IncrementalFrontierReasons" />:
     ///     like <see cref="FilteredExternal" />, it is a declared boundary rather than an unknown gap.
     /// </summary>
@@ -86,7 +88,7 @@ public static class BindingIncompletenessReason
             ConventionScan =>
                 $"{count} binding(s) in {scope} are convention-scan sites with an open match set.",
             ExcludedDocument =>
-                $"{count} compile item(s) in {scope} under bin/ or obj/ are excluded from the snapshot (declared boundary: source_generators). Edges to symbols declared only in those excluded documents are dropped as excluded_document.",
+                $"{count} compile item(s) in {scope} under bin/, or under obj/ outside the intermediate directory, are excluded from the snapshot (declared boundary: source_generators). Edges to symbols declared only in those excluded documents are dropped as excluded_document.",
             _ =>
                 $"{count} binding-incompleteness record(s) (reason '{reason}') affect {scope}. Relations in that code may be incomplete."
         };

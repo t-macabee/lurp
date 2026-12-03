@@ -644,15 +644,12 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         return triggerPaths;
     }
 
-    private static ILookup<DocumentId, Document> BuildSolutionDocumentMap(Solution solution, WorkspaceInfo workspaceInfo)
-    {
-        var root = PathNormalizer.NormalizeRoot(workspaceInfo.Id.GitRoot);
-        return solution.Projects.SelectMany(static project => project.Documents)
+    private static ILookup<DocumentId, Document> BuildSolutionDocumentMap(Solution solution, WorkspaceInfo workspaceInfo) =>
+        solution.Projects.SelectMany(static project => project.Documents)
             .Where(static document => !string.IsNullOrEmpty(document.FilePath))
-            .Select(document => (Id: DocumentId.FromSourcePath(document.FilePath!, root), Document: document))
-            .Where(entry => workspaceInfo.Documents.ContainsKey(entry.Id))
-            .ToLookup(static entry => entry.Id, static entry => entry.Document);
-    }
+            .Select(document => (Id: workspaceInfo.ResolveDocumentPath(document.FilePath!), Document: document))
+            .Where(static entry => entry.Id.HasValue)
+            .ToLookup(static entry => entry.Id!.Value, static entry => entry.Document);
 
     /// <summary>
     ///     Widens a document set to whole-type granularity: for every type declared in

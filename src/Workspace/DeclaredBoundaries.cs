@@ -67,6 +67,9 @@ internal static class DeclaredBoundaries
             "`compiler_error` binding incompleteness in user code that uses its missing output. " +
             "An analyzer or generator assembly that the hosted Roslyn does not load is reported as a warning " +
             "and as `analyzer_load_failed` binding incompleteness for its project. " +
+            "A compile item that an MSBuild target wrote into the project's intermediate directory is indexed as a " +
+            "generated document. A compile item under `bin/`, or under `obj/` outside the intermediate directory, " +
+            "is excluded and counted as `excluded_document` binding incompleteness. " +
             "The mapping from generated code back to its input (for example `#line` directives) is not modeled."
         ),
         new(

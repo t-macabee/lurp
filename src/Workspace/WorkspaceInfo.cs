@@ -31,10 +31,12 @@ public sealed class WorkspaceInfo
         var sink = output ?? ConsoleOutputSink.Instance;
         Id = WorkspaceId.Create(gitRoot, solution.FilePath ?? "");
 
-        var (documents, contents, generatedDocs, projectDocuments, excludedDocuments) = BuildDocumentMap(solution, gitRoot, sink);
+        var (documents, contents, generatedDocs, projectDocuments, excludedDocuments, intermediateDocuments) =
+            BuildDocumentMap(solution, gitRoot, sink);
         Documents = documents;
         DocumentContents = contents;
         GeneratedDocuments = generatedDocs;
+        _intermediateDocumentIds = intermediateDocuments;
 
         SdkVersion = QuerySdkVersion(sink);
 
@@ -196,12 +198,31 @@ public sealed class WorkspaceInfo
     {
         if (GeneratedTrees.TryGetValue(tree, out var generated))
             return generated.Id;
-        if (string.IsNullOrEmpty(tree.FilePath))
-            return null;
+        return string.IsNullOrEmpty(tree.FilePath) ? null : ResolveDocumentPath(tree.FilePath, root);
+    }
 
-        var id = DocumentId.FromSourcePath(tree.FilePath, root);
+    /// <summary>
+    ///     The indexed document id of a compile item's file path, or <see langword="null" />
+    ///     when the item is not indexed. An MSBuild-written item in the intermediate directory
+    ///     resolves to its <c>~generated/.../msbuild/obj/...</c> id.
+    /// </summary>
+    internal DocumentId? ResolveDocumentPath(string filePath) =>
+        ResolveDocumentPath(filePath, PathNormalizer.NormalizeRoot(Id.GitRoot));
+
+    private DocumentId? ResolveDocumentPath(string filePath, string root)
+    {
+        if (_intermediateDocumentIds.TryGetValue(Path.GetFullPath(filePath), out var intermediate))
+            return intermediate;
+
+        var id = DocumentId.FromSourcePath(filePath, root);
         return Documents.ContainsKey(id) && !GeneratorOriginDocuments.Contains(id) ? id : null;
     }
+
+    /// <summary>
+    ///     Full file path of each indexed MSBuild-written intermediate compile item to its
+    ///     stable document id.
+    /// </summary>
+    private readonly Dictionary<string, DocumentId> _intermediateDocumentIds;
 
     public bool GeneratedTreesIncluded { get; private set; }
 
@@ -379,7 +400,8 @@ public sealed class WorkspaceInfo
     }
 
     private static (Dictionary<DocumentId, DocumentVersionId> Hashes, Dictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> Contents,
-        IReadOnlySet<DocumentId> GeneratedDocuments, Dictionary<string, List<string>> ProjectDocuments, Dictionary<ProjectId, List<string>> ExcludedDocuments)
+        IReadOnlySet<DocumentId> GeneratedDocuments, Dictionary<string, List<string>> ProjectDocuments, Dictionary<ProjectId, List<string>> ExcludedDocuments,
+        Dictionary<string, DocumentId> IntermediateDocuments)
         BuildDocumentMap(Solution solution, string gitRoot, IOutputSink sink)
     {
         var map = new Dictionary<DocumentId, DocumentVersionId>();
@@ -387,6 +409,8 @@ public sealed class WorkspaceInfo
         var generatedDocs = new HashSet<DocumentId>();
         var projectDocuments = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var excludedDocuments = new Dictionary<ProjectId, List<string>>();
+        var intermediateDocuments = new Dictionary<string, DocumentId>(PathNormalizer.PathComparer);
+        var intermediateIds = new HashSet<DocumentId>();
         var normalizedRoot = PathNormalizer.NormalizeRoot(gitRoot);
 
         var skipped = new List<string>();
@@ -394,22 +418,35 @@ public sealed class WorkspaceInfo
         foreach (var project in solution.Projects)
         {
             var documentationMode = project.ParseOptions?.DocumentationMode ?? DocumentationMode.Parse;
+            var intermediateDirectory = project.CompilationOutputInfo.AssemblyPath is { Length: > 0 } assemblyPath
+                ? Path.GetDirectoryName(Path.GetFullPath(assemblyPath))
+                : null;
             var documentPaths = new List<string>();
             var excludedPaths = new List<string>();
             foreach (var document in project.Documents)
             {
                 if (document.FilePath == null) continue;
 
-                var docId = DocumentId.FromSourcePath(document.FilePath, normalizedRoot);
+                var fullPath = Path.GetFullPath(document.FilePath);
+                var intermediatePath = IntermediateRelativePath(fullPath, intermediateDirectory);
+                var docId = intermediatePath != null
+                    ? GeneratedDocumentIdentity.CreateIntermediate(project, intermediatePath, gitRoot)
+                    : DocumentId.FromSourcePath(document.FilePath, normalizedRoot);
                 var relPath = docId.RelativePath;
 
-                // Skip build output directories (bin/ and obj/); record repository-local ones as excluded documents.
-                if (BuildOutputPaths.IsBuildOutputPath(relPath))
+                // An item that MSBuild wrote into the intermediate directory is part of the compilation
+                // and is indexed as a generated document. Other build output items (bin/, and obj/ outside
+                // the intermediate directory) are skipped; repository-local ones are recorded as excluded.
+                if (intermediatePath == null && BuildOutputPaths.IsBuildOutputPath(relPath))
                 {
                     if (!PathNormalizer.IsOutsideRoot(relPath))
                         excludedPaths.Add(relPath);
                     continue;
                 }
+
+                if (intermediatePath != null ? map.ContainsKey(docId) : intermediateIds.Contains(docId))
+                    throw new InvalidOperationException(
+                        $"Document ID collision at '{docId}' between a source document and the MSBuild intermediate item '{fullPath}' in project '{project.Name}'.");
 
                 var rawBytes = File.ReadAllBytes(document.FilePath);
                 if (!TryNormalizeSourceBytes(rawBytes, out var normalized))
@@ -430,7 +467,14 @@ public sealed class WorkspaceInfo
                 contentMap[docId] = (normalized, "utf-8", lineStarts);
                 documentPaths.Add(relPath);
 
-                if (GeneratedCode.IsGenerated(relPath, normalized, documentationMode)) generatedDocs.Add(docId);
+                if (intermediatePath != null)
+                {
+                    intermediateDocuments.Add(fullPath, docId);
+                    intermediateIds.Add(docId);
+                    generatedDocs.Add(docId);
+                }
+                else if (GeneratedCode.IsGenerated(relPath, normalized, documentationMode))
+                    generatedDocs.Add(docId);
             }
 
             if (projectDocuments.TryGetValue(project.Name, out var paths))
@@ -446,7 +490,24 @@ public sealed class WorkspaceInfo
                 $"WARNING: Skipped {skipped.Count} document(s) that are not valid UTF-8/UTF-16 text (excluded from indexing): "
                 + string.Join(", ", skipped.Take(10)) + (skipped.Count > 10 ? $", … +{skipped.Count - 10} more" : ""));
 
-        return (map, contentMap, generatedDocs, projectDocuments, excludedDocuments);
+        return (map, contentMap, generatedDocs, projectDocuments, excludedDocuments, intermediateDocuments);
+    }
+
+    /// <summary>
+    ///     The forward-slashed path of <paramref name="fullPath" /> inside the project's
+    ///     intermediate directory, or <see langword="null" /> when the item lies outside it or
+    ///     in a <c>bin/</c> or <c>obj/</c> directory below it (the redirected <c>OutputPath</c>
+    ///     is <c>&lt;intermediate&gt;/bin/</c>).
+    /// </summary>
+    private static string? IntermediateRelativePath(string fullPath, string? intermediateDirectory)
+    {
+        if (intermediateDirectory == null ||
+            PathNormalizer.TryGetRelativePathInside(fullPath, intermediateDirectory) is not { } relativePath ||
+            relativePath == ".")
+            return null;
+
+        var forwardSlashed = PathNormalizer.ToForwardSlash(relativePath);
+        return BuildOutputPaths.IsBuildOutputPath(forwardSlashed) ? null : forwardSlashed;
     }
 
     /// <summary>
