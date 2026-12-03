@@ -24,6 +24,15 @@ dead-candidates reports each candidate of that project as `unresolved`, reason
 `binding_incompleteness`, and capsule tiers that depend on the project are
 `unresolved`.
 
+## Workspace load messages
+
+The index run printed each MSBuild error and each MSBuild warning of the workspace
+load under the heading `WARNING: workspace load reported N failure-level
+diagnostic(s):`. Roslyn reports both with the same kind and without the MSBuild
+code, so Lurp cannot tell an error from a warning. The heading is now
+`WARNING: the workspace load reported N error(s) or warning(s):`, and each item is
+one `  - <message>` line. A warning does not stop the index.
+
 ## Source generator output
 
 Lurp indexes C# source that Roslyn source generators produce. Generated documents have stable IDs. Use `--include-generated` to show generated declarations in queries that support this option.

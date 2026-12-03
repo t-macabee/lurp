@@ -146,18 +146,25 @@ internal sealed class WorkspaceLoader : IDisposable
             .ToArray();
     }
 
+    /// <summary>
+    ///     Prints the workspace diagnostics of kind <see cref="WorkspaceDiagnosticKind.Failure" />.
+    ///     Roslyn gives that kind to each MSBuild error and to each MSBuild warning, with the
+    ///     text "Msbuild failed when processing the file" and without the MSBuild code. So the
+    ///     heading does not claim a severity. Items of kind <see cref="WorkspaceDiagnosticKind.Warning" />
+    ///     are Roslyn's own load notes and are not printed.
+    /// </summary>
     private void ReportLoadDiagnostics()
     {
-        var failures = _loadDiagnostics
+        var items = _loadDiagnostics
             .Where(static diagnostic => diagnostic.Kind == WorkspaceDiagnosticKind.Failure)
             .ToList();
-        if (failures.Count == 0)
+        if (items.Count == 0)
             return;
 
         _output.WriteErrorLine();
-        _output.WriteErrorLine($"WARNING: workspace load reported {failures.Count} failure-level diagnostic(s):");
-        foreach (var failure in failures)
-            _output.WriteErrorLine($"  WARNING: {failure.Message}");
+        _output.WriteErrorLine($"WARNING: the workspace load reported {items.Count} error(s) or warning(s):");
+        foreach (var item in items)
+            _output.WriteErrorLine($"  - {item.Message}");
         _output.WriteErrorLine();
     }
 

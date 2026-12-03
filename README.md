@@ -184,7 +184,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 - **Reflection string-literal candidates are `name_candidate`**, not `compiler_proved`.
 - **3-snapshot retention**: the 3 newest complete snapshots and their document versions are retained; older ones are pruned automatically, except a snapshot pinned via `pin-snapshot`, which is kept in addition and does not take a slot.
 - **Restore first.** Run `dotnet restore` before `--mode=index`. Lurp checks the evaluated `ProjectAssetsFile` for each project file. If the file is missing, Lurp warns and continues. Missing references can cause missing edges and incorrect diagnostics.
-- **NuGet audit warnings look like load failures**: `MSBuildWorkspace` reports a NuGet vulnerability warning as a failure-level workspace diagnostic, so the index run prints `WARNING: workspace load reported N failure-level diagnostic(s)` with the package message. Such a warning does not stop the index.
+- **MSBuild warnings show in the workspace load list**: Roslyn reports each MSBuild error and each MSBuild warning of the workspace load (for example a NuGet audit warning) with the same kind, with the text "Msbuild failed when processing the file" and without its MSBuild code. So the index run prints all of them under `WARNING: the workspace load reported N error(s) or warning(s):`, one `  - <message>` line each, and does not say which are errors. A warning does not stop the index.
 
 ## Performance
 
