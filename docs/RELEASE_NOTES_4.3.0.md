@@ -91,6 +91,12 @@ documentation output is enabled (`GenerateDocumentationFile=true`).
 
 Lurp recognizes `MapGet`, `MapPost`, `MapPut`, `MapDelete`, `MapPatch`, `MapMethods`, `Map`, `MapFallback` and `MapGroup` registrations. Route IDs use `route://<METHOD> /<template>`. Lurp joins group prefixes and the endpoint pattern, and uses `?` for a part or verb it cannot read. A route points to a named handler or to solution callees of an anonymous handler. Its site is the mapping call or the outermost inlined helper call.
 
+Lurp also reads a group prefix through a convention call that a C# 14 extension
+block declares, for example `HasApiVersion` of Asp.Versioning. Before, such a call
+lost the prefix: the route template began with `?`, and routes of different groups
+with the same pattern and verb merged into one route node. The same rule applies
+to the route methods themselves if a framework declares them in extension blocks.
+
 Lurp records the construction and entry-point calls of endpoint filters. MVC activation now identifies the concrete controller when it inherits its actions. This can change `--include-public` dead-candidate results to `framework_convention`.
 
 ## Versions

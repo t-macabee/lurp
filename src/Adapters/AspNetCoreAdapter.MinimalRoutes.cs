@@ -110,8 +110,19 @@ public sealed partial class AspNetCoreAdapter
         private static IMethodSymbol Definition(IInvocationOperation call) =>
             (call.TargetMethod.ReducedFrom ?? call.TargetMethod).OriginalDefinition;
 
-        private static IOperation? Argument(IInvocationOperation call, int ordinal) =>
-            call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
+        // Read an argument by its receiver-first ordinal (see ReceiverFirstParameters). A call to an
+        // extension block member gives its receiver in Instance, and its own arguments start at 0.
+        private static IOperation? Argument(IInvocationOperation call, int ordinal)
+        {
+            if (HasBlockReceiver(call.TargetMethod))
+            {
+                if (ordinal == 0)
+                    return call.Instance;
+                ordinal--;
+            }
+
+            return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
+        }
 
         private static IOperation? UnwrapHandler(IOperation? operation)
         {
@@ -138,8 +149,9 @@ public sealed partial class AspNetCoreAdapter
         {
             var deferred = false;
             var method = Definition(call);
+            var parameterCount = ReceiverFirstParameters(method).Length;
             var prefix = (string[]?)Read(0, ValueKind.Prefix) ?? ["?"];
-            var template = method.Parameters.Length == 2 ? "{*path:nonfile}" :
+            var template = parameterCount == 2 ? "{*path:nonfile}" :
                 (string?)Read(1, ValueKind.Text) ?? "?";
             string[] verbs = method.Name switch
             {
@@ -147,7 +159,7 @@ public sealed partial class AspNetCoreAdapter
                 "MapMethods" => (string[]?)Read(2, ValueKind.Verbs) ?? ["?"],
                 _ => [method.Name[3..].ToUpperInvariant()]
             };
-            var handler = (IOperation?)Read(method.Parameters.Length - 1, ValueKind.Handler);
+            var handler = (IOperation?)Read(parameterCount - 1, ValueKind.Handler);
             return new Evaluation(prefix, template, verbs, handler, deferred);
 
             object? Read(int position, ValueKind kind)
@@ -268,15 +280,16 @@ public sealed partial class AspNetCoreAdapter
         private bool IsConvention(IInvocationOperation call)
         {
             var method = Definition(call);
-            if (!method.IsExtensionMethod || context.IsSolutionSymbol(method))
+            if (!(method.IsExtensionMethod || HasBlockReceiver(method)) || context.IsSolutionSymbol(method))
                 return false;
 
+            var receiver = ReceiverFirstParameters(method)[0];
             if (Kind(call) == FrameworkCall.AddEndpointFilter &&
-                FrameworkTypes.Is(method.Parameters[0].Type, "Microsoft.AspNetCore.Routing.RouteGroupBuilder"))
+                FrameworkTypes.Is(receiver.Type, "Microsoft.AspNetCore.Routing.RouteGroupBuilder"))
                 return true;
 
-            return method.ReturnType is ITypeParameterSymbol parameter && method.Parameters.Length > 0 &&
-                SymbolEqualityComparer.Default.Equals(parameter, method.Parameters[0].Type) &&
+            return method.ReturnType is ITypeParameterSymbol parameter &&
+                SymbolEqualityComparer.Default.Equals(parameter, receiver.Type) &&
                 HasConventionConstraint(parameter);
         }
 

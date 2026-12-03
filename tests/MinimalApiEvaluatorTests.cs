@@ -501,6 +501,142 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
 
     private sealed record Extraction(string[] Routes, AnnotationRecord[] Annotations);
 
+    // Bug 2: a C# 14 extension block member (Asp.Versioning HasApiVersion) has no extension method
+    // flag and takes its receiver in Instance. ASP.NET Core joins the group prefix and the pattern,
+    // so the convention call between them keeps the prefix.
+    [Fact]
+    public async Task T05_ReadsGroupPrefixThroughExtensionBlockConventions()
+    {
+        var library = EmitLibrary("Conventions", """
+            using Microsoft.AspNetCore.Builder;
+
+            public static class MarkerConventions
+            {
+                extension<T>(T builder) where T : IEndpointConventionBuilder
+                {
+                    public T WithMarker() => builder;
+                    public T WithLabel(string label) => builder;
+                }
+            }
+            """, MinimalApiFilterOverloadTests.FrameworkReferences());
+        var routes = (await Extract("""
+            public static class Setup
+            {
+                static string Handler() => "";
+                public static void Register(WebApplication app)
+                {
+                    app.MapGroup("api/x").WithMarker().MapGet("/items", Handler);
+                    app.MapGroup("api/y").WithLabel("y").WithMarker().MapPost("/items", Handler);
+                    MarkerConventions.WithMarker(app.MapGroup("api/static")).MapGet("/items", Handler);
+                    app.MapGroup("api/local").WithLocal().MapGet("/items", Handler);
+                }
+            }
+            public static class LocalConventions
+            {
+                extension<T>(T builder) where T : IEndpointConventionBuilder
+                {
+                    public T WithLocal() => builder;
+                }
+            }
+            """, library)).Routes;
+        string[] expected =
+        {
+            "route://GET /api/local/items", "route://GET /api/static/items", "route://GET /api/x/items",
+            "route://POST /api/y/items"
+        };
+        Assert.Equal(expected.Order(StringComparer.Ordinal), routes);
+    }
+
+    // The framework route methods are classic extension methods today. A framework that declares them
+    // in extension blocks moves the receiver out of Parameters and out of Arguments, so the pattern,
+    // verbs and handler move down one ordinal. The stub keeps the framework type names, which are
+    // what the adapter matches.
+    [Fact]
+    public async Task T05_ReadsFrameworkRouteMethodsDeclaredInExtensionBlocks()
+    {
+        var platform = PlatformReferences();
+        var framework = EmitLibrary("StubFramework", """
+            using System;
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+
+            namespace Microsoft.AspNetCore.Http
+            {
+                public delegate Task RequestDelegate(object context);
+                public interface IEndpointFilter { }
+            }
+            namespace Microsoft.AspNetCore.Routing.Patterns
+            {
+                public sealed class RoutePattern { }
+            }
+            namespace Microsoft.AspNetCore.Routing
+            {
+                public interface IEndpointRouteBuilder { }
+                public sealed class RouteGroupBuilder : IEndpointRouteBuilder, Microsoft.AspNetCore.Builder.IEndpointConventionBuilder { }
+            }
+            namespace Microsoft.AspNetCore.Builder
+            {
+                using Microsoft.AspNetCore.Http;
+                using Microsoft.AspNetCore.Routing;
+
+                public interface IEndpointConventionBuilder { }
+                public interface IApplicationBuilder { }
+                public sealed class WebApplication : IEndpointRouteBuilder, IApplicationBuilder { }
+
+                public static class EndpointRouteBuilderExtensions
+                {
+                    extension(IEndpointRouteBuilder endpoints)
+                    {
+                        public RouteGroupBuilder MapGroup(string prefix) => new();
+                        public IEndpointConventionBuilder MapGet(string pattern, Delegate handler) => null!;
+                        public IEndpointConventionBuilder MapMethods(string pattern, IEnumerable<string> httpMethods, Delegate handler) => null!;
+                        public IEndpointConventionBuilder MapFallback(Delegate handler) => null!;
+                    }
+                }
+
+                public static class EndpointRoutingApplicationBuilderExtensions
+                {
+                    extension(IApplicationBuilder builder)
+                    {
+                        public IApplicationBuilder UseEndpoints(Action<IEndpointRouteBuilder> configure) => builder;
+                    }
+                }
+            }
+            namespace Microsoft.AspNetCore.Http
+            {
+                using Microsoft.AspNetCore.Routing;
+
+                public static class EndpointFilterExtensions
+                {
+                    extension(RouteGroupBuilder builder)
+                    {
+                        public RouteGroupBuilder AddEndpointFilter<TFilter>() where TFilter : IEndpointFilter => builder;
+                    }
+                }
+            }
+            """, platform);
+        var result = await ExtractProjectChain([..platform, framework], ("Routes", """
+            public sealed class Filter : IEndpointFilter { }
+            public static class Setup
+            {
+                static string Handler() => "";
+                public static void Register(WebApplication app)
+                {
+                    app.MapGroup("/v").MapGet("/x", Handler);
+                    app.MapMethods("/m", ["put"], Handler);
+                    app.MapFallback(Handler);
+                    app.UseEndpoints(endpoints => endpoints.MapGet("/ue", Handler));
+                    app.MapGroup("/f").AddEndpointFilter<Filter>().MapGet("/g", Handler);
+                }
+            }
+            """));
+        string[] expected =
+        {
+            "route://ANY /{*path:nonfile}", "route://GET /f/g", "route://GET /ue", "route://GET /v/x", "route://PUT /m"
+        };
+        Assert.Equal(expected.Order(StringComparer.Ordinal), GetRoutes(result));
+    }
+
     [Fact]
     public async Task A12_SettlesCyclesThatReachADeferredMappingCall()
     {
@@ -806,19 +942,41 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
         }
     }
 
-    private async Task<Extraction> Extract(string source)
+    private async Task<Extraction> Extract(string source, params MetadataReference[] references)
     {
-        var result = await ExtractProjectChain(("Routes", source));
+        var result = await ExtractProjectChain([..MinimalApiFilterOverloadTests.FrameworkReferences(), ..references],
+            ("Routes", source));
         return new Extraction(GetRoutes(result), result.Annotations.ToArray());
     }
+
+    // A metadata reference keeps the members out of the solution, as a NuGet library does.
+    private static PortableExecutableReference EmitLibrary(string name, string source, IEnumerable<MetadataReference> references)
+    {
+        var compilation = CSharpCompilation.Create(name,
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp14))], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emit = compilation.Emit(image);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    private static MetadataReference[] PlatformReferences() =>
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).ToArray();
 
     private static string[] GetRoutes(CompilationFactExtractor.ExtractionResult result) =>
         result.Edges.Where(edge => edge.Kind == "RoutesTo").Select(edge => edge.SourceSymbolId)
             .Distinct().Order(StringComparer.Ordinal).ToArray();
 
+    private Task<CompilationFactExtractor.ExtractionResult> ExtractProjectChain(
+        params (string Name, string Source)[] projects) =>
+        ExtractProjectChain(MinimalApiFilterOverloadTests.FrameworkReferences(), projects);
+
     // Each project references the project before it. Extract only the last project.
     private async Task<CompilationFactExtractor.ExtractionResult> ExtractProjectChain(
-        params (string Name, string Source)[] projects)
+        IReadOnlyList<MetadataReference> references, params (string Name, string Source)[] projects)
     {
         const string imports = """
             using System;
@@ -830,7 +988,6 @@ public sealed class MinimalApiEvaluatorTests : IDisposable
         using var workspace = new AdhocWorkspace();
         workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(),
             Path.Combine(_root, "Routes.slnx")));
-        var references = MinimalApiFilterOverloadTests.FrameworkReferences();
         var projectReferences = Array.Empty<ProjectReference>();
         foreach (var (name, source) in projects)
         {

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
@@ -130,17 +131,31 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         AddEndpointFilter
     }
 
+    // A classic extension method declares its receiver as parameter 0. A C# 14 extension block member
+    // declares it on the block (ExtensionParameter) and keeps it out of Parameters. Give both one
+    // receiver-first parameter list, so ordinal 0 is the receiver for either kind. A static block
+    // member has no receiver. The containing type of a block member is the block, so the static
+    // class that declares it is the block's containing type.
+    private static bool HasBlockReceiver(IMethodSymbol method) =>
+        method is { IsStatic: false, ContainingType: { IsExtension: true, ExtensionParameter: not null } };
+
+    private static ImmutableArray<IParameterSymbol> ReceiverFirstParameters(IMethodSymbol method) =>
+        HasBlockReceiver(method) ? method.Parameters.Insert(0, method.ContainingType.ExtensionParameter!) : method.Parameters;
+
+    private static INamedTypeSymbol DeclaringClass(IMethodSymbol method) =>
+        method.ContainingType is { IsExtension: true, ContainingType: { } outer } ? outer : method.ContainingType;
+
     private static FrameworkCall ClassifyCall(IMethodSymbol target, bool hasMiddleware, bool hasEndpoints)
     {
         var method = (target.ReducedFrom ?? target).OriginalDefinition;
-        var declaringType = method.ContainingType;
+        var declaringType = DeclaringClass(method);
         if (hasMiddleware && method.Name == "UseMiddleware" && FrameworkTypes.Is(declaringType, MiddlewareExtensions))
             return FrameworkCall.Middleware;
 
         if (!hasEndpoints)
             return FrameworkCall.None;
 
-        var parameters = method.Parameters;
+        var parameters = ReceiverFirstParameters(method);
         switch (method.Name)
         {
             case "UseEndpoints":
@@ -174,11 +189,11 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         const string routePattern = "Microsoft.AspNetCore.Routing.Patterns.RoutePattern";
         const string requestDelegate = "Microsoft.AspNetCore.Http.RequestDelegate";
 
-        var parameters = method.Parameters;
+        var parameters = ReceiverFirstParameters(method);
         if (parameters.IsEmpty || !FrameworkTypes.Is(parameters[0].Type, EndpointRouteBuilder))
             return FrameworkCall.None;
 
-        var declaringType = method.ContainingType;
+        var declaringType = DeclaringClass(method);
         if (method.Name == "MapFallback")
         {
             var fallbackHandler = FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.FallbackEndpointRouteBuilderExtensions")
