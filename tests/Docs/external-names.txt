@@ -17,3 +17,5 @@ SearchStore | removed on 2026-08-05; the trust kernel names it as history
 GeneratorDriver | Roslyn API that Lurp does not use (source generators are not run)
 DefaultApplicationModelProvider.IsAction | ASP.NET Core API whose action rule the adapter copies
 GlobalUsings.g.cs | file name that the SDK GenerateGlobalUsings target writes into a project's intermediate directory
+HttpRequest.ReadFromJsonAsync | ASP.NET Core API (Microsoft.AspNetCore.Http.HttpRequestJsonExtensions) that the Serialization adapter reads as a serializer entry point
+HttpResponse.WriteAsJsonAsync | ASP.NET Core API (Microsoft.AspNetCore.Http.HttpResponseJsonExtensions) that the Serialization adapter reads as a serializer entry point

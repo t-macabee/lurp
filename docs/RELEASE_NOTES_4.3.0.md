@@ -99,6 +99,38 @@ to the route methods themselves if a framework declares them in extension blocks
 
 Lurp records the construction and entry-point calls of endpoint filters. MVC activation now identifies the concrete controller when it inherits its actions. This can change `--include-public` dead-candidate results to `framework_convention`.
 
+## Serializer-bound members
+
+System.Text.Json and Newtonsoft.Json bind public members by convention, without an
+attribute. Before, dead-candidates reported such members as `proved_dead`, for
+example the setters of a type that only `JsonSerializer.Deserialize<T>` writes.
+
+The Serialization adapter (`serialization-v5`) now reads the calls of known serializer
+entry points: `JsonSerializer.Serialize*` and `Deserialize*`,
+`JsonConvert.SerializeObject`, `DeserializeObject` and `PopulateObject`, the
+`System.Net.Http.Json` `*FromJson*` and `*AsJson*` extensions, and ASP.NET Core
+`HttpRequest.ReadFromJsonAsync` and `HttpResponse.WriteAsJsonAsync`. Each call writes a
+`serialization_contract` annotation with the new value `implicit` on each member that the
+serializer binds on a solution type:
+
+- The bound type is the type argument, a `typeof` argument, or the static type of the
+  value argument. `Nullable<T>`, arrays, dictionaries (value type) and generic
+  collections (element type) unwrap to the inner type.
+- A read binds public instance properties with a public setter. A write binds public
+  instance properties with a public getter. Both bind public instance fields.
+- The walk includes solution base types and the solution types of bound members.
+- Static members, indexers and members that `[JsonIgnore]` always ignores are not bound.
+- The annotation carries the document of the call, so an incremental run retires it when
+  the call goes away.
+
+Dead-candidates reads `implicit` like the attribute opt-ins: such a member, and its
+accessors, is `uncertain_dead`, reason `serialization_convention`. A call through a
+generic wrapper, where the type is a type parameter, gives no fact.
+
+Changed descriptions: the dead-candidates ladder step (10) in the `dead-candidates`
+mode and the `lurp_dead_candidates` tool, and the `serialization_convention`
+uncertainty text.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |

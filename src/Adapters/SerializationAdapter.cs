@@ -1,4 +1,6 @@
+using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Adapters;
@@ -30,8 +32,34 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
     private const int JsonIgnoreConditionAlways = 1;
 
+    private const string ImplicitContract = "implicit";
+    private const string StjSerializer = "System.Text.Json.JsonSerializer";
+    private const string NewtonsoftJsonConvert = "Newtonsoft.Json.JsonConvert";
+    private const string HttpClientJsonExtensions = "System.Net.Http.Json.HttpClientJsonExtensions";
+    private const string HttpContentJsonExtensions = "System.Net.Http.Json.HttpContentJsonExtensions";
+    private const string HttpRequestJsonExtensions = "Microsoft.AspNetCore.Http.HttpRequestJsonExtensions";
+    private const string HttpResponseJsonExtensions = "Microsoft.AspNetCore.Http.HttpResponseJsonExtensions";
+
+    private static readonly string[] ImplicitEntryPointTypes =
+    [
+        StjSerializer, NewtonsoftJsonConvert, HttpClientJsonExtensions, HttpContentJsonExtensions,
+        HttpRequestJsonExtensions, HttpResponseJsonExtensions
+    ];
+
+    private static readonly string[] DictionaryInterfaces =
+    [
+        "System.Collections.Generic.IDictionary`2",
+        "System.Collections.Generic.IReadOnlyDictionary`2"
+    ];
+
+    private static readonly string[] EnumerableInterfaces =
+    [
+        "System.Collections.Generic.IEnumerable`1",
+        "System.Collections.Generic.IAsyncEnumerable`1"
+    ];
+
     public string Name => "Serialization";
-    public string Version => "serialization-v4";
+    public string Version => "serialization-v5";
     public string Description => "Serialization contracts (System.Text.Json, Newtonsoft.Json, DataContract)";
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
@@ -69,7 +97,246 @@ public sealed class SerializationAdapter : IFrameworkAdapter
             }
         }
 
+        ExtractImplicitContracts(context, annotations);
+
         return new AdapterExtractionResult(edges, Deduplicate(annotations));
+    }
+
+    /// <summary>
+    ///     A serializer binds the public members of the type that a known entry point reads or writes,
+    ///     without an attribute. Each call site records an <c>implicit</c> fact on every bound member
+    ///     of a solution type, nested solution types included. The fact carries the call-site
+    ///     document, so incremental retirement follows the call, not the type declaration.
+    /// </summary>
+    private static void ExtractImplicitContracts(AdapterExtractionContext context, List<AnnotationRecord> annotations)
+    {
+        if (!ImplicitEntryPointTypes.Any(name => !context.Compilation.GetTypesByMetadataName(name).IsEmpty))
+            return;
+
+        var boundMembers = new Dictionary<(INamedTypeSymbol Type, BindDirection Direction), IReadOnlyCollection<string>>(BoundTypeComparer.Instance);
+        foreach (var (_, node) in context.Bodies())
+        {
+            var model = context.GetSemanticModel(node.SyntaxTree);
+            foreach (var root in ExecutableRoots.Operations(node, model))
+            {
+                foreach (var invocation in root.DescendantsAndSelf().OfType<IInvocationOperation>())
+                {
+                    if (ClassifyEntryPoint(invocation.TargetMethod) is not { } direction)
+                        continue;
+
+                    var memberIds = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var boundType in BoundTypes(invocation))
+                    {
+                        if (ElementType(boundType) is INamedTypeSymbol named && context.IsSolutionSymbol(named))
+                            memberIds.UnionWith(BoundMembers(named, direction, context, boundMembers));
+                    }
+
+                    if (memberIds.Count == 0)
+                        continue;
+
+                    var documentPath = context.LocationResolver.Resolve(invocation.Syntax.GetLocation()).path;
+                    if (documentPath == null)
+                        continue;
+
+                    foreach (var memberId in memberIds)
+                        annotations.Add(new AnnotationRecord(memberId, SerializationContract, ImplicitContract, documentPath));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     The direction of a serializer entry point, from its declaring type and name. A method that
+    ///     reads JSON sets members; a method that writes JSON reads them.
+    /// </summary>
+    private static BindDirection? ClassifyEntryPoint(IMethodSymbol method)
+    {
+        if (FrameworkTypes.DeclaringType(method) is not { } declaringType)
+            return null;
+
+        var name = method.Name;
+        return ExtractionUtils.FullMetadataName(declaringType) switch
+        {
+            StjSerializer or NewtonsoftJsonConvert when name.StartsWith("Deserialize", StringComparison.Ordinal) => BindDirection.Read,
+            StjSerializer or NewtonsoftJsonConvert when name.StartsWith("Serialize", StringComparison.Ordinal) => BindDirection.Write,
+            NewtonsoftJsonConvert when name == "PopulateObject" => BindDirection.Read,
+            HttpClientJsonExtensions or HttpContentJsonExtensions or HttpRequestJsonExtensions
+                when name.Contains("FromJson", StringComparison.Ordinal) => BindDirection.Read,
+            HttpClientJsonExtensions or HttpResponseJsonExtensions
+                when name.Contains("AsJson", StringComparison.Ordinal) => BindDirection.Write,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    ///     The types that an entry-point call binds: its type arguments, the operand of a
+    ///     <c>typeof</c> argument of a non-generic overload, and the static type of a value argument
+    ///     (a parameter of a type parameter's type or of type <c>object</c>).
+    /// </summary>
+    private static IEnumerable<ITypeSymbol> BoundTypes(IInvocationOperation invocation)
+    {
+        foreach (var typeArgument in invocation.TargetMethod.TypeArguments)
+            yield return typeArgument;
+
+        foreach (var argument in invocation.Arguments)
+        {
+            if (argument.Parameter is not { } parameter)
+                continue;
+
+            var value = argument.Value;
+            while (value is IConversionOperation conversion)
+                value = conversion.Operand;
+
+            if (value is ITypeOfOperation typeOf)
+                yield return typeOf.TypeOperand;
+            else if (parameter.OriginalDefinition.Type is ITypeParameterSymbol or { SpecialType: SpecialType.System_Object } &&
+                     value.Type is { } valueType)
+                yield return valueType;
+        }
+    }
+
+    /// <summary>
+    ///     The type whose members a serializer binds: <c>Nullable&lt;T&gt;</c>, arrays, dictionaries
+    ///     (the value type) and generic collections (the element type) unwrap to the inner type.
+    /// </summary>
+    private static ITypeSymbol ElementType(ITypeSymbol type)
+    {
+        while (true)
+        {
+            switch (type)
+            {
+                case IArrayTypeSymbol array:
+                    type = array.ElementType;
+                    continue;
+                case INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable:
+                    type = nullable.TypeArguments[0];
+                    continue;
+                case INamedTypeSymbol { SpecialType: SpecialType.System_String }:
+                    return type;
+                case INamedTypeSymbol named:
+                    if (FindInterface(named, DictionaryInterfaces) is { } dictionary)
+                    {
+                        type = dictionary.TypeArguments[1];
+                        continue;
+                    }
+
+                    if (FindInterface(named, EnumerableInterfaces) is { } enumerable)
+                    {
+                        type = enumerable.TypeArguments[0];
+                        continue;
+                    }
+
+                    return type;
+                default:
+                    return type;
+            }
+        }
+    }
+
+    private static INamedTypeSymbol? FindInterface(INamedTypeSymbol type, string[] metadataNames)
+    {
+        if (type.TypeKind == TypeKind.Interface && metadataNames.Any(name => FrameworkTypes.Is(type, name)))
+            return type;
+
+        return type.AllInterfaces.FirstOrDefault(i => metadataNames.Any(name => FrameworkTypes.Is(i, name)));
+    }
+
+    /// <summary>
+    ///     The ids of the members that a serializer binds on <paramref name="type" />, its solution
+    ///     base types and the solution types of its bound members, closed over once per type and
+    ///     direction.
+    /// </summary>
+    private static IReadOnlyCollection<string> BoundMembers(
+        INamedTypeSymbol type,
+        BindDirection direction,
+        AdapterExtractionContext context,
+        Dictionary<(INamedTypeSymbol Type, BindDirection Direction), IReadOnlyCollection<string>> cache)
+    {
+        if (cache.TryGetValue((type, direction), out var cached))
+            return cached;
+
+        var memberIds = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<INamedTypeSymbol>();
+        pending.Push(type);
+        while (pending.TryPop(out var current))
+        {
+            if (!visited.Add(current))
+                continue;
+
+            for (var declaring = current; declaring != null && context.IsSolutionSymbol(declaring); declaring = declaring.BaseType)
+            {
+                foreach (var member in declaring.GetMembers())
+                {
+                    if (BoundMemberType(member, direction) is not { } memberType)
+                        continue;
+
+                    if (context.MakeSymbolId(member.OriginalDefinition) is { } id)
+                        memberIds.Add(id);
+
+                    if (ElementType(memberType) is INamedTypeSymbol nested && context.IsSolutionSymbol(nested))
+                        pending.Push(nested);
+                }
+            }
+        }
+
+        cache[(type, direction)] = memberIds;
+        return memberIds;
+    }
+
+    /// <summary>
+    ///     The type of <paramref name="member" /> when a serializer binds it in
+    ///     <paramref name="direction" />: a public instance property with a public setter (read) or
+    ///     getter (write), not an indexer, or a public instance field; never a member that an
+    ///     attribute always ignores.
+    /// </summary>
+    private static ITypeSymbol? BoundMemberType(ISymbol member, BindDirection direction)
+    {
+        if (member.IsStatic || member.IsImplicitlyDeclared || member.DeclaredAccessibility != Accessibility.Public ||
+            IsAlwaysIgnored(member))
+            return null;
+
+        return member switch
+        {
+            IPropertySymbol { IsIndexer: false } property
+                when (direction == BindDirection.Read ? property.SetMethod : property.GetMethod) is
+                    { DeclaredAccessibility: Accessibility.Public } => property.Type,
+            IFieldSymbol { IsConst: false } field => field.Type,
+            _ => null
+        };
+    }
+
+    private static bool IsAlwaysIgnored(ISymbol member)
+    {
+        foreach (var attr in member.GetAttributes())
+        {
+            if (FrameworkTypes.Is(attr.AttributeClass, NewtonsoftJsonIgnore))
+                return true;
+
+            if (FrameworkTypes.Is(attr.AttributeClass, StjJsonIgnore) &&
+                (GetNamedInt(attr, "Condition") ?? JsonIgnoreConditionAlways) == JsonIgnoreConditionAlways)
+                return true;
+        }
+
+        return false;
+    }
+
+    private enum BindDirection
+    {
+        Read,
+        Write
+    }
+
+    /// <summary>Keys the bound-member cache by the constructed type, so <c>Page&lt;A&gt;</c> and <c>Page&lt;B&gt;</c> differ.</summary>
+    private sealed class BoundTypeComparer : IEqualityComparer<(INamedTypeSymbol Type, BindDirection Direction)>
+    {
+        public static readonly BoundTypeComparer Instance = new();
+
+        public bool Equals((INamedTypeSymbol Type, BindDirection Direction) x, (INamedTypeSymbol Type, BindDirection Direction) y) =>
+            x.Direction == y.Direction && SymbolEqualityComparer.Default.Equals(x.Type, y.Type);
+
+        public int GetHashCode((INamedTypeSymbol Type, BindDirection Direction) obj) =>
+            HashCode.Combine(SymbolEqualityComparer.Default.GetHashCode(obj.Type), obj.Direction);
     }
 
     /// <summary>

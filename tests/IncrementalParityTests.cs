@@ -128,6 +128,53 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Scenario_SerializerCallRemoved_RetiresImplicitFactsOfTheCallSite()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Entry.cs"] = """
+                           namespace TestProject;
+                           internal class Entry { public int Id { get; set; } public Inner Child { get; set; } }
+                           internal class Inner { public string Name { get; set; } }
+                           """,
+            ["Reader.cs"] = """
+                            namespace TestProject;
+                            internal static class Reader
+                            {
+                                internal static Entry[] Read(string json) => System.Text.Json.JsonSerializer.Deserialize<Entry[]>(json);
+                            }
+                            """
+        });
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+        {
+            // Entry.Id, Entry.Child and Inner.Name, each with the call-site document.
+            var facts = ImplicitSerializationFacts(store, snapshotA);
+            Assert.Equal(3, facts.Count);
+            Assert.All(facts, a => Assert.EndsWith("Reader.cs", a.DocumentPath, StringComparison.Ordinal));
+        }
+
+        WriteFile("TestProject", "Reader.cs", """
+                                              namespace TestProject;
+                                              internal static class Reader
+                                              {
+                                                  internal static Entry[] Read(string json) => [];
+                                              }
+                                              """);
+        var snapshotB = await RunIncrementalIndexAsync();
+        var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+        using (var store = OpenStore(DbPath))
+            Assert.Empty(ImplicitSerializationFacts(store, snapshotB));
+    }
+
+    private static List<AnnotationRecord> ImplicitSerializationFacts(SqliteIndexStore store, string snapshotId) =>
+        store.GetAnnotations(snapshotId)
+            .Where(a => a.Kind == "serialization_contract" && a.Value == "implicit")
+            .ToList();
+
     private static List<AnnotationRecord> SerializationCallbacks(SqliteIndexStore store, string snapshotId) =>
         store.GetAnnotations(snapshotId)
             .Where(a => a.Kind == "serialization_contract" && a.Value == "included")

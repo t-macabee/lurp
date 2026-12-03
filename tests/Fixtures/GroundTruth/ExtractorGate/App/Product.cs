@@ -1,4 +1,5 @@
 using System.Runtime.Serialization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ExtractorGate.App;
@@ -38,4 +39,17 @@ public class WithContract
 [JsonSerializable(typeof(WithContract))]
 internal partial class GateJsonContext
 {
+}
+
+public class SeedEntry
+{
+    public int Id { get; set; }
+    public string Name { get; private set; } = "";
+}
+
+internal static class Seed
+{
+    internal static SeedEntry[] Read(string json) => JsonSerializer.Deserialize<SeedEntry[]>(json) ?? [];
+
+    internal static string Write(Product product) => JsonSerializer.Serialize(product);
 }

@@ -504,7 +504,7 @@ internal sealed class DeadCandidateStore
             UNION ALL
             SELECT kind, symbol_id FROM annotations
             WHERE snapshot_id = @snapshotId AND (
-                (kind = 'serialization_contract' AND (value = 'included' OR value LIKE 'name=%'))
+                (kind = 'serialization_contract' AND (value IN ('included', 'implicit') OR value LIKE 'name=%'))
                 OR (kind = 'options_binding' AND value = 'configured')
                 OR kind = 'unmodeled_mediatr_pattern'
                 OR (kind = 'framework_activation' AND value = 'mvc_controller')
@@ -1333,7 +1333,7 @@ internal sealed class DeadCandidateStore
 
     private static DeadCandidateUncertainty MakeSerializationConventionUncertainty(string symbolId)
     {
-        return new DeadCandidateUncertainty([symbolId], "serialization_convention", "A serializer may use this member by reflection through an explicit serialization contract, constructor attribute, or callback attribute.");
+        return new DeadCandidateUncertainty([symbolId], "serialization_convention", "A serializer may use this member by reflection: a serializer call in the solution binds its type, or an explicit serialization contract, constructor attribute, or callback attribute names it.");
     }
 
     private static DeadCandidateUncertainty MakeConventionUncertainty(string reason, string symbolId)
