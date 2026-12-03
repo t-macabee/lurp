@@ -18,6 +18,43 @@ native_path() {
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+# The gate is valid only on the eNoteV2 commit that parity/targets.json pins.
+# Stop when the solution directory is at another commit or has uncommitted changes.
+# Set R1_ALLOW_UNPINNED=1 to run on a tree that has no .git directory.
+check_pinned_commit() {
+    local targets="$REPO_ROOT/parity/targets.json"
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "R1 FAIL: jq is necessary to read $targets" >&2
+        exit 1
+    fi
+    local pinned
+    pinned="$(jq -r '.solutions[] | select(.name == "eNoteV2") | .sha' "$targets")"
+    if [[ ! "$pinned" =~ ^[0-9a-fA-F]{40}$ ]]; then
+        echo "R1 FAIL: $targets gives no full eNoteV2 commit SHA" >&2
+        exit 1
+    fi
+
+    local head
+    if ! head="$(git -C "$SOLUTION_DIR" rev-parse HEAD 2>/dev/null)"; then
+        if [[ "${R1_ALLOW_UNPINNED:-}" == "1" ]]; then
+            echo "=== R1-eNote: WARNING: $SOLUTION_DIR has no .git; the pinned commit $pinned is not checked (R1_ALLOW_UNPINNED=1) ==="
+            return
+        fi
+        echo "R1 FAIL: $SOLUTION_DIR is not in a git work tree, so its commit cannot be checked against $pinned. Set R1_ALLOW_UNPINNED=1 to run it." >&2
+        exit 1
+    fi
+    if [[ "${head,,}" != "${pinned,,}" ]]; then
+        echo "R1 FAIL: $SOLUTION_DIR is at $head, but parity/targets.json pins $pinned" >&2
+        exit 1
+    fi
+    if [[ -n "$(git -C "$SOLUTION_DIR" status --porcelain)" ]]; then
+        echo "R1 FAIL: $SOLUTION_DIR has uncommitted changes on top of $pinned" >&2
+        exit 1
+    fi
+    echo "=== R1-eNote: solution is at the pinned commit $pinned ==="
+}
+check_pinned_commit
+
 TMPROOT="$(mktemp -d)"
 trap 'rm -rf "$TMPROOT"' EXIT
 SCRATCH="$TMPROOT/eNote"
