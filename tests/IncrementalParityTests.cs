@@ -1619,6 +1619,69 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         AssertSingleAnnotation(_cleanRebuildDbPath, snapshotD);
     }
 
+    [Theory]
+    [InlineData("NUnit")]
+    [InlineData("MSTest")]
+    [InlineData("xUnit")]
+    public async Task ScenarioTestedBy_SharedSetupBodyChange_UpdatesTestsInAnotherDocument(string framework)
+    {
+        var (package, testAttribute, classAttribute, setup) = framework switch
+        {
+            "NUnit" => ("NUnit@5.0.0", "NUnit.Framework.Test", "", """
+                using NUnit.Framework;
+                namespace App.Tests;
+                [SetUpFixture] public class Setup
+                {
+                    [OneTimeSetUp] public void Start() { _ = new App.A(); }
+                }
+                """),
+            "MSTest" => ("MSTest.TestFramework@4.5.2",
+                "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethod",
+                "[Microsoft.VisualStudio.TestTools.UnitTesting.TestClass]", """
+                using Microsoft.VisualStudio.TestTools.UnitTesting;
+                namespace App.Tests;
+                [TestClass] public class Setup
+                {
+                    [AssemblyInitialize] public static void Start(TestContext context) { _ = new App.A(); }
+                }
+                """),
+            "xUnit" => ("xunit.v3.extensibility.core@3.2.2", "Xunit.Fact", "", """
+                [assembly: Xunit.AssemblyFixture(typeof(App.Tests.Setup))]
+                namespace App.Tests;
+                public class Setup
+                {
+                    public Setup() { _ = new App.A(); }
+                }
+                """),
+            _ => throw new ArgumentOutOfRangeException(nameof(framework))
+        };
+
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = "namespace App; public class A { } public class B { }"
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Setup.cs"] = setup,
+            ["Tests.cs"] = $$"""
+                namespace App.Tests.Child;
+                {{classAttribute}}
+                public class T { [{{testAttribute}}] public void Run() { } }
+                """
+        }, [package], projectReferences: ["App"]);
+
+        RestoreSolution();
+        await RunFullIndexAsync(DbPath);
+        WriteFile("App.Tests", "Setup.cs", setup.Replace("new App.A()", "new App.B()", StringComparison.Ordinal));
+        var incremental = await RunIncrementalIndexAsync();
+        var full = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, incremental, _cleanRebuildDbPath, full);
+        var edge = Assert.Single(QueryEdges(incremental, "TestedBy", Provenance.FrameworkDerived));
+        Assert.Equal(ResolveSymbolId(incremental, "global::App.B"), edge.SourceSymbolId);
+        Assert.Equal(ResolveSymbolId(incremental, "global::App.Tests.Child.T.Run"), edge.TargetSymbolId);
+    }
+
     [Fact]
     public async Task ScenarioTestedBy_HelperChange_UpdatesTheTestOfAnotherDocument()
     {

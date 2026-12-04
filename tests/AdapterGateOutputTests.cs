@@ -46,6 +46,7 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
     ///     <c>Calculator</c> (in the body, through <c>CalculatorHelper</c>, or through <c>MemberData</c>).
     ///     <c>AppFactoryTests.Starts</c> has an empty body; its <c>IClassFixture&lt;AppFactory&gt;</c> derives
     ///     from <c>WebApplicationFactory&lt;ItemsController&gt;</c>, so the test starts <c>ItemsController</c>'s app (T10).
+    ///     The NUnit namespace fixture constructs <c>Calculator</c> for the nested test.
     /// </summary>
     [Fact]
     public void TestAdapter_WritesTestedByForBodiesAndFactoryEntryPoints()
@@ -63,8 +64,20 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
                 ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddFromData(System.Object)"),
                 ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddSlow"),
                 ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddViaHelper"),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.Setup.Nested.NamespaceTests.Runs"),
                 ("T:ExtractorGate.App.ItemsController", "M:ExtractorGate.Tests.AppFactoryTests.Starts")
             ],
             testedBy);
+    }
+
+    [Fact]
+    public void TestAdapter_WritesDependencyOnNamespaceSetup()
+    {
+        const string test = "M:ExtractorGate.Tests.Setup.Nested.NamespaceTests.Runs";
+        const string fixture = "T:ExtractorGate.Tests.Setup.NamespaceSetup";
+        var dependency = Assert.Single(gate.Results.SelectMany(result => result.Edges),
+            edge => edge.Kind == nameof(EdgeKind.References) &&
+                edge.SourceSymbolId.Split('|')[0] == test && edge.TargetSymbolId.Split('|')[0] == fixture);
+        Assert.Equal(Provenance.FrameworkDerived, dependency.Provenance);
     }
 }

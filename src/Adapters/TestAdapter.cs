@@ -11,6 +11,15 @@ public sealed class TestAdapter : IFrameworkAdapter
 
     private const string AdapterVersion = "test-v6";
     private const string WebApplicationFactoryMetadataName = "Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory`1";
+    private const string NUnitOneTimeSetup = "NUnit.Framework.OneTimeSetUpAttribute";
+    private const string TUnitBefore = "TUnit.Core.BeforeAttribute";
+    private const string TUnitBeforeEvery = "TUnit.Core.BeforeEveryAttribute";
+
+    private static readonly string[] AssemblyInitializeAttributes =
+    [
+        "Microsoft.VisualStudio.TestTools.UnitTesting.AssemblyInitializeAttribute",
+        "Microsoft.VisualStudio.TestTools.UnitTesting.GlobalTestInitializeAttribute"
+    ];
 
     public string Name => "Test";
     public string Version => AdapterVersion;
@@ -56,6 +65,18 @@ public sealed class TestAdapter : IFrameworkAdapter
         }
 
         var types = context.GetAllNamedTypes().ToList();
+        var namespaceFixtures = types
+            .Where(type => type.TypeKind == TypeKind.Class && type.GetAttributes().Any(attr =>
+                FrameworkTypes.DerivesFrom(attr.AttributeClass, "NUnit.Framework.SetUpFixtureAttribute")))
+            .ToLookup<INamedTypeSymbol, INamespaceSymbol>(type => type.ContainingNamespace, SymbolEqualityComparer.Default);
+        var assemblyFixtures = context.Compilation.Assembly.GetAttributes()
+            .Where(attr => FrameworkTypes.Is(attr.AttributeClass, "Xunit.AssemblyFixtureAttribute"))
+            .Select(ReadAttributeType)
+            .OfType<INamedTypeSymbol>()
+            .Where(type => IsInTestAssembly(type, context.AssemblyIdentity))
+            .ToList();
+        var assemblySetup = new List<IMethodSymbol>();
+        var tests = new List<IMethodSymbol>();
         var collectionDefinitions = types
             .SelectMany(type => type.GetAttributes()
                 .Where(attr => FrameworkTypes.DerivesFrom(attr.AttributeClass, "Xunit.CollectionDefinitionAttribute"))
@@ -66,28 +87,35 @@ public sealed class TestAdapter : IFrameworkAdapter
         {
             foreach (var member in type.GetMembers())
             {
-                if (member is not IMethodSymbol method || !IsTestMethod(method))
+                if (member is not IMethodSymbol { MethodKind: MethodKind.Ordinary, IsAbstract: false } method)
                     continue;
 
-                if (!IsMethodInScope(method, context))
-                    continue;
-
-                var testMethodId = context.MakeSymbolId(method);
-                if (testMethodId == null)
-                    continue;
-
-                var location = context.LocationResolver.Resolve(method);
-                CollectTestedByForMethod(
-                    method,
-                    type,
-                    testMethodId,
-                    location,
-                    collectionDefinitions,
-                    GetBodyTargetsForOwner,
-                    factoryDefinition,
-                    context,
-                    edges);
+                if (HasFrameworkAttribute(method, TestFrameworks.TestAttributeMetadataNames) &&
+                    IsMethodInScope(method, context))
+                    tests.Add(method);
+                if (HasFrameworkAttribute(method, AssemblyInitializeAttributes) ||
+                    method.GetAttributes().Any(attr => TUnitHookScope(attr) == HookScope.Assembly))
+                    assemblySetup.Add(method);
             }
+        }
+
+        foreach (var method in tests)
+        {
+            if (context.MakeSymbolId(method) is not { } testMethodId)
+                continue;
+
+            CollectTestedByForMethod(
+                method,
+                testMethodId,
+                context.LocationResolver.Resolve(method),
+                collectionDefinitions,
+                namespaceFixtures,
+                assemblyFixtures,
+                assemblySetup,
+                GetBodyTargetsForOwner,
+                factoryDefinition,
+                context,
+                edges);
         }
 
         return edges;
@@ -98,20 +126,42 @@ public sealed class TestAdapter : IFrameworkAdapter
         return TestFrameworks.IsTestProjectReferenceSet(compilation.ReferencedAssemblyNames.Select(r => r.Name));
     }
 
-    private static bool IsTestMethod(IMethodSymbol method)
-    {
-        if (method.MethodKind != MethodKind.Ordinary || method.IsAbstract)
-            return false;
-
-        return HasFrameworkAttribute(method, TestFrameworks.TestAttributeMetadataNames);
-    }
-
     private static bool IsSetupMethod(IMethodSymbol method)
     {
         if (method.MethodKind != MethodKind.Ordinary || method.IsAbstract)
             return false;
 
-        return HasFrameworkAttribute(method, TestFrameworks.SetupAttributeMetadataNames);
+        return HasFrameworkAttribute(method, TestFrameworks.SetupAttributeMetadataNames) ||
+               method.GetAttributes().Any(attr => TUnitHookScope(attr) == HookScope.Class);
+    }
+
+    private enum HookScope
+    {
+        None,
+        Class,
+        Assembly
+    }
+
+    private static HookScope TUnitHookScope(AttributeData attribute)
+    {
+        var isBeforeEvery = FrameworkTypes.DerivesFrom(attribute.AttributeClass, TUnitBeforeEvery);
+        if (!isBeforeEvery && !FrameworkTypes.DerivesFrom(attribute.AttributeClass, TUnitBefore))
+            return HookScope.None;
+
+        if (attribute.ConstructorArguments is not
+            [{ Kind: TypedConstantKind.Enum, Type: INamedTypeSymbol hookType, Value: { } value }, ..] ||
+            !FrameworkTypes.Is(hookType, "TUnit.Core.HookType"))
+            return HookScope.None;
+
+        var name = hookType.GetMembers().OfType<IFieldSymbol>()
+            .FirstOrDefault(field => field.HasConstantValue && Equals(field.ConstantValue, value))?.Name;
+        return name switch
+        {
+            "Assembly" => HookScope.Assembly,
+            "TestSession" when !isBeforeEvery => HookScope.Assembly,
+            "Test" or "Class" => isBeforeEvery ? HookScope.Assembly : HookScope.Class,
+            _ => HookScope.None
+        };
     }
 
     private static bool HasFrameworkAttribute(IMethodSymbol method, string[] metadataNames)
@@ -253,10 +303,12 @@ public sealed class TestAdapter : IFrameworkAdapter
 
     private static void CollectTestedByForMethod(
         IMethodSymbol testMethod,
-        INamedTypeSymbol testType,
         string testMethodId,
         (string? path, int? sl, int? sc, int? el, int? ec) location,
         ILookup<string, INamedTypeSymbol> collectionDefinitions,
+        ILookup<INamespaceSymbol, INamedTypeSymbol> namespaceFixtures,
+        IReadOnlyList<INamedTypeSymbol> assemblyFixtures,
+        IReadOnlyList<IMethodSymbol> assemblySetup,
         Func<ISymbol, string, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
         INamedTypeSymbol? factoryDefinition,
         AdapterExtractionContext context,
@@ -271,7 +323,7 @@ public sealed class TestAdapter : IFrameworkAdapter
         void RecordSetupDependency(ISymbol symbol)
         {
             // Reflected setup has no call site. Give the reverse document closure a path
-            // from a fixture or data provider edit to the test fact's evidence document.
+            // from a setup or data provider edit to the test document.
             if (IsInTestAssembly(symbol, context.AssemblyIdentity) &&
                 context.MakeSymbolId(symbol) is { } id && setupDependencies.Add(id))
             {
@@ -328,7 +380,8 @@ public sealed class TestAdapter : IFrameworkAdapter
             }
         }
 
-        void EnqueueSetup(INamedTypeSymbol startType, bool includeFrameworkSetup)
+        void EnqueueSetup(INamedTypeSymbol startType, Func<IMethodSymbol, bool>? isSetupMethod = null,
+            bool includeXunitInitialization = true)
         {
             for (var cur = startType; cur != null && IsInTestAssembly(cur, context.AssemblyIdentity); cur = cur.BaseType)
             {
@@ -339,7 +392,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                         case IMethodSymbol { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: false, IsStatic: false }:
                             EnqueueSymbol(member);
                             break;
-                        case IMethodSymbol m when includeFrameworkSetup && IsSetupMethod(m):
+                        case IMethodSymbol m when isSetupMethod?.Invoke(m) == true:
                             EnqueueSymbol(m);
                             break;
                         case IFieldSymbol or IPropertySymbol when !member.IsStatic:
@@ -348,7 +401,8 @@ public sealed class TestAdapter : IFrameworkAdapter
                     }
                 }
 
-                EnqueueInterfaceMethods(cur, "InitializeAsync", "Xunit.IAsyncLifetime");
+                if (includeXunitInitialization)
+                    EnqueueInterfaceMethods(cur, "InitializeAsync", "Xunit.IAsyncLifetime");
             }
         }
 
@@ -360,13 +414,31 @@ public sealed class TestAdapter : IFrameworkAdapter
         }
 
         EnqueueSymbol(testMethod);
-        EnqueueSetup(testType, includeFrameworkSetup: true);
+        var testType = testMethod.ContainingType;
+        EnqueueSetup(testType, IsSetupMethod);
 
-        foreach (var fixture in FixturesFor(testType, collectionDefinitions))
+        for (var ns = testType.ContainingNamespace; ns != null; ns = ns.ContainingNamespace)
+        {
+            foreach (var fixture in namespaceFixtures[ns])
+            {
+                RecordSetupDependency(fixture);
+                EnqueueSetup(fixture, method => method.MethodKind == MethodKind.Ordinary && !method.IsAbstract &&
+                    method.GetAttributes().Any(attr => FrameworkTypes.DerivesFrom(attr.AttributeClass, NUnitOneTimeSetup)),
+                    includeXunitInitialization: false);
+            }
+        }
+
+        foreach (var hook in assemblySetup)
+        {
+            RecordSetupDependency(hook);
+            EnqueueSymbol(hook);
+        }
+
+        foreach (var fixture in FixturesFor(testType, collectionDefinitions).Concat(assemblyFixtures))
         {
             EmitStartedEntryPoint(fixture);
             RecordSetupDependency(fixture);
-            EnqueueSetup(fixture, includeFrameworkSetup: false);
+            EnqueueSetup(fixture);
         }
 
         foreach (var (provider, memberName) in DataSourcesFor(testMethod))
@@ -388,7 +460,7 @@ public sealed class TestAdapter : IFrameworkAdapter
             else
             {
                 RecordSetupDependency(provider);
-                EnqueueSetup(provider, includeFrameworkSetup: false);
+                EnqueueSetup(provider);
                 EnqueueInterfaceMethods(provider, "GetEnumerator", "System.Collections.IEnumerable");
                 EnqueueInterfaceMethods(provider, "GetEnumerator", "System.Collections.Generic.IEnumerable`1");
                 EnqueueInterfaceMethods(provider, "GetAsyncEnumerator", "System.Collections.Generic.IAsyncEnumerable`1");

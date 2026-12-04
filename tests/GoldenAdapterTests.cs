@@ -1440,6 +1440,254 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task TestAdapter_NUnitSetupFixtures_FollowNamespaceAncestryWithinTheAssembly()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                namespace App;
+                public class Root { }
+                public class Ns { }
+                public class Oth { }
+                public class FromConstructor { }
+                public class FromField { }
+                public class FromProperty { }
+                public class FromBaseSetup { }
+                public class FromTeardown { }
+                """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Setup.cs"] = """
+                using NUnit.Framework;
+
+                [SetUpFixture]
+                public class RootSetup
+                {
+                    [OneTimeSetUp] public void Start() { _ = new App.Root(); }
+                }
+
+                namespace Outer
+                {
+                    public class SetupBase
+                    {
+                        [OneTimeSetUp] public void StartBase() { _ = new App.FromBaseSetup(); }
+                    }
+
+                    [SetUpFixture]
+                    public class NamespaceSetup : SetupBase
+                    {
+                        private readonly App.FromField _field = new();
+                        public App.FromProperty Property { get; } = new();
+                        public NamespaceSetup() { _ = new App.FromConstructor(); }
+                        [OneTimeSetUp] public void Start() { _ = new App.Ns(); }
+                        [OneTimeTearDown] public void Stop() { _ = new App.FromTeardown(); }
+                    }
+                }
+
+                namespace Other
+                {
+                    [SetUpFixture]
+                    public class OtherSetup
+                    {
+                        [OneTimeSetUp] public void Start() { _ = new App.Oth(); }
+                    }
+                }
+                """,
+            ["Tests.cs"] = """
+                using NUnit.Framework;
+                namespace Outer { public class OuterTests { [Test] public void T2() { } } }
+                namespace Outer.Inner { public class InnerTests { [Test] public void T1() { } } }
+                namespace OuterX { public class SiblingTests { [Test] public void T3() { } } }
+                """
+        }, ["NUnit@5.0.0"], projectReferences: ["App"]);
+        CreateProject("Other.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using NUnit.Framework;
+                namespace Outer.Inner;
+                public class ExternalTests { [Test] public void T4() { } }
+                """
+        }, ["NUnit@5.0.0"], projectReferences: ["App.Tests"]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::{name}");
+        var inner = Id("Outer.Inner.InnerTests.T1");
+        var outer = Id("Outer.OuterTests.T2");
+        var sibling = Id("OuterX.SiblingTests.T3");
+
+        var expected = new List<(string, string)>
+        {
+            (Id("App.Root"), inner), (Id("App.Root"), outer), (Id("App.Root"), sibling)
+        };
+        foreach (var type in new[] { "Ns", "FromConstructor", "FromField", "FromProperty", "FromBaseSetup" })
+        {
+            expected.Add((Id($"App.{type}"), inner));
+            expected.Add((Id($"App.{type}"), outer));
+        }
+
+        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order());
+        var rootSetup = Id("RootSetup");
+        var namespaceSetup = Id("Outer.NamespaceSetup");
+        var otherSetup = Id("Other.OtherSetup");
+        var dependencies = QueryEdges(snapshot, "References", Provenance.FrameworkDerived)
+            .Where(edge => edge.TargetSymbolId == rootSetup || edge.TargetSymbolId == namespaceSetup ||
+                edge.TargetSymbolId == otherSetup)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order();
+        Assert.Equal(new[]
+        {
+            (inner, rootSetup), (outer, rootSetup), (sibling, rootSetup), (inner, namespaceSetup), (outer, namespaceSetup)
+        }.Order(), dependencies);
+    }
+
+    [Fact]
+    public async Task TestAdapter_MSTestAssemblySetup_ReachesEveryTest()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = "namespace App; public class Once { } public class PerTest { } public class Cleanup { }"
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+                [TestClass]
+                public class Setup
+                {
+                    [AssemblyInitialize] public static void Start(TestContext _) { new App.Once(); }
+                    [GlobalTestInitialize] public static void Before(TestContext _) { new App.PerTest(); }
+                    [AssemblyCleanup] public static void Stop() { new App.Cleanup(); }
+                }
+
+                [TestClass] public class First { [TestMethod] public void Run() { } }
+                [TestClass] public class Second { [TestMethod] public void Run() { } }
+                """
+        }, ["MSTest.TestFramework@4.5.2"], projectReferences: ["App"]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        AssertSetupReachesTests(snapshot, ["App.Once", "App.PerTest"], ["First.Run", "Second.Run"]);
+    }
+
+    [Fact]
+    public async Task TestAdapter_XunitAssemblyFixtures_ReachEveryTest()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = "public class Program { } namespace App { public class FromFixture { } }"
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using Microsoft.AspNetCore.Mvc.Testing;
+                using Xunit;
+
+                [assembly: AssemblyFixture(typeof(F))]
+                [assembly: AssemblyFixture(typeof(G))]
+
+                public class F { public F() { _ = new App.FromFixture(); } }
+                public class G : WebApplicationFactory<Program> { }
+                public class First { [Fact] public void Run() { } }
+                public class Second { [Fact] public void Run() { } }
+                """
+        }, ["xunit.v3.extensibility.core@3.2.2", "Microsoft.AspNetCore.Mvc.Testing@10.0.15"],
+            projectReferences: ["App"], frameworkReferences: [AspNetCoreFramework]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        AssertSetupReachesTests(snapshot, ["App.FromFixture", "Program"], ["First.Run", "Second.Run"]);
+    }
+
+    [Fact]
+    public async Task TestAdapter_TUnitSharedHooks_FollowExecutionScopes()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                namespace App;
+                public class AssemblyHook { }
+                public class SessionHook { }
+                public class EveryTestHook { }
+                public class EveryClassHook { }
+                public class EveryAssemblyHook { }
+                public class InTestClassHook { }
+                public class DiscoveryHook { }
+                """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using TUnit.Core;
+
+                public class Hooks
+                {
+                    [Before(HookType.Assembly)] public static void Assembly() { _ = new App.AssemblyHook(); }
+                    [Before(HookType.TestSession)] public static void Session() { _ = new App.SessionHook(); }
+                    [BeforeEvery(HookType.Test)] public static void EachTest() { _ = new App.EveryTestHook(); }
+                    [BeforeEvery(HookType.Class)] public static void EachClass() { _ = new App.EveryClassHook(); }
+                    [BeforeEvery(HookType.Assembly)] public static void EachAssembly() { _ = new App.EveryAssemblyHook(); }
+                    [BeforeEvery(HookType.TestDiscovery)] public static void Discovery() { _ = new App.DiscoveryHook(); }
+                }
+
+                public class First
+                {
+                    [Before(HookType.Assembly)] public static void Start() { _ = new App.InTestClassHook(); }
+                    [Test] public void Run() { }
+                }
+
+                public class Second { [Test] public void Run() { } }
+                """
+        }, ["TUnit.Core@1.78.0"], projectReferences: ["App"]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        AssertSetupReachesTests(snapshot,
+            ["App.AssemblyHook", "App.SessionHook", "App.EveryTestHook", "App.EveryClassHook",
+                "App.EveryAssemblyHook", "App.InTestClassHook"], ["First.Run", "Second.Run"]);
+    }
+
+    [Fact]
+    public async Task TestAdapter_TUnitDiscoveryHookInTestClass_DoesNotReachTests()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = "namespace App; public class Discovery { } public class ClassSetup { }"
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using TUnit.Core;
+
+                public class First
+                {
+                    [Before(HookType.TestDiscovery)] public static void Discover() { _ = new App.Discovery(); }
+                    [Before(HookType.Class)] public static void Start() { _ = new App.ClassSetup(); }
+                    [Test] public void Run() { }
+                }
+
+                public class Second { [Test] public void Run() { } }
+                """
+        }, ["TUnit.Core@1.78.0"], projectReferences: ["App"]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        AssertSetupReachesTests(snapshot, ["App.ClassSetup"], ["First.Run"]);
+    }
+
+    private void AssertSetupReachesTests(string snapshot, string[] productionNames, string[] testNames)
+    {
+        var expected = from production in productionNames
+                       from test in testNames
+                       select (ResolveSymbolId(snapshot, $"global::{production}"),
+                           ResolveSymbolId(snapshot, $"global::{test}"));
+        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order());
+    }
+
+    [Fact]
     public async Task TestAdapter_DerivedTestAttributes_MarkTestMethods()
     {
         CreateProject("App", new Dictionary<string, string>

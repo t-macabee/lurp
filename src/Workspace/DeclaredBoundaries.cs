@@ -93,7 +93,8 @@ internal static class DeclaredBoundaries
         new(
             "http_pipeline_tests",
             "A test that starts the app through `WebApplicationFactory<TEntryPoint>`, or a type derived from it, " +
-            "gets a `TestedBy` edge from `TEntryPoint`. Handlers, controllers and services that the test reaches only " +
+            "gets a `TestedBy` edge from `TEntryPoint`. Assembly setup and namespace setup can also start the factory. " +
+            "Handlers, controllers and services that the test reaches only " +
             "through an HTTP request get no `TestedBy` edge from it: a request URL does not bind statically to its handler."
         ),
         new(

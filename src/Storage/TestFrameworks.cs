@@ -27,8 +27,7 @@ internal static class TestFrameworks
         "NUnit.Framework.SetUpAttribute",
         "NUnit.Framework.OneTimeSetUpAttribute",
         "Microsoft.VisualStudio.TestTools.UnitTesting.TestInitializeAttribute",
-        "Microsoft.VisualStudio.TestTools.UnitTesting.ClassInitializeAttribute",
-        "TUnit.Core.BeforeAttribute"
+        "Microsoft.VisualStudio.TestTools.UnitTesting.ClassInitializeAttribute"
     ];
 
     internal static bool IsTestProjectReferenceSet(IEnumerable<string> referenceSimpleNames)

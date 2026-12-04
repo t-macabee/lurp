@@ -209,6 +209,12 @@ Handlers, controllers and services that a test reaches only through an HTTP requ
 get no `TestedBy` edge from it: a request URL does not bind statically to its
 handler. The new declared boundary `http_pipeline_tests` states this limit.
 
+The Test adapter also follows NUnit namespace and assembly setup, MSTest assembly
+and global test initialization, xUnit v3 assembly fixtures and TUnit shared
+execution hooks. It records each test's dependency on its setup so a setup edit
+refreshes the test's `TestedBy` edges. It now skips TUnit `TestDiscovery` hooks
+when it walks test setup.
+
 ## Documentation corrections
 
 The `get-source` mode and the `lurp_get_source` tool return the stored document
