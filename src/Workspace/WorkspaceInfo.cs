@@ -18,6 +18,7 @@ public sealed class WorkspaceInfo
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false, true);
     private static readonly Encoding Utf16Le = new UnicodeEncoding(false, false, true);
     private static readonly Encoding Utf16Be = new UnicodeEncoding(true, false, true);
+    private readonly Solution _solution;
 
     internal static Version CurrentCompilerVersion { get; } = typeof(CSharpCompilation).Assembly.GetName().Version
                                                               ?? new Version(0, 0);
@@ -29,6 +30,7 @@ public sealed class WorkspaceInfo
         IReadOnlyDictionary<string, int>? analyzerLoadFailures = null)
     {
         var sink = output ?? ConsoleOutputSink.Instance;
+        _solution = solution;
         Id = WorkspaceId.Create(gitRoot, solution.FilePath ?? "");
 
         var (documents, contents, generatedDocs, projectDocuments, excludedDocuments, intermediateDocuments) =
@@ -175,16 +177,16 @@ public sealed class WorkspaceInfo
 
     private ConditionalWeakTable<Compilation, Dictionary<SyntaxTree, DocumentId>> _documentIdsByCompilation = new();
 
-    internal IReadOnlyDictionary<SyntaxTree, DocumentId> GetDocumentIds(Compilation compilation) =>
-        _documentIdsByCompilation.GetValue(compilation, BuildCompilationDocumentMap);
+    internal IReadOnlyDictionary<SyntaxTree, DocumentId> GetDocumentIds(Compilation compilation, ProjectId? projectId) =>
+        _documentIdsByCompilation.GetValue(compilation, current => BuildCompilationDocumentMap(current, projectId));
 
-    private Dictionary<SyntaxTree, DocumentId> BuildCompilationDocumentMap(Compilation compilation)
+    private Dictionary<SyntaxTree, DocumentId> BuildCompilationDocumentMap(Compilation compilation, ProjectId? projectId)
     {
         var map = new Dictionary<SyntaxTree, DocumentId>();
         var root = PathNormalizer.NormalizeRoot(Id.GitRoot);
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (ResolveDocumentId(tree, root) is { } id)
+            if (ResolveDocumentId(tree, root, projectId) is { } id)
                 map.Add(tree, id);
         }
 
@@ -194,11 +196,13 @@ public sealed class WorkspaceInfo
     internal DocumentId? ResolveDocumentId(SyntaxTree tree) =>
         ResolveDocumentId(tree, PathNormalizer.NormalizeRoot(Id.GitRoot));
 
-    private DocumentId? ResolveDocumentId(SyntaxTree tree, string root)
+    private DocumentId? ResolveDocumentId(SyntaxTree tree, string root, ProjectId? projectId = null)
     {
         if (GeneratedTrees.TryGetValue(tree, out var generated))
             return generated.Id;
-        return string.IsNullOrEmpty(tree.FilePath) ? null : ResolveDocumentPath(tree.FilePath, root);
+        return string.IsNullOrEmpty(tree.FilePath)
+            ? null
+            : ResolveDocumentPath(tree.FilePath, root, projectId ?? _solution.GetDocument(tree)?.Project.Id);
     }
 
     /// <summary>
@@ -206,12 +210,13 @@ public sealed class WorkspaceInfo
     ///     when the item is not indexed. An MSBuild-written item in the intermediate directory
     ///     resolves to its <c>~generated/.../msbuild/obj/...</c> id.
     /// </summary>
-    internal DocumentId? ResolveDocumentPath(string filePath) =>
-        ResolveDocumentPath(filePath, PathNormalizer.NormalizeRoot(Id.GitRoot));
+    internal DocumentId? ResolveDocumentPath(string filePath, ProjectId projectId) =>
+        ResolveDocumentPath(filePath, PathNormalizer.NormalizeRoot(Id.GitRoot), projectId);
 
-    private DocumentId? ResolveDocumentPath(string filePath, string root)
+    private DocumentId? ResolveDocumentPath(string filePath, string root, ProjectId? projectId)
     {
-        if (_intermediateDocumentIds.TryGetValue(Path.GetFullPath(filePath), out var intermediate))
+        if (projectId != null &&
+            _intermediateDocumentIds.TryGetValue((projectId, Path.GetFullPath(filePath)), out var intermediate))
             return intermediate;
 
         var id = DocumentId.FromSourcePath(filePath, root);
@@ -219,10 +224,18 @@ public sealed class WorkspaceInfo
     }
 
     /// <summary>
-    ///     Full file path of each indexed MSBuild-written intermediate compile item to its
-    ///     stable document id.
+    ///     Maps each MSBuild intermediate compile item from its project and full path to its stable document ID.
     /// </summary>
-    private readonly Dictionary<string, DocumentId> _intermediateDocumentIds;
+    private readonly Dictionary<(ProjectId ProjectId, string FullPath), DocumentId> _intermediateDocumentIds;
+
+    private sealed class IntermediateDocumentKeyComparer : IEqualityComparer<(ProjectId ProjectId, string FullPath)>
+    {
+        public bool Equals((ProjectId ProjectId, string FullPath) x, (ProjectId ProjectId, string FullPath) y) =>
+            x.ProjectId == y.ProjectId && PathNormalizer.PathComparer.Equals(x.FullPath, y.FullPath);
+
+        public int GetHashCode((ProjectId ProjectId, string FullPath) key) =>
+            HashCode.Combine(key.ProjectId, PathNormalizer.PathComparer.GetHashCode(key.FullPath));
+    }
 
     public bool GeneratedTreesIncluded { get; private set; }
 
@@ -401,7 +414,7 @@ public sealed class WorkspaceInfo
 
     private static (Dictionary<DocumentId, DocumentVersionId> Hashes, Dictionary<DocumentId, (byte[] Content, string Encoding, string LineStarts)> Contents,
         IReadOnlySet<DocumentId> GeneratedDocuments, Dictionary<string, List<string>> ProjectDocuments, Dictionary<ProjectId, List<string>> ExcludedDocuments,
-        Dictionary<string, DocumentId> IntermediateDocuments)
+        Dictionary<(ProjectId ProjectId, string FullPath), DocumentId> IntermediateDocuments)
         BuildDocumentMap(Solution solution, string gitRoot, IOutputSink sink)
     {
         var map = new Dictionary<DocumentId, DocumentVersionId>();
@@ -409,7 +422,8 @@ public sealed class WorkspaceInfo
         var generatedDocs = new HashSet<DocumentId>();
         var projectDocuments = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var excludedDocuments = new Dictionary<ProjectId, List<string>>();
-        var intermediateDocuments = new Dictionary<string, DocumentId>(PathNormalizer.PathComparer);
+        var intermediateDocuments = new Dictionary<(ProjectId ProjectId, string FullPath), DocumentId>(
+            new IntermediateDocumentKeyComparer());
         var intermediateIds = new HashSet<DocumentId>();
         var normalizedRoot = PathNormalizer.NormalizeRoot(gitRoot);
 
@@ -469,7 +483,7 @@ public sealed class WorkspaceInfo
 
                 if (intermediatePath != null)
                 {
-                    intermediateDocuments.Add(fullPath, docId);
+                    intermediateDocuments.Add((project.Id, fullPath), docId);
                     intermediateIds.Add(docId);
                     generatedDocs.Add(docId);
                 }

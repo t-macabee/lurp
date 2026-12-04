@@ -32,7 +32,7 @@ internal static class ExcludedDocumentSymbols
         var normalizedRoot = PathNormalizer.NormalizeRoot(workspaceInfo.Id.GitRoot);
         var assemblyIdentity = compilation.Assembly.Identity.GetDisplayName();
         var excludedSet = new HashSet<string>(excludedPaths, PathNormalizer.PathComparer);
-        var documentIds = workspaceInfo.GetDocumentIds(compilation);
+        var documentIds = workspaceInfo.GetDocumentIds(compilation, project.Id);
         var visitedTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
         foreach (var tree in compilation.SyntaxTrees)

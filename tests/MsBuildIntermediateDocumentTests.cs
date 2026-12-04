@@ -130,6 +130,59 @@ public sealed class MsBuildIntermediateDocumentTests : IntegrationTestBase
             mismatch => mismatch.GetRawText().Contains(GenDocument, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task SharedIntermediateCompileItem_HasOneGeneratedDocumentPerProject()
+    {
+        const string generatedA = "src/A/~generated/A/msbuild/obj/Shared.cs";
+        const string generatedB = "src/B/~generated/B/msbuild/obj/Shared.cs";
+        foreach (var name in new[] { "A", "B" })
+        {
+            CreateProject(name, new Dictionary<string, string> { ["Caller.cs"] = "class Caller : Shared { }" },
+                msbuildProperties: new Dictionary<string, string>
+                {
+                    ["IntermediateOutputPath"] = "../shared-obj/",
+                    ["CustomBeforeMicrosoftCommonTargets"] = "$(MSBuildProjectDirectory)/../shared.targets"
+                });
+            var projectFile = Path.Combine(TestDir, "src", name, name + ".csproj");
+            File.WriteAllText(projectFile, File.ReadAllText(projectFile).Replace("</Project>", """
+                  <ItemGroup>
+                    <Compile Include="$(IntermediateOutputPath)Shared.cs" />
+                  </ItemGroup>
+                </Project>
+                """, StringComparison.Ordinal));
+        }
+
+        File.WriteAllText(Path.Combine(TestDir, "src", "shared.targets"), "<Project />");
+        var sharedDirectory = Path.Combine(TestDir, "src", "shared-obj", "net10.0");
+        Directory.CreateDirectory(sharedDirectory);
+        var sharedFile = Path.Combine(sharedDirectory, "Shared.cs");
+        File.WriteAllText(sharedFile, "class Shared { }");
+        RestoreSolution();
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var documents = ReadDocuments(snapshot);
+        Assert.Equal((true, DocumentOrigins.Source), documents[generatedA]);
+        Assert.Equal((true, DocumentOrigins.Source), documents[generatedB]);
+
+        File.WriteAllText(sharedFile, "class Shared { public void Added() { } }");
+        var incremental = await RunIncrementalIndexWithResultAsync();
+        Assert.Equal(2, incremental.ChangedDocumentCount);
+        using (var store = OpenStore(DbPath))
+        {
+            var declarationPaths = store.GetSymbolIdsInSnapshot(incremental.NewSnapshotId)
+                .Where(id => id.StartsWith("M:Shared.Added|", StringComparison.Ordinal))
+                .Select(id => Assert.Single(store.GetDeclarationLocations(id, incremental.NewSnapshotId, includeGenerated: true)))
+                .Select(location => location.DocumentPath)
+                .Order(StringComparer.Ordinal);
+            Assert.Equal(new[] { generatedA, generatedB }, declarationPaths);
+        }
+
+        var fullDb = Path.Combine(TestDir, "full.db");
+        var full = await RunFullIndexAsync(fullDb);
+        Assert.Equal(full, incremental.NewSnapshotId);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(fullDb, full, DbPath, incremental.NewSnapshotId);
+    }
+
     private Dictionary<string, (bool IsGenerated, string Origin)> ReadDocuments(string snapshotId)
     {
         using var connection = OpenDbConnection();

@@ -647,7 +647,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
     private static ILookup<DocumentId, Document> BuildSolutionDocumentMap(Solution solution, WorkspaceInfo workspaceInfo) =>
         solution.Projects.SelectMany(static project => project.Documents)
             .Where(static document => !string.IsNullOrEmpty(document.FilePath))
-            .Select(document => (Id: workspaceInfo.ResolveDocumentPath(document.FilePath!), Document: document))
+            .Select(document => (Id: workspaceInfo.ResolveDocumentPath(document.FilePath!, document.Project.Id), Document: document))
             .Where(static entry => entry.Id.HasValue)
             .ToLookup(static entry => entry.Id!.Value, static entry => entry.Document);
 

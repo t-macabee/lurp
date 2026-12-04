@@ -99,7 +99,7 @@ public static class CompilationFactExtractor
 
         var failures = new List<ExtractionFailure>();
         var measurements = new List<ExtractionMeasurement>();
-        var documentIds = workspaceInfo.GetDocumentIds(compilation);
+        var documentIds = workspaceInfo.GetDocumentIds(compilation, project?.Id);
         var locations = new EdgeLocationResolver(documentIds, workspaceInfo.GeneratedDocuments, workspaceInfo.ResolveDocumentId);
         var incompleteness = new BindingIncompletenessCollector(projectName, locations);
         foreach (var excludedPath in workspaceInfo.GetExcludedDocuments(project, projectName))

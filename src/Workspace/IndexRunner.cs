@@ -241,7 +241,7 @@ public static class IndexRunner
                     blindProjects.Add(projectName);
                     store.SaveBindingIncompleteness(
                         buildSnapshotId,
-                        WorkspaceLoadGate.DescribeBlindProject(projectName, workspaceInfo.GetDocumentIds(compilation)));
+                        WorkspaceLoadGate.DescribeBlindProject(projectName, workspaceInfo.GetDocumentIds(compilation, project.Id)));
                     sink.WriteLine("UNREADABLE: no metadata references resolved; skipped.");
                     continue;
                 }
@@ -263,7 +263,7 @@ public static class IndexRunner
                     blindProjects.Add(projectName);
                     store.SaveBindingIncompleteness(
                         buildSnapshotId,
-                        WorkspaceLoadGate.DescribeBlindProject(projectName, workspaceInfo.GetDocumentIds(compilation)));
+                        WorkspaceLoadGate.DescribeBlindProject(projectName, workspaceInfo.GetDocumentIds(compilation, project.Id)));
                     continue;
                 }
 
