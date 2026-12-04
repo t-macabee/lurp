@@ -69,7 +69,7 @@ public sealed class ModelViewStampTests
         return line;
     }
 
-    private static IReadOnlyList<(string File, string Label)> ReadPages()
+    private static (string File, string Label)[] ReadPages()
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "scripts/model-view/pages.json")));
         return json.RootElement.GetProperty("pages").EnumerateArray()

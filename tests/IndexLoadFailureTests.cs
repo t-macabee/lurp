@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
@@ -227,19 +229,19 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("Category", "Slow")]
     public async Task ProjectWriteLock_FailsTheRunAsStorageFailure(bool afterFirstProject)
     {
         CreateProject("First", new Dictionary<string, string> { ["C.cs"] = "public class First {}" });
         if (afterFirstProject)
             CreateProject("Second", new Dictionary<string, string> { ["C.cs"] = "public class Second {}" });
 
-        var sink = new ProjectWriteLockSink(DbPath, afterFirstProject ? "Second" : "First");
         using var store = OpenStore(DbPath);
+        var field = typeof(SqliteIndexStore).GetField("_connection", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var connection = Assert.IsType<SqliteConnection>(field.GetValue(store));
+        using var sink = new ProjectWriteLockSink(connection, DbPath, afterFirstProject ? "Second" : "First");
         var failure = await Record.ExceptionAsync(() => IndexRunner.RunAsync(
             store, SolutionPath, [], "full", output: sink));
-        Assert.NotNull(sink.Release);
-        await sink.Release;
+        Assert.True(sink.WriteBlocked, "No store write met the project lock.");
 
         var sqlite = Assert.IsType<SqliteException>(failure);
         Assert.Equal(5, sqlite.SqliteErrorCode);
@@ -334,27 +336,69 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
         return TestProcess.Run(args[0], args[1..], TimeSpan.FromMinutes(2));
     }
 
-    private sealed class ProjectWriteLockSink(string dbPath, string projectName) : IOutputSink
+    // Holds a write lock from the start of one project, with no timing involved. While
+    // the lock is held, the store gives up on a busy database after about 1 second, so
+    // the next write of the run fails with SQLITE_BUSY (5). When the run thread throws
+    // that exception, and before the run's catch block records the failure, the sink
+    // releases the lock and restores the store's timeouts, so the failure record can
+    // write.
+    private sealed class ProjectWriteLockSink(SqliteConnection store, string dbPath, string projectName)
+        : IOutputSink, IDisposable
     {
-        public Task? Release { get; private set; }
+        private SqliteConnection? _lock;
+        private SqliteTransaction? _transaction;
+        private int _runThreadId;
+        private int _storeBusyTimeout;
+        private int _storeDefaultTimeout;
+
+        public bool WriteBlocked { get; private set; }
 
         public void Write(string message)
         {
-            if (message != $"  [{projectName}] " || Release != null)
+            if (message != $"  [{projectName}] " || _lock != null)
                 return;
 
-            var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
-            connection.Open();
-            var transaction = connection.BeginTransaction();
-            Release = ReleaseAsync(connection, transaction);
+            using (var command = store.CreateCommand())
+            {
+                command.CommandText = "PRAGMA busy_timeout;";
+                _storeBusyTimeout = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+
+            _storeDefaultTimeout = store.DefaultTimeout;
+            _runThreadId = Environment.CurrentManagedThreadId;
+            _lock = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+            _lock.Open();
+            _transaction = _lock.BeginTransaction();
+            SQLitePCL.raw.sqlite3_busy_timeout(store.Handle, 0);
+            store.DefaultTimeout = 1;
+            AppDomain.CurrentDomain.FirstChanceException += OnFirstChanceException;
         }
 
-        private static async Task ReleaseAsync(SqliteConnection connection, SqliteTransaction transaction)
+        private void OnFirstChanceException(object? sender, FirstChanceExceptionEventArgs e)
         {
-            using (connection)
-            using (transaction)
-                await Task.Delay(TimeSpan.FromSeconds(35));
+            if (e.Exception is not SqliteException { SqliteErrorCode: 5 } ||
+                Environment.CurrentManagedThreadId != _runThreadId || _lock == null)
+                return;
+
+            WriteBlocked = true;
+            ReleaseLock();
         }
+
+        private void ReleaseLock()
+        {
+            if (_lock == null)
+                return;
+
+            AppDomain.CurrentDomain.FirstChanceException -= OnFirstChanceException;
+            _transaction?.Dispose();
+            _lock.Dispose();
+            _transaction = null;
+            _lock = null;
+            SQLitePCL.raw.sqlite3_busy_timeout(store.Handle, _storeBusyTimeout);
+            store.DefaultTimeout = _storeDefaultTimeout;
+        }
+
+        public void Dispose() => ReleaseLock();
 
         public void WriteLine(string message = "") { }
         public void WriteErrorLine(string message = "") { }
