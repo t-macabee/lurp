@@ -73,7 +73,6 @@ public sealed class TestAdapter : IFrameworkAdapter
             .Where(attr => FrameworkTypes.Is(attr.AttributeClass, "Xunit.AssemblyFixtureAttribute"))
             .Select(ReadAttributeType)
             .OfType<INamedTypeSymbol>()
-            .Where(type => IsInTestAssembly(type, context.AssemblyIdentity))
             .ToList();
         var assemblySetup = new List<IMethodSymbol>();
         var tests = new List<IMethodSymbol>();

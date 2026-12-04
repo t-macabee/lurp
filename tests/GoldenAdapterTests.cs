@@ -1602,6 +1602,31 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task TestAdapter_XunitAssemblyFixture_DirectFactoryLinksTheEntryPoint()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Program.cs"] = "public class Program { }"
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using Microsoft.AspNetCore.Mvc.Testing;
+                using Xunit;
+
+                [assembly: AssemblyFixture(typeof(WebApplicationFactory<Program>))]
+
+                public class DirectAssemblyFixtureTests { [Fact] public void Run() { } }
+                """
+        }, ["xunit.v3.extensibility.core@3.2.2", "Microsoft.AspNetCore.Mvc.Testing@10.0.15"],
+            projectReferences: ["App"], frameworkReferences: [AspNetCoreFramework]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        AssertSetupReachesTests(snapshot, ["Program"], ["DirectAssemblyFixtureTests.Run"]);
+    }
+
+    [Fact]
     public async Task TestAdapter_TUnitSharedHooks_FollowExecutionScopes()
     {
         CreateProject("App", new Dictionary<string, string>
