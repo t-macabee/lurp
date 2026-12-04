@@ -191,10 +191,9 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         if (parameter.Name is not ("action" or "actionName"))
             return false;
 
-        // MVC binds the action name in the controller that the controller route value names. A
-        // missing or null value takes the ambient value: the controller that runs the call.
+        // MVC uses the ambient controller when the controller route value is missing, null, or empty.
         var controller = ControllerRouteValue(invocation, method, semanticModel);
-        if (controller.HasValue && controller.Value is { } controllerName)
+        if (controller.HasValue && controller.Value is { Length: > 0 } controllerName)
         {
             binding = new LiteralBinding(NameTargetKind.Method, NameScope.Hierarchy,
                 ControllersNamed(controllerName), ControllersOnly: true, IgnoreCase: false);
@@ -235,16 +234,15 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     }
 
     /// <summary>
-    ///     The controller that runs an MVC action call: a solution controller receiver, else the
-    ///     controller that contains the call. A call outside a controller has none.
+    ///     Returns the controller type for the call. A receiver typed as a framework controller
+    ///     base leaves the controller unknown. Implicit, this, and base calls use the enclosing type.
     /// </summary>
     private INamedTypeSymbol? CurrentController(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
     {
         if (invocation.Expression is MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
             && semanticModel.GetTypeInfo(access.Expression).Type is INamedTypeSymbol receiver
-            && IsControllerType(receiver)
-            && !IsFrameworkControllerBase(receiver))
-            return receiver;
+            && IsControllerType(receiver))
+            return IsFrameworkControllerBase(receiver) ? null : receiver;
 
         var containingType = OwnerType(context.OwnerOf(invocation));
         return IsControllerType(containingType) ? containingType : null;

@@ -4,11 +4,9 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Lurp.Workspace;
 
 /// <summary>
-///     Finds the analyzer and generator assemblies that the hosted Roslyn does not load. Roslyn
-///     reports such a failure only through <see cref="AnalyzerFileReference.AnalyzerLoadFailed" />,
-///     and only to a handler that is attached when the reference first creates its extensions.
-///     The check therefore loads each assembly through a new reference with the same loader, so
-///     it sees the failure whether or not Roslyn already loaded the original reference.
+///     Reports unresolved analyzer references and assemblies that Roslyn fails to load.
+///     For a file reference, use a new reference with the same loader. This lets the check
+///     receive the load event even if Roslyn already used the original reference.
 /// </summary>
 internal static class AnalyzerLoadCheck
 {
@@ -22,25 +20,46 @@ internal static class AnalyzerLoadCheck
         var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var project in solution.Projects.OrderBy(static project => project.Name, StringComparer.Ordinal))
         {
+            var projectDirectory = Path.GetDirectoryName(project.FilePath);
             var references = project.AnalyzerReferences
-                .OfType<AnalyzerFileReference>()
-                .DistinctBy(static reference => reference.FullPath, PathNormalizer.PathComparer)
-                .OrderBy(static reference => reference.FullPath, StringComparer.Ordinal);
-            foreach (var reference in references)
+                .Where(static reference => reference is AnalyzerFileReference or UnresolvedAnalyzerReference)
+                .Select(reference => (Reference: reference, Path: ResolvePath(reference.FullPath!, projectDirectory)))
+                .DistinctBy(static entry => entry.Path, PathNormalizer.PathComparer)
+                .OrderBy(static entry => entry.Path, StringComparer.Ordinal);
+            foreach (var (reference, path) in references)
             {
-                if (!failureByPath.TryGetValue(reference.FullPath, out var failure))
-                    failureByPath[reference.FullPath] = failure = FirstFailure(reference);
-                if (failure is null)
-                    continue;
+                string reason;
+                if (reference is AnalyzerFileReference fileReference)
+                {
+                    if (!failureByPath.TryGetValue(path, out var failure))
+                        failureByPath[path] = failure = FirstFailure(fileReference);
+                    if (failure is null)
+                        continue;
+
+                    reason = $"{failure.ErrorCode}: {Describe(failure)}";
+                }
+                else
+                {
+                    reason = $"Unresolved: file not found at '{path}'";
+                }
 
                 counts[project.Name] = counts.GetValueOrDefault(project.Name) + 1;
                 output.WriteErrorLine(
-                    $"WARNING: Project '{project.Name}': analyzer or generator assembly '{Path.GetFileName(reference.FullPath)}' " +
-                    $"did not load ({failure.ErrorCode}: {Describe(failure)}). Its diagnostics and generated code are missing from the index.");
+                    $"WARNING: Project '{project.Name}': analyzer or generator assembly '{Path.GetFileName(path)}' " +
+                    $"did not load ({reason}). Its diagnostics and generated code are missing from the index.");
             }
         }
 
         return counts;
+    }
+
+    private static string ResolvePath(string path, string? projectDirectory)
+    {
+        // Roslyn can keep the relative include path when it cannot resolve the file.
+        return projectDirectory is not null && Path.IsPathFullyQualified(projectDirectory) &&
+               !Path.IsPathFullyQualified(path)
+            ? Path.GetFullPath(path, projectDirectory)
+            : path;
     }
 
     /// <summary>

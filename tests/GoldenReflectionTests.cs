@@ -966,8 +966,8 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
     [Fact]
     public async Task MvcActionName_WithoutController_BindsToTheCurrentController()
     {
-        // MVC fills a missing or null controller route value from the ambient value: the
-        // controller that runs the action. routeValues at position 1 is not a controller name.
+        // MVC uses the ambient controller for missing, null, and empty controller route values.
+        // A receiver typed as ControllerBase can refer to any controller.
         var extraction = await ExtractAsync(One(MvcActionStubs + """
                                                                  namespace N
                                                                  {
@@ -977,6 +977,8 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
                                                                          public void Index() { }
                                                                          public void NoController() => RedirectToAction("Index");
                                                                          public void NullController() => RedirectToAction("Index", null, new { id = 1 });
+                                                                         public void EmptyController() => RedirectToAction("Index", "");
+                                                                         public void UnknownReceiver(ControllerBase other) => other.RedirectToAction("Index");
                                                                          public void RouteValues() => RedirectToAction("Index", new { id = 1 });
                                                                          public void UrlAction() => Url.Action("Index");
                                                                      }
@@ -990,6 +992,9 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
         extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
             ("global::N.HomeController.NoController", "global::N.HomeController.Index"),
             ("global::N.HomeController.NullController", "global::N.HomeController.Index"),
+            ("global::N.HomeController.EmptyController", "global::N.HomeController.Index"),
+            ("global::N.HomeController.UnknownReceiver", "global::N.HomeController.Index"),
+            ("global::N.HomeController.UnknownReceiver", "global::N.OtherController.Index"),
             ("global::N.HomeController.RouteValues", "global::N.HomeController.Index"),
             ("global::N.HomeController.UrlAction", "global::N.HomeController.Index"));
     }

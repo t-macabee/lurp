@@ -19,6 +19,26 @@ public sealed class AnalyzerLoadFailureTests : IntegrationTestBase
     private const string AnalyzerLoadFailed = "analyzer_load_failed";
 
     [Fact]
+    public async Task MissingAnalyzer_WarnsAndRecordsOneProjectRow()
+    {
+        const string missingFileName = "NoSuchAnalyzer.dll";
+        var analyzerPath = Path.Combine("missing", missingFileName);
+        CreateFixture(analyzerPath);
+
+        var sink = new CapturingOutputSink();
+        string snapshotId;
+        using (var store = OpenStore(DbPath))
+            snapshotId = await IndexRunner.RunAsync(store, SolutionPath, [], "full", output: sink);
+
+        var warning = Assert.Single(sink.ErrorLines, line => line.Contains(missingFileName, StringComparison.Ordinal));
+        Assert.StartsWith(
+            $"WARNING: Project '{ProjectName}': analyzer or generator assembly '{missingFileName}' did not load (Unresolved: ",
+            warning);
+        Assert.Contains(Path.Combine(TestDir, "src", ProjectName, analyzerPath), warning);
+        Assert.Equal([$"{ProjectName}||1"], AnalyzerRows(DbPath, snapshotId));
+    }
+
+    [Fact]
     public async Task NewerCompilerAnalyzer_WarnsAndRecordsOneProjectRow()
     {
         CreateFixture();
@@ -85,9 +105,9 @@ public sealed class AnalyzerLoadFailureTests : IntegrationTestBase
         ];
     }
 
-    private void CreateFixture()
+    private void CreateFixture(string? analyzerPath = null)
     {
-        var analyzerPath = NewerCompilerAnalyzer.Write(Path.Combine(TestDir, "analyzers"));
+        analyzerPath ??= NewerCompilerAnalyzer.Write(Path.Combine(TestDir, "analyzers"));
         CreateProject(ProjectName, new Dictionary<string, string>
         {
             ["Hidden.cs"] = "namespace App; internal sealed class Hidden { internal void Never() { } }"
