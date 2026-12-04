@@ -2715,10 +2715,7 @@ internal sealed class Serialized
 
                               internal class AppDbContext : DbContext
                               {
-                                  protected override void OnModelCreating(ModelBuilder mb)
-                                  {
-                                      mb.Entity<Order>();
-                                  }
+                                  public DbSet<Order> Orders { get; set; } = null!;
                               }
                               """
         }, packageReferences: ["Microsoft.EntityFrameworkCore@10.0.1"]);
@@ -2736,6 +2733,8 @@ internal sealed class Serialized
             var page = store.GetDeadCandidatesPage(snapshotId, null, null, null, false, false, false, 200, null);
 
             var ctor = Assert.Single(page.Candidates, c => c.SymbolId.Split('|')[0] == "M:TestProject.Order.#ctor");
+            Assert.DoesNotContain(store.GetIncomingEdges(snapshotId, ctor.SymbolId),
+                e => e.Kind == nameof(EdgeKind.Calls) && e.Provenance == Provenance.Convention);
             Assert.Equal(DeadCandidateStatus.UncertainDead, ctor.Status);
             Assert.Equal(DeadCandidateReason.EfConvention, ctor.Reason);
 
