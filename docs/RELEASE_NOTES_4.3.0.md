@@ -191,6 +191,24 @@ controller argument, which it finds by its parameter name (`controller` or
 Fewer candidate edges remove `name_candidate` uncertainties and dead-candidate rows
 on actions of other controllers.
 
+## Tests that start the app through WebApplicationFactory
+
+A test that starts the app through `WebApplicationFactory<TEntryPoint>` runs the
+app's startup code, but no call in the test names it. Before, Lurp wrote no
+`TestedBy` edge from `TEntryPoint` (for example `Program`) when the test reached
+the factory through a subclass or through an `IClassFixture` of the factory.
+
+The Test adapter (`test-v6`) now writes a `TestedBy` edge from `TEntryPoint` to the
+test when a type that the test reaches (through its body, its helpers, its setup or
+its fixtures) is, or derives from, `WebApplicationFactory<TEntryPoint>`, and
+`TEntryPoint` is a solution type. Each call site keeps its own type argument, so two
+factories with different entry points in one test project link different types.
+`TestedBy` counts rise for the entry point of each such solution.
+
+Handlers, controllers and services that a test reaches only through an HTTP request
+get no `TestedBy` edge from it: a request URL does not bind statically to its
+handler. The new declared boundary `http_pipeline_tests` states this limit.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |

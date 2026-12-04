@@ -91,6 +91,12 @@ internal static class DeclaredBoundaries
             "SignalR hubs (MapHub), gRPC services (MapGrpcService), health checks (MapHealthChecks), Razor Pages, static assets, other library endpoint extensions, and conventional controller routes (MapControllerRoute) are not modeled: no RoutesTo edge is recorded for them."
         ),
         new(
+            "http_pipeline_tests",
+            "A test that starts the app through `WebApplicationFactory<TEntryPoint>`, or a type derived from it, " +
+            "gets a `TestedBy` edge from `TEntryPoint`. Handlers, controllers and services that the test reaches only " +
+            "through an HTTP request get no `TestedBy` edge from it: a request URL does not bind statically to its handler."
+        ),
+        new(
             "multi_target_union",
             "Multi-target projects are indexed as one union snapshot over every declared target framework: the " +
             "declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but " +

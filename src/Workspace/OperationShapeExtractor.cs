@@ -35,7 +35,7 @@ namespace Lurp.Workspace;
 /// </summary>
 internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext context) : IMemberEdgeExtractor
 {
-    private Dictionary<string, ISymbol>? _targetSymbolsById;
+    private Action<string, ISymbol>? _onTarget;
 
     List<EdgeRecord> IMemberEdgeExtractor.Extract()
     {
@@ -47,29 +47,18 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         return edges;
     }
 
-    internal List<EdgeRecord> ExtractBodies(Dictionary<string, ISymbol>? targetSymbolsById = null, Action<SyntaxNode>? onBodyRoot = null)
-    {
-        return ExtractBodyRoots(ExecutableRoots.Bodies(context), targetSymbolsById, onBodyRoot);
-    }
-
-    internal List<EdgeRecord> ExtractBodiesForOwner(
-        ISymbol owner,
-        Dictionary<string, ISymbol>? targetSymbolsById = null,
-        Action<SyntaxNode>? onBodyRoot = null)
-    {
-        return ExtractBodyRoots(ExecutableRoots.BodiesForOwner(context, owner), targetSymbolsById, onBodyRoot);
-    }
-
-    private List<EdgeRecord> ExtractBodyRoots(
-        IEnumerable<(ISymbol Owner, SyntaxNode Node)> roots,
-        Dictionary<string, ISymbol>? targetSymbolsById,
-        Action<SyntaxNode>? onBodyRoot)
+    /// <summary>
+    ///     Walks the bodies of one owner and gives each site's edge kind and bound target symbol to
+    ///     <paramref name="onTarget" />. The symbol is the constructed symbol of that site (for example
+    ///     <c>WebApplicationFactory&lt;Program&gt;</c>), which the target ID does not hold.
+    /// </summary>
+    internal void VisitBodyTargets(ISymbol owner, Action<string, ISymbol> onTarget, Action<SyntaxNode>? onBodyRoot)
     {
         var edges = new List<EdgeRecord>();
-        _targetSymbolsById = targetSymbolsById;
+        _onTarget = onTarget;
         try
         {
-            foreach (var (rootOwner, node) in roots)
+            foreach (var (rootOwner, node) in ExecutableRoots.BodiesForOwner(context, owner))
             {
                 onBodyRoot?.Invoke(node);
                 ExtractBodyRoot(rootOwner, node, edges);
@@ -77,10 +66,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         }
         finally
         {
-            _targetSymbolsById = null;
+            _onTarget = null;
         }
-
-        return edges;
     }
 
     private void ExtractBodyEdges(List<EdgeRecord> edges)
@@ -1048,7 +1035,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string? receiverConstraintsJson = null,
         string provenance = Provenance.CompilerProved)
     {
-        _targetSymbolsById?.TryAdd(targetId, targetSymbol);
+        _onTarget?.Invoke(kind, targetSymbol);
 
         var location = syntax != null
             ? context.GetLocationInfo(syntax.GetLocation())

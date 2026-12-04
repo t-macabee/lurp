@@ -1338,6 +1338,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
             "di_hosted_service",
             "di_options",
             "ef_convention",
+            "http_pipeline_tests",
             "intermediate_redirect_not_applied",
             "masstransit_consumer",
             "mediatr_exception_handler",
@@ -1357,6 +1358,85 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         var expected = expectedIds.OrderBy(id => id).ToList();
 
         Assert.Equal(expected, actualIds);
+    }
+
+    /// <summary>
+    ///     T10 (N5): a test that starts the app through <c>WebApplicationFactory&lt;TEntryPoint&gt;</c>
+    ///     reaches <c>TEntryPoint</c>, whether through a subclass that the test body constructs or
+    ///     through an <c>IClassFixture</c> of the factory itself. Each site keeps its own type
+    ///     argument, so <c>WebApplicationFactory&lt;Marker&gt;</c> does not link <c>Program</c>.
+    /// </summary>
+    [Fact]
+    public async Task TestAdapter_WebApplicationFactory_LinksTheEntryPoint()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Program.cs"] = """
+                             var app = Microsoft.AspNetCore.Builder.WebApplication.Create(args);
+                             app.Run();
+
+                             public partial class Program { }
+                             """,
+            ["Marker.cs"] = "namespace App; public class Marker { }"
+        },
+        frameworkReferences: [AspNetCoreFramework],
+        msbuildProperties: new Dictionary<string, string> { ["OutputType"] = "Exe" });
+
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using Microsoft.AspNetCore.Mvc.Testing;
+                           using Xunit;
+
+                           namespace App.Tests;
+
+                           public sealed class AppFactory : WebApplicationFactory<Program> { }
+
+                           public class SubclassTests
+                           {
+                               [Fact]
+                               public void StartsSubclass() { using var factory = new AppFactory(); }
+                           }
+
+                           public class FixtureTests : IClassFixture<WebApplicationFactory<Program>>
+                           {
+                               [Fact]
+                               public void UsesFixture() { }
+                           }
+
+                           public class DirectTests
+                           {
+                               [Fact]
+                               public void StartsDirect() { using var factory = new WebApplicationFactory<Program>(); }
+
+                               [Fact]
+                               public void StartsMarker() { using var factory = new WebApplicationFactory<App.Marker>(); }
+
+                               [Fact]
+                               public void NoFactory() { }
+                           }
+                           """
+        },
+        ["xunit@2.9.3", "Microsoft.AspNetCore.Mvc.Testing@10.0.15"],
+        projectReferences: ["App"],
+        frameworkReferences: [AspNetCoreFramework]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var program = ResolveSymbolId(snapshot, "global::Program");
+        var marker = ResolveSymbolId(snapshot, "global::App.Marker");
+        var testedBy = QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived);
+
+        string Test(string name) => ResolveSymbolId(snapshot, $"global::App.Tests.{name}");
+        var fromProgram = testedBy.Where(e => e.SourceSymbolId == program).Select(e => e.TargetSymbolId).Order().ToList();
+        var fromMarker = testedBy.Where(e => e.SourceSymbolId == marker).Select(e => e.TargetSymbolId).Order().ToList();
+
+        Assert.Equal(
+            new[] { Test("SubclassTests.StartsSubclass"), Test("FixtureTests.UsesFixture"), Test("DirectTests.StartsDirect") }
+                .Order().ToList(),
+            fromProgram);
+        Assert.Equal([Test("DirectTests.StartsMarker")], fromMarker);
+        Assert.DoesNotContain(testedBy, e => e.TargetSymbolId == Test("DirectTests.NoFactory"));
     }
 
     [Fact]

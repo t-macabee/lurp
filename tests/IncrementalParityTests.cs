@@ -1699,6 +1699,89 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         }
     }
 
+    /// <summary>
+    ///     T10: the entry point of a <c>WebApplicationFactory</c> subclass comes from the
+    ///     subclass's document. A change of its base type argument, with no edit to the test
+    ///     document, moves the test's <c>TestedBy</c> edge, and incremental equals full.
+    /// </summary>
+    [Fact]
+    public async Task ScenarioTestedBy_FactoryEntryPointChange_UpdatesTheTestOfAnotherDocument()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Program.cs"] = """
+                             var app = Microsoft.AspNetCore.Builder.WebApplication.Create(args);
+                             app.Run();
+
+                             public partial class Program { }
+                             """,
+            ["Marker.cs"] = "namespace App; public class Marker { }"
+        },
+        frameworkReferences: ["Microsoft.AspNetCore.App"],
+        msbuildProperties: new Dictionary<string, string> { ["OutputType"] = "Exe" });
+
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Factory.cs"] = """
+                             namespace App.Tests;
+
+                             public sealed class AppFactory : Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> { }
+                             """,
+            ["Tests.cs"] = """
+                           using Xunit;
+
+                           namespace App.Tests;
+
+                           public class T
+                           {
+                               [Fact]
+                               public void Starts() { using var factory = new AppFactory(); }
+                           }
+                           """
+        },
+        packageReferences: ["xunit@2.9.3", "Microsoft.AspNetCore.Mvc.Testing@10.0.15"],
+        projectReferences: ["App"],
+        frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        RestoreSolution();
+        await RunFullIndexAsync(DbPath);
+
+        WriteFile("App.Tests", "Factory.cs", """
+                                            namespace App.Tests;
+
+                                            public sealed class AppFactory : Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<App.Marker> { }
+                                            """);
+        var incrementalSnapshot = await RunIncrementalIndexAsync();
+        var cleanSnapshot = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(
+            DbPath, incrementalSnapshot,
+            _cleanRebuildDbPath, cleanSnapshot);
+
+        using var store = OpenStore(DbPath);
+        try
+        {
+            string Id(string fqn) => store.GetSymbolIdsInSnapshot(incrementalSnapshot)
+                .Single(id => store.GetSymbolInfo(id, incrementalSnapshot)?.FullyQualifiedName == fqn);
+
+            var programId = Id("global::Program");
+            var markerId = Id("global::App.Marker");
+            var startsId = Id("global::App.Tests.T.Starts");
+
+            var testedBy = store.GetOutgoingEdges(incrementalSnapshot, programId)
+                .Concat(store.GetOutgoingEdges(incrementalSnapshot, markerId))
+                .Where(e => e.Kind == "TestedBy")
+                .ToList();
+
+            Assert.DoesNotContain(testedBy, e => e.SourceSymbolId == programId && e.TargetSymbolId == startsId);
+            Assert.Contains(testedBy, e => e.SourceSymbolId == markerId && e.TargetSymbolId == startsId);
+        }
+        finally
+        {
+            store.Close();
+        }
+    }
+
     // ── Phase 7.8: per-symbol TFM attribution on a multi-target project ──────
 
     /// <summary>

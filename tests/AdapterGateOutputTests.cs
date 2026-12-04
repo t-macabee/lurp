@@ -40,4 +40,31 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
             [("P:ExtractorGate.App.Product.Name", "Product.cs"), ("P:ExtractorGate.App.SeedEntry.Id", "Product.cs")],
             bound);
     }
+
+    /// <summary>
+    ///     Pins the TestedBy rows of the corpus. The four <c>CalculatorTests</c> methods construct
+    ///     <c>Calculator</c> (in the body, through <c>CalculatorHelper</c>, or through <c>MemberData</c>).
+    ///     <c>AppFactoryTests.Starts</c> has an empty body; its <c>IClassFixture&lt;AppFactory&gt;</c> derives
+    ///     from <c>WebApplicationFactory&lt;ItemsController&gt;</c>, so the test starts <c>ItemsController</c>'s app (T10).
+    /// </summary>
+    [Fact]
+    public void TestAdapter_WritesTestedByForBodiesAndFactoryEntryPoints()
+    {
+        var testedBy = gate.Results
+            .SelectMany(result => result.Edges)
+            .Where(edge => edge.Kind == nameof(EdgeKind.TestedBy))
+            .Select(edge => (Production: edge.SourceSymbolId.Split('|')[0], Test: edge.TargetSymbolId.Split('|')[0]))
+            .Order()
+            .ToList();
+
+        Assert.Equal(
+            [
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.Add"),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddFromData(System.Object)"),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddSlow"),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddViaHelper"),
+                ("T:ExtractorGate.App.ItemsController", "M:ExtractorGate.Tests.AppFactoryTests.Starts")
+            ],
+            testedBy);
+    }
 }

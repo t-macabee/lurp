@@ -9,7 +9,8 @@ public sealed class TestAdapter : IFrameworkAdapter
 {
     internal static readonly AsyncLocal<Action<string>?> BodyRootObserver = new();
 
-    private const string AdapterVersion = "test-v5";
+    private const string AdapterVersion = "test-v6";
+    private const string WebApplicationFactoryMetadataName = "Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory`1";
 
     public string Name => "Test";
     public string Version => AdapterVersion;
@@ -33,26 +34,24 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         var bodyInputs = context.Inputs with { ScopeDocuments = null, Incompleteness = null };
         var memberCtx = new MemberEdgeExtractionContext(bodyInputs);
-        var targetSymbolsById = new Dictionary<string, ISymbol>(StringComparer.Ordinal);
         var operationExtractor = new OperationShapeExtractor(memberCtx);
-        var edgesByOwner = new Dictionary<string, List<(string TargetId, string Kind)>>(StringComparer.Ordinal);
+        var targetsByOwner = new Dictionary<string, List<(string Kind, ISymbol Target)>>(StringComparer.Ordinal);
+        var factoryDefinition = context.Compilation.GetTypeByMetadataName(WebApplicationFactoryMetadataName);
 
-        IReadOnlyList<(string TargetId, string Kind)> GetBodyEdgesForOwner(ISymbol owner, string ownerId)
+        IReadOnlyList<(string Kind, ISymbol Target)> GetBodyTargetsForOwner(ISymbol owner, string ownerId)
         {
-            if (edgesByOwner.TryGetValue(ownerId, out var existing))
+            if (targetsByOwner.TryGetValue(ownerId, out var existing))
                 return existing;
 
-            var list = new List<(string TargetId, string Kind)>();
-            foreach (var edge in operationExtractor.ExtractBodiesForOwner(owner, targetSymbolsById, onBodyRoot))
+            var list = new List<(string Kind, ISymbol Target)>();
+            operationExtractor.VisitBodyTargets(owner, (kind, target) =>
             {
-                if (edge.Kind is not (nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or
-                    nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or nameof(EdgeKind.References)))
-                    continue;
+                if (kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or
+                    nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or nameof(EdgeKind.References))
+                    list.Add((kind, target));
+            }, onBodyRoot);
 
-                list.Add((edge.TargetSymbolId, edge.Kind));
-            }
-
-            edgesByOwner[ownerId] = list;
+            targetsByOwner[ownerId] = list;
             return list;
         }
 
@@ -84,8 +83,8 @@ public sealed class TestAdapter : IFrameworkAdapter
                     testMethodId,
                     location,
                     collectionDefinitions,
-                    GetBodyEdgesForOwner,
-                    targetSymbolsById,
+                    GetBodyTargetsForOwner,
+                    factoryDefinition,
                     context,
                     edges);
             }
@@ -225,6 +224,24 @@ public sealed class TestAdapter : IFrameworkAdapter
         }
     }
 
+    /// <summary>
+    ///     The entry point that <paramref name="type" /> starts when it is, or derives from,
+    ///     <c>WebApplicationFactory&lt;TEntryPoint&gt;</c> (T10). The walk crosses assembly boundaries.
+    /// </summary>
+    private static INamedTypeSymbol? StartedEntryPoint(INamedTypeSymbol? type, INamedTypeSymbol? factoryDefinition)
+    {
+        if (factoryDefinition == null)
+            return null;
+
+        for (var current = type; current != null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, factoryDefinition))
+                return current.TypeArguments is [INamedTypeSymbol entryPoint] ? entryPoint.OriginalDefinition : null;
+        }
+
+        return null;
+    }
+
     private static IEnumerable<INamedTypeSymbol> FixtureTypes(INamedTypeSymbol owner, string interfaceName)
     {
         foreach (var iface in owner.AllInterfaces)
@@ -240,8 +257,8 @@ public sealed class TestAdapter : IFrameworkAdapter
         string testMethodId,
         (string? path, int? sl, int? sc, int? el, int? ec) location,
         ILookup<string, INamedTypeSymbol> collectionDefinitions,
-        Func<ISymbol, string, IReadOnlyList<(string TargetId, string Kind)>> getBodyEdgesForOwner,
-        Dictionary<string, ISymbol> targetSymbolsById,
+        Func<ISymbol, string, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
+        INamedTypeSymbol? factoryDefinition,
         AdapterExtractionContext context,
         List<EdgeRecord> edges)
     {
@@ -261,6 +278,27 @@ public sealed class TestAdapter : IFrameworkAdapter
                 edges.Add(context.MakeEdge(testMethodId, id, nameof(EdgeKind.References),
                     Provenance.FrameworkDerived, AdapterVersion, location));
             }
+        }
+
+        void EmitTestedBy(INamedTypeSymbol productionType)
+        {
+            if (IsInTestAssembly(productionType, context.AssemblyIdentity) || !context.IsSolutionSymbol(productionType))
+                return;
+
+            var productionId = context.MakeSymbolId(productionType);
+            if (productionId != null && emittedProductionIds.Add(productionId))
+            {
+                edges.Add(context.MakeEdge(productionId, testMethodId,
+                    nameof(EdgeKind.TestedBy), Provenance.FrameworkDerived, AdapterVersion, location));
+            }
+        }
+
+        // A test that starts the app through WebApplicationFactory<TEntryPoint> reaches TEntryPoint.
+        // Code that the app runs behind HTTP stays unlinked (declared boundary http_pipeline_tests).
+        void EmitStartedEntryPoint(INamedTypeSymbol? reachedType)
+        {
+            if (StartedEntryPoint(reachedType, factoryDefinition) is { } entryPoint)
+                EmitTestedBy(entryPoint);
         }
 
         void EnqueueSymbol(ISymbol? symbol, bool expandAccessors = true)
@@ -326,6 +364,7 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         foreach (var fixture in FixturesFor(testType, collectionDefinitions))
         {
+            EmitStartedEntryPoint(fixture);
             RecordSetupDependency(fixture);
             EnqueueSetup(fixture, includeFrameworkSetup: false);
         }
@@ -363,10 +402,15 @@ public sealed class TestAdapter : IFrameworkAdapter
 
             if (currentId != null)
             {
-                foreach (var (targetId, kind) in getBodyEdgesForOwner(current, currentId))
+                foreach (var (kind, targetSymbol) in getBodyTargetsForOwner(current, currentId))
                 {
-                    if (!targetSymbolsById.TryGetValue(targetId, out var targetSymbol))
-                        continue;
+                    var reachedType = targetSymbol switch
+                    {
+                        INamespaceSymbol or ITypeParameterSymbol => null,
+                        INamedTypeSymbol named => named,
+                        _ => targetSymbol.ContainingType
+                    };
+                    EmitStartedEntryPoint(reachedType);
 
                     if (IsInTestAssembly(targetSymbol, context.AssemblyIdentity))
                     {
@@ -374,24 +418,9 @@ public sealed class TestAdapter : IFrameworkAdapter
                         if (kind == nameof(EdgeKind.Constructs) && targetSymbol is INamedTypeSymbol constructedType)
                             EnqueueInstanceInitializers(constructedType);
                     }
-                    else
+                    else if (reachedType != null)
                     {
-                        var productionType = targetSymbol switch
-                        {
-                            INamespaceSymbol or ITypeParameterSymbol => null,
-                            INamedTypeSymbol named => named.OriginalDefinition,
-                            _ => targetSymbol.ContainingType?.OriginalDefinition
-                        };
-
-                        if (productionType == null || !context.IsSolutionSymbol(productionType))
-                            continue;
-
-                        var productionId = context.MakeSymbolId(productionType);
-                        if (productionId != null && emittedProductionIds.Add(productionId))
-                        {
-                            edges.Add(context.MakeEdge(productionId, testMethodId,
-                                nameof(EdgeKind.TestedBy), Provenance.FrameworkDerived, AdapterVersion, location));
-                        }
+                        EmitTestedBy(reachedType.OriginalDefinition);
                     }
                 }
             }
