@@ -10,6 +10,8 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     private const string EntityBuilderTypeNamespace = "Microsoft.EntityFrameworkCore.Metadata.Builders.";
     private const string QueryableExtensionsType = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
     private const string ControllerBaseType = "Microsoft.AspNetCore.Mvc.ControllerBase";
+    private const string ControllerType = "Microsoft.AspNetCore.Mvc.Controller";
+    private const string ControllerSuffix = "Controller";
     private const string UrlHelperType = "Microsoft.AspNetCore.Mvc.IUrlHelper";
     private const string HtmlHelperType = "Microsoft.AspNetCore.Mvc.Rendering.IHtmlHelper";
 
@@ -175,7 +177,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         return true;
     }
 
-    private static bool TryResolveMvcActionBinding(InvocationExpressionSyntax invocation, ArgumentSyntax argument, IMethodSymbol method, SemanticModel semanticModel, out LiteralBinding binding)
+    private bool TryResolveMvcActionBinding(InvocationExpressionSyntax invocation, ArgumentSyntax argument, IMethodSymbol method, SemanticModel semanticModel, out LiteralBinding binding)
     {
         binding = default;
 
@@ -189,8 +191,88 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         if (parameter.Name is not ("action" or "actionName"))
             return false;
 
+        // MVC binds the action name in the controller that the controller route value names. A
+        // missing or null value takes the ambient value: the controller that runs the call.
+        var controller = ControllerRouteValue(invocation, method, semanticModel);
+        if (controller.HasValue && controller.Value is { } controllerName)
+        {
+            binding = new LiteralBinding(NameTargetKind.Method, NameScope.Hierarchy,
+                ControllersNamed(controllerName), ControllersOnly: true, IgnoreCase: false);
+            return true;
+        }
+
+        if (controller.HasValue && CurrentController(invocation, semanticModel) is { } current)
+        {
+            binding = new LiteralBinding(NameTargetKind.Method, NameScope.HierarchyAndDerived,
+                [current], ControllersOnly: true, IgnoreCase: false);
+            return true;
+        }
+
         binding = new LiteralBinding(NameTargetKind.Method, NameScope.Global, [], ControllersOnly: true, IgnoreCase: false);
         return true;
+    }
+
+    /// <summary>
+    ///     The controller route value of an MVC action call: <c>null</c> when the call passes no
+    ///     controller argument or a constant <c>null</c>, the name when it passes a constant
+    ///     string, and no value when the argument is not a constant.
+    /// </summary>
+    private static Optional<string?> ControllerRouteValue(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel semanticModel)
+    {
+        foreach (var controllerArgument in invocation.ArgumentList.Arguments)
+        {
+            // The parameter name finds the argument: an overload such as
+            // RedirectToAction(actionName, routeValues) puts another value at position 1.
+            var parameter = ResolveArgumentParameter(method, controllerArgument);
+            if (parameter is not { Name: "controller" or "controllerName", Type.SpecialType: SpecialType.System_String })
+                continue;
+
+            var constant = semanticModel.GetConstantValue(controllerArgument.Expression);
+            return constant.HasValue ? new Optional<string?>(constant.Value as string) : default;
+        }
+
+        return new Optional<string?>(null);
+    }
+
+    /// <summary>
+    ///     The controller that runs an MVC action call: a solution controller receiver, else the
+    ///     controller that contains the call. A call outside a controller has none.
+    /// </summary>
+    private INamedTypeSymbol? CurrentController(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    {
+        if (invocation.Expression is MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
+            && semanticModel.GetTypeInfo(access.Expression).Type is INamedTypeSymbol receiver
+            && IsControllerType(receiver)
+            && !IsFrameworkControllerBase(receiver))
+            return receiver;
+
+        var containingType = OwnerType(context.OwnerOf(invocation));
+        return IsControllerType(containingType) ? containingType : null;
+    }
+
+    /// <summary>
+    ///     The controllers whose MVC name is <paramref name="name" />: the class name without the
+    ///     "Controller" suffix, compared ignoring case as MVC compares route values.
+    /// </summary>
+    private INamedTypeSymbol[] ControllersNamed(string name)
+    {
+        return context.TypesBySimpleName(name + ControllerSuffix, ignoreCase: true)
+            .Concat(context.TypesBySimpleName(name, ignoreCase: true))
+            .Where(type => IsControllerType(type) && string.Equals(ControllerName(type), name, StringComparison.OrdinalIgnoreCase))
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            .ToArray();
+    }
+
+    private static string ControllerName(INamedTypeSymbol type)
+    {
+        return type.Name.EndsWith(ControllerSuffix, StringComparison.OrdinalIgnoreCase)
+            ? type.Name[..^ControllerSuffix.Length]
+            : type.Name;
+    }
+
+    private static bool IsFrameworkControllerBase(INamedTypeSymbol type)
+    {
+        return type.ToDisplayString() is ControllerBaseType or ControllerType;
     }
 
     private static bool IsMvcActionNameMethod(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel semanticModel)
@@ -361,12 +443,15 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     private static bool InScope(ISymbol symbol, LiteralBinding binding)
     {
-        if (binding.ControllersOnly)
-            return IsControllerType(symbol.ContainingType);
+        if (binding.ControllersOnly && !IsControllerType(symbol.ContainingType))
+            return false;
 
         return binding.Scope switch
         {
             NameScope.Global => true,
+            NameScope.HierarchyAndDerived => symbol.ContainingType is { } containing && binding.ScopeTypes.Any(type =>
+                SelfAndBaseTypes(type).Any(scope => SameType(containing, scope)) ||
+                SelfAndBaseTypes(containing).Any(scope => SameType(scope, type))),
             NameScope.Declared => binding.ScopeTypes.Any(type => SameType(symbol.ContainingType, type)),
             NameScope.Hierarchy => binding.ScopeTypes.Any(type => SelfAndBaseTypes(type).Any(scope => SameType(symbol.ContainingType, scope))),
             NameScope.Interfaces => binding.ScopeTypes.Any(type => type.AllInterfaces.Any(@interface => SameType(symbol as INamedTypeSymbol, @interface))),

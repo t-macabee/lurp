@@ -37,7 +37,12 @@ internal enum NameScope
     /// <summary>The known type only.</summary>
     Declared,
     /// <summary>The interfaces of the known type.</summary>
-    Interfaces
+    Interfaces,
+    /// <summary>
+    ///     The known type, its base types and the types that derive from it: a call in a base
+    ///     type runs on the derived type at run time (the MVC current controller).
+    /// </summary>
+    HierarchyAndDerived
 }
 
 /// <summary>One runtime name-binding API: the parameter that carries the name, and what the name binds.</summary>

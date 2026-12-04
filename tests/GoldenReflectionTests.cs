@@ -901,6 +901,127 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
         Assert.DoesNotContain(edges, e => e.TargetSymbolId == extraction.ResolveId("global::N.Other.ForgotPassword"));
     }
 
+    // The stub overloads carry the parameter names of ASP.NET Core MVC: ControllerBase takes
+    // controllerName, the IUrlHelper and IHtmlHelper extensions take controller and controllerName.
+    private const string MvcActionStubs = """
+                                          namespace Microsoft.AspNetCore.Mvc
+                                          {
+                                              public class ControllerBase
+                                              {
+                                                  public IUrlHelper Url { get; set; } = null!;
+                                                  public void RedirectToAction(string actionName) { }
+                                                  public void RedirectToAction(string actionName, object routeValues) { }
+                                                  public void RedirectToAction(string actionName, string controllerName) { }
+                                                  public void RedirectToAction(string actionName, string controllerName, object routeValues) { }
+                                              }
+                                              public interface IUrlHelper { }
+                                              public static class UrlHelperExtensions
+                                              {
+                                                  public static string Action(this IUrlHelper helper, string action) => "";
+                                                  public static string Action(this IUrlHelper helper, string action, string controller) => "";
+                                              }
+                                          }
+                                          """;
+
+    [Fact]
+    public async Task MvcActionName_WithoutController_BindsToTheCurrentController()
+    {
+        // MVC fills a missing or null controller route value from the ambient value: the
+        // controller that runs the action. routeValues at position 1 is not a controller name.
+        var extraction = await ExtractAsync(One(MvcActionStubs + """
+                                                                 namespace N
+                                                                 {
+                                                                     using Microsoft.AspNetCore.Mvc;
+                                                                     public class HomeController : ControllerBase
+                                                                     {
+                                                                         public void Index() { }
+                                                                         public void NoController() => RedirectToAction("Index");
+                                                                         public void NullController() => RedirectToAction("Index", null, new { id = 1 });
+                                                                         public void RouteValues() => RedirectToAction("Index", new { id = 1 });
+                                                                         public void UrlAction() => Url.Action("Index");
+                                                                     }
+                                                                     public class OtherController : ControllerBase
+                                                                     {
+                                                                         public void Index() { }
+                                                                     }
+                                                                 }
+                                                                 """));
+
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.HomeController.NoController", "global::N.HomeController.Index"),
+            ("global::N.HomeController.NullController", "global::N.HomeController.Index"),
+            ("global::N.HomeController.RouteValues", "global::N.HomeController.Index"),
+            ("global::N.HomeController.UrlAction", "global::N.HomeController.Index"));
+    }
+
+    [Fact]
+    public async Task MvcActionName_InABaseController_BindsToEachDerivedController()
+    {
+        // At run time the call in the base runs on the derived controller that handles the
+        // request, so each derived controller is a candidate. A controller outside the
+        // hierarchy is not.
+        var extraction = await ExtractAsync(One(MvcActionStubs + """
+                                                                 namespace N
+                                                                 {
+                                                                     using Microsoft.AspNetCore.Mvc;
+                                                                     public abstract class BaseController : ControllerBase
+                                                                     {
+                                                                         public void Back() => RedirectToAction("Index");
+                                                                     }
+                                                                     public class AController : BaseController
+                                                                     {
+                                                                         public void Index() { }
+                                                                     }
+                                                                     public class BController : BaseController
+                                                                     {
+                                                                         public void Index() { }
+                                                                     }
+                                                                     public class UnrelatedController : ControllerBase
+                                                                     {
+                                                                         public void Index() { }
+                                                                     }
+                                                                 }
+                                                                 """));
+
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.BaseController.Back", "global::N.AController.Index"),
+            ("global::N.BaseController.Back", "global::N.BController.Index"));
+    }
+
+    [Fact]
+    public async Task MvcActionName_WithAControllerLiteral_BindsToThatController()
+    {
+        // MVC names a controller class by its name without the "Controller" suffix and
+        // compares route values ignoring case. A derived controller has its own name.
+        var extraction = await ExtractAsync(One(MvcActionStubs + """
+                                                                 namespace N
+                                                                 {
+                                                                     using Microsoft.AspNetCore.Mvc;
+                                                                     public class HomeController : ControllerBase
+                                                                     {
+                                                                         public void Index() { }
+                                                                     }
+                                                                     public class SpecialHomeController : HomeController
+                                                                     {
+                                                                         public new void Index() { }
+                                                                     }
+                                                                     public class OtherController : ControllerBase
+                                                                     {
+                                                                         public void Index() { }
+                                                                         public void Literal() => RedirectToAction("Index", "Home");
+                                                                         public void Named() => RedirectToAction(controllerName: "home", actionName: "Index");
+                                                                         public void UrlLiteral() => Url.Action("Index", "Home");
+                                                                         public void Missing() => RedirectToAction("Index", "Nowhere");
+                                                                     }
+                                                                 }
+                                                                 """));
+
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.OtherController.Literal", "global::N.HomeController.Index"),
+            ("global::N.OtherController.Named", "global::N.HomeController.Index"),
+            ("global::N.OtherController.UrlLiteral", "global::N.HomeController.Index"));
+    }
+
     [Fact]
     public async Task JsonElementGetProperty_DoesNotEmitCandidate()
     {

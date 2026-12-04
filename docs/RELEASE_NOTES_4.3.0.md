@@ -156,6 +156,29 @@ constructor as `uncertain_dead`, reason `framework_convention` (ladder step 9). 
 counts, impact results and dead-candidate rows change for typed DI registrations,
 hosted services, typed HTTP clients and similar calls.
 
+## MVC action-name candidates
+
+MVC binds an action name in the controller that the controller route value names. A
+call without a controller argument, for example `RedirectToAction("Index")`, takes
+the controller that runs the call. Before, Lurp wrote a `ReflectionNameCandidate`
+edge to the `Index` action of every controller in the project.
+
+The Reflection extractor now scopes `RedirectToAction`, `CreatedAtAction`,
+`AcceptedAtAction`, `IUrlHelper.Action` and `IHtmlHelper.ActionLink` by the
+controller argument, which it finds by its parameter name (`controller` or
+`controllerName`), not by its position:
+
+- A constant controller name: the controllers with that name (the class name without
+  the `Controller` suffix, case ignored) and their base types.
+- No controller argument, or a constant `null`: the controller that runs the call (a
+  solution controller receiver, else the containing controller), its base types and its
+  derived controllers. A call in a base controller runs on each derived controller.
+- A controller argument that is not a constant, or a call outside a controller: every
+  controller, as before.
+
+Fewer candidate edges remove `name_candidate` uncertainties and dead-candidate rows
+on actions of other controllers.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |
