@@ -197,13 +197,16 @@ The Reflection extractor now scopes `RedirectToAction`, `CreatedAtAction`,
 controller argument, which it finds by its parameter name (`controller` or
 `controllerName`), not by its position:
 
-- A constant controller name: the controllers with that name (the class name without
-  the `Controller` suffix, case ignored) and their base types.
-- No controller argument, or a constant `null`: the controller that runs the call (a
-  solution controller receiver, else the containing controller), its base types and its
-  derived controllers. A call in a base controller runs on each derived controller.
-- A controller argument that is not a constant, or a call outside a controller: every
-  controller, as before.
+- A non-empty constant controller name selects controllers with that name (the class
+  name without the `Controller` suffix, case ignored) and their base types.
+- A missing controller argument, a constant `null`, or an empty string `""` uses the
+  current controller, its base types, and its derived controllers. The current
+  controller comes from a receiver typed as an application controller or from the
+  containing controller.
+  In this case, an explicit receiver typed as `Controller` or `ControllerBase` selects
+  every controller.
+- A non-constant controller argument or an unknown current controller also selects
+  every controller.
 
 Fewer candidate edges remove `name_candidate` uncertainties and dead-candidate rows
 on actions of other controllers.

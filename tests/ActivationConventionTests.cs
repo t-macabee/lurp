@@ -154,6 +154,42 @@ public sealed class ActivationConventionTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task DeclaredActivation_TypeArgumentMarkerSelectsOnlyNonPublicConstructors()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Activation.cs"] = """
+                using System;
+                using System.Diagnostics.CodeAnalysis;
+
+                namespace App;
+                internal class Secret
+                {
+                    private Secret() { }
+                    internal Secret(int value) { }
+                    public Secret(string value) { }
+                }
+
+                internal static class Boot
+                {
+                    internal static void Run() => Activate(typeof(Secret));
+                    internal static void Activate(
+                        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.NonPublicConstructors)] Type type) { }
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var calls = store.GetEdges(snapshot)
+            .Where(e => e.SourceSymbolId.Split('|')[0] == "M:App.Boot.Run" && e.Kind == "Calls");
+        var constructors = calls.Where(e => e.TargetSymbolId.StartsWith("M:App.Secret.#ctor", StringComparison.Ordinal));
+
+        Assert.All(constructors, e => Assert.Equal(Provenance.Convention, e.Provenance));
+        Assert.Equal(["M:App.Secret.#ctor", "M:App.Secret.#ctor(System.Int32)"],
+            constructors.Select(e => e.TargetSymbolId.Split('|')[0]).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
     public async Task DeclaredActivation_TypeOfConstructorIsUncertainDead()
     {
         CreateProject("App", new Dictionary<string, string>
