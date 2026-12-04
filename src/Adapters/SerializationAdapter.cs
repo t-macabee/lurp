@@ -32,7 +32,8 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
     private const int JsonIgnoreConditionAlways = 1;
 
-    private const string ImplicitContract = "implicit";
+    private const string ImplicitReadContract = "implicit_read";
+    private const string ImplicitWriteContract = "implicit_write";
     private const string StjSerializer = "System.Text.Json.JsonSerializer";
     private const string NewtonsoftJsonConvert = "Newtonsoft.Json.JsonConvert";
     private const string HttpClientJsonExtensions = "System.Net.Http.Json.HttpClientJsonExtensions";
@@ -104,7 +105,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
     /// <summary>
     ///     A serializer binds the public members of the type that a known entry point reads or writes,
-    ///     without an attribute. Each call site records an <c>implicit</c> fact on every bound member
+    ///     without an attribute. Each call site records the bind direction on every bound member
     ///     of a solution type, nested solution types included. The fact carries the call-site
     ///     document, so incremental retirement follows the call, not the type declaration.
     /// </summary>
@@ -138,8 +139,9 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                     if (documentPath == null)
                         continue;
 
+                    var contract = direction == BindDirection.Read ? ImplicitReadContract : ImplicitWriteContract;
                     foreach (var memberId in memberIds)
-                        annotations.Add(new AnnotationRecord(memberId, SerializationContract, ImplicitContract, documentPath));
+                        annotations.Add(new AnnotationRecord(memberId, SerializationContract, contract, documentPath));
                 }
             }
         }

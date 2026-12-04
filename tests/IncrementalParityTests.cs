@@ -152,7 +152,11 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             // Entry.Id, Entry.Child and Inner.Name, each with the call-site document.
             var facts = ImplicitSerializationFacts(store, snapshotA);
             Assert.Equal(3, facts.Count);
-            Assert.All(facts, a => Assert.EndsWith("Reader.cs", a.DocumentPath, StringComparison.Ordinal));
+            Assert.All(facts, a =>
+            {
+                Assert.Equal("implicit_read", a.Value);
+                Assert.EndsWith("Reader.cs", a.DocumentPath, StringComparison.Ordinal);
+            });
         }
 
         WriteFile("TestProject", "Reader.cs", """
@@ -211,7 +215,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 
     private static List<AnnotationRecord> ImplicitSerializationFacts(SqliteIndexStore store, string snapshotId) =>
         store.GetAnnotations(snapshotId)
-            .Where(a => a.Kind == "serialization_contract" && a.Value == "implicit")
+            .Where(a => a is { Kind: "serialization_contract", Value: "implicit_read" or "implicit_write" })
             .ToList();
 
     private static List<AnnotationRecord> SerializationCallbacks(SqliteIndexStore store, string snapshotId) =>

@@ -12,6 +12,36 @@ namespace Lurp.Tests;
 /// </summary>
 public sealed class SerializationConventionTests : IntegrationTestBase
 {
+    [Theory]
+    [InlineData("JsonSerializer.Serialize(new OutboundOnly())", "M:App.OutboundOnly.set_Id(System.Int32)", "M:App.OutboundOnly.get_Id")]
+    [InlineData("JsonSerializer.Deserialize<InboundOnly>(json)", "M:App.InboundOnly.get_Code", "M:App.InboundOnly.set_Code(System.Int32)")]
+    public async Task ImplicitBinding_OnlyProtectsTheBoundAccessor(string call, string unused, string bound)
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["App.cs"] = $$"""
+                         using System.Text.Json;
+
+                         namespace App;
+
+                         internal class OutboundOnly { public int Id { get; private set; } }
+                         internal class InboundOnly { public int Code { private get; init; } }
+
+                         internal static class Wire
+                         {
+                             internal static void Run(string json) => {{call}};
+                         }
+                         """
+        });
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+
+        AssertVerdict(page, bound, DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention);
+        AssertVerdict(page, unused, DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+    }
+
     [Fact]
     public async Task DeserializedSetters_AreSerializationConvention_IgnoredSetterStaysDead()
     {
@@ -150,7 +180,7 @@ public sealed class SerializationConventionTests : IntegrationTestBase
 
         // The fact carries the call-site document, so incremental retirement follows the call.
         var implicitFacts = store.GetAnnotations(snapshot)
-            .Where(a => a.Kind == "serialization_contract" && a.Value == "implicit")
+            .Where(a => a is { Kind: "serialization_contract", Value: "implicit_read" or "implicit_write" })
             .ToList();
         Assert.NotEmpty(implicitFacts);
         Assert.All(implicitFacts, a => Assert.EndsWith("Reader.cs", a.DocumentPath, StringComparison.Ordinal));

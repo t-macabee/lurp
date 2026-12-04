@@ -122,8 +122,9 @@ entry points: `JsonSerializer.Serialize*` and `Deserialize*`,
 `JsonConvert.SerializeObject`, `DeserializeObject` and `PopulateObject`, the
 `System.Net.Http.Json` `*FromJson*` and `*AsJson*` extensions, and ASP.NET Core
 `HttpRequest.ReadFromJsonAsync` and `HttpResponse.WriteAsJsonAsync`. Each call writes a
-`serialization_contract` annotation with the new value `implicit` on each member that the
-serializer binds on a solution type:
+`serialization_contract` annotation on each member that the serializer binds on a solution
+type. The value is `implicit_read` for deserialization and `implicit_write` for
+serialization.
 
 - The bound type is the type argument, a `typeof` argument, or the static type of the
   value argument. `Nullable<T>`, arrays, dictionaries (value type) and generic
@@ -135,9 +136,10 @@ serializer binds on a solution type:
 - The annotation carries the document of the call, so an incremental run retires it when
   the call goes away.
 
-Dead-candidates reads `implicit` like the attribute opt-ins: such a member, and its
-accessors, is `uncertain_dead`, reason `serialization_convention`. A call through a
-generic wrapper, where the type is a type parameter, gives no fact.
+Dead-candidates reports a bound member as `uncertain_dead` with reason
+`serialization_convention`. Deserialization gives this verdict to the setter
+or init accessor. Serialization gives it to the getter. A call through a
+generic wrapper gives no fact when the bound type is a type parameter.
 
 Changed descriptions: the dead-candidates ladder step (10) in the `dead-candidates`
 mode and the `lurp_dead_candidates` tool, and the `serialization_convention`

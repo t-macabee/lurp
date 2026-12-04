@@ -469,6 +469,19 @@ internal sealed class DeadCandidateStore
         public HashSet<string> EfDirectTargets { get; } = [];
         public HashSet<string> EfMemberTypes { get; } = [];
         public HashSet<string> SerializationTargets { get; } = [];
+        public HashSet<string> SerializationReadTargets { get; } = [];
+        public HashSet<string> SerializationWriteTargets { get; } = [];
+
+        public bool HasSerializationTarget(string symbolId, string? accessorKind) =>
+            SerializationTargets.Contains(symbolId) ||
+            (accessorKind switch
+            {
+                "get" => SerializationWriteTargets.Contains(symbolId),
+                "set" or "init" => SerializationReadTargets.Contains(symbolId),
+                null => SerializationReadTargets.Contains(symbolId) || SerializationWriteTargets.Contains(symbolId),
+                _ => false
+            });
+
         public HashSet<string> OptionsTypes { get; } = [];
         public HashSet<string> UnmodeledMediatRTypes { get; } = [];
         public HashSet<string> FrameworkActivatedTypes { get; } = [];
@@ -502,9 +515,12 @@ internal sealed class DeadCandidateStore
             UNION ALL
             SELECT 'ef_member_type', symbol_id FROM member_types
             UNION ALL
-            SELECT kind, symbol_id FROM annotations
+            SELECT CASE
+                WHEN kind = 'serialization_contract' AND value IN ('implicit_read', 'implicit_write') THEN value
+                ELSE kind
+            END, symbol_id FROM annotations
             WHERE snapshot_id = @snapshotId AND (
-                (kind = 'serialization_contract' AND (value IN ('included', 'implicit') OR value LIKE 'name=%'))
+                (kind = 'serialization_contract' AND (value IN ('included', 'implicit', 'implicit_read', 'implicit_write') OR value LIKE 'name=%'))
                 OR (kind = 'options_binding' AND value = 'configured')
                 OR kind = 'unmodeled_mediatr_pattern'
                 OR (kind = 'framework_activation' AND value = 'mvc_controller')
@@ -527,6 +543,8 @@ internal sealed class DeadCandidateStore
                 case "ef_target": facts.EfDirectTargets.Add(symbolId); break;
                 case "ef_member_type": facts.EfMemberTypes.Add(symbolId); break;
                 case "serialization_contract": facts.SerializationTargets.Add(symbolId); break;
+                case "implicit_read": facts.SerializationReadTargets.Add(symbolId); break;
+                case "implicit_write": facts.SerializationWriteTargets.Add(symbolId); break;
                 case "options_binding": facts.OptionsTypes.Add(symbolId); break;
                 case "unmodeled_mediatr_pattern": facts.UnmodeledMediatRTypes.Add(symbolId); break;
                 case "framework_activation":
@@ -1142,7 +1160,7 @@ internal sealed class DeadCandidateStore
         if (cand.AssociatedSymbolId != null)
         {
             if (factsById.TryGetValue(cand.AssociatedSymbolId, out var associated) &&
-                TryConvention(associated, conventions, out reason))
+                TryConvention(associated, conventions, out reason, cand.AccessorKind))
             {
                 symbolId = cand.AssociatedSymbolId;
                 return true;
@@ -1192,7 +1210,8 @@ internal sealed class DeadCandidateStore
     private static bool TryConvention(
         CandidateFacts cand,
         ConventionFacts conventions,
-        out string reason)
+        out string reason,
+        string? accessorKind = null)
     {
         if (IsEfConventionMember(cand, conventions))
         {
@@ -1201,7 +1220,7 @@ internal sealed class DeadCandidateStore
         }
 
         if (cand.Kind is nameof(IndexedSymbolKind.Property) or nameof(IndexedSymbolKind.Field) or nameof(IndexedSymbolKind.Method) &&
-            conventions.SerializationTargets.Contains(cand.SymbolId))
+            conventions.HasSerializationTarget(cand.SymbolId, accessorKind))
         {
             reason = DeadCandidateReason.SerializationConvention;
             return true;
