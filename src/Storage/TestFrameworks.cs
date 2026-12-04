@@ -1,5 +1,15 @@
 namespace Lurp.Shared;
 
+[Flags]
+internal enum TestFramework
+{
+    None = 0,
+    Xunit = 1,
+    NUnit = 2,
+    MSTest = 4,
+    TUnit = 8
+}
+
 internal static class TestFrameworks
 {
     internal const string FrameworkAssembliesText =
@@ -11,16 +21,22 @@ internal static class TestFrameworks
     private static readonly HashSet<string> FrameworkAssemblySet =
         new(FrameworkAssemblySimpleNames, StringComparer.Ordinal);
 
-    internal static readonly string[] TestAttributeMetadataNames =
+    internal static readonly (TestFramework Framework, string[] AttributeNames)[] TestAttributeGroups =
     [
-        "Xunit.FactAttribute",
-        "NUnit.Framework.TestAttribute",
-        "NUnit.Framework.TestCaseAttribute",
-        "NUnit.Framework.TestCaseSourceAttribute",
-        "NUnit.Framework.TheoryAttribute",
-        "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute",
-        "TUnit.Core.TestAttribute"
+        (TestFramework.Xunit, ["Xunit.FactAttribute"]),
+        (TestFramework.NUnit,
+        [
+            "NUnit.Framework.TestAttribute",
+            "NUnit.Framework.TestCaseAttribute",
+            "NUnit.Framework.TestCaseSourceAttribute",
+            "NUnit.Framework.TheoryAttribute"
+        ]),
+        (TestFramework.MSTest, ["Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute"]),
+        (TestFramework.TUnit, ["TUnit.Core.TestAttribute"])
     ];
+
+    internal static readonly string[] TestAttributeMetadataNames =
+        TestAttributeGroups.SelectMany(group => group.AttributeNames).ToArray();
 
     internal static readonly string[] SetupAttributeMetadataNames =
     [

@@ -1543,6 +1543,81 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task TestAdapter_SharedSetup_ReachesOnlyTestsOfItsFramework()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                namespace App;
+                public class FromNUnit { }
+                public class FromMSTest { }
+                public class FromXunit { }
+                public class FromTUnit { }
+                """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+                [assembly: Xunit.AssemblyFixture(typeof(XunitFixture))]
+
+                [NUnit.Framework.SetUpFixture]
+                public class NUnitFixture
+                {
+                    [NUnit.Framework.OneTimeSetUp] public void Start() { _ = new App.FromNUnit(); }
+                }
+
+                [TestClass]
+                public class MSTestCases
+                {
+                    [AssemblyInitialize] public static void Start(TestContext _) { _ = new App.FromMSTest(); }
+                    [TestMethod] public void Run() { }
+                }
+
+                public class XunitFixture
+                {
+                    public XunitFixture() { _ = new App.FromXunit(); }
+                }
+
+                public class TUnitHooks
+                {
+                    [TUnit.Core.Before(TUnit.Core.HookType.Assembly)]
+                    public static void Start() { _ = new App.FromTUnit(); }
+                }
+
+                namespace Other
+                {
+                    public class NUnitCases { [NUnit.Framework.Test] public void Run() { } }
+                    public class XunitCases { [Xunit.Fact] public void Run() { } }
+                    public class TUnitCases { [TUnit.Core.Test] public void Run() { } }
+
+                    public class SharedCases
+                    {
+                        [NUnit.Framework.Test, Xunit.Fact] public void Run() { }
+                    }
+                }
+                """
+        }, ["NUnit@5.0.0", "MSTest.TestFramework@4.5.2", "xunit.v3.extensibility.core@3.2.2", "TUnit.Core@1.78.0"],
+            projectReferences: ["App"]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::{name}");
+        var expected = new[]
+        {
+            (Id("App.FromNUnit"), Id("Other.NUnitCases.Run")),
+            (Id("App.FromNUnit"), Id("Other.SharedCases.Run")),
+            (Id("App.FromMSTest"), Id("MSTestCases.Run")),
+            (Id("App.FromXunit"), Id("Other.XunitCases.Run")),
+            (Id("App.FromXunit"), Id("Other.SharedCases.Run")),
+            (Id("App.FromTUnit"), Id("Other.TUnitCases.Run"))
+        };
+        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order());
+    }
+
+    [Fact]
     public async Task TestAdapter_MSTestAssemblySetup_ReachesEveryTest()
     {
         CreateProject("App", new Dictionary<string, string>

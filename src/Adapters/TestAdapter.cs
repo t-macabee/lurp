@@ -74,8 +74,9 @@ public sealed class TestAdapter : IFrameworkAdapter
             .Select(ReadAttributeType)
             .OfType<INamedTypeSymbol>()
             .ToList();
-        var assemblySetup = new List<IMethodSymbol>();
-        var tests = new List<IMethodSymbol>();
+        var msTestAssemblySetup = new List<IMethodSymbol>();
+        var tUnitAssemblySetup = new List<IMethodSymbol>();
+        var tests = new List<(IMethodSymbol Method, TestFramework Frameworks)>();
         var collectionDefinitions = types
             .SelectMany(type => type.GetAttributes()
                 .Where(attr => FrameworkTypes.DerivesFrom(attr.AttributeClass, "Xunit.CollectionDefinitionAttribute"))
@@ -89,28 +90,37 @@ public sealed class TestAdapter : IFrameworkAdapter
                 if (member is not IMethodSymbol { MethodKind: MethodKind.Ordinary, IsAbstract: false } method)
                     continue;
 
-                if (HasFrameworkAttribute(method, TestFrameworks.TestAttributeMetadataNames) &&
-                    IsMethodInScope(method, context))
-                    tests.Add(method);
-                if (HasFrameworkAttribute(method, AssemblyInitializeAttributes) ||
-                    method.GetAttributes().Any(attr => TUnitHookScope(attr) == HookScope.Assembly))
-                    assemblySetup.Add(method);
+                var frameworks = TestFramework.None;
+                foreach (var (framework, attributeNames) in TestFrameworks.TestAttributeGroups)
+                {
+                    if (HasFrameworkAttribute(method, attributeNames))
+                        frameworks |= framework;
+                }
+
+                if (frameworks != TestFramework.None && IsMethodInScope(method, context))
+                    tests.Add((method, frameworks));
+                if (HasFrameworkAttribute(method, AssemblyInitializeAttributes))
+                    msTestAssemblySetup.Add(method);
+                if (method.GetAttributes().Any(attr => TUnitHookScope(attr) == HookScope.Assembly))
+                    tUnitAssemblySetup.Add(method);
             }
         }
 
-        foreach (var method in tests)
+        foreach (var (method, frameworks) in tests)
         {
             if (context.MakeSymbolId(method) is not { } testMethodId)
                 continue;
 
             CollectTestedByForMethod(
                 method,
+                frameworks,
                 testMethodId,
                 context.LocationResolver.Resolve(method),
                 collectionDefinitions,
                 namespaceFixtures,
                 assemblyFixtures,
-                assemblySetup,
+                msTestAssemblySetup,
+                tUnitAssemblySetup,
                 GetBodyTargetsForOwner,
                 factoryDefinition,
                 context,
@@ -302,12 +312,14 @@ public sealed class TestAdapter : IFrameworkAdapter
 
     private static void CollectTestedByForMethod(
         IMethodSymbol testMethod,
+        TestFramework frameworks,
         string testMethodId,
         (string? path, int? sl, int? sc, int? el, int? ec) location,
         ILookup<string, INamedTypeSymbol> collectionDefinitions,
         ILookup<INamespaceSymbol, INamedTypeSymbol> namespaceFixtures,
         IReadOnlyList<INamedTypeSymbol> assemblyFixtures,
-        IReadOnlyList<IMethodSymbol> assemblySetup,
+        IReadOnlyList<IMethodSymbol> msTestAssemblySetup,
+        IReadOnlyList<IMethodSymbol> tUnitAssemblySetup,
         Func<ISymbol, string, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
         INamedTypeSymbol? factoryDefinition,
         AdapterExtractionContext context,
@@ -416,28 +428,42 @@ public sealed class TestAdapter : IFrameworkAdapter
         var testType = testMethod.ContainingType;
         EnqueueSetup(testType, IsSetupMethod);
 
-        for (var ns = testType.ContainingNamespace; ns != null; ns = ns.ContainingNamespace)
+        if (frameworks.HasFlag(TestFramework.NUnit))
         {
-            foreach (var fixture in namespaceFixtures[ns])
+            for (var ns = testType.ContainingNamespace; ns != null; ns = ns.ContainingNamespace)
             {
-                RecordSetupDependency(fixture);
-                EnqueueSetup(fixture, method => method.MethodKind == MethodKind.Ordinary && !method.IsAbstract &&
-                    method.GetAttributes().Any(attr => FrameworkTypes.DerivesFrom(attr.AttributeClass, NUnitOneTimeSetup)),
-                    includeXunitInitialization: false);
+                foreach (var fixture in namespaceFixtures[ns])
+                {
+                    RecordSetupDependency(fixture);
+                    EnqueueSetup(fixture, method => method.MethodKind == MethodKind.Ordinary && !method.IsAbstract &&
+                        method.GetAttributes().Any(attr => FrameworkTypes.DerivesFrom(attr.AttributeClass, NUnitOneTimeSetup)),
+                        includeXunitInitialization: false);
+                }
             }
         }
 
-        foreach (var hook in assemblySetup)
+        if (frameworks.HasFlag(TestFramework.MSTest))
+            EnqueueAssemblySetup(msTestAssemblySetup);
+        if (frameworks.HasFlag(TestFramework.TUnit))
+            EnqueueAssemblySetup(tUnitAssemblySetup);
+
+        if (frameworks.HasFlag(TestFramework.Xunit))
         {
-            RecordSetupDependency(hook);
-            EnqueueSymbol(hook);
+            foreach (var fixture in FixturesFor(testType, collectionDefinitions).Concat(assemblyFixtures))
+            {
+                EmitStartedEntryPoint(fixture);
+                RecordSetupDependency(fixture);
+                EnqueueSetup(fixture);
+            }
         }
 
-        foreach (var fixture in FixturesFor(testType, collectionDefinitions).Concat(assemblyFixtures))
+        void EnqueueAssemblySetup(IReadOnlyList<IMethodSymbol> hooks)
         {
-            EmitStartedEntryPoint(fixture);
-            RecordSetupDependency(fixture);
-            EnqueueSetup(fixture);
+            foreach (var hook in hooks)
+            {
+                RecordSetupDependency(hook);
+                EnqueueSymbol(hook);
+            }
         }
 
         foreach (var (provider, memberName) in DataSourcesFor(testMethod))
