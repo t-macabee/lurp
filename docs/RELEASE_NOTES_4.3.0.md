@@ -209,6 +209,19 @@ Handlers, controllers and services that a test reaches only through an HTTP requ
 get no `TestedBy` edge from it: a request URL does not bind statically to its
 handler. The new declared boundary `http_pipeline_tests` states this limit.
 
+## Documentation corrections
+
+The `get-source` mode and the `lurp_get_source` tool return the stored document
+text. The index stores each document as UTF-8 without a byte order mark, so a byte
+order mark in the file is not part of the output. The behavior did not change; the
+docs now state it.
+
+The `ReflectionMemberRef` row of the edge-kind table now says that a `nameof` can
+name a type, for example `nameof(Order)`, and that the receiver chain adds only
+fields, properties and events. The extractor always worked this way.
+
+Changed descriptions: the `lurp_get_source` tool.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |
