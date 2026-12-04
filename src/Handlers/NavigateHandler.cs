@@ -19,8 +19,8 @@ internal static class NavigateHandler
             if (!store.DocumentExists(file!, snapshot))
                 HandlerBootstrap.Fail($"ERROR: {DocumentMessages.NotFound(file!, snapshot)}");
 
+            // A null target is success: no declaration contains the line (same contract as lurp_navigate).
             var target = store.NavigateToLocation(file!, line, snapshot, args.Contains("--include-generated"));
-            if (target == null) HandlerBootstrap.Fail($"ERROR: No indexed declaration contains {file}:{line} in snapshot '{snapshot}'.");
 
             var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshot, output);
             output.WriteLine(JsonSerializer.Serialize(new { snapshot_id = snapshot, freshness = FreshnessJson.Cheap(freshness), target }, HandlerBootstrap.IndentedJson));

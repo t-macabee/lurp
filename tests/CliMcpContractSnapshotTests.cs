@@ -19,7 +19,8 @@ public sealed class CliMcpContractSnapshotTests
     [Fact]
     public void ContractVersion_IsExpected()
     {
-        Assert.Equal(9, VersionConstants.CliMcpContractVersion);
+        // Source: RELEASE_NOTES_4.3.0.md "(CLI/MCP contract version 10)": CLI navigate returns a null target.
+        Assert.Equal(10, VersionConstants.CliMcpContractVersion);
     }
 
     [Fact]

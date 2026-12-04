@@ -144,9 +144,11 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
             Assert.Equal($"ERROR: {DocumentMessages.NotFound("missing.cs", snapshot)}", missing.Message);
             using var store = OpenStore(DbPath);
             var path = store.GetDocumentVersionIdsByPath(snapshot).Keys.First();
-            var outside = Assert.Throws<CliExitException>(() => NavigateHandler.Run(
-                [$"--file={path}", "--line=9999", $"--output-dir={Path.GetDirectoryName(DbPath)!}"], new CapturingOutputSink()));
-            Assert.Contains("No indexed declaration contains", outside.Message);
+            var outsideOutput = new CapturingOutputSink();
+            NavigateHandler.Run([$"--file={path}", "--line=9999", $"--output-dir={Path.GetDirectoryName(DbPath)!}"], outsideOutput);
+            using var outside = JsonDocument.Parse(outsideOutput.Stdout);
+            Assert.Equal(snapshot, outside.RootElement.GetProperty("snapshot_id").GetString());
+            Assert.Equal(JsonValueKind.Null, outside.RootElement.GetProperty("target").ValueKind);
         }
     }
 

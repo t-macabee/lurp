@@ -2,6 +2,18 @@
 
 Run a full index after the upgrade. The full index stores source generator output and records that the snapshot includes generated trees.
 
+## Breaking changes (CLI/MCP contract version 10)
+
+### CLI navigate returns a null target
+
+`--mode=navigate` now writes its JSON payload with `target: null` and exits 0
+when no indexed declaration contains the line. Before, the CLI wrote
+`ERROR: No indexed declaration contains <file>:<line> in snapshot '<id>'.` and
+exited 1, while `lurp_navigate` returned `target: null` as success for the same
+request. Both surfaces now have one contract. A document that is not in the
+snapshot is still an error on both surfaces. A script that reads the exit code to
+detect a line without a declaration must read `target` instead.
+
 ## NuGet restore assets
 
 Lurp resolves NuGet references in solutions that use the MSBuild artifacts
@@ -186,5 +198,5 @@ on actions of other controllers.
 | Tool | 4.2.0 | 4.3.0 |
 | Database schema | v57 | v58 |
 | Extractor | 1.15.0 | 1.16.0 |
-| CLI/MCP contract | v9 | v9 |
+| CLI/MCP contract | v9 | v10 |
 | Output schema | v8 | v8 |

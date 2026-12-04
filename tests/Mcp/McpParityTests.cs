@@ -72,6 +72,24 @@ public sealed class McpParityTests : IntegrationTestBase
         AssertSameProperty(cli.RootElement, mcp.RootElement, "snapshot_id");
     }
 
+    [Fact]
+    public async Task Navigate_NullTarget_Parity()
+    {
+        // Oracle: CLI_REFERENCE (lurp_navigate): "A null target is success when no declaration contains the line".
+        // Line 1 of the fixture holds only the namespace header, and no type or member spans it.
+        var snapshotId = await IndexFixtureAndGetSnapshot();
+        await using var session = CreateSession();
+        using var mcp = JsonDocument.Parse(new NavigateTool(session).LurpNavigate(file: Document, line: 1));
+        Assert.Equal(JsonValueKind.Null, mcp.RootElement.GetProperty("target").ValueKind);
+
+        using var cli = RunCliJson(NavigateHandler.Run, [$"--file={Document}", "--line=1", $"--snapshot={snapshotId}"]);
+
+        Assert.Equal(JsonValueKind.Null, cli.RootElement.GetProperty("target").ValueKind);
+        Assert.True(cli.RootElement.TryGetProperty("freshness", out _));
+        AssertSameProperty(cli.RootElement, mcp.RootElement, "target");
+        AssertSameProperty(cli.RootElement, mcp.RootElement, "snapshot_id");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
