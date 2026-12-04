@@ -1467,14 +1467,14 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
                     [OneTimeSetUp] public void Start() { _ = new App.Root(); }
                 }
 
+                [SetUpFixture]
+                public abstract class SetupBase
+                {
+                    [OneTimeSetUp] public void StartBase() { _ = new App.FromBaseSetup(); }
+                }
+
                 namespace Outer
                 {
-                    public class SetupBase
-                    {
-                        [OneTimeSetUp] public void StartBase() { _ = new App.FromBaseSetup(); }
-                    }
-
-                    [SetUpFixture]
                     public class NamespaceSetup : SetupBase
                     {
                         private readonly App.FromField _field = new();

@@ -66,8 +66,9 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         var types = context.GetAllNamedTypes().ToList();
         var namespaceFixtures = types
-            .Where(type => type.TypeKind == TypeKind.Class && type.GetAttributes().Any(attr =>
-                FrameworkTypes.DerivesFrom(attr.AttributeClass, "NUnit.Framework.SetUpFixtureAttribute")))
+            .Where(type => type is { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false, ContainingType: null } &&
+                FrameworkTypes.GetAttributesWithInheritance(type).Any(attr =>
+                    FrameworkTypes.DerivesFrom(attr.AttributeClass, "NUnit.Framework.SetUpFixtureAttribute")))
             .ToLookup<INamedTypeSymbol, INamespaceSymbol>(type => type.ContainingNamespace, SymbolEqualityComparer.Default);
         var assemblyFixtures = context.Compilation.Assembly.GetAttributes()
             .Where(attr => FrameworkTypes.Is(attr.AttributeClass, "Xunit.AssemblyFixtureAttribute"))
