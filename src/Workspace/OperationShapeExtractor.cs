@@ -382,7 +382,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     /// <summary>
     ///     Read activation markers on method type parameters and on <c>Type</c> parameters that get
     ///     a <c>typeof</c> argument. Add convention edges to the concrete solution type and its
-    ///     explicit public constructors that the marker covers.
+    ///     explicit instance constructors that the marker covers.
     /// </summary>
     private void AddDeclaredActivation(string ownerId, IInvocationOperation invocation, List<EdgeRecord> edges)
     {
@@ -419,29 +419,32 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         Emit(edges, ownerId, typeId, nameof(EdgeKind.Constructs), site, type, provenance: Provenance.Convention);
         foreach (var constructor in type.InstanceConstructors)
         {
-            if (constructor is { IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public } &&
-                (activated == Activation.AllPublic || constructor.Parameters.IsEmpty) &&
+            var required = constructor.DeclaredAccessibility != Accessibility.Public
+                ? Activation.NonPublicAll
+                : constructor.Parameters.IsEmpty ? Activation.PublicParameterless : Activation.PublicAll;
+
+            if (!constructor.IsImplicitlyDeclared &&
+                (activated & required) == required &&
                 context.MakeSymbolId(constructor) is { } constructorId)
                 Emit(edges, ownerId, constructorId, nameof(EdgeKind.Calls), site, constructor,
                     provenance: Provenance.Convention);
         }
     }
 
+    // These values match the constructor flags in DynamicallyAccessedMemberTypes.
+    [Flags]
     private enum Activation
     {
-        None,
-        Parameterless,
-        AllPublic
+        None = 0,
+        PublicParameterless = 0x1,
+        PublicAll = 0x3,
+        NonPublicAll = 0x4
     }
-
-    // DynamicallyAccessedMemberTypes: PublicParameterlessConstructor = 0x1, PublicConstructors = 0x3.
-    private const int PublicParameterlessConstructorFlag = 0x1;
-    private const int PublicConstructorsFlags = 0x3;
 
     private static Activation ActivatedConstructors(ISymbol parameter)
     {
         var activation = parameter is ITypeParameterSymbol { HasConstructorConstraint: true }
-            ? Activation.Parameterless
+            ? Activation.PublicParameterless
             : Activation.None;
         foreach (var attribute in parameter.GetAttributes())
         {
@@ -450,10 +453,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                 attribute.ConstructorArguments is not [{ Value: int members }])
                 continue;
 
-            if ((members & PublicConstructorsFlags) == PublicConstructorsFlags)
-                return Activation.AllPublic;
-            if ((members & PublicParameterlessConstructorFlag) != 0)
-                activation = Activation.Parameterless;
+            activation |= (Activation)members & (Activation.PublicAll | Activation.NonPublicAll);
         }
 
         return activation;

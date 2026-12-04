@@ -150,15 +150,16 @@ example `AddDocumentTransformer<T>()`, `AddHostedService<T>()` or
 `Activator.CreateInstance<T>()`. No call in the solution names a constructor of
 that type. Before, dead-candidates reported such a constructor as `proved_dead`.
 
-Lurp now reads the activation that the library declares on the type parameter:
-`[DynamicallyAccessedMembers]` with `PublicConstructors` or
-`PublicParameterlessConstructor` (also through `All`), or a `new()` constraint. For a
-concrete solution type argument, the call writes two kinds of `convention` edges:
+Lurp reads activation markers on the type parameter. It reads the constructor flags
+in `[DynamicallyAccessedMembers]` and the `new()` constraint. For a concrete solution
+type argument, the call writes two kinds of `convention` edges:
 
 - `Constructs` from the calling member to the type.
-- `Calls` from the calling member to each explicit public constructor that the marker
-  covers: every one for `PublicConstructors`, the parameterless one for the other
-  markers. An implicit constructor has no declaration, so it gets no `Calls` edge.
+- `Calls` from the calling member to each explicit instance constructor that the
+  marker covers. `PublicConstructors` covers all public constructors.
+  `NonPublicConstructors` covers all non-public constructors. `All` covers both
+  groups. `PublicParameterlessConstructor` and `new()` cover the public
+  parameterless constructor.
 
 The rule applies to external and solution generic methods alike. A generic method
 without such a marker, for example `Enumerable.Empty<T>()`, writes no edge. Where an
@@ -172,7 +173,9 @@ Lurp also reads activation markers on `System.Type` parameters when the caller
 passes `typeof` of a concrete solution type. `Activator.CreateInstance(typeof(T))`
 for a concrete type `T` gives a `Constructs` edge to the type and a `Calls` edge
 to its explicit public parameterless constructor. The overload with constructor
-arguments marks all public constructors. An open generic operand uses the type
+arguments marks all public constructors. The overloads with a `nonPublic` or
+`bindingAttr` parameter declare both public and non-public constructors. Lurp uses
+these flags to emit convention edges. An open generic operand uses the type
 definition.
 
 `Activator.CreateInstance` gives no `ReflectionTargetUnknown` fact when a named

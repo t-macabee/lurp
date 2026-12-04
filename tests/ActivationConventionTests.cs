@@ -179,6 +179,47 @@ public sealed class ActivationConventionTests : IntegrationTestBase
             (candidate.Status, candidate.Reason));
     }
 
+    [Theory]
+    [InlineData("nonPublic: true")]
+    [InlineData("BindingFlags.Instance | BindingFlags.NonPublic, null, null, null")]
+    [InlineData("BindingFlags.Instance | BindingFlags.NonPublic, null, null, null, null")]
+    public async Task DeclaredActivation_ActivatorCoversNonPublicConstructors(string arguments)
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Activation.cs"] = $$"""
+                using System;
+                using System.Reflection;
+
+                namespace App;
+                internal class Secret
+                {
+                    private Secret() { }
+                    internal Secret(int value) { }
+                    public Secret(string value) { }
+                }
+                internal static class Boot
+                {
+                    internal static object MakeSecret() => Activator.CreateInstance(typeof(Secret), {{arguments}});
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var edges = store.GetEdges(snapshot).Where(e => e.SourceSymbolId.Split('|')[0] == "M:App.Boot.MakeSecret").ToList();
+        Assert.DoesNotContain(edges, e => e.Kind == "ReflectionTargetUnknown");
+        Assert.Equal(
+            ["Calls M:App.Secret.#ctor", "Calls M:App.Secret.#ctor(System.Int32)",
+                "Calls M:App.Secret.#ctor(System.String)", "Constructs T:App.Secret"],
+            edges.Where(e => e.Provenance == Provenance.Convention)
+                .Select(e => $"{e.Kind} {e.TargetSymbolId.Split('|')[0]}").Order(StringComparer.Ordinal).ToArray());
+
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+        var candidate = Assert.Single(page.Candidates, c => c.SymbolId.Split('|')[0] == "M:App.Secret.#ctor");
+        Assert.Equal((DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention),
+            (candidate.Status, candidate.Reason));
+    }
+
     private string EmitActivationLibrary()
     {
         // A NuGet library compiles against the reference assemblies, where System.Runtime declares
