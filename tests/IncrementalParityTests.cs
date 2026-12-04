@@ -170,10 +170,11 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             Assert.Empty(ImplicitSerializationFacts(store, snapshotB));
     }
 
-    // T07: Activator.CreateInstance<T> declares PublicParameterlessConstructor on T. A new explicit
-    // constructor in another file adds a Calls edge from the unchanged caller.
-    [Fact]
-    public async Task Scenario_ActivatedTypeGainsExplicitConstructor_CallerGainsCallsEdge()
+    // Both overloads declare PublicParameterlessConstructor. The caller gains an edge to the new constructor.
+    [Theory]
+    [InlineData("System.Activator.CreateInstance<Thing>()")]
+    [InlineData("System.Activator.CreateInstance(typeof(Thing))")]
+    public async Task Scenario_ActivatedTypeGainsExplicitConstructor_CallerGainsCallsEdge(string call)
     {
         CreateProject("TestProject", new Dictionary<string, string>
         {
@@ -181,15 +182,18 @@ public sealed class IncrementalParityTests : IntegrationTestBase
                            namespace TestProject;
                            internal class Thing { }
                            """,
-            ["Boot.cs"] = """
+            ["Boot.cs"] = $$"""
                           namespace TestProject;
                           internal static class Boot
                           {
-                              internal static Thing Run() => System.Activator.CreateInstance<Thing>();
+                              internal static object Run() => {{call}};
                           }
                           """
         });
-        await RunFullIndexAsync(DbPath);
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        using (var initialStore = OpenStore(DbPath))
+            Assert.DoesNotContain(initialStore.GetEdges(snapshotA), e =>
+                e.Kind == "Calls" && e.TargetSymbolId.StartsWith("M:TestProject.Thing.#ctor|", StringComparison.Ordinal));
 
         WriteFile("TestProject", "Thing.cs", """
                                              namespace TestProject;
@@ -201,6 +205,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
         using var store = OpenStore(DbPath);
         Assert.Single(store.GetEdges(snapshotB), e => e.Kind == "Calls" && e.Provenance == Provenance.Convention &&
+                                                      e.SourceSymbolId.StartsWith("M:TestProject.Boot.Run|", StringComparison.Ordinal) &&
                                                       e.TargetSymbolId.StartsWith("M:TestProject.Thing.#ctor|", StringComparison.Ordinal));
     }
 

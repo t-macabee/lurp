@@ -168,6 +168,18 @@ constructor as `uncertain_dead`, reason `framework_convention` (ladder step 9). 
 counts, impact results and dead-candidate rows change for typed DI registrations,
 hosted services, typed HTTP clients and similar calls.
 
+Lurp also reads activation markers on `System.Type` parameters when the caller
+passes `typeof` of a concrete solution type. `Activator.CreateInstance(typeof(T))`
+for a concrete type `T` gives a `Constructs` edge to the type and a `Calls` edge
+to its explicit public parameterless constructor. The overload with constructor
+arguments marks all public constructors. An open generic operand uses the type
+definition.
+
+`Activator.CreateInstance` gives no `ReflectionTargetUnknown` fact when a named
+type argument or a `typeof` argument with a bound named type fixes the target.
+Calls with a type variable, a type parameter, an unbound generic operand or a
+string type name still give that fact.
+
 ## MVC action-name candidates
 
 MVC binds an action name in the controller that the controller route value names. A

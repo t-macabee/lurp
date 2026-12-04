@@ -15,6 +15,46 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
         return new Dictionary<string, string> { [Doc] = source };
     }
 
+    [Fact]
+    public async Task Activator_ReportsUnknownTargetsOnly()
+    {
+        var extraction = await ExtractAsync(One("""
+            using System;
+            using System.Collections.Generic;
+            using System.Reflection;
+
+            namespace N;
+            public class Foo { }
+            public class Box<T> { }
+            public static class Use
+            {
+                public static object Generic() => Activator.CreateInstance<Foo>();
+                public static object Constructed<T>() => Activator.CreateInstance<Box<T>>();
+                public static object TypeOf() => Activator.CreateInstance(type: (Type)typeof(Foo));
+                public static object Variable(Type t) => Activator.CreateInstance(t);
+                public static object GenericParameter<T>() => Activator.CreateInstance<T>();
+                public static object TypeOfParameter<T>() => Activator.CreateInstance(typeof(T));
+                public static object Unbound() => Activator.CreateInstance(typeof(List<>));
+                public static object ArrayArgument() => Activator.CreateInstance<Foo[]>();
+                public static object ArrayOperand() => Activator.CreateInstance(typeof(Foo[]));
+                public static object TypeExpression() => Activator.CreateInstance(typeof(Foo).GetTypeInfo());
+                public static object StringName() => Activator.CreateInstance("App", "N.Foo");
+            }
+            """));
+
+        extraction.AssertDocIdEdgeSetOf("ReflectionTargetUnknown", Provenance.RuntimeUnknown,
+            ("M:N.Use.Variable(System.Type)", "M:N.Use.Variable(System.Type)"),
+            ("M:N.Use.GenericParameter``1", "M:N.Use.GenericParameter``1"),
+            ("M:N.Use.TypeOfParameter``1", "M:N.Use.TypeOfParameter``1"),
+            ("M:N.Use.Unbound", "M:N.Use.Unbound"),
+            ("M:N.Use.ArrayArgument", "M:N.Use.ArrayArgument"),
+            ("M:N.Use.ArrayOperand", "M:N.Use.ArrayOperand"),
+            ("M:N.Use.TypeExpression", "M:N.Use.TypeExpression"),
+            ("M:N.Use.StringName", "M:N.Use.StringName"));
+        extraction.AssertDocIdEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("M:N.Use.StringName", "T:N.Foo"));
+    }
+
     private static void AssertReflectionContract(EdgeRecord edge, string kind, string provenance, string sourceFqn)
     {
         Assert.Equal(kind, edge.Kind);

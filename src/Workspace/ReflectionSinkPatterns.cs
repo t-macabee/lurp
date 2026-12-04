@@ -57,14 +57,15 @@ internal readonly record struct ReflectionSinkCall(
     bool DeclaredOnly);
 
 /// <summary>
-///     D36, D143: the runtime name-binding APIs, identified by the bound method (containing type
-///     metadata name and method name), never by the name in the syntax. Each entry gives the member
-///     kind of its name (D21) and its scope. A call to one of them is a reflection sink: it gets a
-///     <c>ReflectionTargetUnknown</c> fact, and its literal name argument can be a name candidate.
+///     Match runtime name-binding APIs by the bound method. A reflection sink gets a
+///     <c>ReflectionTargetUnknown</c> fact. Its literal name argument can give a name candidate.
+///     An <c>Activator.CreateInstance</c> call with a named type argument or a <c>typeof</c> argument
+///     that names a bound type has a known target.
 /// </summary>
 internal static class ReflectionSinkPatterns
 {
     private const string BindingFlagsType = "System.Reflection.BindingFlags";
+    private const string ActivatorPattern = "Activator.CreateInstance";
     private const int IgnoreCaseFlag = 1;
     private const int DeclaredOnlyFlag = 2;
 
@@ -83,7 +84,7 @@ internal static class ReflectionSinkPatterns
         [("System.Reflection.MethodInfo", "MakeGenericMethod")] = new("MethodInfo.MakeGenericMethod", NameTargetKind.None, NameScope.Global, null),
         [("System.Reflection.Assembly", "GetType")] = new("Assembly.GetType", NameTargetKind.Type, NameScope.Global, "name"),
         [("System.Reflection.Assembly", "GetExportedTypes")] = new("Assembly.GetExportedTypes", NameTargetKind.None, NameScope.Global, null),
-        [("System.Activator", "CreateInstance")] = new("Activator.CreateInstance", NameTargetKind.Type, NameScope.Global, "typeName"),
+        [("System.Activator", "CreateInstance")] = new(ActivatorPattern, NameTargetKind.Type, NameScope.Global, "typeName"),
         [("System.Reflection.RuntimeReflectionExtensions", "GetRuntimeMethod")] = new("RuntimeReflectionExtensions.GetRuntimeMethod", NameTargetKind.Method, NameScope.Hierarchy, "name"),
         [("System.Reflection.RuntimeReflectionExtensions", "GetRuntimeProperty")] = new("RuntimeReflectionExtensions.GetRuntimeProperty", NameTargetKind.Property, NameScope.Hierarchy, "name"),
         [("System.Reflection.RuntimeReflectionExtensions", "GetRuntimeField")] = new("RuntimeReflectionExtensions.GetRuntimeField", NameTargetKind.Field, NameScope.Hierarchy, "name"),
@@ -97,8 +98,7 @@ internal static class ReflectionSinkPatterns
     };
 
     /// <summary>
-    ///     The sink that <paramref name="invocation" /> calls, or null when it calls no runtime
-    ///     name-binding API (for example a user method named <c>GetType</c>, R6 of S01-F35).
+    ///     The reflection sink that <paramref name="invocation" /> calls, if there is one.
     /// </summary>
     internal static ReflectionSinkCall? Resolve(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
     {
@@ -111,19 +111,27 @@ internal static class ReflectionSinkPatterns
             !Sinks.TryGetValue((containingType.ToDisplayString(), method.Name), out var sink))
             return null;
 
+        var isActivator = sink.Pattern == ActivatorPattern;
+        if (isActivator && operation.TargetMethod.TypeArguments is [INamedTypeSymbol { TypeKind: not TypeKind.Error }])
+            return null;
+
         SyntaxNode? nameArgument = null;
         var ignoreCase = false;
         var declaredOnly = false;
-        INamedTypeSymbol? knownType = KnownType(operation.Instance);
+        var knownType = KnownType(operation.Instance, followGetTypeInfo: true);
         foreach (var argument in operation.Arguments)
         {
             if (argument.Parameter is not { } parameter)
                 continue;
 
+            if (isActivator &&
+                TypeOfArgument(parameter, argument.Value) is { IsUnboundGenericType: false, TypeKind: not TypeKind.Error })
+                return null;
+
             if (parameter.Name == sink.NameParameter && parameter.Type.SpecialType == SpecialType.System_String)
                 nameArgument = argument.Syntax;
             else if (parameter.Ordinal == 0 && method.IsExtensionMethod)
-                knownType = KnownType(argument.Value);
+                knownType = KnownType(argument.Value, followGetTypeInfo: true);
             else if (parameter.Type.ToDisplayString() == BindingFlagsType && argument.Value.ConstantValue is { HasValue: true, Value: int flags })
             {
                 ignoreCase |= (flags & IgnoreCaseFlag) != 0;
@@ -136,18 +144,28 @@ internal static class ReflectionSinkPatterns
         return new ReflectionSinkCall(sink, nameArgument, knownType, ignoreCase, declaredOnly);
     }
 
-    /// <summary>The type a receiver names at compile time: <c>typeof(X)</c>, also through <c>GetTypeInfo()</c>.</summary>
-    private static INamedTypeSymbol? KnownType(IOperation? receiver)
-    {
-        while (receiver is IConversionOperation conversion)
-            receiver = conversion.Operand;
+    /// <summary>Get the named <c>typeof</c> operand passed to a <c>System.Type</c> parameter.</summary>
+    internal static INamedTypeSymbol? TypeOfArgument(IParameterSymbol parameter, IOperation value) =>
+        parameter.Type is INamedTypeSymbol
+        {
+            Name: "Type", Arity: 0, ContainingType: null,
+            ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+        }
+            ? KnownType(value, followGetTypeInfo: false)
+            : null;
 
-        return receiver switch
+    private static INamedTypeSymbol? KnownType(IOperation? operation, bool followGetTypeInfo)
+    {
+        while (operation is IConversionOperation conversion)
+            operation = conversion.Operand;
+
+        return operation switch
         {
             ITypeOfOperation typeOf => typeOf.TypeOperand as INamedTypeSymbol,
             IInvocationOperation { TargetMethod.Name: "GetTypeInfo" } getTypeInfo
-                when getTypeInfo.TargetMethod.ContainingType?.ToDisplayString() == "System.Reflection.IntrospectionExtensions"
-                => KnownType(getTypeInfo.Arguments.FirstOrDefault()?.Value),
+                when followGetTypeInfo &&
+                     getTypeInfo.TargetMethod.ContainingType?.ToDisplayString() == "System.Reflection.IntrospectionExtensions"
+                => KnownType(getTypeInfo.Arguments.FirstOrDefault()?.Value, followGetTypeInfo: true),
             _ => null
         };
     }

@@ -380,39 +380,50 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     }
 
     /// <summary>
-    ///     T07: a library states on a type parameter that the method activates its type argument:
-    ///     <c>[DynamicallyAccessedMembers]</c> with <c>PublicConstructors</c> or
-    ///     <c>PublicParameterlessConstructor</c>, or a <c>new()</c> constraint. For a concrete solution
-    ///     type argument the call <c>Constructs</c> the type and <c>Calls</c> each explicit public
-    ///     constructor that the marker covers, with <c>convention</c> provenance. An implicit
-    ///     constructor has no declaration, so it gets no <c>Calls</c> edge. A stronger edge with the
-    ///     same ends and kind (an adapter's <c>UseMiddleware&lt;T&gt;</c> edges) wins the edge merge.
+    ///     Read activation markers on method type parameters and on <c>Type</c> parameters that get
+    ///     a <c>typeof</c> argument. Add convention edges to the concrete solution type and its
+    ///     explicit public constructors that the marker covers.
     /// </summary>
     private void AddDeclaredActivation(string ownerId, IInvocationOperation invocation, List<EdgeRecord> edges)
     {
         var method = invocation.TargetMethod;
-        if (!method.IsGenericMethod)
-            return;
-
         var typeParameters = method.OriginalDefinition.TypeParameters;
         for (var i = 0; i < method.TypeArguments.Length; i++)
         {
-            var activated = ActivatedConstructors(typeParameters[i]);
-            if (activated == Activation.None ||
-                method.TypeArguments[i] is not INamedTypeSymbol { IsAbstract: false, TypeKind: TypeKind.Class or TypeKind.Struct } type ||
-                !context.IsSolutionAssembly(type.ContainingAssembly) ||
-                context.MakeSymbolId(type) is not { } typeId)
+            if (method.TypeArguments[i] is INamedTypeSymbol type)
+                AddActivationEdges(ownerId, invocation.Syntax, type, ActivatedConstructors(typeParameters[i]), edges);
+        }
+
+        foreach (var argument in invocation.Arguments)
+        {
+            if (argument.Parameter is not { } parameter ||
+                ReflectionSinkPatterns.TypeOfArgument(parameter, argument.Value) is not { } type)
                 continue;
 
-            Emit(edges, ownerId, typeId, nameof(EdgeKind.Constructs), invocation.Syntax, type, provenance: Provenance.Convention);
-            foreach (var constructor in type.InstanceConstructors)
-            {
-                if (constructor is { IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public } &&
-                    (activated == Activation.AllPublic || constructor.Parameters.IsEmpty) &&
-                    context.MakeSymbolId(constructor) is { } constructorId)
-                    Emit(edges, ownerId, constructorId, nameof(EdgeKind.Calls), invocation.Syntax, constructor,
-                        provenance: Provenance.Convention);
-            }
+            if (type.IsUnboundGenericType)
+                type = type.OriginalDefinition;
+
+            AddActivationEdges(ownerId, invocation.Syntax, type, ActivatedConstructors(parameter.OriginalDefinition), edges);
+        }
+    }
+
+    private void AddActivationEdges(
+        string ownerId, SyntaxNode site, INamedTypeSymbol type, Activation activated, List<EdgeRecord> edges)
+    {
+        if (activated == Activation.None ||
+            type is not { IsAbstract: false, TypeKind: TypeKind.Class or TypeKind.Struct } ||
+            !context.IsSolutionAssembly(type.ContainingAssembly) ||
+            context.MakeSymbolId(type) is not { } typeId)
+            return;
+
+        Emit(edges, ownerId, typeId, nameof(EdgeKind.Constructs), site, type, provenance: Provenance.Convention);
+        foreach (var constructor in type.InstanceConstructors)
+        {
+            if (constructor is { IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public } &&
+                (activated == Activation.AllPublic || constructor.Parameters.IsEmpty) &&
+                context.MakeSymbolId(constructor) is { } constructorId)
+                Emit(edges, ownerId, constructorId, nameof(EdgeKind.Calls), site, constructor,
+                    provenance: Provenance.Convention);
         }
     }
 
@@ -427,10 +438,12 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     private const int PublicParameterlessConstructorFlag = 0x1;
     private const int PublicConstructorsFlags = 0x3;
 
-    private static Activation ActivatedConstructors(ITypeParameterSymbol typeParameter)
+    private static Activation ActivatedConstructors(ISymbol parameter)
     {
-        var activation = typeParameter.HasConstructorConstraint ? Activation.Parameterless : Activation.None;
-        foreach (var attribute in typeParameter.GetAttributes())
+        var activation = parameter is ITypeParameterSymbol { HasConstructorConstraint: true }
+            ? Activation.Parameterless
+            : Activation.None;
+        foreach (var attribute in parameter.GetAttributes())
         {
             if (attribute.AttributeClass is not { Name: "DynamicallyAccessedMembersAttribute" } attributeClass ||
                 attributeClass.ToDisplayString() != "System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute" ||

@@ -11,6 +11,36 @@ namespace Lurp.Tests;
 public sealed class UncertaintyDetectorTests : IntegrationTestBase
 {
     [Fact]
+    public async Task ActivatorCapsules_ReportUnknownTargetsOnly()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Activation.cs"] = """
+                using System;
+                namespace TestProject;
+                public class Foo { }
+                public static class KnownTarget
+                {
+                    public static Foo Create() => Activator.CreateInstance<Foo>();
+                }
+                public static class UnknownTarget
+                {
+                    public static object Create(Type t) => Activator.CreateInstance(t);
+                }
+                """
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        ContextCapsule Capsule(string type) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshotId, ResolveSymbolId(snapshotId, $"global::TestProject.{type}.Create"), null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 8000, 5), store, store, store);
+
+        Assert.DoesNotContain(Capsule("KnownTarget").Uncertainties, u => u.RelationshipKind == "ReflectionTargetUnknown");
+        Assert.Single(Capsule("UnknownTarget").Uncertainties, u => u.RelationshipKind == "ReflectionTargetUnknown");
+    }
+
+    [Fact]
     public async Task GeneratedReflectionRelations_RespectIncludeGenerated()
     {
         CreateProject("TestProject", new Dictionary<string, string>

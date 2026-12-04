@@ -99,6 +99,86 @@ public sealed class ActivationConventionTests : IntegrationTestBase
         Assert.Equal(DeadCandidateStatus.ProvedDead, unactivated.Status);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeclaredActivation_TypeParameterMarkerSelectsConstructors(bool passConstructorArgument)
+    {
+        var call = passConstructorArgument ? "Activator.CreateInstance(typeof(Bar), 1)" : "Activator.CreateInstance(typeof(Bar))";
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Activation.cs"] = $$"""
+                using System;
+                using System.Diagnostics.CodeAnalysis;
+
+                namespace App;
+                internal class Bar
+                {
+                    public Bar() { }
+                    public Bar(int value) { }
+                    private Bar(string value) { }
+                }
+
+                internal class Box<T>
+                {
+                    public Box() { }
+                    public Box(T value) { }
+                }
+
+                internal static class Boot
+                {
+                    internal static object Run() => {{call}};
+                    internal static void Local() => Activate(type: (Type)typeof(Box<>));
+                    internal static void Unmarked() => Ignore(typeof(Box<>));
+                    internal static void Variable(Type type) => Activate(type);
+                    internal static void Activate([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type) { }
+                    internal static void Ignore(Type type) { }
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var convention = store.GetEdges(snapshot).Where(e => e.Provenance == Provenance.Convention).ToList();
+        string[] From(string owner) =>
+            [.. convention.Where(e => e.SourceSymbolId.Split('|')[0] == owner)
+                .Select(e => $"{e.Kind} {e.TargetSymbolId.Split('|')[0]}").Order(StringComparer.Ordinal)];
+
+        string[] expected = passConstructorArgument
+            ? ["Calls M:App.Bar.#ctor", "Calls M:App.Bar.#ctor(System.Int32)", "Constructs T:App.Bar"]
+            : ["Calls M:App.Bar.#ctor", "Constructs T:App.Bar"];
+        Assert.Equal(expected, From("M:App.Boot.Run"));
+        Assert.Equal(["Calls M:App.Box`1.#ctor", "Calls M:App.Box`1.#ctor(`0)", "Constructs T:App.Box`1"],
+            From("M:App.Boot.Local"));
+        Assert.Empty(From("M:App.Boot.Unmarked"));
+        Assert.Empty(From("M:App.Boot.Variable(System.Type)"));
+    }
+
+    [Fact]
+    public async Task DeclaredActivation_TypeOfConstructorIsUncertainDead()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Activation.cs"] = """
+                namespace App;
+                internal class Bar
+                {
+                    public Bar() { }
+                    public Bar(int value) { }
+                }
+                internal static class Boot
+                {
+                    internal static object Run() => System.Activator.CreateInstance(typeof(Bar));
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+        var candidate = Assert.Single(page.Candidates, c => c.SymbolId.Split('|')[0] == "M:App.Bar.#ctor");
+        Assert.Equal((DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention),
+            (candidate.Status, candidate.Reason));
+    }
+
     private string EmitActivationLibrary()
     {
         // A NuGet library compiles against the reference assemblies, where System.Runtime declares
