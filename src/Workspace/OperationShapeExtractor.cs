@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using EdgeKind = Lurp.Storage.EdgeKind;
+using Provenance = Lurp.Storage.Provenance;
 
 namespace Lurp.Workspace;
 
@@ -28,6 +29,8 @@ namespace Lurp.Workspace;
 ///     <c>sizeof</c>, array creation, local declarations, <c>catch</c> types, method and
 ///     constructor type arguments) are <c>References</c> to the type and to the types
 ///     nested inside it; <c>typeof</c> is left to <c>ReflectionTypeRef</c>.
+///     A generic call whose type parameter declares activation of its type argument also writes
+///     <c>convention</c> <c>Constructs</c> and <c>Calls</c> edges (T07, <see cref="AddDeclaredActivation" />).
 ///     The roots and their owners come from <see cref="ExecutableRoots" /> (D8, D20).
 /// </summary>
 internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext context) : IMemberEdgeExtractor
@@ -278,6 +281,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             {
                 case IInvocationOperation invocation:
                     AddInvocationDependencies(ownerId, invocation, model, edges);
+                    AddDeclaredActivation(ownerId, invocation, edges);
                     break;
                 case IMethodReferenceOperation methodReference:
                     AddStaticReceiverReference(ownerId, operation, methodReference.Method, model, edges);
@@ -386,6 +390,73 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         AddStaticReceiverReference(ownerId, invocation, method, model, edges);
         foreach (var typeArgument in method.TypeArguments)
             AddTypeUses(ownerId, typeArgument, syntax, edges);
+    }
+
+    /// <summary>
+    ///     T07: a library states on a type parameter that the method activates its type argument:
+    ///     <c>[DynamicallyAccessedMembers]</c> with <c>PublicConstructors</c> or
+    ///     <c>PublicParameterlessConstructor</c>, or a <c>new()</c> constraint. For a concrete solution
+    ///     type argument the call <c>Constructs</c> the type and <c>Calls</c> each explicit public
+    ///     constructor that the marker covers, with <c>convention</c> provenance. An implicit
+    ///     constructor has no declaration, so it gets no <c>Calls</c> edge. A stronger edge with the
+    ///     same ends and kind (an adapter's <c>UseMiddleware&lt;T&gt;</c> edges) wins the edge merge.
+    /// </summary>
+    private void AddDeclaredActivation(string ownerId, IInvocationOperation invocation, List<EdgeRecord> edges)
+    {
+        var method = invocation.TargetMethod;
+        if (!method.IsGenericMethod)
+            return;
+
+        var typeParameters = method.OriginalDefinition.TypeParameters;
+        for (var i = 0; i < method.TypeArguments.Length; i++)
+        {
+            var activated = ActivatedConstructors(typeParameters[i]);
+            if (activated == Activation.None ||
+                method.TypeArguments[i] is not INamedTypeSymbol { IsAbstract: false, TypeKind: TypeKind.Class or TypeKind.Struct } type ||
+                !context.IsSolutionAssembly(type.ContainingAssembly) ||
+                context.MakeSymbolId(type) is not { } typeId)
+                continue;
+
+            Emit(edges, ownerId, typeId, nameof(EdgeKind.Constructs), invocation.Syntax, type, provenance: Provenance.Convention);
+            foreach (var constructor in type.InstanceConstructors)
+            {
+                if (constructor is { IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public } &&
+                    (activated == Activation.AllPublic || constructor.Parameters.IsEmpty) &&
+                    context.MakeSymbolId(constructor) is { } constructorId)
+                    Emit(edges, ownerId, constructorId, nameof(EdgeKind.Calls), invocation.Syntax, constructor,
+                        provenance: Provenance.Convention);
+            }
+        }
+    }
+
+    private enum Activation
+    {
+        None,
+        Parameterless,
+        AllPublic
+    }
+
+    // DynamicallyAccessedMemberTypes: PublicParameterlessConstructor = 0x1, PublicConstructors = 0x3.
+    private const int PublicParameterlessConstructorFlag = 0x1;
+    private const int PublicConstructorsFlags = 0x3;
+
+    private static Activation ActivatedConstructors(ITypeParameterSymbol typeParameter)
+    {
+        var activation = typeParameter.HasConstructorConstraint ? Activation.Parameterless : Activation.None;
+        foreach (var attribute in typeParameter.GetAttributes())
+        {
+            if (attribute.AttributeClass is not { Name: "DynamicallyAccessedMembersAttribute" } attributeClass ||
+                attributeClass.ToDisplayString() != "System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute" ||
+                attribute.ConstructorArguments is not [{ Value: int members }])
+                continue;
+
+            if ((members & PublicConstructorsFlags) == PublicConstructorsFlags)
+                return Activation.AllPublic;
+            if ((members & PublicParameterlessConstructorFlag) != 0)
+                activation = Activation.Parameterless;
+        }
+
+        return activation;
     }
 
     /// <summary>
@@ -974,7 +1045,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string kind,
         SyntaxNode? syntax,
         ISymbol targetSymbol,
-        string? receiverConstraintsJson = null)
+        string? receiverConstraintsJson = null,
+        string provenance = Provenance.CompilerProved)
     {
         _targetSymbolsById?.TryAdd(targetId, targetSymbol);
 
@@ -982,7 +1054,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             ? context.GetLocationInfo(syntax.GetLocation())
             : ((string? path, int? sl, int? sc, int? el, int? ec)?)null;
         edges.Add(context.MakeEdge(
-            sourceId, targetId, kind, ExtractorConstants.OperationShapesExtractor, location,
+            sourceId, targetId, kind, ExtractorConstants.OperationShapesExtractor, location, provenance,
             receiverTypeConstraintsJson: receiverConstraintsJson));
     }
 }

@@ -371,6 +371,16 @@ public sealed partial class GoldenAdapterTests
             Assert.Contains(calls, e => e.SourceSymbolId == owner &&
                 e.TargetSymbolId.Contains(":App.Middleware.#ctor(", StringComparison.Ordinal));
         }
+
+        // T07: UseMiddleware<T> declares PublicConstructors on T. The edge merge keeps the
+        // framework_derived edges, so the convention rule adds no second edge.
+        var generic = ResolveSymbolId(snapshot, "global::App.Boot.Generic");
+        using var store = OpenStore(DbPath);
+        var activation = store.GetOutgoingEdges(snapshot, generic)
+            .Where(e => e.Kind is "Constructs" or "Calls")
+            .ToList();
+        Assert.Equal(3, activation.Count);
+        Assert.All(activation, e => Assert.Equal(Provenance.FrameworkDerived, e.Provenance));
     }
 
     [Fact]

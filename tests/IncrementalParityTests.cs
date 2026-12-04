@@ -170,6 +170,40 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             Assert.Empty(ImplicitSerializationFacts(store, snapshotB));
     }
 
+    // T07: Activator.CreateInstance<T> declares PublicParameterlessConstructor on T. A new explicit
+    // constructor in another file adds a Calls edge from the unchanged caller.
+    [Fact]
+    public async Task Scenario_ActivatedTypeGainsExplicitConstructor_CallerGainsCallsEdge()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Thing.cs"] = """
+                           namespace TestProject;
+                           internal class Thing { }
+                           """,
+            ["Boot.cs"] = """
+                          namespace TestProject;
+                          internal static class Boot
+                          {
+                              internal static Thing Run() => System.Activator.CreateInstance<Thing>();
+                          }
+                          """
+        });
+        await RunFullIndexAsync(DbPath);
+
+        WriteFile("TestProject", "Thing.cs", """
+                                             namespace TestProject;
+                                             internal class Thing { public Thing() { } }
+                                             """);
+        var snapshotB = await RunIncrementalIndexAsync();
+        var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+        using var store = OpenStore(DbPath);
+        Assert.Single(store.GetEdges(snapshotB), e => e.Kind == "Calls" && e.Provenance == Provenance.Convention &&
+                                                      e.TargetSymbolId.StartsWith("M:TestProject.Thing.#ctor|", StringComparison.Ordinal));
+    }
+
     private static List<AnnotationRecord> ImplicitSerializationFacts(SqliteIndexStore store, string snapshotId) =>
         store.GetAnnotations(snapshotId)
             .Where(a => a.Kind == "serialization_contract" && a.Value == "implicit")

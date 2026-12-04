@@ -131,6 +131,31 @@ Changed descriptions: the dead-candidates ladder step (10) in the `dead-candidat
 mode and the `lurp_dead_candidates` tool, and the `serialization_convention`
 uncertainty text.
 
+## Constructor activation declared by the library
+
+A library can construct a type that a generic method gets as a type argument, for
+example `AddDocumentTransformer<T>()`, `AddHostedService<T>()` or
+`Activator.CreateInstance<T>()`. No call in the solution names a constructor of
+that type. Before, dead-candidates reported such a constructor as `proved_dead`.
+
+Lurp now reads the activation that the library declares on the type parameter:
+`[DynamicallyAccessedMembers]` with `PublicConstructors` or
+`PublicParameterlessConstructor` (also through `All`), or a `new()` constraint. For a
+concrete solution type argument, the call writes two kinds of `convention` edges:
+
+- `Constructs` from the calling member to the type.
+- `Calls` from the calling member to each explicit public constructor that the marker
+  covers: every one for `PublicConstructors`, the parameterless one for the other
+  markers. An implicit constructor has no declaration, so it gets no `Calls` edge.
+
+The rule applies to external and solution generic methods alike. A generic method
+without such a marker, for example `Enumerable.Empty<T>()`, writes no edge. Where an
+adapter already writes the same edge with stronger provenance (ASP.NET Core
+`UseMiddleware<T>`), the stronger edge stays. Dead-candidates reports such a
+constructor as `uncertain_dead`, reason `framework_convention` (ladder step 9). Edge
+counts, impact results and dead-candidate rows change for typed DI registrations,
+hosted services, typed HTTP clients and similar calls.
+
 ## Versions
 
 | Component | 4.2.0 | 4.3.0 |

@@ -31,11 +31,12 @@
     "convention:D38": "A compiler-made member that Lurp stores gets the signature facts of a written member (mapping rule 6). Roslyn reports no location because the member has no syntax.",
     "convention:D126": "A compiler-made member's return type is a signature References fact, like the return type of a written member (mapping rule 6).",
     "convention:D12": "D12 rule: a member depends on the inferred type of a local or of an implicitly typed lambda parameter like on a written type (mapping rule 7). Roslyn reports no location because the source names no type.",
-    "convention:D136": "D136 rule: a lambda or anonymous method depends on its return type, written or inferred (mapping rule 7). Roslyn reports no location because the source names no type."
+    "convention:D136": "D136 rule: a lambda or anonymous method depends on its return type, written or inferred (mapping rule 7). Roslyn reports no location because the source names no type.",
+    "library-declaration": "The library metadata declares that the called generic method activates its type argument: the type parameter has [DynamicallyAccessedMembers] with PublicConstructors (0x3) or PublicParameterlessConstructor (0x1), or a new() constraint (mapping rule 2). Read from the referenced assembly, not from the extractor."
   },
   "mapping": [
     "1. Calls: an invocation in a body is a Calls fact to the bound method. This includes the implicit calls of the C# rules: foreach (GetEnumerator, MoveNext; Current is a read), using (rule 9), await (GetAwaiter, GetResult; IsCompleted is a read), deconstruction and positional patterns (Deconstruct), a collection initializer (Add), a collection expression of a type with Add (Add for each element), a spread element (GetEnumerator, MoveNext; Current is a read), a collection builder (the builder method), list patterns and implicit index and range (Count or Length is a read, the int indexer is a read, Slice is a call), user-defined operators and conversions, an interpolated-string handler (its constructor and the Append calls) and 'with' (the record clone method). A recursive call is a Calls fact from the member to itself.",
-    "2. Constructs: an object creation (also target-typed new()), an attribute application and an interpolated-string handler creation are Constructs facts to the created type. Each is also a Calls fact to the bound constructor when that constructor is declared in source; an implicitly declared constructor gets no Calls fact. A constructor initializer (this(...) or base(...)) and the arguments of a primary-constructor base list are Calls facts to the constructor.",
+    "2. Constructs: an object creation (also target-typed new()), an attribute application and an interpolated-string handler creation are Constructs facts to the created type. Each is also a Calls fact to the bound constructor when that constructor is declared in source; an implicitly declared constructor gets no Calls fact. A constructor initializer (this(...) or base(...)) and the arguments of a primary-constructor base list are Calls facts to the constructor. A generic call whose type parameter declares activation (basis library-declaration) is a Constructs fact to a concrete source type argument, and a Calls fact to each explicit public constructor that the marker covers (PublicConstructors: each one; the other markers: the parameterless one). These facts have convention provenance.",
     "3. MethodGroupRef: a method group that converts to a delegate is a MethodGroupRef fact. The handler of an event += and of an event -= is such a conversion.",
     "4. Reads and Writes: '=', an out argument and a deconstruction or tuple target are writes. A compound assignment, ??=, ++, --, a ref argument and a ref local or ref return alias are a read and a write. Every other use (also an in argument) is a read. An event: += and -= are writes; every other use (for example a raise) is a read. An indexer access reads or writes the indexer property.",
     "5. Owner (the source of a fact): the member that runs the code. An accessor body (also an expression-bodied property or indexer) is owned by the accessor method. A field or property initializer is owned by the field or property. The arguments of a primary-constructor base list are owned by the primary constructor. A local function, a lambda and a query clause are owned by the member that contains them. A parameter default value is owned by the method (an indexer parameter: the indexer property; a delegate parameter: the delegate type). An enum member value is owned by the enum member. A field-like event initializer is owned by the event. An attribute argument is owned by the attributed member (a type attribute: the type; a parameter or return-value attribute: its method).",
@@ -2998,6 +2999,22 @@
       "target": "T:CallShapes.Core.ShapeLambdaResult",
       "basis": "symbolfinder",
       "reason": "Object creation in the lambda body: constructs T:CallShapes.Core.ShapeLambdaResult."
+    },
+    {
+      "id": "gt-376",
+      "source": "M:Program.{Main}$(System.String[])",
+      "kind": "Constructs",
+      "target": "T:CallShapes.App.ShapeService",
+      "basis": "library-declaration",
+      "reason": "AddSingleton<TService>: the type parameter declares [DynamicallyAccessedMembers(PublicConstructors)] (0x3), so the call activates T:CallShapes.App.ShapeService. The constructor is implicit, so no Calls."
+    },
+    {
+      "id": "gt-377",
+      "source": "M:Program.{Main}$(System.String[])",
+      "kind": "Constructs",
+      "target": "T:CallShapes.App.ShapeHostedService",
+      "basis": "library-declaration",
+      "reason": "AddHostedService<THostedService>: the type parameter declares [DynamicallyAccessedMembers(PublicConstructors)] (0x3), so the call activates T:CallShapes.App.ShapeHostedService. The constructor is implicit, so no Calls."
     }
   ],
   "excluded": [
