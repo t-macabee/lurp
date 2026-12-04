@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate docs/MODEL_VIEW.html from one Lurp index.
+"""Regenerate one model-view page (docs/MODEL_VIEW*.html) from one Lurp index.
 
 Restore the solution first (`dotnet restore`); the script stops when Lurp reports
 an unrestored project. For a trial run, pass a scratch file to `--out`.
@@ -13,6 +13,10 @@ Render again from an index you already have (no reindex):
 
     python scripts/model-view/generate.py --db <folder>/index.db --index-log <folder>/index-run.log --out docs/MODEL_VIEW.html
 
+scripts/model-view/pages.json lists the published pages. A page in docs/ must be in
+that list. Each listed page gets a switcher that links every listed page. A page
+outside docs/ (a trial or smoke run) gets no switcher.
+
 The page styles (fonts, colors, layout) come from the first <style> block of
 --template, which defaults to the current docs/MODEL_VIEW.html. Everything else
 comes from index.db, the index run's output and the evidence ladder in
@@ -21,6 +25,7 @@ docs/ARCHITECTURE.md. Python standard library only. On Windows, the executable i
 
 import argparse
 import html
+import json
 import os
 import re
 import sqlite3
@@ -34,7 +39,9 @@ from pathlib import Path
 LURP_BUILD = "src/bin/Release/net10.0/" + ("Lurp.exe" if os.name == "nt" else "Lurp")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PAGE = REPO_ROOT / "docs" / "MODEL_VIEW.html"
+DOCS_DIR = REPO_ROOT / "docs"
+DEFAULT_PAGE = DOCS_DIR / "MODEL_VIEW.html"
+PAGES_FILE = Path(__file__).resolve().parent / "pages.json"
 
 EDGE_CLASS = {
     "compiler_proved": "edge-cp",
@@ -61,6 +68,11 @@ EXTRA_CSS = """
 .chart-scroll .node-services text, .chart-scroll .node-common text, .chart-scroll .node-webapi text { font-size: 10.5px; }
 .chart-scroll .legend { font-family: var(--mono); font-size: 10.5px; fill: var(--ink-faint); }
 .chart-scroll .group-label { font-family: var(--display); font-weight: 600; font-size: 15px; fill: var(--ink); }
+.view-switch { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1.4rem; margin-bottom: -2rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--line-faint); font-family: var(--mono); font-size: 0.76rem; }
+.view-switch-label { color: var(--verdigris); letter-spacing: 0.18em; text-transform: uppercase; }
+.view-switch a { color: var(--ink-dim); text-decoration: none; border-bottom: 1px solid transparent; }
+.view-switch a:hover, .view-switch a:focus-visible { color: var(--brass); border-bottom-color: var(--brass-soft); }
+.view-switch a[aria-current="page"] { color: var(--brass); border-bottom-color: var(--brass); }
 """.strip("\n")
 
 
@@ -573,15 +585,62 @@ def draw_persistence(svg, index, top, drawn):
     return top + height
 
 
+def draw_request_handlers(svg, index, top, drawn):
+    names = index.names
+    handles = sorted(index.of_kind("Handles"), key=lambda e: (names.short(e[0]).lower(), names.fqn(e[1]).lower()))
+    if not handles:
+        return top
+
+    def handler_label(node):
+        parts = split_top_level(names.fqn(node))
+        owner = re.sub(r"<.*>$", "", parts[-2]) if len(parts) > 1 else ""
+        return f"{owner}.{names.short(node)}" if owner else names.short(node)
+
+    cols, row_h = 2, 24
+    rows = -(-len(handles) // cols)
+    height = 60 + rows * row_h + 16
+    svg.region(20, top, 1460, height, "Request pipeline · MediatR Handles, request to handler method")
+    col_w = 1420 // cols
+    for i, (request, handler, prov) in enumerate(handles):
+        col, row = divmod(i, rows)
+        x0 = 40 + col * col_w
+        y = top + 66 + row * row_h
+        sx, ex = x0 + 300, x0 + 380
+        svg.node("node-iface", names.fqn(request), sx, y, 4, names.short(request), anchor="end", dx=10)
+        svg.line(edge_class(prov), f"Handles ({prov}): {names.short(request)} -> {handler_label(handler)}", sx + 5, y, ex - 7, y)
+        svg.node("node-services", names.fqn(handler), ex, y, 6, handler_label(handler))
+        drawn.update((request, handler))
+    return top + height
+
+
+# Each survey section: draw function, what the survey lede calls it, what the footnote says it draws.
+SURVEY_SECTIONS = [
+    (draw_composition_root, "the dependency-injection registration sites",
+     "the registration sites outside test projects and the types they register"),
+    (draw_routing_surface, "the ASP.NET routing surface",
+     "the types that own route handlers and their in-solution bases"),
+    (draw_request_handlers, "the MediatR request handlers", "the requests with the methods that handle them"),
+    (draw_persistence, "the EF Core mappings", "the mapped entities with their mapping sources"),
+]
+
+
+def series(items):
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + ", and " + items[-1]
+
+
 def survey_svg(index):
     svg = Svg()
     drawn = set()
-    y = draw_composition_root(svg, index, 20, drawn)
-    y = draw_routing_surface(svg, index, y + 30, drawn)
-    y = draw_persistence(svg, index, y + 30, drawn)
+    shown = []
+    y = -10
+    for draw, lede, footnote in SURVEY_SECTIONS:
+        bottom = draw(svg, index, y + 30, drawn)
+        if bottom != y + 30:
+            shown.append((lede, footnote))
+            y = bottom
     body = "\n".join(svg.parts)
-    return (f'<svg viewBox="0 0 1500 {y + 20}" xmlns="http://www.w3.org/2000/svg" role="img" '
-            f'aria-label="Semantic map of the indexed solution">\n{body}\n</svg>'), len(drawn & index.in_snapshot)
+    return (f'<svg viewBox="0 0 1500 {max(y, 0) + 20}" xmlns="http://www.w3.org/2000/svg" role="img" '
+            f'aria-label="Semantic map of the indexed solution">\n{body}\n</svg>'), len(drawn & index.in_snapshot), shown
 
 
 # ---------------------------------------------------------------- tables
@@ -610,7 +669,38 @@ def ledger(title, names, edges):
             f'    </details>')
 
 
-def render(index, log, info, style, out_path, contract):
+def read_pages():
+    try:
+        pages = json.loads(PAGES_FILE.read_text(encoding="utf-8"))["pages"]
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"ERROR: cannot read the page list {PAGES_FILE}: {error}")
+    if not pages or any(not page.get("file") or not page.get("label") for page in pages):
+        sys.exit(f"ERROR: each entry of {PAGES_FILE} needs a file and a label.")
+    return pages
+
+
+def published_page(out_path, pages):
+    """The pages.json entry of out_path, or None for a page outside docs/ (a trial or smoke run)."""
+    out = out_path.resolve()
+    if out.parent != DOCS_DIR.resolve():
+        return None
+    page = next((p for p in pages if p["file"] == out.name), None)
+    if page is None:
+        sys.exit(f"ERROR: {out.name} is not in {PAGES_FILE}. Add it there, so that every page links it.")
+    return page
+
+
+def view_switch(pages, current):
+    if current is None:
+        return ""
+    current_mark = ' aria-current="page"'
+    links = "".join(f'<a href="{esc(p["file"])}"{current_mark if p is current else ""}>{esc(p["label"])}</a>'
+                    for p in pages)
+    return (f'  <nav class="view-switch" aria-label="Indexed solutions">'
+            f'<span class="view-switch-label">Charts</span>{links}</nav>\n\n')
+
+
+def render(index, log, info, style, out_path, contract, pages, current):
     names = index.names
     sid = index.snapshot_id
     total_edges = len(index.edges)
@@ -625,7 +715,14 @@ def render(index, log, info, style, out_path, contract):
     solution_name = Path(index.solution_path).stem or "solution"
     where = f"{info['repo']}/{info['solution']}" if info["repo"] else info["solution"]
 
-    svg, drawn_count = survey_svg(index)
+    svg, drawn_count, shown = survey_svg(index)
+    if shown:
+        survey_lede = f"A curated cross-section of the graph: {series([lede for lede, _ in shown])}."
+        survey_note = (f"This view draws {num(drawn_count)} of the {num(total_symbols)} indexed symbols: "
+                       f"{series([note for _, note in shown])}. The full counts are below; nothing here replaces them.")
+    else:
+        survey_lede = "This snapshot has no registration site, route, request handler or entity mapping to draw."
+        survey_note = "The full counts are below."
 
     ladder = "\n".join(
         f'      <div class="ladder-tier tier-{esc(p)}{"" if prov_counts.get(p) else " tier-empty"}">\n'
@@ -673,13 +770,15 @@ def render(index, log, info, style, out_path, contract):
     edge_kinds = table(["Edge kind", "Provenance", "#Count"], edge_kind_rows,
                        f'<tr class="total-row"><td>Total</td><td></td><td class="num">{num(total_edges)}</td></tr>')
 
-    ledgers = [
-        ledger("Registers: dependency injection", names, index.of_kind("Registers")),
-        ledger("Inherits: class hierarchy", names, index.of_kind("Inherits")),
-        ledger("Implements: interface contracts", names, index.of_kind("Implements")),
-        ledger("MapsTo: EF Core entity mappings", names, index.of_kind("MapsTo")),
-        ledger("RoutesTo: ASP.NET route → handler", names, index.of_kind("RoutesTo")),
+    ledger_kinds = [
+        ("Registers", "Registers: dependency injection"),
+        ("Inherits", "Inherits: class hierarchy"),
+        ("Implements", "Implements: interface contracts"),
+        ("MapsTo", "MapsTo: EF Core entity mappings"),
+        ("RoutesTo", "RoutesTo: ASP.NET route → handler"),
+        ("Handles", "Handles: MediatR request → handler"),
     ]
+    ledgers = [ledger(title, names, index.of_kind(kind)) for kind, title in ledger_kinds]
     file_rows = [[td(str(i), "mono muted"), td(esc(shown_path(info, path)), "mono"), td(num(n), "num")] for i, (path, n) in enumerate(index.files, 1)]
     ledgers.append(f'    <details class="ledger">\n      <summary><span>All {num(len(index.files))} indexed files, by declaration count</span></summary>\n'
                    f'      <div class="ledger-body">{table(["#", "File", "#Declarations"], file_rows, extra_class=" ledger-table")}</div>\n'
@@ -696,6 +795,8 @@ def render(index, log, info, style, out_path, contract):
         commit = f" at commit <code>{esc(info['commit'])}</code>" + (" with uncommitted source changes" if info["dirty"] else "")
     timing = f"Full index took {log['total_ms'] / 1000:.1f}s into an empty output folder. " if log and log.get("total_ms") else ""
 
+    out_name = f"docs/{current['file']}" if current else "docs/MODEL_VIEW.html"
+
     page = f"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -707,7 +808,7 @@ def render(index, log, info, style, out_path, contract):
 
 <div class="page">
 
-  <header class="cartouche">
+{view_switch(pages, current)}  <header class="cartouche">
     <p class="eyebrow">A Lurp survey &middot; snapshot {esc(sid[:12])}&hellip;</p>
     <h1 class="hero">Chart of {esc(solution_name)}</h1>
     <p class="hero-sub">What a Roslyn semantic index sees when it looks at <strong>{esc(where)}</strong>: not a UML diagram, a graded record of proof. Every line below carries the evidence level Lurp assigned it, from &ldquo;the compiler checked this&rdquo; down to &ldquo;only known at run time.&rdquo; This page is a point-in-time demo of one snapshot, not living documentation. Run <code style="font-family:var(--mono);color:var(--brass)">lurp --version</code> to see which schema/extractor/contract versions <em>your</em> build reports.</p>
@@ -727,13 +828,13 @@ def render(index, log, info, style, out_path, contract):
 
   <section>
     <h2 class="section-title">The survey</h2>
-    <p class="section-lede">A curated cross-section of the graph: the dependency-injection registration sites, the ASP.NET routing surface, and the EF Core mappings. <span class="mono-inline">Brass</span> lines are compiler-proved; <span class="mono-inline">verdigris</span> lines are framework-derived; dashed lines are convention; dotted lines are possible, name-candidate or runtime-unknown. Hover any point or line for its fully-qualified name.</p>
+    <p class="section-lede">{esc(survey_lede)} <span class="mono-inline">Brass</span> lines are compiler-proved; <span class="mono-inline">verdigris</span> lines are framework-derived; dashed lines are convention; dotted lines are possible, name-candidate or runtime-unknown. Hover any point or line for its fully-qualified name.</p>
     <div class="chart-frame">
       <div class="chart-scroll">
         {svg}
       </div>
     </div>
-    <p class="chart-footnote">This view draws {num(drawn_count)} of the {num(total_symbols)} indexed symbols: the registration sites outside test projects and the types they register, the types that own route handlers and their in-solution bases, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
+    <p class="chart-footnote">{esc(survey_note)}</p>
   </section>
 
   <section class="stats-grid">
@@ -764,7 +865,7 @@ def render(index, log, info, style, out_path, contract):
 
   <section style="display:flex; flex-direction:column; gap:0.9rem;">
     <h2 class="section-title" style="margin-bottom:0;">The full ledgers</h2>
-    <p class="section-lede" style="margin-bottom:0;">Every edge of the five kinds the survey draws, unabridged, including the ones the diagram leaves out (test projects, external bases), and every indexed file.</p>
+    <p class="section-lede" style="margin-bottom:0;">Every edge of the {len(ledger_kinds)} kinds that the survey draws from, unabridged, including the ones the diagram leaves out (test projects, external bases), and every indexed file.</p>
 
 {chr(10).join(ledgers)}
   </section>
@@ -772,7 +873,7 @@ def render(index, log, info, style, out_path, contract):
   <footer class="chart-footer">
     <p>Built by running Lurp {esc(index.tool)} from source against <code>{esc(where)}</code>{commit}:</p>
     <p><code>dotnet build src/Lurp.csproj -c Release</code><br>
-    <code>python scripts/model-view/generate.py --lurp {LURP_BUILD} --solution &lt;path&gt;/{esc(info['solution'])} --work-dir &lt;empty folder&gt; --out docs/MODEL_VIEW.html</code></p>
+    <code>python scripts/model-view/generate.py --lurp {LURP_BUILD} --solution &lt;path&gt;/{esc(info['solution'])} --work-dir &lt;empty folder&gt; --out {esc(out_name)}</code></p>
     <p>{timing}Snapshot <code>{esc(sid)}</code>, schema v{esc(index.schema)}. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
     <p class="credit">Lurp &middot; MIT &middot; github.com/t-macabee/lurp</p>
   </footer>
@@ -820,6 +921,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="Output HTML file.")
     args = parser.parse_args()
 
+    pages = read_pages()
+    current = published_page(args.out, pages)
     contract = ""
     if args.solution:
         if not (args.lurp and args.work_dir):
@@ -842,7 +945,7 @@ def main():
             sys.exit(f"ERROR: no <style> block in {args.template}.")
         log = parse_index_log(log_text) if log_text else None
         print(f"Rendering {index.snapshot_reason}: snapshot {index.snapshot_id}", flush=True)
-        drawn = render(index, log, source_info(index), match.group(1), args.out, contract)
+        drawn = render(index, log, source_info(index), match.group(1), args.out, contract, pages, current)
         print(f"wrote {args.out} (snapshot {index.snapshot_id}, {len(index.edges)} edges, {drawn} symbols drawn)")
     finally:
         index.close()

@@ -116,7 +116,7 @@ writes only here:
 | Path | Content |
 |---|---|
 | `%LOCALAPPDATA%\lurp\<sha256-12 of the solution path>\` on Windows, `~/.local/share/lurp/<sha256-12 of the solution path>/` on Linux (under `$XDG_DATA_HOME` when it is set), or the `--output-dir=` path | `index.db` and its `-wal` and `-shm` files; CLI `context` capsule files `capsule-<symbol>-<hash>.json` |
-| the same cache folder (also with `--output-dir=`) | two MSBuild redirect files and the design-time intermediates under `obj\<project>\` |
+| the same cache folder (also with `--output-dir=`) | two MSBuild redirect files and the design-time intermediates under `obj\<project>-<path hash>\<tfm>\` |
 | `%LOCALAPPDATA%\lurp\locks\` on Windows, `$XDG_DATA_HOME/lurp/locks/` on Linux (or `~/.local/share/lurp/locks/` when unset) | solution lock files, named by a hash of the solution path |
 | `index.db.lock` beside the database | database lock file |
 | the `--output-json=` path | the snapshot manifest export of `--mode=index` |

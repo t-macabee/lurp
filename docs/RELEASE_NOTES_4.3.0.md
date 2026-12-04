@@ -1,4 +1,4 @@
-# Lurp 4.3.0 (draft)
+# Lurp 4.3.0
 
 Run a full index after the upgrade. The full index stores source generator output and records that the snapshot includes generated trees.
 
@@ -31,7 +31,9 @@ reference the newer compiler.
 When the hosted Roslyn does not load an analyzer or generator assembly, the index
 run writes one warning for each assembly and project. The snapshot records one
 `analyzer_load_failed` binding-incompleteness row for each such project, with the
-number of assemblies as its count. `analyzer_load_failed` is an unobservable reason:
+number of assemblies as its count. An analyzer reference whose file does not exist
+gets the same warning, with the reason `Unresolved: file not found at '<path>'`, and
+counts in the same row. `analyzer_load_failed` is an unobservable reason:
 dead-candidates reports each candidate of that project as `unresolved`, reason
 `binding_incompleteness`, and capsule tiers that depend on the project are
 `unresolved`.
@@ -72,6 +74,10 @@ The redirected intermediate folder of a project is now
 `obj/<project>-<path hash>/<tfm>/` in the Lurp cache. Before, it was
 `obj/<project>/<tfm>/`, so two projects with the same name in different folders
 shared one folder and overwrote each other's MSBuild-written files.
+
+Lurp identifies an intermediate item by its project and its full path. When two
+projects compile the same intermediate file, each project now gets its own generated
+document, and an edit of the file changes both documents in an incremental run.
 
 Incremental indexing detects a changed intermediate item, also when no `.cs` file
 changed (for example after an edit of a target or of a `.proto` file). The incremental
@@ -231,9 +237,12 @@ handler. The new declared boundary `http_pipeline_tests` states this limit.
 
 The Test adapter also follows NUnit namespace and assembly setup, MSTest assembly
 and global test initialization, xUnit v3 assembly fixtures and TUnit shared
-execution hooks. It records each test's dependency on its setup so a setup edit
-refreshes the test's `TestedBy` edges. It now skips TUnit `TestDiscovery` hooks
-when it walks test setup.
+execution hooks. A setup applies only to the tests of its own test framework. An
+NUnit `SetUpFixture` applies to the tests in its namespace and in the namespaces
+below it; a fixture outside any namespace applies to the full assembly. The Test
+adapter records each test's dependency on its setup as a `References` edge, so a
+setup edit refreshes the test's `TestedBy` edges. It now skips TUnit `TestDiscovery`
+hooks when it walks test setup.
 
 ## Documentation corrections
 

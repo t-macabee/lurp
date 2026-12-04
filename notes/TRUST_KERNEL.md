@@ -163,7 +163,7 @@ Remaining gaps, all closed: S8 interfaces key (`interfaces_changed`); S9 `isReco
 | §7.6 schema stability | Aligned | `SchemaMigrationRoundTripTests.cs` binds the migration list and `MigrationRunner.LatestVersion` to the migration files on disk |
 | §3.3 document identity | Aligned | `document_id` path-scoped per architecture; order-4 D1 made explicit |
 | §4.1 structured semantic diffs | Aligned | Base type, signature, attributes, interfaces, record status, type kind, modifiers covered; `ImpactHandler` attaches `semantic_causes` |
-| §4.4 generated semantics | Aligned, narrow | Existing plumbing used; `GeneratedTreesIncluded=false` because all generated files under `obj/`; `.g.cs` proof live |
+| §4.4 generated semantics | Aligned | Source generators run and their output is indexed as generated documents; schema 58 stores the document origin and `GeneratedTreesIncluded` per snapshot (D37, see "Source-generator support" below) |
 | §4.2 atomic incremental operation | Aligned | Atomic cleanup, equivalence comparisons, edge dedup; parity tests cover |
 | §9 outcome validation | Done at time of record; not reproducible | Removed with audit/simulate infra; `missingRelevantTests:false` per Phase 12 fix |
 

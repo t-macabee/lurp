@@ -17,11 +17,13 @@ source with evidence levels each time.
 
 ## [What the model sees](https://t-macabee.github.io/lurp/MODEL_VIEW.html)
 
-A point-in-time map of one Lurp 4.2.0 index (extractor 1.16.0) of
-[eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `0c47454`, 7 projects):
-the evidence level of every edge, the DI, routing and EF Core surfaces, and the
-full edge ledgers behind them. [`scripts/model-view/`](scripts/model-view/)
-regenerates it.
+Point-in-time maps of Lurp indexes of two solutions. Each page shows the evidence
+level of every edge, the DI, routing, MediatR and EF Core surfaces that the solution
+has, and the full edge ledgers behind them. A switcher at the top of each page opens
+the other page. [`scripts/model-view/`](scripts/model-view/) regenerates them.
+
+- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 4.3.0 index (extractor 1.16.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
+- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 4.3.0 index (extractor 1.16.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
 
 ## Why this exists
 
@@ -61,10 +63,10 @@ separately.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and Lurp 4.3.0, run from the root of the eNoteV2 clone:
 
 ```bash
-lurp --mode=index --solution=MySolution.slnx --output-dir=./out
+lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
 lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/CourseService.cs --line=11 --output-dir=./out --output=summary
 ```
 
@@ -72,18 +74,18 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
-  snapshot: 5ba62832c49646ef4c2dc8aa6b85c7a1  intent: inspect  maxHops: 3
-  content tokens:  7729/8000  (estimated_tokens: the budget basis)
-  delivery tokens: ~23294  (estimated_artifact_tokens: whole emitted file; size the context window from this)
+  snapshot: 99464b8981d85fbeeba1657d8bbaf01d  intent: inspect  maxHops: 3
+  content tokens:  7518/8000  (estimated_tokens: the budget basis)
+  delivery tokens: ~17854  (estimated_artifact_tokens: whole emitted file; size the context window from this)
   truncated: True
   contracts                    1
-  direct_callees               25
+  direct_callees               11
   direct_callers               1
   registered_implementations   0
   relevant_tests               5
   second_degree_context        2
   surrounding_source           7
-  incoming_witness_paths: 3  outgoing_witness_paths: 3  uncertainties: 6
+  incoming_witness_paths: 3  outgoing_witness_paths: 3  uncertainties: 1
   omitted: registered_implementations (unmodeled_construct)
   omitted: outgoing_paths (summarized)
   omitted: surrounding_source (summarized) : fetch with --tier=surrounding_source
@@ -108,7 +110,7 @@ older runtime does not. Indexing and solution-backed status
 solution should be restored (an unrestored project still indexes, with a warning and missing edges; see "Restore first" below).
 
 ```bash
-dotnet tool install --global lurp --version 4.2.0
+dotnet tool install --global lurp --version 4.3.0
 lurp --mode=index --solution=path/to/Your.slnx
 ```
 
@@ -176,7 +178,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 ## Limitations
 
-- **ASP.NET Core endpoints.** Lurp models Minimal API routes and uses `?` for a route part it cannot read. It does not model SignalR, gRPC, health checks, Razor Pages or conventional controller routes.
+- **ASP.NET Core endpoints.** Lurp models attribute-routed controller actions and Minimal API routes, and uses `?` for a route part it cannot read. It does not model SignalR, gRPC, health checks, Razor Pages or conventional controller routes.
 - **Windows and Linux only**: macOS is not tested.
 - **Multi-target projects are indexed as a union**: one snapshot per index run holds every target framework the solution declares. The declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but CLI/MCP reads do not surface the per-symbol set, so a member present in only one target framework cannot be told apart by a consumer from one present in all of them.
 - **Source generators.** Lurp indexes C# output from source generators as generated documents. Use `--include-generated` to include them in reads that hide generated code by default. Lurp omits generator diagnostics and does not map generated code back to its inputs. When the hosted Roslyn does not load an analyzer or generator assembly, Lurp writes a warning and records `analyzer_load_failed` binding incompleteness for its project, because that assembly's diagnostics and generated code are missing. Lurp indexes gitignored compile items. A compile item that an MSBuild target wrote into the project's intermediate directory (`AssemblyInfo.cs`, `GlobalUsings.g.cs`, gRPC output, Aspire project metadata) is indexed as a generated document. Lurp excludes compile items under `bin/`, and under `obj/` outside the intermediate directory, and counts them in `excluded_document` completeness rows. Lurp tracks `.proto` files as build inputs.
@@ -190,15 +192,15 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 | Measurement | Value |
 |---|---|
-| eNoteV2 (402 docs at `4ba9901`) full index | 18.5 s |
+| eNoteV2 (425 docs at `4ba9901`) full index | 24.0 s |
 | eNoteV2 incremental (no changes) | 0.2 s |
 | Capsule token estimates | `estimated_tokens` (content) vs `estimated_artifact_tokens` (delivery) |
 
-Measured on 2026-11-21 with Lurp 4.0.0 (Release build from `f683ccf` with the P2-S23 changes) and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
+Measured on 2026-12-04 with Lurp 4.3.0 (Release build from `8679312` with the 4.3.0 release changes) and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.2.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.3.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
 [Documentation & license](#documentation--license). `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
@@ -211,7 +213,7 @@ by design (see
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): product model, storage, pipeline, rules.
 - [CLI_REFERENCE.md](docs/CLI_REFERENCE.md): commands, options, output shapes, snapshot lifecycle, MCP.
-- [RELEASE_NOTES_4.3.0.md](docs/RELEASE_NOTES_4.3.0.md) (draft)
+- [RELEASE_NOTES_4.3.0.md](docs/RELEASE_NOTES_4.3.0.md): Razor and MSBuild-written generated code indexed, serializer-bound members and declared constructor activation in dead-candidates, Minimal API group prefixes from extension blocks, MVC action scope, `TestedBy` through `WebApplicationFactory` and shared test setup, and a null `navigate` target in the CLI (CLI/MCP contract 10). Run one full index after the upgrade.
 - [RELEASE_NOTES_4.2.0.md](docs/RELEASE_NOTES_4.2.0.md): updated declaration spans, symbol search ranking, impact and context traversal, and expanded framework coverage, and user annotations stored per workspace. Run one full index after the upgrade.
 - [RELEASE_NOTES_4.1.0.md](docs/RELEASE_NOTES_4.1.0.md): the 4.1.0 changes to EF Core mapping and the MCP tool results (CLI/MCP contract 8). Run one full index after the upgrade.
 - [RELEASE_NOTES_4.0.0.md](docs/RELEASE_NOTES_4.0.0.md): the 4.0.0 changes to extraction, storage, indexing and the CLI/MCP contract. Run one full index after the upgrade.

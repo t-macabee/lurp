@@ -51,7 +51,7 @@ attribute APIs. NuGet and GitHub Actions updates are watched by
 
 - `src/`: the tool. `Lurp` Exe (Program.cs, Handlers/, Workspace/, Adapters/), and `Lurp.Storage` Lib (Storage/ with `PathNormalizer.cs`, Migrations/). `src/Mcp/` holds the MCP server and tools (`McpServeHandler.cs`, `Tools/`), `src/Shared/` the FQN/symbol-ID helpers (`FqnNormalizer.cs`, `SymbolIdFactory.cs`), and `src/Helpers/` the compilation helper (`CompilationHelper.cs`).
 - `tests/`: the `Lurp.Tests` project (xunit).
-- `docs/`: [ARCHITECTURE.md](docs/ARCHITECTURE.md), [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), the release notes `docs/RELEASE_NOTES_<version>.md` (listed in [README.md](README.md#documentation--license)) and the point-in-time demo page `MODEL_VIEW.html` (generated, see `scripts/model-view/`).
+- `docs/`: [ARCHITECTURE.md](docs/ARCHITECTURE.md), [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), the release notes `docs/RELEASE_NOTES_<version>.md` (listed in [README.md](README.md#documentation--license)) and the point-in-time demo pages `MODEL_VIEW.html` and `MODEL_VIEW_CLEAN_ARCHITECTURE.html` (generated, see `scripts/model-view/`).
 - `notes/`: internal evidence log ([TRUST_KERNEL.md](notes/TRUST_KERNEL.md)).
 - `scripts/`: convergence verification scripts (`r1-*`), the `ci/` helper module (`LurpCi.psm1`, `LurpCi.Tests.ps1`), the `parity/` harness (`gate/`, `oracle-b/`, `shared/`), the `perf/` generator and harness (`gen/`, `harness/`), the `smoke/` scripts, and the `MODEL_VIEW.html` generator (`model-view/`).
 - Top level: `parity/targets.json`, `perf/baselines/`, and `.github/workflows/` (`ci`, `codeql`, `perf-gate`, `real-parity`, `release`).
@@ -111,10 +111,16 @@ $env:LURP_UPDATE_DOCS = '1'; dotnet test tests/Lurp.Tests.csproj --filter "Fully
    install line. Regenerate the docs (see "CLI/MCP contract versioning" above).
    `ReleaseNotesTests` fails until the notes, the table, the README entry and the
    install line agree with the constants.
-   If `ExtractorVersion` changed since the last release, regenerate
-   `docs/MODEL_VIEW.html` from the eNoteV2 commit in `parity/targets.json`. Use the
-   command in `scripts/README.md`. Update the README sentence about the page.
-   `ModelViewStampTests` fails until the sentence and the page agree.
+   If `ExtractorVersion` changed since the last release, regenerate each page that
+   `scripts/model-view/pages.json` lists, from a clean clone at the commit that the
+   README names (for eNoteV2, the commit in `parity/targets.json`). Use the commands
+   in `scripts/README.md`. Update the README line of each page.
+   `ModelViewStampTests` fails until each line and its page agree.
+   At every release, refresh the eNoteV2 samples from a clean clone at the commit in
+   `parity/targets.json`. These samples are the README worked example, the README
+   performance table (measure with `--protocol=gate`), and the index output under
+   "Snapshot Lifecycle" in `docs/CLI_REFERENCE.md`. Update the tool version and the
+   commit that each sample names. No test checks these samples.
 2. Push to `main`. `ci.yml` builds, tests and packs the tool, and keeps the nupkg for 90 days. The parity gate and the release use the nupkg of the `push` run of `ci.yml` for that SHA. A pull-request run is never used.
 3. Run the parity gate on that SHA:
 

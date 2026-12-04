@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.2.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.3.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -152,7 +152,7 @@ Stored edges carry one of six provenance levels, ranked in this order:
 | `compiler_proved` | The compiler resolves the relationship. Examples include calls, inheritance and field reads in source and generated documents. If the compiler resolves an interceptor for an invocation, Lurp records a `Calls` edge to the interceptor and keeps the edge to the bound method. |
 | `framework_derived` | A framework adapter records a relationship. The adapters record DI `Registers`, ASP.NET Core `RoutesTo` and middleware and endpoint filter `Calls`/`Constructs`, MediatR `Handles`, EF Core `MapsTo` and `References` to navigation targets and applied configurations, test `TestedBy` and reflected setup `References`, and serialization context `References`. |
 | `possible` | `MayDispatchTo` marks a possible dispatch target when a type implements an interface member through a member of its base class. The base class declares the implementation. |
-| `convention` | Lurp infers the relationship from a convention such as an assembly scan. |
+| `convention` | Lurp infers the relationship from a convention, not from a bound call. A DI assembly scan records an edge to the scanned assembly and a `Registers` edge from each interface to each matching type. A declared constructor activation records `Calls` and `Constructs` (see `Calls`). |
 | `name_candidate` | Lurp uses the semantics of a runtime name-binding API to resolve a name argument. Examples include reflection lookup, `PropertyChanged` with `[CallerMemberName]`, EF Core string APIs, binding attributes and MVC action names. |
 | `runtime_unknown` | The target is only known at run time. Lurp records that it cannot resolve the target. |
 
@@ -274,8 +274,7 @@ source is a Route item with no source or location; its id is not a stored symbol
 and `--symbol=` rejects it. A dispatch
 link consumes one hop. A type capsule omits callers inside the type and its
 nested types. Tests use the minimum depth of the symbols they cover. These tiers
-sort by depth, then by symbol ID. Start a new `--tier=` page sequence after
-upgrading to 4.2.0.
+sort by depth, then by symbol ID.
 
 When a tier is empty, contracts, direct callees and surrounding source check
 for binding loss in the anchor documents. Callers, tests, registrations and
