@@ -553,7 +553,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
         var docPath = context.LocationResolver.Resolve(member).path;
         foreach (var value in distinctValues)
-            annotations.Add(new AnnotationRecord(memberId, "serialization_contract", value, docPath));
+            annotations.Add(new AnnotationRecord(memberId, SerializationContract, value, docPath));
     }
 
     private static bool HasAttribute(ISymbol symbol, string metadataName)

@@ -11,7 +11,7 @@ public sealed class TestAdapter : IFrameworkAdapter
 
     private const string AdapterVersion = "test-v6";
     private const string WebApplicationFactoryMetadataName = "Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory`1";
-    private const string NUnitOneTimeSetup = "NUnit.Framework.OneTimeSetUpAttribute";
+    private static readonly string[] NUnitOneTimeSetupAttributes = [TestFrameworks.NUnitOneTimeSetup];
     private const string TUnitBefore = "TUnit.Core.BeforeAttribute";
     private const string TUnitBeforeEvery = "TUnit.Core.BeforeEveryAttribute";
 
@@ -437,7 +437,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                 {
                     RecordSetupDependency(fixture);
                     EnqueueSetup(fixture, method => method.MethodKind == MethodKind.Ordinary && !method.IsAbstract &&
-                        method.GetAttributes().Any(attr => FrameworkTypes.DerivesFrom(attr.AttributeClass, NUnitOneTimeSetup)),
+                        HasFrameworkAttribute(method, NUnitOneTimeSetupAttributes),
                         includeXunitInitialization: false);
                 }
             }

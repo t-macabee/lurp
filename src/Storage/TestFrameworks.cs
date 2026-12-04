@@ -38,10 +38,12 @@ internal static class TestFrameworks
     internal static readonly string[] TestAttributeMetadataNames =
         TestAttributeGroups.SelectMany(group => group.AttributeNames).ToArray();
 
+    internal const string NUnitOneTimeSetup = "NUnit.Framework.OneTimeSetUpAttribute";
+
     internal static readonly string[] SetupAttributeMetadataNames =
     [
         "NUnit.Framework.SetUpAttribute",
-        "NUnit.Framework.OneTimeSetUpAttribute",
+        NUnitOneTimeSetup,
         "Microsoft.VisualStudio.TestTools.UnitTesting.TestInitializeAttribute",
         "Microsoft.VisualStudio.TestTools.UnitTesting.ClassInitializeAttribute"
     ];

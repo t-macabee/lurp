@@ -1048,7 +1048,11 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string? receiverConstraintsJson = null,
         string provenance = Provenance.CompilerProved)
     {
-        _onTarget?.Invoke(kind, targetSymbol);
+        if (_onTarget != null)
+        {
+            _onTarget(kind, targetSymbol);
+            return;
+        }
 
         var location = syntax != null
             ? context.GetLocationInfo(syntax.GetLocation())
