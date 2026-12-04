@@ -35,13 +35,13 @@ internal static class ProcessRunner
 
         var stopwatch = Stopwatch.StartNew();
         using var process = Start(psi);
-        using var cancellation = new CancellationTokenSource();
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
-        var stdoutTask = ReadOutput(process.StandardOutput, stdout, cancellation.Token);
-        var stderrTask = ReadOutput(process.StandardError, stderr, cancellation.Token);
+        var stdoutReader = StartReader(process.StandardOutput, stdout, "stdout");
+        var stderrReader = StartReader(process.StandardError, stderr, "stderr");
         var peakBytes = SamplePeak(process);
         var timedOut = false;
+        var deadlineExpired = false;
         var deadline = Environment.TickCount64 + timeoutMs;
         while (!process.WaitForExit((int)Math.Clamp(deadline - Environment.TickCount64, 0, PollIntervalMs)))
         {
@@ -50,15 +50,15 @@ internal static class ProcessRunner
                 continue;
 
             timedOut = true;
+            deadlineExpired = true;
             break;
         }
 
         var remainingMs = (int)Math.Clamp(deadline - Environment.TickCount64, 0, int.MaxValue);
-        if (!timedOut && !Task.WhenAll(stdoutTask, stderrTask).Wait(Math.Max(remainingMs, PostExitDrainGraceMs)))
+        if (!timedOut && !JoinReaders(stdoutReader, stderrReader, Math.Max(remainingMs, PostExitDrainGraceMs)))
             timedOut = true;
         if (timedOut)
         {
-            cancellation.Cancel();
             try
             {
                 if (!process.HasExited)
@@ -66,6 +66,14 @@ internal static class ProcessRunner
             }
             catch (InvalidOperationException) { }
             catch (Win32Exception) { }
+
+            // The child wrote its output before the deadline killed it. Wait for the
+            // reader threads to drain the pipe now that the write ends are closed. If
+            // the deadline found an already exited child, a descendant may still hold
+            // the pipes open; the pre-timeout drain window above already ran, so do not
+            // wait again for output that cannot arrive.
+            if (deadlineExpired)
+                JoinReaders(stdoutReader, stderrReader, PostExitDrainGraceMs);
         }
 
         // A timed-out run reports no exit code even when the child won the race with
@@ -75,21 +83,45 @@ internal static class ProcessRunner
         return new RunOutcome(stopwatch.ElapsedMilliseconds, peakBytes, exitCode, timedOut, Snapshot(stdout), Snapshot(stderr));
     }
 
-    private static async Task ReadOutput(StreamReader reader, StringBuilder output, CancellationToken cancellationToken)
+    private static Thread StartReader(StreamReader reader, StringBuilder output, string stream)
     {
-        var buffer = new char[4096];
-        try
+        var thread = new Thread(() =>
         {
-            int count;
-            while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            var buffer = new char[4096];
+            try
             {
-                lock (output)
-                    output.Append(buffer, 0, count);
+                int count;
+                while ((count = reader.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    lock (output)
+                        output.Append(buffer, 0, count);
+                }
             }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested) { }
-        catch (IOException) when (cancellationToken.IsCancellationRequested) { }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
+        })
+        {
+            IsBackground = true,
+            Name = $"lurp-process-{stream}-reader"
+        };
+        thread.Start();
+        return thread;
+    }
+
+    private static bool JoinReaders(Thread stdoutReader, Thread stderrReader, int timeoutMs)
+    {
+        var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);
+        var stdoutDone = JoinReader(stdoutReader, deadline);
+        var stderrDone = JoinReader(stderrReader, deadline);
+        return stdoutDone && stderrDone;
+    }
+
+    private static bool JoinReader(Thread reader, long deadline)
+    {
+        var remainingMs = deadline - Environment.TickCount64;
+        if (remainingMs <= 0)
+            return !reader.IsAlive;
+        return reader.Join((int)Math.Min(remainingMs, int.MaxValue));
     }
 
     private static string Snapshot(StringBuilder output)

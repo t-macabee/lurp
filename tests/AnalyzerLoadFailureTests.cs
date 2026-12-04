@@ -2,6 +2,8 @@ using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using System.Reflection;
+using System.Runtime.Loader;
 
 namespace Lurp.Tests;
 
@@ -17,6 +19,40 @@ public sealed class AnalyzerLoadFailureTests : IntegrationTestBase
     private const string ProjectName = "App";
     private const string AnalyzerFileName = "NewerCompilerAnalyzer.dll";
     private const string AnalyzerLoadFailed = "analyzer_load_failed";
+
+    [SkippableFact]
+    public async Task UnreadableAnalyzer_WarnsAndRecordsOneProjectRow()
+    {
+        Skip.If(!OperatingSystem.IsLinux(), "Linux file permissions are required.");
+        var analyzerPath = CreateFixture();
+        if (OperatingSystem.IsLinux())
+            File.SetUnixFileMode(analyzerPath, UnixFileMode.None);
+        try
+        {
+            try
+            {
+                using var stream = File.OpenRead(analyzerPath);
+                Skip.If(true, "The test process can read the analyzer despite its permissions.");
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+
+            var sink = new CapturingOutputSink();
+            string snapshotId;
+            using (var store = OpenStore(DbPath))
+                snapshotId = await IndexRunner.RunAsync(store, SolutionPath, [], "full", output: sink);
+
+            Assert.Single(sink.ErrorLines, line => line.Contains(AnalyzerFileName, StringComparison.Ordinal)
+                && line.Contains("did not load", StringComparison.Ordinal));
+            Assert.Equal([$"{ProjectName}||1"], AnalyzerRows(DbPath, snapshotId));
+        }
+        finally
+        {
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(analyzerPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
 
     [Fact]
     public async Task MissingAnalyzer_WarnsAndRecordsOneProjectRow()
@@ -81,6 +117,27 @@ public sealed class AnalyzerLoadFailureTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task NewerCompilerAnalyzer_DoesNotLeaveADiskLoadedAssembly()
+    {
+        var analyzerPath = CreateFixture();
+
+        var sink = new CapturingOutputSink();
+        using (var store = OpenStore(DbPath))
+            await IndexRunner.RunAsync(store, SolutionPath, [], "full", output: sink);
+
+        // A disk load maps the DLL into a non-collectible context; the mapping keeps
+        // the file locked on Windows even after the workspace is disposed.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        var diskLoaded = LoadedAssemblies()
+            .Select(assembly => assembly.Location)
+            .Where(location => !string.IsNullOrEmpty(location));
+        Assert.DoesNotContain(diskLoaded, location => PathNormalizer.PathComparer.Equals(location, analyzerPath));
+    }
+
+    [Fact]
     public async Task NewerCompilerAnalyzer_MakesUnreferencedSymbolsUnresolved()
     {
         CreateFixture();
@@ -105,7 +162,27 @@ public sealed class AnalyzerLoadFailureTests : IntegrationTestBase
         ];
     }
 
-    private void CreateFixture(string? analyzerPath = null)
+    private static IEnumerable<Assembly> LoadedAssemblies()
+    {
+        foreach (var context in AssemblyLoadContext.All)
+        {
+            Assembly[] assemblies;
+            try
+            {
+                assemblies = [.. context.Assemblies];
+            }
+            catch (InvalidOperationException)
+            {
+                // A context that is already unloading can refuse enumeration.
+                continue;
+            }
+
+            foreach (var assembly in assemblies)
+                yield return assembly;
+        }
+    }
+
+    private string CreateFixture(string? analyzerPath = null)
     {
         analyzerPath ??= NewerCompilerAnalyzer.Write(Path.Combine(TestDir, "analyzers"));
         CreateProject(ProjectName, new Dictionary<string, string>
@@ -122,6 +199,9 @@ public sealed class AnalyzerLoadFailureTests : IntegrationTestBase
             </Project>
             """, StringComparison.Ordinal));
         RestoreSolution();
+        return Path.IsPathFullyQualified(analyzerPath)
+            ? analyzerPath
+            : Path.GetFullPath(analyzerPath, Path.Combine(TestDir, "src", ProjectName));
     }
 }
 

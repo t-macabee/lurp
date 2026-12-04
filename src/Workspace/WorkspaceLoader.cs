@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Host;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.VisualStudio.SolutionPersistence.Serializer;
 using System.Diagnostics;
@@ -44,7 +45,17 @@ internal sealed class WorkspaceLoader : IDisposable
 
     public void Dispose()
     {
-        _workspace?.Dispose();
+        if (_workspace is null)
+            return;
+
+        // Unload the analyzer load contexts before the workspace drops its solution.
+        // The service is not disposed by Workspace itself, and an early return from
+        // LoadAsync must not leave the contexts rooted for the rest of the process.
+        if (_workspace.Services.GetService<IAnalyzerService>() is IDisposable analyzerService)
+            analyzerService.Dispose();
+
+        _workspace.Dispose();
+        _workspace = null;
     }
 
     /// <summary>
@@ -109,7 +120,8 @@ internal sealed class WorkspaceLoader : IDisposable
 
     private async Task<Solution> OpenWithWorkspaceAsync(string solutionPath, CancellationToken cancellationToken)
     {
-        _workspace = MSBuildWorkspace.Create(LurpCache.CreateWorkspaceGlobalProperties(solutionPath));
+        _workspace = MSBuildWorkspace.Create(
+            LurpCache.CreateWorkspaceGlobalProperties(solutionPath), WorkspaceHostServices.Services);
         var solution = await _workspace.OpenSolutionAsync(solutionPath, cancellationToken: cancellationToken);
         solution = CompilerDocumentationMode.Apply(solution);
         _loadDiagnostics = _workspace.Diagnostics;

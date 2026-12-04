@@ -2,6 +2,12 @@ using Lurp.PerfHarness;
 
 namespace Lurp.Tests;
 
+[CollectionDefinition("ProcessRunner timeout tests", DisableParallelization = true)]
+public sealed class ProcessRunnerTimeoutTestGroup
+{
+}
+
+[Collection("ProcessRunner timeout tests")]
 public sealed class ProcessRunnerTimeoutTests
 {
     [Fact]
@@ -28,6 +34,50 @@ public sealed class ProcessRunnerTimeoutTests
         Assert.Equal(-1, outcome.ExitCode);
         Assert.True(outcome.WallMs < 3000);
         Assert.Equal("before", outcome.Stdout);
+    }
+
+    [Fact]
+    public void RunningProcess_KeepsOutputWhenThreadPoolIsStarved()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        // The readers used to run as async work queued to the ThreadPool. With the
+        // pool constrained to one worker, that read could not run before the deadline,
+        // so the timeout path returned an empty stdout even though the child wrote it.
+        ThreadPool.GetMinThreads(out var oldMinWorkers, out var oldMinIo);
+        ThreadPool.GetMaxThreads(out var oldMaxWorkers, out var oldMaxIo);
+        using var release = new ManualResetEventSlim(false);
+        using var finished = new ManualResetEventSlim(false);
+        var blockerQueued = false;
+        try
+        {
+            Assert.True(ThreadPool.SetMinThreads(1, oldMinIo), "could not lower the minimum ThreadPool worker count");
+            Assert.True(ThreadPool.SetMaxThreads(1, oldMaxIo), "could not constrain the ThreadPool to one worker");
+            blockerQueued = ThreadPool.QueueUserWorkItem(_ =>
+            {
+                release.Wait();
+                finished.Set();
+            });
+            Assert.True(blockerQueued, "could not queue the ThreadPool blocker");
+
+            // The child must write after the first read has started, otherwise the
+            // StreamReader can complete that read synchronously on the calling thread
+            // and the regression stays hidden.
+            var outcome = ProcessRunner.Run(["sh", "-c", "sleep 0.2; printf before; exec sleep 30"], 1000);
+            Assert.True(outcome.TimedOut);
+            Assert.Equal("before", outcome.Stdout);
+        }
+        finally
+        {
+            // Restore the limits before waiting for the blocker: when this test itself
+            // runs on a pool worker, only the restored limit lets the blocker start.
+            release.Set();
+            ThreadPool.SetMaxThreads(oldMaxWorkers, oldMaxIo);
+            ThreadPool.SetMinThreads(oldMinWorkers, oldMinIo);
+            if (blockerQueued)
+                Assert.True(finished.Wait(TimeSpan.FromSeconds(10)), "the ThreadPool blocker did not finish");
+        }
     }
 
     [Fact]
