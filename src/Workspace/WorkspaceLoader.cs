@@ -18,6 +18,7 @@ internal sealed class WorkspaceLoader : IDisposable
     private readonly IOutputSink _output;
     private IReadOnlyList<WorkspaceDiagnostic> _loadDiagnostics = [];
     private MSBuildWorkspace? _workspace;
+    private NonLockingAnalyzerService? _analyzerService;
 
     public WorkspaceLoader(IOutputSink? output = null)
     {
@@ -45,17 +46,22 @@ internal sealed class WorkspaceLoader : IDisposable
 
     public void Dispose()
     {
-        if (_workspace is null)
-            return;
-
-        // Unload the analyzer load contexts before the workspace drops its solution.
-        // The service is not disposed by Workspace itself, and an early return from
-        // LoadAsync must not leave the contexts rooted for the rest of the process.
-        if (_workspace.Services.GetService<IAnalyzerService>() is IDisposable analyzerService)
-            analyzerService.Dispose();
-
-        _workspace.Dispose();
+        var workspace = _workspace;
+        var analyzerService = _analyzerService;
         _workspace = null;
+        _analyzerService = null;
+
+        // Workspace.Dispose does not dispose the analyzer service. Release its load
+        // contexts after the workspace, so the shared cache unloads a replaced context only
+        // once this workspace no longer uses its analyzers.
+        try
+        {
+            workspace?.Dispose();
+        }
+        finally
+        {
+            analyzerService?.Dispose();
+        }
     }
 
     /// <summary>
@@ -122,6 +128,7 @@ internal sealed class WorkspaceLoader : IDisposable
     {
         _workspace = MSBuildWorkspace.Create(
             LurpCache.CreateWorkspaceGlobalProperties(solutionPath), WorkspaceHostServices.Services);
+        _analyzerService = (NonLockingAnalyzerService)_workspace.Services.GetRequiredService<IAnalyzerService>();
         var solution = await _workspace.OpenSolutionAsync(solutionPath, cancellationToken: cancellationToken);
         solution = CompilerDocumentationMode.Apply(solution);
         _loadDiagnostics = _workspace.Diagnostics;
