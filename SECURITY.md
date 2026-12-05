@@ -49,7 +49,7 @@ A database that someone else made can hold any rows.
   or a trigger.
 - Write modes (`index`, `annotate`, `retract-annotation`, `pin-snapshot`) open the
   file read-write. Only `index`, `pin-snapshot` and `lurp_index` migrate an older
-  schema; `annotate` and `retract-annotation` fail on one. Point them only at a
+  schema; `annotate` and `retract-annotation` fail on one ([Schema version of the database](docs/CLI_REFERENCE.md#schema-version-of-the-database)). Point them only at a
   database that Lurp made.
 - The freshness check reads the time stamp, and in `hash` mode the content, of
   each document path that the database stores, relative to the solution directory. A
@@ -116,10 +116,16 @@ writes only here:
 | Path | Content |
 |---|---|
 | `%LOCALAPPDATA%\lurp\<sha256-12 of the solution path>\` on Windows, `~/.local/share/lurp/<sha256-12 of the solution path>/` on Linux (under `$XDG_DATA_HOME` when it is set), or the `--output-dir=` path | `index.db` and its `-wal` and `-shm` files; CLI `context` capsule files `capsule-<symbol>-<hash>.json` |
-| the same cache folder (also with `--output-dir=`) | two MSBuild redirect files and the design-time intermediates under `obj\<project>-<path hash>\<tfm>\` |
+| the default cache folder (even when `--output-dir=` is set) | two MSBuild redirect files, the design-time intermediates under `obj\<project>-<path hash>\<tfm>\`, and the `OutputPath` redirect under `...\bin\` |
 | `%LOCALAPPDATA%\lurp\locks\` on Windows, `$XDG_DATA_HOME/lurp/locks/` on Linux (or `~/.local/share/lurp/locks/` when unset) | solution lock files, named by a hash of the solution path |
 | `index.db.lock` beside the database | database lock file |
 | the `--output-json=` path | the snapshot manifest export of `--mode=index` |
+
+`<path hash>` is MSBuild's `StableStringHash` of the project file path. It keeps
+projects with the same name in separate intermediate folders.
+The cache folder name uses the first 12 lowercase hexadecimal characters of
+the SHA-256 hash of the canonical solution path. Lurp lowercases that path
+before hashing on Windows and preserves its case on Linux.
 
 Lock files stay after a run. Only the open handle is the lock.
 

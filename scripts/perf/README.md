@@ -4,7 +4,8 @@ Performance measurement for Lurp. This folder measures, and it holds the growth 
 
 - `gen/`: deterministic generator for synthetic C# solutions. `--size=1` writes 5 projects,
   `4` writes 20, `16` writes 80; every project has 50 `.cs` files (250 / 1,000 / 4,000
-  documents). Put `--out` outside all Lurp checkouts. The generator never deletes files.
+  documents). `--seed=<int>` defaults to `1`. Put `--out` outside all Lurp checkouts. The
+  generator never deletes files.
   In a marked directory, it requires a readable manifest with the requested size and seed.
   The same size and seed always produce byte-identical files.
 - `harness/`: runs the tool under test as a child process and records wall time, peak working
@@ -114,10 +115,8 @@ The CI workflow runs by hand and nightly on main, not on pull requests. It takes
 60 to 80 minutes.
 
 - A memory ratio above 5 fails the gate for every operation.
-- If a result stores whole MiB only, the gate compares the possible byte range. A
-  range that can pass gives a WARN. A range that crosses the limit fails the gate,
-  because the file cannot prove a pass. Regenerate the result with the current
-  harness to record bytes.
+- If a result stores whole MiB only, the gate compares the possible byte range; see
+  [Peak working set](#peak-working-set).
 - A time ratio above 5 fails the gate for `full_index`, `incremental_1_file`,
   `incremental_20_files`, `diff` and `dead_candidates`. For every other operation it
   only warns.
@@ -130,11 +129,8 @@ The CI workflow runs by hand and nightly on main, not on pull requests. It takes
   It calculates both medians from those records. A missing, nonpositive or incorrect
   stored median fails the gate.
 
-Exit codes are 0 for pass, 1 for a failed gate, 2 for a usage or data error, and 3 for a
-harness defect. A file-system error on a given path or a tool that cannot start returns 2.
-
-Time ratios are only valid when both sizes run in the same session. Wall time on this
-machine swings 4-5x between sessions; memory is stable.
+Time ratios are only valid when both sizes run in the same session. Wall time can change
+4-5x between sessions; memory is stable.
 
 Run the gate by hand:
 
@@ -204,19 +200,13 @@ baseline (memory ratios are 1.00, so only the 300 MiB cap and the time caps can 
 harness then reports that the candidate was checked against itself, and it exits 1. The
 workflow summary states that this is a self-check and that the release gate failed.
 
-A schema 1 result stores whole MiB only. Its true peak is in `(mb - 1, mb]` MiB. The gate
-uses that range for the memory comparison and shows it with `~`. If the whole range is at
-or below the limit, the gate reports WARN and asks for a refreshed baseline. If the range
-extends above the limit, the gate fails. A schema 1 result never supplies an exact byte value.
+A schema 1 result stores whole MiB only; see [Peak working set](#peak-working-set).
 
-For a baseline refresh, dispatch `real-parity.yml` with `-f measure_only=true`. Both runner
-legs still run R1, integrity, recall, and performance measurement. The workflow skips the
-baseline comparison, commit status, and attestation. Use a dispatch ref with a SHA outside
-`main` to keep its job checks off `main`. Set `sha` to the `main` commit that provides the CI
-package. Download `enotev2.json` from each `perf-enotev2-<OS>` artifact. Apply the
-[baseline review rules](../../perf/baselines/README.md) before you commit the files.
+For a baseline refresh, follow [perf/baselines/README.md](../../perf/baselines/README.md).
 
-Exit codes are 0 for pass, 1 for a failed gate, 2 for a usage or data error, and 3 for a
+## Exit codes
+
+Exit codes are 0 for success, 1 for a failed run or gate, 2 for a usage or data error, and 3 for a
 harness defect. A file-system error on a given path or a tool that cannot start returns 2.
 
 ## Result JSON (`--out`)
@@ -300,8 +290,12 @@ readers. The gates use the byte value. One MiB is 1,048,576 bytes. For `mcp_stat
 each value is the peak of the server process up to that call. The five values share one
 server lifetime. Their median represents the post-start peak.
 
-A schema 1 result has no `peak_working_set_bytes`. Treat its whole-MiB values as
-approximate and regenerate the result before you use it for a precision comparison.
+A schema 1 result has no `peak_working_set_bytes`. Its whole-MiB value `mb` stores a true peak
+in `(mb - 1, mb]` MiB. The gate uses that range for the memory comparison and shows it with
+`~`. If the whole range is at or below the limit, the gate reports WARN and asks for a
+refreshed baseline. If the range extends above the limit, the gate fails, because the file
+cannot prove a pass. A schema 1 result never supplies an exact byte value; regenerate it with
+the current harness before you use it for a precision comparison.
 Both gates require a positive whole peak value for each measured run. A zero value
 means that the run has no memory reading.
 
@@ -349,13 +343,12 @@ fixture project and runs `find_symbol.freshness_auto_new_file`. The result must 
 The harness creates `run-<utcstamp>-<pid>` under `--work`. On the next invocation it deletes
 sibling `run-*` directories from earlier runs (output dirs it created) before starting, unless
 `--keep-work` is given.
-The harness keeps its work and result paths outside the Lurp repository.
 
 ## Anchors
 
 The generator's manifest carries role-based anchors that mean the same at every size:
 
-```json
+```jsonc
 "anchors": {
   "upstream_wide": "Perf.P0.N2.A0_2.Op0",   // project-0 method called from the most projects
   "downstream_wide": "Perf.P79.N0.A79_0.Op0", // method in the last project

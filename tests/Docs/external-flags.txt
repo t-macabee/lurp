@@ -3,7 +3,6 @@
 # One line each: <doc path> | <flag> | <reason>
 README.md | --add-source | dotnet tool install option
 SECURITY.md | --global | dotnet tool install option
-docs/CLI_REFERENCE.md | --global | dotnet tool install option
 VERSIONING.md | --foo | placeholder flag name in the breaking-change rule
 VERSIONING.md | --bar | placeholder flag name in the breaking-change rule
 docs/CLI_REFERENCE.md | --name | placeholder for any value flag

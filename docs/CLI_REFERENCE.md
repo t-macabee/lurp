@@ -17,9 +17,9 @@ lurp --mode=index --solution=MySolution.sln --output-dir=./out
 
 This creates `./out/index.db` containing all indexed symbols, edges, and source facts.
 
-**Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=` on every mode that reads them — set once and every subsequent command can drop both flags. A database location is otherwise required almost everywhere below (see [ENVIRONMENT VARIABLES](#environment-variables)): pass `--output-dir=` for a specific database, or `--solution=` (or `LURP_SOLUTION_PATH`) to use the default cache location described under [`--mode=index`](#--modeindex). Only `--solution=` and `--output-dir=` have an environment variable; every other required flag has none.
+**Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=`; see [Environment Variables](#environment-variables).
 
-**This document describes the CLI as of <!-- generated:versions -->tool 4.3.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->.** The changes of each release are in the release notes that [README.md](../README.md#documentation--license) lists. Run `lurp --version` before relying on anything below — a mode, flag, or field this doc mentions but your installed `lurp` rejects means the two are out of sync (most commonly: `dotnet tool install --global lurp` pulled an older published version than the source this doc ships with). `--version` prints the schema, extractor, and CLI/MCP contract versions the running binary was built with, so a mismatch is a one-command check rather than a guess from trial and error.
+**This document describes the CLI as of <!-- generated:versions -->tool 4.3.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->.** Run `lurp --version` to compare.
 
 `--mode=index` always indexes the entire solution named by `--solution=`; there is
 no per-project or per-directory scoping flag. To point Lurp at one part of a larger
@@ -49,6 +49,11 @@ Accepted by the read commands: `--mode=search`, `--mode=grep`, `--mode=find-symb
 `get-source`, `get-symbol`, and `navigate` emit a single fixed shape — raw source
 bytes or one JSON document — so they accept `--freshness=`, `--require-fresh`, and
 `--quiet` but reject `--output=`.
+
+**Pagination.** Most paged modes return a `next_cursor` token when more results
+are available. Pass it to `--cursor=` to get the next page. A `null` `next_cursor`
+marks the last page. For `impact`, pass `truncated.cursor` to `--cursor=`.
+A `null` `truncated` marks the last page.
 
 ### JSONL record types
 
@@ -104,7 +109,7 @@ A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A 
 
 **Null fields:** every CLI and MCP JSON response prints every key of its mode; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys.
 
-**Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`, tier-page `path:start_line`). An edge shows every site of its highest provenance in source order. Impact hops and capsule path hops list up to 20 sites with `site_count`. A reported `start_line` resolves to the same symbol when no other declaration on that line has a smaller span or a better rank; for the other declarations on that line (the parameter properties of a record, the accessors of a property) the answer is the one with the smaller span or the better rank.
+**Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`, tier-page `path:start_line`).
 
 **Declaration spans.** Outline, navigation, and symbol locations start at the first attached comment or declaration token and end on the line containing the final token. Byte offsets and end columns mark the exclusive end of the span. Outline's `signature_start_line` is the same as `start_line`, while `name_start_line` identifies the declared name. A field or field-like event stores only its variable declarator span, so the modifiers and type are outside it. An indexer has no identifier name span, so its `name_start_line` equals `start_line`. Use the reported line range with `get-source` or use `get-symbol --view=declaration` for the exact span.
 
@@ -144,15 +149,13 @@ Index a solution and store facts in the database.
 | `--force` | No | Re-extract even when the deterministic snapshot id already exists as a completed snapshot. The existing snapshot remains readable until its replacement completes. With `--strategy=incremental`, rebuild from the previous snapshot when documents change. A pinned snapshot is not rebuilt and the run stops with an error. User annotations remain in the workspace when symbols are removed. They appear again when the symbols return. Does not bypass identity computation: an identical workspace produces the same snapshot id. |
 <!-- /generated:flags:index -->
 
-`--output-dir=<path>`: directory where `index.db` is stored. When omitted, `--solution=` (or `LURP_SOLUTION_PATH`) resolves the default cache location: `%LOCALAPPDATA%\lurp\<hash>\` on Windows, `~/.local/share/lurp/<hash>/` on Linux (under `$XDG_DATA_HOME` when it is set). `<hash>` is the first 12 hex characters of the SHA-256 of the canonical solution path. On Windows that path is lower-cased first; on Linux it keeps its case. Also accepted via `LURP_OUTPUT_DIR`.
+`--output-dir=<path>`: directory where `index.db` is stored. When omitted, `--solution=` (or `LURP_SOLUTION_PATH`) resolves the default cache location. See [What Lurp writes](../SECURITY.md#what-lurp-writes) for the path layout.
 
 `--strategy=full` is the definition of correctness for the index; it rebuilds a snapshot that an incremental run built, so it is the recovery mechanism when something looks wrong.
 
 The index summary prints two declaration counters that measure different things. `declarations_extracted_this_run` counts declaration records extracted in this run: a symbol contributes one record per distinct declaration span, so a `partial` type declared in two documents contributes two records, while conditional declarations with an identical span collapse to one. `symbols_in_snapshot` counts the distinct symbols in the snapshot, so a full index reports more extracted records than snapshot symbols when a symbol has more than one distinct span.
 
-Lurp loads projects through MSBuild design-time builds. Those builds regenerate intermediate files, so Lurp redirects them out of the target tree into `obj/<project>-<path hash>/` (per project file; `<path hash>` is MSBuild's `StableStringHash` of the project file path) under the default cache location above. An index run does not create or change `bin/` or `obj/` files in the target tree, unless the project sets its own intermediate path (the run then reports `intermediate_redirect_not_applied`). Lurp checks the evaluated `ProjectAssetsFile`. That path can use `obj/`, `artifacts/obj/<project>/`, or a custom location. By default the database and capsules are written to the same cache folder. If an explicit `--output-dir=` lies inside the solution directory, Lurp warns on stderr and proceeds. The guarantee is enforced for the packed tool by `TargetTreeIntegrityTests`, which hashes the fixture tree before and after it runs every CLI mode and every MCP tool, and fails if a CLI mode or an MCP tool did not succeed.
-
-**Migrating from the solution-directory default (2.0.0 and earlier):** an old `index.db` next to the solution is no longer found automatically. Point reads at it explicitly with `--output-dir=<old directory>` (or `LURP_OUTPUT_DIR`), or re-index with the new default and delete the old file when convenient.
+Lurp loads projects through MSBuild design-time builds. Those builds regenerate intermediate files, so Lurp redirects them out of the target tree. An index run does not create or change `bin/` or `obj/` files in the target tree, unless the project sets its own intermediate path (the run then reports `intermediate_redirect_not_applied`). By default the database and capsules are written to the same cache folder. If an explicit `--output-dir=` lies inside the solution directory, Lurp warns on stderr and proceeds. [What Lurp writes](../SECURITY.md#what-lurp-writes) lists every path. The guarantee is enforced for the packed tool by `TargetTreeIntegrityTests`, which hashes the fixture tree before and after it runs every CLI mode and every MCP tool, and fails if a CLI mode or an MCP tool did not succeed.
 
 ---
 
@@ -198,7 +201,7 @@ List declarations in a document with line spans. Linked-file copies of the same 
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
 <!-- /generated:flags:outline -->
 
-Also accepts the shared [read-command options](#read-command-options). Output includes `symbol_id`, `kind`, `fully_qualified_name`, `start_line`, `end_line`, `signature_start_line`, `name_start_line`, `is_partial`, `is_generated`, `declaration_count`, and `next_cursor` for pagination. `declaration_count` is the **total** number of declarations matching the filter across every page, not the number of items on the current page — do not use it to drive a pagination loop; use `next_cursor` (a `null` `next_cursor` marks the last page).
+Also accepts the shared [read-command options](#read-command-options). Output includes `symbol_id`, `kind`, `fully_qualified_name`, `start_line`, `end_line`, `signature_start_line`, `name_start_line`, `is_partial`, `is_generated`, `declaration_count`, and `next_cursor` for pagination. `declaration_count` is the total across all pages.
 
 ---
 
@@ -223,7 +226,7 @@ List diagnostics captured at index time for the snapshot: compiler diagnostics p
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
 <!-- /generated:flags:diagnostics -->
 
-Also accepts the shared [read-command options](#read-command-options). The response includes `snapshot_id`, `document`, `project`, `severity`, `id`, `include_generated`, `diagnostics` (array with `project_name`, `document_path`, `in_snapshot`, `severity`, `id`, `message`, `start_line`, `start_column`, `end_line`, `end_column`), `diagnostic_count`, and `next_cursor` for pagination. `diagnostic_count` is the **total** number of diagnostics matching the filter across every page, not the number of items on the current page — do not use it to drive a pagination loop; use `next_cursor` (a `null` `next_cursor` marks the last page). Diagnostics reflect compiler and analyzer state at index time, not re-evaluated diagnostics. See the column-number-base note above: `start_column`/`end_column` are 0-based.
+Also accepts the shared [read-command options](#read-command-options). The response includes `snapshot_id`, `document`, `project`, `severity`, `id`, `include_generated`, `diagnostics` (array with `project_name`, `document_path`, `in_snapshot`, `severity`, `id`, `message`, `start_line`, `start_column`, `end_line`, `end_column`), `diagnostic_count`, and `next_cursor` for pagination. `diagnostic_count` is the total across all pages. Diagnostics reflect compiler and analyzer state at index time, not re-evaluated diagnostics. See the column-number-base note above: `start_column`/`end_column` are 0-based.
 
 `in_snapshot` is `true` when the diagnostic's document is one of the documents tracked by the resolved snapshot, `false` when it resolves outside that set (for example a linked file included via project reference but not itself indexed), and `null` when the diagnostic has no source location at all — a compilation-wide diagnostic (e.g. a missing required argument on the compiler invocation) that Roslyn does not attach to any document.
 
@@ -247,7 +250,7 @@ Look up symbol metadata or source by view kind.
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
 <!-- /generated:flags:get-symbol -->
 
-Accepts the shared [read-command options](#read-command-options) except `--output=`. `--view=metadata` embeds the `freshness` block in its JSON payload and a `locations` array (`{ document_path, start_line, start_column, end_line, end_column, is_generated }` per declaration, lines 1-based). `locations` lists every declaration of the symbol in the snapshot, each with its own `is_generated`, so `declaration_count` equals the number of entries; `--include-generated` decides only whether a symbol whose declarations are all generated resolves. The five source views write source bytes verbatim, so their freshness signal is the stderr line plus `--require-fresh`'s exit code; the source views read generated declarations only with `--include-generated`. `metadata` is an object with the extractor's snake_case metadata fields (for example `accessibility`, `is_static`, `return_type`). For a primary constructor, `declaration` and `signature` print the parameter list, and `body` fails with `ERROR: Source not found for symbol '<id>' with view 'body'.` because the constructor has no body. `outline` and `navigate` give the type name as its name position.
+Accepts the shared [read-command options](#read-command-options) except `--output=`. `--view=metadata` embeds the `freshness` block in its JSON payload and a `locations` array (lines 1-based); [`--mode=find-symbol`](#--modefind-symbol) gives the array shape, `declaration_count` and the `--include-generated` rule. The five source views write source bytes verbatim, so their freshness signal is the stderr line plus `--require-fresh`'s exit code. For a primary constructor, `declaration` and `signature` print the parameter list, and `body` fails with `ERROR: Source not found for symbol '<id>' with view 'body'.` because the constructor has no body. `outline` and `navigate` give the type name as its name position.
 
 ---
 
@@ -272,7 +275,11 @@ Full-text search over source text and symbols.
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
 <!-- /generated:flags:search -->
 
-Punctuation in queries is quoted as an FTS5 phrase literal (`SearchUtils.ToFtsPhrase`), so dotted names like `CourseService.CreateAsync` and queries containing `"`, `*`, `:`, `()`, `<>` no longer throw `fts5: syntax error`.
+Lurp quotes the query as an FTS5 phrase. This keeps punctuation from acting as
+query operators. FTS5 matches the tokens in the phrase. Use [grep](#--modegrep)
+for exact punctuation matches in source text.
+
+In JSONL output, `result_count` counts the results on the current page.
 
 A source result holds the first match in the document text. The `snippet` window uses `--snippet-tokens` tokens (runs of letters and digits) around that match. The window always holds the whole match, even if the match uses more tokens. The `<mark>` and `</mark>` tags surround the match. The `…` character marks a cut end.
 
@@ -301,7 +308,7 @@ Literal/exact-text search over source content with per-occurrence line numbers.
 
 Also accepts the shared [read-command options](#read-command-options).
 
-Output is JSON with `snapshot_id`, `query`, `ignore_case`, `results` (array of `{ document_path, start_line, start_column, end_line, end_column, line_text }` — lines 1-based, columns 0-based), `match_count` (total matches across every page, not the page size), and `next_cursor`. `match_count` is the total, not the page length — do not use it to drive a pagination loop; use `next_cursor` (a `null` `next_cursor` marks the last page). Each result is one exact occurrence, ordered by `document_path` then `start_line`/`start_column`, so the same `start_line` can be passed to `get-source --start-line=` or `navigate --file= --line=` to re-resolve the location. Occurrences do not overlap: the search resumes after the end of each match, so `match_count` equals the number of replacements of a replace-all. `--ignore-case` compares the invariant upper case of each character (`OrdinalIgnoreCase`), so non-ASCII letters match.
+Output is JSON with `snapshot_id`, `query`, `ignore_case`, `results` (array of `{ document_path, start_line, start_column, end_line, end_column, line_text }` — lines 1-based, columns 0-based), `match_count` (total matches across every page), and `next_cursor`. Each result is one exact occurrence, ordered by `document_path` then `start_line`/`start_column`, so the same `start_line` can be passed to `get-source --start-line=` or `navigate --file= --line=` to re-resolve the location. Occurrences do not overlap: the search resumes after the end of each match, so `match_count` equals the number of replacements of a replace-all. `--ignore-case` compares the invariant upper case of each character (`OrdinalIgnoreCase`), so non-ASCII letters match.
 
 ---
 
@@ -396,7 +403,7 @@ Trace the impact of a changed symbol as a set of reached symbols.
 
 Also accepts the shared [read-command options](#read-command-options).
 
-Every response carries `symbols`: the reached symbols, each with its depth, `shortest_path_count`, a `frontier` flag and a deterministic `witness_path` from the anchor (each hop includes `site_count` and up to 20 ordered `sites`). `groups` buckets those symbols by the first hop of their witness path, computed over *all* symbols before the page is cut, so the fan-out summary stays complete even when the symbol list is truncated; equal groups sort by the first-hop neighbor id: the target downstream, the source upstream. `semantic_causes` sits at the top level because it depends only on the anchor. `shortest_path_count` counts shortest symbol routes: parallel edges between two symbols (such as `Calls` and `StaticallyCalls` on a static call site) count once.
+Every response carries `symbols`: the reached symbols, each with its depth, `shortest_path_count`, a `frontier` flag and a deterministic `witness_path` from the anchor. For each hop, `site_count` gives the total number of sites at the edge's highest provenance. `sites` lists up to the first 20 of those sites in source order. `groups` buckets those symbols by the first hop of their witness path, computed over *all* symbols before the page is cut, so the fan-out summary stays complete even when the symbol list is truncated; equal groups sort by the first-hop neighbor id: the target downstream, the source upstream. `semantic_causes` sits at the top level because it depends only on the anchor. `shortest_path_count` counts shortest symbol routes: parallel edges between two symbols (such as `Calls` and `StaticallyCalls` on a static call site) count once.
 
 When a downstream traversal excludes `Declares`, the members of a type anchor are additional starting points at depth zero. A property or event anchor always adds its accessors as depth-zero starting points, whatever the edge-kind set. A witness can start at one of those points. For property and event accesses, a witness can cross to an accessor body while keeping the recorded endpoints and source location of each edge.
 
@@ -445,7 +452,7 @@ The top-level JSON records `snapshot_id`, `tool_version`, and `output_schema_ver
 
 #### Paths, topology and tier order
 
-`incoming_paths` and `outgoing_paths` hold **witness paths**, not every simple path. Lurp keeps a deterministic witness for each symbol reached within `--max-hops`. A property or event can be expanded through different accessors when the traversal reaches it through different access modes. A capsule emits the witness path of each reached symbol that no other emitted path passes through, so no emitted path is a prefix of another. A path that ends at `--max-hops` with followable edges beyond it carries `truncated: true` and `truncation_reason: "max depth reached"`. Over the budget, the capsule keeps the first three paths whole, in this order, and drops the rest (`summarized`). It never cuts a path.
+`incoming_paths` and `outgoing_paths` hold **witness paths**, not every simple path. Lurp keeps a deterministic witness for each symbol reached within `--max-hops`. A property or event can be expanded through different accessors when the traversal reaches it through different access modes. A capsule emits the witness path of each reached symbol that no other emitted path passes through, so no emitted path is a prefix of another. A path that ends at `--max-hops` with followable edges beyond it carries `truncated: true` and `truncation_reason: "max depth reached"`. For each hop, `site_count` gives the total number of sites at the edge's highest provenance. `sites` lists up to the first 20 of those sites in source order. Over the budget, the capsule keeps the first three paths whole, in this order, and drops the rest (`summarized`). It never cuts a path.
 
 Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. Outgoing paths start from the anchor and, for a type, property or event, its depth-zero members or accessors.
 
@@ -578,10 +585,9 @@ When the latest snapshot failed, `latest_failure` has `snapshot_id`, `reason_cod
 
 The manifest always carries a completeness block (`binding_incompleteness_summary`
 plus `binding_incompleteness_total`); `--detail=completeness` (or `all`) adds the
-per-document `binding_incompleteness` rows. This matches the MCP `lurp_status`
-`sections=completeness` behavior. MCP `lurp_status` `sections` uses the same union —
-`freshness`, `manifest`, `documents`, `references`, `completeness` or `all` — and an
-unknown value is a tool error (`isError: true`).
+per-document `binding_incompleteness` rows. In MCP, `lurp_status` with
+`sections=completeness` also adds those rows. See [MCP server](#mcp-server---modeserve)
+for the accepted `sections` values.
 
 Batch document freshness — checking a specific list of documents against the
 snapshot, the MCP `lurp_status` `documents`, `projects` and `max_bytes`
@@ -662,11 +668,8 @@ snapshot are returned.
 
 The JSON payload is `{ snapshot_id, symbol_id, document, kind, annotations,
 annotation_count, next_cursor, freshness }`; each annotation is `{ annotation_id, symbol_id,
-kind, value, document_path }`. `annotation_count` is the **total** number of
-annotations matching the filter across every page, not the number of items on the
-current page — do not use it to drive a pagination loop; use `next_cursor` (a
-`null` `next_cursor` marks the last page). When more results remain than
-fit on the page, `next_cursor` is set and `--output=summary` prints
+kind, value, document_path }`. `annotation_count` is the total across all pages. When more results remain than
+fit on the page, `--output=summary` prints
 `-- <shown>/<total> annotation(s); more available (--cursor)`. `--cursor` tokens
 are snapshot-scoped continuation tokens, not raw offsets. Each annotation has an `annotation_id` for `--mode=retract-annotation`.
 
@@ -723,7 +726,7 @@ symbols of kind Type, Method, Property, Field, Event with no incoming LIVE edge 
 Response carries snapshot_id, filters, incoming_edge_kinds_checked[15], type_use_edge_kinds_checked[5], live_provenance_rank[2], uncertain_provenance[4], candidate_count (total filtered universe), dead_count/uncertain_count/unresolved_count (totals across all pages), candidates[] page window with symbol_id, fqn, kind, accessibility, effective_accessibility, document_path, locations[], project_name, declaration_count, is_generated, status (proved_dead/uncertain_dead/unresolved/uncertain), reason (handler-enum: no_incoming_live_edges, binding_incompleteness, public_surface, ef_convention, serialization_convention, framework_convention, possible_dispatch, name_candidate, runtime_unknown, generated_excluded, test_harness, entry_point_convention, external_interface_implementation), uncertainties[] (descriptions that state the same fact as a capsule uncertainty share its wording), incoming_edge_summary, declaration_span {start_line, end_line} (null when the symbol has no location), plus next_cursor and freshness.
 <!-- /generated:dead-candidates:response -->
 
-`candidate_count`/`dead_count`/`uncertain_count`/`unresolved_count` are totals, not page size — do not use them to drive a loop; use `next_cursor` (`null` marks the last page, keyset over `symbol_id`). Every `reason` is a frozen handler-enum; renaming or removing a code is a contract break (bumps `CliMcpContractVersion`, see [VERSIONING.md](../VERSIONING.md)), adding a new one is not but still updates `tests/CliMcpContractSnapshotTests.cs` and this list. CLI `--output=summary` emits one line per candidate (`kind accessibility fqn document_path:start_line reason status`) plus `-- <shown>/<total> dead candidate(s) shown (proved:N uncertain:N unresolved:N total candidates:N)`, and `; more available (--cursor)` when another page exists. CLI `--output=jsonl` emits `{"type":"meta","meta":{...}}` then `{"type":"candidate","candidate":{...}}` per entry. MCP tool `lurp_dead_candidates` mirrors CLI shape: `limit, cursor, snapshot_id, project, document, kind, include_public, include_generated, include_tests` plain properties; `Description` carries the same suppression ladder as this section.
+`candidate_count`/`dead_count`/`uncertain_count`/`unresolved_count` are totals; `next_cursor` is keyset over `symbol_id`. Every `reason` is a frozen handler-enum; renaming or removing a code is a contract break (bumps `CliMcpContractVersion`, see [VERSIONING.md](../VERSIONING.md)), adding a new one is not but still updates `tests/CliMcpContractSnapshotTests.cs` and this list. CLI `--output=summary` emits one line per candidate (`kind accessibility fqn document_path:start_line reason status`) plus `-- <shown>/<total> dead candidate(s) shown (proved:N uncertain:N unresolved:N total candidates:N)`, and `; more available (--cursor)` when another page exists. CLI `--output=jsonl` emits `{"type":"meta","meta":{...}}` then `{"type":"candidate","candidate":{...}}` per entry. MCP tool `lurp_dead_candidates` mirrors CLI shape: `limit, cursor, snapshot_id, project, document, kind, include_public, include_generated, include_tests` plain properties; `Description` carries the same suppression ladder as this section.
 
 ---
 
@@ -795,12 +798,13 @@ Read commands never write to `index.db`. Every read mode, and the MCP server (at
 
 ## Environment Variables
 
-Set once (e.g. in the shell profile an agent's session inherits) and every mode below that lists `--solution=`/`--output-dir=` as required accepts the env var instead — a flag always wins if both are present.
+Set once (e.g. in the shell profile an agent's session inherits) and every mode that lists `--solution=`/`--output-dir=` as required accepts the env var instead — a flag always wins if both are present.
 
 | Variable | Purpose |
 |---|---|
 | `LURP_SOLUTION_PATH` | Equivalent to `--solution=<path>`. |
 | `LURP_OUTPUT_DIR` | Equivalent to `--output-dir=<path>`. |
+| `LURP_DEBUG` | `1` prints a full stack trace for an unexpected internal failure. |
 
 ## MCP server (`--mode=serve`)
 
@@ -809,7 +813,7 @@ is no `lurp_annotate` tool by design, and no `lurp_pin_snapshot` tool either —
 [`--mode=pin-snapshot`](#--modepin-snapshot) is CLI-only. Each tool call opens its
 own short-lived read-only connection (`Mode=ReadOnly` plus `PRAGMA query_only=ON`),
 so parallel reads use independent connections. Read tools never write to the
-database or target tree. Only `lurp_refresh` with `ack` moves the session pin.
+database or target tree.
 `lurp_index` and `lurp_retract_annotation` use separate writable connections.
 `lurp_index` indexes the solution configured at session startup (`--solution=`). See
 [`--mode=retract-annotation`](#--moderetract-annotation) for the retract semantics.
@@ -853,6 +857,8 @@ The `required` array in `inputSchema` lists the parameters each tool always need
 | `--enable-write-tools` | No | Also register the write tools `lurp_index` and `lurp_retract_annotation`. Off by default, so an agent that follows prompt-injected text cannot start an index run or delete annotations. |
 <!-- /generated:flags:serve -->
 
+**Session pin and database pin.** Two different things are both called "pinned" in this document. The MCP *session* pin is per-connection and in-memory: `McpSessionContext` resolves "latest" once at startup, and every read for that session's lifetime answers from that same snapshot, even if a background `lurp_index` produces a newer one, until `lurp_refresh` re-pins the session; only `lurp_refresh` with `ack` moves it. The *database* pin from [`--mode=pin-snapshot`](#--modepin-snapshot) is persisted, cross-session, and overrides which snapshot "latest" resolves to for every future caller — CLI or MCP — until cleared; a fresh MCP session started after a database pin is set pins itself to the pinned snapshot, since it resolves "latest" through the same pin-aware `GetLatestSnapshotId()`. Passing `snapshot_id: "latest"` resolves to the session's pinned snapshot, the same as omitting `snapshot_id`; on `lurp_diff`, either `from_snapshot` or `to_snapshot` can use `"latest"` to select the same session pin.
+
 `lurp_index` returns the same operation fields when starting, polling, and cancelling.
 It reports the snapshot the run built or reused, even when a database pin is active.
 Pass `operation_id` and `cancel: true` to request cancellation while running.
@@ -872,7 +878,7 @@ failed, the response gives the cheap-check result and the reason.
 `pin-snapshot --json` keep the same keys across branches. Inapplicable values
 are `null`.
 
-`sections` accepts `freshness`, `manifest`, `documents`, `references`,
+`lurp_status`'s `sections` accepts `freshness`, `manifest`, `documents`, `references`,
 `completeness` or `all`, comma-separated and case-insensitive; the values combine
 as a union, so `documents` returns the per-document `document_versions` map and
 `references` the full identities. An unknown value is a tool error (`isError: true`).
@@ -917,12 +923,6 @@ MCP surfaces. The CLI's `--mode=get-symbol --view=` accepts
 `summary`). Do not pass one surface's view names to the other — each validates
 against its own list.
 
-**Two different things are both called "pinned" in this document — don't conflate them.** The MCP *session* pin above is per-connection and in-memory: `McpSessionContext` resolves "latest" once at startup and every read for that session's lifetime answers from that same snapshot, even if a background `lurp_index` produces a newer one, until `lurp_refresh` re-pins the session. The *database* pin from `--mode=pin-snapshot` is persisted, cross-session, and overrides which snapshot "latest" resolves to for every future caller — CLI or MCP — until cleared. A fresh MCP session started after a database pin is set will pin itself to the pinned snapshot, since it resolves "latest" through the same pin-aware `GetLatestSnapshotId()`.
-
-Passing `snapshot_id: "latest"` resolves to the session's pinned snapshot, the
-same as omitting `snapshot_id`. On `lurp_diff`, either `from_snapshot` or
-`to_snapshot` can use `"latest"` to select the same session pin.
-
 Stdio transport is JSON-RPC pure: every non-empty stdout line parses as JSON
 and framework logs are routed to stderr.
 
@@ -958,12 +958,3 @@ Example MCP client config (stdio, global tool):
   }
 }
 ```
-
-Pin semantics: every read tool serves the snapshot pinned at startup, not
-`latest`. After any `lurp_index` completion, reads keep returning the old
-`snapshot_id` until `lurp_refresh {}` (and if `changed:true`, `lurp_refresh
-{"ack": new_id}`).
-
-## License
-
-MIT

@@ -19,15 +19,9 @@ the non-negotiable rules, and what the system explicitly does not do. It is a
 
 It loads a .NET solution through Roslyn, discovers types and dependencies,
 tracks stale semantic data, and assembles bounded context capsules for agent
-tasks. Language-version recovery runs only after a failed evaluation. It uses
-the explicit `LangVersion` if available, then the target-framework default from
-the project file or `Directory.Build.props`, and then `LatestMajor` as a fallback.
-After Roslyn opens the solution, Lurp changes C# projects in documentation mode
-`Parse` to `None`. The compiler uses `None` for projects that do not generate an
-XML documentation file. Lurp keeps `Diagnose` for projects that generate one.
-All capabilities share one
-document identity, one symbol identity, one workspace snapshot, one freshness
-model, one persistent database, and one query interface.
+tasks. All capabilities share one document identity, one symbol identity, one
+workspace snapshot, one freshness model, one persistent database, and one query
+interface.
 
 ## 2. The Product Model
 
@@ -104,6 +98,13 @@ WorkspaceLoader.LoadAsync
       → SemanticDiffStep (compare against previous snapshot)
       → SnapshotLifecycleStore.Commit
 ```
+
+Language-version recovery runs only after a failed evaluation. It uses the
+explicit `LangVersion` if available, then the target-framework default from the
+project file or `Directory.Build.props`, and then `LatestMajor` as a fallback.
+After Roslyn opens the solution, Lurp changes C# projects in documentation mode
+`Parse` to `None`. The compiler uses `None` for projects that do not generate an
+XML documentation file. Lurp keeps `Diagnose` for projects that generate one.
 
 Only the declaration stage of `CompilationFactExtractor.ExtractAll` is required.
 When it fails, or when the compilation is unreadable, the project is recorded as
@@ -222,11 +223,10 @@ Each CLI mode has its handler in `src/Handlers`, except `serve` (`McpServeHandle
 which start a background (re-)index or a retraction through a separate writer connection (see
 [CLI_REFERENCE.md](CLI_REFERENCE.md#mcp-server---modeserve)).
 
-Read commands never migrate `index.db`. They refuse a database whose schema
-version differs from `MigrationRunner.LatestVersion` (the highest migration number) and name the fix
-(`--mode=index`, or a newer Lurp). The exception is `status`, which reports
-both versions and exits 0. Only `index`, `pin-snapshot` and `lurp_index`
-migrate.
+Read commands compare the database schema version with `MigrationRunner.LatestVersion`,
+the highest migration number; see
+[Schema version of the database](CLI_REFERENCE.md#schema-version-of-the-database)
+for the refusal and migration rules.
 
 ### 5.1 Impact reachability
 
@@ -247,10 +247,7 @@ symbol-ID order, so the witness paths and the output are the same on every run.
 
 A context capsule is a bounded, evidence-backed package of relevant code
 assembled for an agent task. Built by `ContextAssembler` with tier builders
-and enforced by `CapsuleBudgetEnforcer`. Default priority order: contracts,
-direct callees, direct callers, registered implementations, relevant tests,
-second-degree context, surrounding source. The intent (`modify`, `diagnose`)
-reorders it, and a type anchor swaps `relevant_tests` and `surrounding_source`.
+and enforced by `CapsuleBudgetEnforcer`.
 
 | Intent | Tier priority order (highest to lowest) |
 |---|---|
@@ -263,25 +260,14 @@ For a type anchor, `relevant_tests` and `surrounding_source` swap positions wher
 Trim order (first dropped to last dropped; `uncertainties` is appended after the budget pass and is never counted or trimmed): `surrounding_source`, `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification`, then the remaining tiers from lowest priority up, then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget).
 
 Incoming and outgoing capsule paths use the default impact filter, which excludes
-`Declares`, `Contains` and `TestedBy`; default upstream impact uses the same filter.
-The outgoing walk starts from the anchor and its depth-zero seeds.
-The caller and test tiers share a walk from the anchor and its effective members.
-Callers at depth one appear in `direct_callers`. Callers from depth two through
-the hop limit appear in `second_degree_context`. Calls, constructions,
-method-group references (`MethodGroupRef`), reads and writes count at each hop.
-Framework entry points (`RoutesTo`, `Handles`) are kept at every hop. A `RoutesTo`
-source is a Route item with no source or location; its id is not a stored symbol
-and `--symbol=` rejects it. A dispatch
-link consumes one hop. A type capsule omits callers inside the type and its
-nested types. Tests use the minimum depth of the symbols they cover. These tiers
-sort by depth, then by symbol ID.
-
-When a tier is empty, contracts, direct callees and surrounding source check
-for binding loss in the anchor documents. Callers, tests, registrations and
-affected public surfaces check the anchor project and its transitive dependents.
-A missing binding reader leaves both scopes unobservable.
-A project-wide loss counts for the anchor documents when Lurp cannot recover
-the documents of that project. Assembly names match without regard to case.
+`Declares`, `Contains` and `TestedBy`. The caller and test tiers share a walk from
+the anchor and its effective members; the hop kinds, dispatch hops, route sources
+and tier ordering are in
+[Paths, topology and tier order](CLI_REFERENCE.md#paths-topology-and-tier-order).
+An empty tier is checked for binding loss in the anchor documents for contracts,
+direct callees and surrounding source, and in the anchor project and its transitive
+dependents for callers, tests, registrations and affected public surfaces; see
+[Reading omitted_tiers](CLI_REFERENCE.md#reading-omitted_tiers).
 
 The contracts tier shows proved interface members implemented by the anchor
 or its effective members. The registration tier uses the other runtime evidence.
@@ -359,7 +345,7 @@ entry, not a new extractor.
 
 ## 8. Non-Negotiable Design Rules
 
-1. **Read-only relationship to source**: may read, index, report consequences; must not apply fixes. Lurp loads projects through MSBuild design-time builds, but redirects their intermediates into `%LOCALAPPDATA%\lurp\<hash>\obj\<project>-<path hash>\<tfm>\` (on Linux `~/.local/share/lurp/<hash>/obj/<project>-<path hash>/<tfm>/`, under `$XDG_DATA_HOME` when it is set; `<path hash>` is MSBuild's `StableStringHash` of the project file path, so two projects with the same name do not share a folder) and their `OutputPath` into `...\obj\<project>-<path hash>\<tfm>\bin\` (through the `CustomAfterMicrosoftCommonProps` global property on `MSBuildWorkspace`. The solution's own `CustomBeforeMicrosoftCommonTargets` hook still runs), so an index run does not create or change `bin/` or `obj/` files in the target tree. MSBuild reads the evaluated `ProjectAssetsFile` from `obj/`, `artifacts/obj/<project>/`, or a custom location. A project that moves its own intermediate path or assigns that hook in its project file is reported with a warning (declared boundary `intermediate_redirect_not_applied`) and keeps its files in its own `obj/`. Lurp replaces a solution's `CustomAfterMicrosoftCommonProps` value. This replacement produces no warning. The only locations Lurp writes are its own cache/output directory, the solution lock directory (`%LOCALAPPDATA%\lurp\locks` on Windows, `$XDG_DATA_HOME/lurp/locks` on Linux, or `~/.local/share/lurp/locks` when `$XDG_DATA_HOME` is unset), the database lock file (`index.db.lock` beside the database; lock files stay after a run), and any explicit `--output-dir=`/`--output-json=` path the caller names.
+1. **Read-only relationship to source**: may read, index, report consequences; must not apply fixes. Lurp loads projects through MSBuild design-time builds, but redirects their intermediates and their `OutputPath` out of the target tree through the `CustomAfterMicrosoftCommonProps` global property on `MSBuildWorkspace`, so an index run does not create or change `bin/` or `obj/` files in the target tree. `<path hash>` is MSBuild's `StableStringHash` of the project file path, so two projects with one name do not share a folder. The solution's own `CustomBeforeMicrosoftCommonTargets` hook still runs; Lurp replaces a solution's `CustomAfterMicrosoftCommonProps` value, and this replacement produces no warning. A project that moves its own intermediate path or assigns that hook in its project file is reported with a warning (declared boundary `intermediate_redirect_not_applied`) and keeps its files in its own `obj/`. MSBuild reads the evaluated `ProjectAssetsFile` from `obj/`, `artifacts/obj/<project>/`, or a custom location. [What Lurp writes](../SECURITY.md#what-lurp-writes) lists the cache, lock and database paths; the only other location Lurp writes is any explicit `--output-dir=`/`--output-json=` path the caller names.
 2. **C#/.NET specialization**: remain Roslyn-native; do not weaken the semantic model for multiple languages.
 3. **Fact before interpretation**: record `implements MediatR.IRequest<T>`, not "query" as compiler-proved business intent.
 4. **Unknown is a valid result**: make each blind spot the strongest honest form available.

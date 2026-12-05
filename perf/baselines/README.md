@@ -4,34 +4,19 @@ Committed perf baselines for the baseline gate in `real-parity.yml`, one file pe
 (`<ImageOS>.json`). Each file is a harness result file: the `enotev2.json` from a
 `real-parity.yml` `perf-enotev2-<OS>` artifact, reviewed before it is committed.
 
-`real-parity.yml` pins the runner labels:
+The gate, its runner-label pins, its comparison rules, and its tool version warnings are in
+[scripts/perf/README.md](../../scripts/perf/README.md#baseline-gate). For the byte values,
+the schema 1 range, and the whole-MiB display value, see
+[Peak working set](../../scripts/perf/README.md#peak-working-set).
 
-| Matrix label | `ImageOS` | Baseline file |
-|---|---|---|
-| `windows-2025-vs2026` | `win25-vs2026` | `win25-vs2026.json` |
-| `ubuntu-26.04` | `ubuntu26` | `ubuntu26.json` |
+Put each baseline refresh in its own reviewed commit.
 
-The baseline key is the runner OS only. `ImageVersion` changes about once a week on hosted
-runners and is ignored (a different value only warns), so the file does not need a weekly
-update. The workflow checks the `ImageOS` value against the pinned label. A new runner OS has
-no baseline and fails the gate until one is committed.
-
-A refreshed baseline records `peak_working_set_bytes` and `schema_version` 2. The gate uses
-those exact bytes for the 1.25 memory comparison. `peak_working_set_mb` is a derived display
-value only. A file with `schema_version` 1 stores whole MiB only. The gate cannot prove a
-near-limit pass from that file, so it keeps the gate closed and asks for a refresh. Do not
-derive an exact byte value from a schema 1 file.
-
-The gate warns when the tools differ by a major version or by more than one minor
-version. Replace the baseline in its own reviewed commit when this warning appears.
-
-A baseline update gets its own reviewed commit. Collect both artifacts with a successful
-`measure_only` run of `real-parity.yml`. This run keeps R1, integrity, recall, and performance
-measurement enabled. It skips the baseline gate and the job that writes the release records.
-
-The old Windows file measured Lurp 2.0.0. The proposed Windows comparison with 3.6.1 used
-the wrong baseline version. Local measurements on one machine showed a lower peak with
-4.0.0 than with either earlier version for `context.maxhops6.middle`.
+For a baseline refresh, dispatch `real-parity.yml` with `-f measure_only=true`. Both runner
+legs still run R1, integrity, recall, and performance measurement. The workflow skips the
+baseline comparison, commit status, and attestation, so the run cannot qualify a release.
+Use a dispatch ref with a SHA outside `main` to keep its job checks off `main`. Set `sha` to
+the `main` commit that provides the CI package. Download `enotev2.json` from each
+`perf-enotev2-<OS>` artifact.
 
 Before accepting either artifact, check the runner and solution pin.
 Require schema 2 and valid byte samples for every measured operation. To check the hard caps
@@ -39,6 +24,3 @@ on all candidate operations, pass the same artifact path to `--baseline` and `--
 Expect exit 1 with the self-check as the only failure. Review the time warnings. Stop on any
 other failure. Run real parity again with the reviewed baselines. The release still requires
 a passing gate on that commit.
-
-See [scripts/perf/README.md](../../scripts/perf/README.md#baseline-gate) for the gate behaviour
-and the limits.

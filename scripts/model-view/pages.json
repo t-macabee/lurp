@@ -1,6 +1,7 @@
 {
   "pages": [
     { "file": "MODEL_VIEW.html", "label": "eNoteV2" },
-    { "file": "MODEL_VIEW_CLEAN_ARCHITECTURE.html", "label": "CleanArchitecture" }
+    { "file": "MODEL_VIEW_CLEAN_ARCHITECTURE.html", "label": "CleanArchitecture" },
+    { "file": "MODEL_VIEW_LURP.html", "label": "Lurp" }
   ]
 }

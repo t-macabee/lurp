@@ -51,9 +51,9 @@ attribute APIs. NuGet and GitHub Actions updates are watched by
 
 - `src/`: the tool. `Lurp` Exe (Program.cs, Handlers/, Workspace/, Adapters/), and `Lurp.Storage` Lib (Storage/ with `PathNormalizer.cs`, Migrations/). `src/Mcp/` holds the MCP server and tools (`McpServeHandler.cs`, `Tools/`), `src/Shared/` the FQN/symbol-ID helpers (`FqnNormalizer.cs`, `SymbolIdFactory.cs`), and `src/Helpers/` the compilation helper (`CompilationHelper.cs`).
 - `tests/`: the `Lurp.Tests` project (xunit).
-- `docs/`: [ARCHITECTURE.md](docs/ARCHITECTURE.md), [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), the release notes `docs/RELEASE_NOTES_<version>.md` (listed in [README.md](README.md#documentation--license)) and the point-in-time demo pages `MODEL_VIEW.html` and `MODEL_VIEW_CLEAN_ARCHITECTURE.html` (generated, see `scripts/model-view/`).
+- `docs/`: [ARCHITECTURE.md](docs/ARCHITECTURE.md), [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), the release notes `docs/RELEASE_NOTES_<version>.md` (listed in [README.md](README.md#documentation--license)) and the point-in-time demo pages `MODEL_VIEW*.html` listed in `scripts/model-view/pages.json` (generated, see `scripts/model-view/`).
 - `notes/`: internal evidence log ([TRUST_KERNEL.md](notes/TRUST_KERNEL.md)).
-- `scripts/`: convergence verification scripts (`r1-*`), the `ci/` helper module (`LurpCi.psm1`, `LurpCi.Tests.ps1`), the `parity/` harness (`gate/`, `oracle-b/`, `shared/`), the `perf/` generator and harness (`gen/`, `harness/`), the `smoke/` scripts, and the `MODEL_VIEW.html` generator (`model-view/`).
+- `scripts/`: the convergence, parity, smoke, performance and model-view tooling; each folder is described in [scripts/README.md](scripts/README.md).
 - Top level: `parity/targets.json`, `perf/baselines/`, and `.github/workflows/` (`ci`, `codeql`, `perf-gate`, `real-parity`, `release`).
 
 ## Conventions
@@ -64,21 +64,10 @@ attribute APIs. NuGet and GitHub Actions updates are watched by
 
 ## CLI/MCP contract versioning
 
-Lurp's DB schema is versioned by its migrations: `MigrationRunner.LatestVersion` is the highest migration number (the
-migrations are tested by `SchemaMigrationRoundTripTests`). The equivalent for the CLI/MCP surface that
-other agents integrate against is `VersionConstants.CliMcpContractVersion`
-(`src/Workspace/VersionConstants.cs`), exposed in `status --json` as `contract_version`
-and in the MCP `lurp_status` envelope/detail. See [VERSIONING.md](VERSIONING.md) for the
-full policy.
+What counts as breaking or non-breaking, and the tests that enforce it, are in
+[VERSIONING.md](VERSIONING.md).
 
-Short rule: **breaking** = removing a mode/flag/tool param, renaming/changing the type
-of a JSON field, or changing default behavior → bump `CliMcpContractVersion`. **Non-breaking**
-= adding a new optional flag, new mode, or new additive JSON field/tool param → keep the
-version but update the snapshot. Either way, any change to `Program.ModeRegistry`
-(`src/Program.cs`) or `src/Mcp/Tools/*.cs` must update `tests/CliMcpContractSnapshotTests.cs`;
-the test snapshot makes surface changes a visible, deliberate diff.
-
-A second snapshot covers the JSON/JSONL *shape* (field paths and types) of every CLI mode
+A shape snapshot covers the JSON/JSONL *shape* (field paths and types) of every CLI mode
 and MCP tool: `tests/OutputContractSnapshotTests.cs` compares against
 `tests/Snapshots/output-contract.txt`. On a mismatch the test writes
 `tests/Snapshots/output-contract.actual.txt` (gitignored) and fails with the diff. Review
@@ -115,6 +104,8 @@ $env:LURP_UPDATE_DOCS = '1'; dotnet test tests/Lurp.Tests.csproj --filter "Fully
    `scripts/model-view/pages.json` lists, from a clean clone at the commit that the
    README names (for eNoteV2, the commit in `parity/targets.json`). Use the commands
    in `scripts/README.md`. Update the README line of each page.
+   A release commit cannot embed its own SHA, so clone the commit before the release
+   commit for `MODEL_VIEW_LURP.html`, and name that commit in its README line.
    `ModelViewStampTests` fails until each line and its page agree.
    At every release, refresh the eNoteV2 samples from a clean clone at the commit in
    `parity/targets.json`. These samples are the README worked example, the README
@@ -130,12 +121,7 @@ gh workflow run real-parity.yml -f sha=<sha>
 
 A pass needs both legs (Windows and Linux) and writes the `real-parity` status and an attestation.
 
-For a baseline refresh, dispatch with `-f measure_only=true`. R1, integrity, recall, and
-performance measurement still run. The workflow uploads the perf results and skips the
-baseline comparison, commit status, and attestation. GitHub attaches job checks to the
-dispatch ref's SHA. Use a separate ref with a different SHA to keep these checks off `main`.
-Use the `main` commit SHA as the `sha` input to select its CI package. A measurement run
-cannot qualify a release.
+A baseline refresh is described in [perf/baselines/README.md](perf/baselines/README.md).
 
 4. Optional dry run. It checks every step and stops before the push:
 
