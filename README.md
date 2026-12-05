@@ -192,10 +192,8 @@ Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- 
 [Documentation & license](#documentation--license). `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
-that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)). Roadmap: surfacing the
-per-symbol TFM set in reads and richer DI parameter-type matching are postponed
-by design (see
-[Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed)).
+that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
+Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
 
 ## MCP server
 

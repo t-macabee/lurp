@@ -378,6 +378,11 @@ Show semantic changes between two snapshots.
 
 Output is JSON: `from_snapshot`, `to_snapshot`, `change_count`, `skipped_comparisons` and `changes[]` (`change_id`, `change_type`, `symbol_id`, `detail`, `created_at_utc`). The fields of `detail` depend on `change_type`: `edge_added` and `edge_removed` carry `source`, `target` and `kind`; `edge_location_changed` carries `source`, `target`, `kind`, `before` and `after` spans; for `attribute_changed`, an absent `attributes` key means an empty list. `--output=` is not accepted.
 
+The CLI requires concrete snapshot IDs. It returns all changes in one response.
+MCP `lurp_diff` accepts `"latest"` for either snapshot. It returns up to 100
+changes per page by default. Use `limit` to set the page size. Pass
+`next_cursor` as `cursor` to get the next page.
+
 ---
 
 ### `--mode=impact`

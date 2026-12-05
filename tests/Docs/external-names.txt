@@ -14,7 +14,7 @@ ICurrentUserService.UserId | eNoteV2 symbol of a dated live verification
 IStudentContext.GetCurrentStudentIdAsync | eNoteV2 symbol of a dated live verification
 ImpactTraverser | removed in 2.0.0; the trust kernel names it as history
 SearchStore | removed on 2026-08-05; the trust kernel names it as history
-GeneratorDriver | Roslyn API that Lurp does not use (source generators are not run)
+GeneratorDriver | Roslyn API named as history in TRUST_KERNEL.md (source generators run through Roslyn since 4.3.0)
 DefaultApplicationModelProvider.IsAction | ASP.NET Core API whose action rule the adapter copies
 GlobalUsings.g.cs | file name that the SDK GenerateGlobalUsings target writes into a project's intermediate directory
 HttpRequest.ReadFromJsonAsync | ASP.NET Core API (Microsoft.AspNetCore.Http.HttpRequestJsonExtensions) that the Serialization adapter reads as a serializer entry point

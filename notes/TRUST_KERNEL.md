@@ -40,7 +40,7 @@ cited below. Evidence cites git commits and named tests directly.
 | 7: Migrate dirty state, fingerprints, diagnostics, facts out of JSON | Done | SQLite-only; sole remaining `--output-json=` is a documented one-way export |
 | 8: Facts-table decision | Done | Facts table rejected; attributes stay in `metadata_json` |
 | 9 | Not applicable | Conditional on order 8; not approved |
-| 10: Generated-code discovery | Done | All generated files under `obj/`, out of index scope |
+| 10: Generated-code discovery | Done | The index previously excluded all generated files under `obj/`. D37 superseded this decision in 4.3.0. The index now includes source-generator output and intermediate compile items that MSBuild writes. |
 | 11: Generated-code provenance | Done | Used existing plumbing; end-to-end `.g.cs` proof live in `GeneratedCodeProvenanceTests` |
 | 12: Phase 9/10 gap audit | Done | Backlog in "Order 12 findings" below; four `SemanticDiffer` `SignatureFormat` characterization tests live |
 | 13: Phase 9/10 implementation | Done | `OperationShapeExtractor` records resolved operators/casts as `Calls` (a syntax extractor did until P2-S03); covered by `GoldenEdgeTests` + parity tests |
@@ -50,7 +50,7 @@ cited below. Evidence cites git commits and named tests directly.
 | MCP Phase | Description | Status | Evidence |
 |---|---|---|---|
 | 1 | Read surface (`lurp_context` via MCP) | ✅ COMPLETE | `McpServeHandler`, `ContextTool`, `tests/Mcp/McpContextTests.cs` |
-| 2 | Full read parity (`search`, `find_symbol`, `get_source`, etc.) | ✅ COMPLETE | Dated: 13 tools on 2026-08-17. Current: 16 read tools; `lurp_index` and `lurp_retract_annotation` only with `--enable-write-tools` (see CLI_REFERENCE.md). `SearchTool`, `FindSymbolTool`, `GetSourceTool`, `GetSymbolTool`, `NavigateTool`, `ImpactTool`, `DiffTool`, `AnnotationsTool`, `TimingsTool` (`lurp_timings` parity with `--mode=timings --output=json`, `tests/Mcp/McpTimingsTests.cs`, `McpParityTests.Timings_Parity_WithCliJson`). MCP reads open read-only connections (`Mode=ReadOnly` plus `PRAGMA query_only=ON`, `src/Storage/SqliteIndexStore.cs:OpenReadOnly`); annotation *creation* remains CLI-only (`tests/Mcp/McpAnnotationsTests.Annotate_Gated_ReadOnly`), while retraction is available as `lurp_retract_annotation` when serve runs with `--enable-write-tools`. Stdio purity: `McpServeHandler` `ConsoleLoggerOptions.LogToStandardErrorThreshold = LogLevel.Trace` + `IOutputSink` plumbing, enforced by `tests/Mcp/McpStdioPurityTests.cs`. |
+| 2 | Full read parity (`search`, `find_symbol`, `get_source`, etc.) | ✅ COMPLETE | Dated: 13 tools on 2026-08-17. Current: 16 read tools; `lurp_index` and `lurp_retract_annotation` only with `--enable-write-tools` (see CLI_REFERENCE.md). `SearchTool`, `FindSymbolTool`, `GetSourceTool`, `GetSymbolTool`, `NavigateTool`, `ImpactTool`, `DiffTool`, `AnnotationsTool`, `TimingsTool` (`lurp_timings` parity with `--mode=timings --json`, `tests/Mcp/McpTimingsTests.cs`, `McpParityTests.Timings_Parity_WithCliJson`). MCP reads open read-only connections (`Mode=ReadOnly` plus `PRAGMA query_only=ON`, `src/Storage/SqliteIndexStore.cs:OpenReadOnly`); annotation *creation* remains CLI-only (`tests/Mcp/McpAnnotationsTests.Annotate_Gated_ReadOnly`), while retraction is available as `lurp_retract_annotation` when serve runs with `--enable-write-tools`. Stdio purity: `McpServeHandler` `ConsoleLoggerOptions.LogToStandardErrorThreshold = LogLevel.Trace` + `IOutputSink` plumbing, enforced by `tests/Mcp/McpStdioPurityTests.cs`. |
 | 3 | Freshness contract (`lurp_status`, `lurp_refresh`, pin hardening) | ✅ COMPLETE | Commit `dfa3b6f`; `StatusTool`, `RefreshTool`, `McpSessionContext` pin logic, `tests/Mcp/McpStatusTests.cs`, `McpRefreshTests.cs`, `McpPinningTests.cs`. `--mode=serve` requires existing snapshot at startup, `McpSessionContext.Create` throws `ERROR: No snapshots found in the database` if `GetLatestSnapshotId()` is null; it does not bootstrap a fresh index |
 | 4 | Push-button index (`lurp_index` with progress/cancel/refresh hookup) | ✅ COMPLETE | `McpIndexSessionState` (`src/Mcp/McpIndexSessionState.cs`), `IndexTool` (`src/Mcp/Tools/IndexTool.cs`) Option B (in-process `IndexRunner.RunAsync` + `IOutputSink` + `CancellationToken`), `McpServeHandler` wiring, `McpErrorMapper` `workspace_unreadable`/`restore_required` structured data, `tests/Mcp/McpIndexTests.cs`, manual validation per §4.11 of commit `175e52d` |
 
@@ -85,7 +85,7 @@ cited below. Evidence cites git commits and named tests directly.
 | String literal naming a runtime binding target | `ReflectionNameCandidate` | `StringLiteralReflectionExtractor` + `ReflectionSinkPatterns` | `GoldenReflectionTests` (`TypeGetProperty_WithoutKnownType_EmitsAllMatchingMembersInSymbolIdOrder`, `PropertyChangedEventArgs_LimitsCandidateToContainingType`, `ForeignKeyAndInverseProperty_LimitCandidatesToContainingType`; rejections `BareStringLiteral_DoesNotEmitCandidate`, `JsonElementGetProperty_DoesNotEmitCandidate`) |
 | Runtime-unknown reflection | `ReflectionTargetUnknown` | `UnknownPatternReflectionExtractor` | `GoldenReflectionTests` (`ReflectionEdges_AreOwnedByTheMemberThatRunsTheCode`, `RuntimeNameApis_AreSinksByTheirBoundMethod`) |
 
-All in `src/Workspace/`, registered as `"reflection-v4"`, covered by `GoldenReflectionTests.cs`; integrated with `UncertaintyDetector`. A name literal is recorded only as the name argument of a runtime name-binding API or a framework name API. `ReflectionSinkPatterns` identifies a runtime API by the method that the call binds, not by a name in the syntax: the `System.Type` member lookups, `Type.GetInterface`, `GetRuntimeMethod` and the other `RuntimeReflectionExtensions` lookups, the `GetDeclared*` lookups of `TypeInfo`, and `Type.GetType`/`Assembly.GetType`/`Activator.CreateInstance` (a namespace-qualified type name). The framework APIs are `PropertyChanged`/`[CallerMemberName]`, EF Core string APIs, binding attributes and MVC action names. The name matches ordinally (it ignores case only when the call passes a constant `IgnoreCase`), binds only the member kind of the API, and looks in the known type and its base types. Other literals are rejected.
+All in `src/Workspace/`, versioned by `ExtractorConstants.ReflectionExtractor` (see `tests/Snapshots/extractor-versions.txt`), covered by `GoldenReflectionTests.cs`; integrated with `UncertaintyDetector`. A name literal is recorded only as the name argument of a runtime name-binding API or a framework name API. `ReflectionSinkPatterns` identifies a runtime API by the method that the call binds, not by a name in the syntax: the `System.Type` member lookups, `Type.GetInterface`, `GetRuntimeMethod` and the other `RuntimeReflectionExtensions` lookups, the `GetDeclared*` lookups of `TypeInfo`, and `Type.GetType`/`Assembly.GetType`/`Activator.CreateInstance` (a namespace-qualified type name). The framework APIs are `PropertyChanged`/`[CallerMemberName]`, EF Core string APIs, binding attributes and MVC action names. The name matches ordinally (it ignores case only when the call passes a constant `IgnoreCase`), binds only the member kind of the API, and looks in the known type and its base types. Other literals are rejected.
 
 ### Phase 15 verification: Context Capsules
 
@@ -229,28 +229,25 @@ describe the current limits.
 
 ---
 
-## Open findings for follow-up
+## Findings log
 
 1. **`search` → `context`/`impact` round-trip.** Resolved 2026-08-07 (`d63d251`): bare FQN/doc-comment ID accepted; `ContextRequest.Bind` resolves every symbol argument to its canonical form through `HandlerBootstrap.ResolveSymbolArg`.
 2. **`impact --output=summary` names symbol IDs, not human-readable names.** Resolved: the summary resolves each ID to its fully-qualified name (`ImpactHandler.MakeNameResolver`), with the doc-comment ID as fallback for symbols outside the snapshot.
-3. **`ContextBudgeter` tier costing source-only.** Low severity; `CapsuleBudgetEnforcer` re-measures and is authoritative.
+3. **`ContextBudgeter` tier costing.** `ContextBudgeter` costs a source-bearing item by its source length. It costs a path-only item by a fixed framing constant (`ContextAssembler.EstimateTokens`, `PathOnlyFramingChars`). `CapsuleBudgetEnforcer` re-measures the capsule and is authoritative.
 4. **Capsule budget defaults exhaust quickly on type-level anchors.** `--content-budget=4000` zeroes `directCallers`/`relevantTests` on a 12-method service. Resolved: the default is kind-aware (8000, or 16000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted; `ContextRequest.DefaultTypeAnchorBudget`, `ContextTool`), and `--tier=` refetches any `budget_exhausted` tier unbudgeted.
 5. **`estimatedTokens` vs `estimatedArtifactTokens` differ ~2×.** Documented design choice; not reopened. Both are a model-neutral size hint (characters ÷ 3), not a token count for any model. The divisor was set once from OpenAI (3.82–4.08) and DeepSeek (3.17–3.51) measurements on eNoteV2 capsules; Lurp ships no tokenizer (T10, 2026-10-02).
-6. **Temporary capsule-output artifacts stale/pre-fix.** Regenerate before judging output quality.
-7. **`EffectiveSymbolIds` design question.** As of release 4.0.0, the contracts tier shows proved interface members implemented by the anchor or its effective members. The upstream walk treats each dispatch source as an intermediate. A caller through that source takes at least two hops and carries an indirect dispatch claim.
-8. **MusicLibrary dispatch reproduction deferred.** Externally blocked; recorded.
-9. **`impact` default `--max-depth=10` unbounded BFS.** Resolved 2026-08-07 (default→3).
-10. **Incremental `binding_incompleteness.occurrence_count` undercount (REAL parity bug).** CLOSED 2026-08-11 (R6); regression `ScenarioR6_BindingIncompleteness_IncrementalCarryForward`.
-11. **`--mode=timings` does not honor `--snapshot=latest`.** Resolved 2026-10-02: `TimingsHandler.Run` resolves through `HandlerBootstrap.ResolveSnapshotId` for both branches; regression `CliExitSmokeTests.Timings_SnapshotLatest_ResolvesToLatestSnapshot`.
+6. **`EffectiveSymbolIds` design question.** Resolved (4.0.0): the contracts tier shows proved interface members implemented by the anchor or its effective members. The upstream walk treats each dispatch source as an intermediate. A caller through that source takes at least two hops and carries an indirect dispatch claim.
+7. **MusicLibrary dispatch reproduction deferred.** Externally blocked; recorded.
+8. **`impact` default `--max-depth=10` unbounded BFS.** Resolved 2026-08-07 (default→3).
+9. **Incremental `binding_incompleteness.occurrence_count` undercount (REAL parity bug).** CLOSED 2026-08-11 (R6); regression `ScenarioR6_BindingIncompleteness_IncrementalCarryForward`.
+10. **`--mode=timings` does not honor `--snapshot=latest`.** Resolved 2026-10-02: `TimingsHandler.Run` resolves through `HandlerBootstrap.ResolveSnapshotId` for both branches; regression `CliExitSmokeTests.Timings_SnapshotLatest_ResolvesToLatestSnapshot`.
 
 ---
 
 ## Explicitly postponed
 
-- Multi-TFM per-framework indexing.
-- DI adapter matching by parameter type instead of containing-type name.
+- Surfacing per-symbol TFM sets in CLI and MCP reads (see `multi_target_union` in `docs/ARCHITECTURE.md`).
 - Concurrency, daemon, or server architecture beyond the MCP stdio server.
-- Explicit source-generator execution with a `GeneratorDriver`.
 
 ## Declared boundaries registry (capsule audit Task 7)
 

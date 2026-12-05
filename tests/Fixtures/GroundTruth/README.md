@@ -1,4 +1,4 @@
-# Ground-truth fixtures (audit Phase 5)
+# Ground-truth fixtures
 
 Committed, indexable source corpora for the ground-truth tests. Consumers:
 `TargetTreeIntegrityTests` checks that the CLI and MCP surface leave the
@@ -48,8 +48,8 @@ are committed. Index output belongs outside the fixture tree.
   same form and with the same rules as the CallShapes golden. Its facts are the
   union over the net9.0 and net10.0 compilations.
 - `NonCSharp/NonCSharp.slnx` — one C# project plus the VB project. A full index
-  skips the VB project and prints the `non_csharp_projects` boundary warning
-  (audit B6/Q12b). `CrossProjectBoundaryTests` runs this through the CLI.
+  skips the VB project and prints the `non_csharp_projects` boundary warning.
+  `CrossProjectBoundaryTests` runs this through the CLI.
 - `ExtractorGate/` — Fixture 3: the corpus of the extractor version gate
   (`ExtractorVersionGateTests`). `ExtractorGate.App` holds one shape for
   each framework adapter (controller and `UseMiddleware` middleware, DI
@@ -82,6 +82,14 @@ are committed. Index output belongs outside the fixture tree.
   `DocsOn` enables XML documentation output. `DocsOff` uses the compiler default.
   The compiler emits one OpenAPI documentation cache entry for `DocsOn` and zero
   for `DocsOff`.
+- `MinimalApis/` has a `Web` project and an `Endpoints` library. It covers
+  direct, grouped and cross-project endpoint registrations, endpoint filters
+  and MVC routes. `MinimalApiRouteTests` indexes it and checks the expected
+  routes. See [Minimal API routes](#minimal-api-routes).
+- `MinimalApisFallback/` has two callers of `Leaf.MakeGroup` in `Endpoints`.
+  The `Web` project calls one of them through `Facade`. `MinimalApiRouteTests`
+  uses this fixture to check route widening. See
+  [Minimal API routes](#minimal-api-routes).
 - `Directory.Build.props` — turns analyzers and warnings-as-errors off for these
   projects only: the fixtures deliberately use instance members a consumer
   pattern requires, public fields, and other shapes the repo rule set flags.
@@ -128,10 +136,8 @@ its inputs. The corpora have no Razor markup inputs.
 
 ## Minimal API routes
 
-`MinimalApis` covers direct, grouped, and cross-project endpoint registrations,
-endpoint filters, and MVC routes. `MinimalApisFallback` has two callers of
-`Leaf.MakeGroup` in `Endpoints`. The `Web` project calls one of them through
-`Facade`. Change the `"/before"` constant in `Leaf.cs` to test project widening.
+`MinimalApiRouteTests` covers both fixtures. Change the `"/before"` constant in
+`Leaf.cs` to test project widening.
 
 Both solutions restored on scratch copies with all NuGet sources disabled.
 On a fresh copy of `MinimalApis`, run this command from the solution directory
@@ -143,27 +149,19 @@ dotnet run --project Web -p:EnableRequestDelegateGenerator=false -- --lurp-endpo
 
 Each line gives the raw route template, HTTP methods, handler, and order,
 separated by tabs. A `-` in the handler field means there is no method metadata.
-The run produced 29 lines. Each line matched the path and method set in the
-Design section 6 oracle table. The table below records the comparison in
-output order.
+The run produced 29 lines. `MinimalApiRouteTests.Routes` in
+`tests/MinimalApiRouteTests.cs` holds the 29 expected routes.
+`MinimalApiRouteTests.A1_RoutesMatchTheDesignAndRuntimeOracle` checks them
+against the output of the command above.
 
-| Output lines | Design rows, in output order |
-| --- | --- |
-| 1–4 | R15, R16, R17, R20 |
-| 5–9 | R1, R2, R3, R4, R5 |
-| 10–13 | R6, R7, R8, R9 |
-| 14–18 | R10, R11, R12, R13, R14 |
-| 19–22 | R21, R25, R18, R19 |
-| 23–27 | R22 GET, R22 DELETE, R23 GET, R23 DELETE, R24 |
-| 28–29 | R26, R27 |
-
-R8 reported `Handlers.SecondChoice`. R14 had no method metadata. R10 and R11
-had order `2147483647`. All other lines had order `0`.
+`Handlers.SecondChoice` handled `GET /changing`. The `GET /raw` line had no
+method metadata. Both `MapFallback` routes had order `2147483647`. All other
+lines had order `0`.
 
 ## Measured while building the corpus (2026-10-03, local Release build)
 
-Recorded before the Phase 7 fixes; only the items needed to review the golden are
-repeated in its `notes`. Status after Phase 7:
+Later changes fixed these defects. The golden `notes` keep the details
+necessary for review.
 
 - A VB project in the solution hard-failed a full index. Fixed: it is skipped
   with a boundary warning.
@@ -173,5 +171,5 @@ repeated in its `notes`. Status after Phase 7:
 - A C# 14 extension block call binds to a compiler-generated nested symbol and
   emitted no `ExtensionReceiver` edge. Fixed: `SymbolIdFactory` normalizes block
   extension members to the declared member.
-- A dynamic invocation produces `unsupported_syntax` binding-incompleteness rows
-  and no edge; `CoreApi.DynamicTarget()` still produces its normal `Calls` edge.
+A dynamic invocation produces `unsupported_syntax` binding-incompleteness rows
+and no edge. A direct call to `CoreApi.DynamicTarget()` produces a `Calls` edge.
