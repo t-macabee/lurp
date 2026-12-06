@@ -203,7 +203,7 @@ public static class IndexRunner
             // Step: Full Extraction Loop (compilation load + fact extraction + db writes)
             var swExtract = Stopwatch.StartNew();
             var allEdges = new List<EdgeRecord>();
-            var compilations = new List<(Project Project, Compilation Compilation)>();
+            var excludedByProject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             var blindProjects = new List<string>(workspaceInfo.UnloadedProjects);
             var extractedProjects = 0;
 
@@ -229,7 +229,11 @@ public static class IndexRunner
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var projectName = project.Name;
-                compilations.Add((project, compilation));
+
+                // Collected for every compilation, a blind or failing one included, so the
+                // orphan filter can bucket edges to symbols of excluded documents.
+                if (workspaceInfo.ExcludedDocuments.ContainsKey(project.Id))
+                    await ExcludedDocumentSymbols.CollectIntoAsync(excludedByProject, project, compilation, workspaceInfo, cancellationToken);
 
                 sink.Write($"  [{projectName}] ");
 
@@ -281,7 +285,21 @@ public static class IndexRunner
                 sink.WriteLine($"{result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
             }
 
-            totalEdges = store.SaveEdges(buildSnapshotId, allEdges);
+            // Step: drop the relations with an endpoint outside the snapshot before any edge
+            // row is written, so a full index deletes no edge. It runs before the semantic
+            // diff, in the same phase order as the incremental cleanup.
+            swExtract.Stop();
+            var swOrphans = Stopwatch.StartNew();
+            cancellationToken.ThrowIfCancellationRequested();
+            store.SaveExcludedSymbols(buildSnapshotId, excludedByProject);
+            var excludedSymbolIds = excludedByProject.Values.SelectMany(static symbols => symbols).ToHashSet(StringComparer.Ordinal);
+            var edgeBatch = store.FilterFullIndexEdges(buildSnapshotId, allEdges, excludedSymbolIds);
+            swOrphans.Stop();
+            swExtract.Start();
+
+            store.SaveFilteredEdges(buildSnapshotId, edgeBatch);
+            totalEdges = edgeBatch.RelationsAfterDedup;
+            var orphanEdgesDropped = edgeBatch.Dropped;
             if (allAnnotations.Count > 0)
                 store.SaveAnnotations(buildSnapshotId, allAnnotations);
 
@@ -311,25 +329,9 @@ public static class IndexRunner
 
             swExtract.Stop();
             timings.Add(new SnapshotTimingRow("extraction_loop", swExtract.ElapsedMilliseconds));
+            timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.OrphanEdgeCleanup, swOrphans.ElapsedMilliseconds));
 
             var previousManifest = store.LoadSelectedLatestSnapshot(workspaceId, excludedSnapshotId: snapshotIdStr);
-
-            // Step: Remove edges targeting symbols not declared in this snapshot
-            // Runs before the semantic diff so the diff compares the new snapshot's
-            // post-cleanup edge set against the previous snapshot's post-cleanup set,
-            // matching the incremental path's phase order.
-            var swOrphans = Stopwatch.StartNew();
-            cancellationToken.ThrowIfCancellationRequested();
-            var excludedByProject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            foreach (var (project, compilation) in compilations)
-                if (workspaceInfo.ExcludedDocuments.ContainsKey(project.Id))
-                    await ExcludedDocumentSymbols.CollectIntoAsync(excludedByProject, project, compilation, workspaceInfo, cancellationToken);
-            store.SaveExcludedSymbols(buildSnapshotId, excludedByProject);
-            var excludedSymbolIds = excludedByProject.Values.SelectMany(static symbols => symbols).ToHashSet(StringComparer.Ordinal);
-            var orphanEdgesDropped = store.DeleteOrphanEdges(buildSnapshotId, excludedSymbolIds);
-            store.PruneSnapshotGraphNodes(buildSnapshotId);
-            swOrphans.Stop();
-            timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.OrphanEdgeCleanup, swOrphans.ElapsedMilliseconds));
 
             (string FromSnapshotId, IReadOnlyList<SemanticChange> Changes)? pendingChanges = null;
             if (!skipDiff && previousManifest != null)

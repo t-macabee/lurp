@@ -626,6 +626,18 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.SaveEdges(snapshotId, edges);
     }
 
+    public FilteredEdgeBatch FilterFullIndexEdges(string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds)
+    {
+        EnsureOpen();
+        return _edgeOps!.FilterFullIndexEdges(snapshotId, edges, excludedSymbolIds);
+    }
+
+    public void SaveFilteredEdges(string snapshotId, FilteredEdgeBatch batch)
+    {
+        EnsureOpen();
+        _edgeOps!.SaveFilteredEdges(snapshotId, batch);
+    }
+
     public void SaveDiagnostics(string snapshotId, IEnumerable<DiagnosticRecord> diagnostics)
     {
         EnsureOpen();

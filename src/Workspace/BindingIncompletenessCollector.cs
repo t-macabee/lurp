@@ -34,7 +34,7 @@ public sealed class BindingIncompletenessCollector(string projectName, EdgeLocat
     /// <summary>
     ///     Records a resolved binding whose target lives in an assembly outside the
     ///     compilation. Such targets are never declared in the snapshot, so the edge
-    ///     emitted for them is filtered by the snapshot filter (DeleteOrphanEdges)
+    ///     emitted for them is dropped by the orphan filter (OrphanEdgeClassifier)
     ///     and the relation is absent from the persisted graph. Counting the filtered
     ///     target is the §5.5 honest form: consumers can distinguish "no edge because
     ///     the target is external" from "no edge because nothing was resolved".

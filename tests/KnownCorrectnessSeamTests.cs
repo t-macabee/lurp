@@ -44,7 +44,7 @@ public sealed class KnownCorrectnessSeamTests : InMemoryTestBase
 
         // The constructed base Base<int> is normalized to the declared
         // definition Base<T>, whose symbol is a snapshot member — so the
-        // DeleteOrphanEdges filter keeps the edge rather than dropping it as
+        // orphan filter keeps the edge rather than dropping it as
         // an unmatched generic instantiation.
         var edge = extraction.SingleEdge("Inherits", "global::N.Derived", "global::N.Base<T>");
         Assert.Equal(Provenance.CompilerProved, edge.Provenance);

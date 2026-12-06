@@ -33,6 +33,26 @@ full ladder. The tool's `outputSchema` declares the response fields. The
 classification, the parameters and the response do not change. The full
 ladder and response text in `docs/CLI_REFERENCE.md` do not change.
 
+## A full index writes no orphan edge
+
+A full index now removes the relations that have an endpoint outside the
+snapshot before it writes the edges. Before, it wrote every relation and its
+sites, and then deleted the orphan relations. Those deletes left free pages
+in the database. The stored graph, the printed relation counts and the
+`edges_dropped_outside_snapshot_scope` buckets do not change. An incremental
+index still deletes the orphan relations that it copies forward. Both index
+paths now use the same classification rules.
+
+On a cold full index of `Lurp.slnx`, the database has 36,733 pages and 10
+free pages. Before, it had 64,551 pages and 23,123 free pages.
+
+The full-index timing rows measure different work:
+
+- `orphan_edge_cleanup` measures the excluded-symbol save, the edge collapse
+  and the orphan classification.
+- `extraction_loop` now includes the collection of excluded-document symbols.
+  It writes only the relations that remain.
+
 ## Versions
 
 | Component | 4.3.0 | 4.4.0 |

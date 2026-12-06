@@ -15,7 +15,7 @@ internal static class SymbolIdFactory
         // Normalize constructed symbols (closed generics like ReferenceCrudController<X,Y,Z>,
         // instantiated generic methods) to their original definition. Only definitions are
         // snapshot members, so an edge endpoint carrying an instantiated ID can never match
-        // a declared symbol and is silently removed by DeleteOrphanEdges — the relationship
+        // a declared symbol and is silently dropped by the orphan filter — the relationship
         // (e.g. Inherits to an internal generic base) was lost from the snapshot entirely.
         // Instantiation detail, where a consumer needs it, travels in TypeArgumentsJson.
         // Extension methods bind at call sites in reduced form (receiver parameter

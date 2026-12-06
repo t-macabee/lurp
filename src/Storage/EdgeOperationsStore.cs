@@ -44,13 +44,60 @@ internal sealed class EdgeOperationsStore
     }
 
     /// <summary>
-    ///     The one place that collapses edges (D6): the batch is collapsed by
-    ///     (source, target, kind), then merged into the rows of the snapshot.
+    ///     Collapses the batch by (source, target, kind) (D6), then merges it into the rows
+    ///     of the snapshot. Every boundary endpoint of the batch becomes a graph node.
     /// </summary>
     /// <returns>The number of relations in the collapsed batch.</returns>
     public int SaveEdges(string snapshotId, IEnumerable<EdgeRecord> edges)
     {
         var collapsed = EdgeMerge.CollapseBatch(edges);
+        WriteCollapsed(snapshotId, collapsed, BoundaryNodeIds(collapsed));
+        return collapsed.Count;
+    }
+
+    /// <summary>
+    ///     Collapses a full-index batch (D6) and drops its orphan relations before any row is
+    ///     written. The declared symbols are read from the snapshot, so call this after every
+    ///     declaration of the run is saved.
+    /// </summary>
+    public FilteredEdgeBatch FilterFullIndexEdges(
+        string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds)
+    {
+        ArgumentNullException.ThrowIfNull(excludedSymbolIds);
+        var collapsed = EdgeMerge.CollapseBatch(edges);
+        return OrphanEdgeClassifier.Filter(collapsed, ReadDeclaredSymbolIds(snapshotId), excludedSymbolIds);
+    }
+
+    /// <summary>Writes the surviving relations, their sites and their graph nodes in one transaction.</summary>
+    public void SaveFilteredEdges(string snapshotId, FilteredEdgeBatch batch)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        WriteCollapsed(snapshotId, batch.Survivors, batch.GraphNodeIds);
+    }
+
+    private static IEnumerable<string> BoundaryNodeIds(IEnumerable<EdgeRecord> collapsed)
+    {
+        foreach (var edge in collapsed)
+        {
+            if (edge.SourceIsBoundary) yield return edge.SourceSymbolId;
+            if (edge.TargetIsBoundary) yield return edge.TargetSymbolId;
+        }
+    }
+
+    private HashSet<string> ReadDeclaredSymbolIds(string snapshotId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = @snapshotId;";
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            ids.Add(reader.GetString(0));
+        return ids;
+    }
+
+    private void WriteCollapsed(string snapshotId, IReadOnlyList<EdgeRecord> collapsed, IEnumerable<string> graphNodeIds)
+    {
         using var transaction = _connection.BeginTransaction();
         try
         {
@@ -63,10 +110,10 @@ internal sealed class EdgeOperationsStore
             memberCmd.Parameters.Add(new SqliteParameter("@snapshotId", snapshotId));
             var memberNodeParam = memberCmd.Parameters.Add(new SqliteParameter("@nodeId", null));
 
-            foreach (var edge in collapsed)
+            foreach (var nodeId in graphNodeIds)
             {
-                RegisterGraphNode(memberCmd, memberNodeParam, edge.SourceSymbolId, edge.SourceIsBoundary);
-                RegisterGraphNode(memberCmd, memberNodeParam, edge.TargetSymbolId, edge.TargetIsBoundary);
+                memberNodeParam.Value = nodeId;
+                memberCmd.ExecuteNonQuery();
             }
 
             using var insertSession = new EdgeInsertSession(_connection, transaction, snapshotId);
@@ -101,12 +148,10 @@ internal sealed class EdgeOperationsStore
             transaction.Rollback();
             throw;
         }
-
-        return collapsed.Count;
     }
 
     private Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), long>
-        FetchExistingEdges(string snapshotId, List<EdgeRecord> edges, SqliteTransaction transaction)
+        FetchExistingEdges(string snapshotId, IReadOnlyList<EdgeRecord> edges, SqliteTransaction transaction)
     {
         var existing = new Dictionary<(string, string, string), long>();
 
@@ -335,17 +380,6 @@ internal sealed class EdgeOperationsStore
         }
 
         public void Dispose() => _insertCmd.Dispose();
-    }
-
-    private static void RegisterGraphNode(
-        SqliteCommand memberCmd, SqliteParameter memberNodeParam,
-        string nodeId, bool isBoundary)
-    {
-        if (!isBoundary)
-            return;
-
-        memberNodeParam.Value = nodeId;
-        memberCmd.ExecuteNonQuery();
     }
 
     private const string EdgeRecordColumns =
@@ -596,6 +630,12 @@ internal sealed class EdgeOperationsStore
         memberCmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    ///     Deletes the relations of the snapshot with an endpoint that is neither a declared
+    ///     symbol nor a graph node, and sorts them with <see cref="OrphanEdgeClassifier" />.
+    ///     The incremental index needs this net for copied-forward relations; a full index
+    ///     filters its batch before it writes (<see cref="FilterFullIndexEdges" />).
+    /// </summary>
     public OrphanEdgeDropSummary DeleteOrphanEdges(string snapshotId, IEnumerable<string> excludedSymbolIds)
     {
         ArgumentNullException.ThrowIfNull(excludedSymbolIds);
@@ -605,20 +645,6 @@ internal sealed class EdgeOperationsStore
                 SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = @snapshotId
                 UNION
                 SELECT node_id FROM snapshot_graph_nodes WHERE snapshot_id = @snapshotId
-            ),
-            in_scope_assemblies(identity) AS (
-                -- Derive in-scope assemblies from DECLARATIONS only, never the full
-                -- valid_ids union. snapshot_graph_nodes registers external boundary
-                -- boundary nodes (e.g. FluentValidation, EF Core, MassTransit), so unioning
-                -- them here pollutes the set with dependency assemblies and makes genuinely
-                -- external orphan endpoints fail the 'external' test and fall through to
-                -- 'other'. Declarations are only ever the solution's own compiled symbols.
-                SELECT DISTINCT substr(symbol_id, instr(symbol_id,'|')+1)
-                FROM snapshot_symbols
-                WHERE snapshot_id = @snapshotId AND instr(symbol_id,'|') > 0
-            ),
-            excluded_ids(id) AS (
-                SELECT value FROM json_each(@excludedSymbolIds)
             )
             DELETE FROM edges
             WHERE snapshot_id = @snapshotId
@@ -627,52 +653,27 @@ internal sealed class EdgeOperationsStore
                   OR target_symbol_id NOT IN (SELECT id FROM valid_ids)
               )
             RETURNING
-                CASE
-                    -- 'compiler_synthesized' covers orphan endpoints with no source declaration.
-                    --   LIKE '%<%'   compiler-generated names (<>c display classes, k__BackingField)
-                    --   LIKE '_:.%'  anonymous-type members — empty containing type, e.g. P:.Id
-                    --   LIKE '!:%'   Roslyn unresolved/error symbols, e.g. unbound type params !:T
-                    --   AutoGeneratedProgram  synthesized top-level-statements entry point
-                    WHEN (source_symbol_id NOT IN (SELECT id FROM valid_ids) AND (
-                              source_symbol_id LIKE '%<%'
-                           OR source_symbol_id LIKE '_:.%'
-                           OR source_symbol_id LIKE '!:%'
-                           OR source_symbol_id LIKE '%AutoGeneratedProgram%'))
-                      OR (target_symbol_id NOT IN (SELECT id FROM valid_ids) AND (
-                              target_symbol_id LIKE '%<%'
-                           OR target_symbol_id LIKE '_:.%'
-                           OR target_symbol_id LIKE '!:%'
-                           OR target_symbol_id LIKE '%AutoGeneratedProgram%'))
-                    THEN 'compiler_synthesized'
-                    WHEN (source_symbol_id NOT IN (SELECT id FROM valid_ids)
-                          AND substr(source_symbol_id, instr(source_symbol_id,'|')+1) NOT IN (SELECT identity FROM in_scope_assemblies))
-                      OR (target_symbol_id NOT IN (SELECT id FROM valid_ids)
-                          AND substr(target_symbol_id, instr(target_symbol_id,'|')+1) NOT IN (SELECT identity FROM in_scope_assemblies))
-                    THEN 'external'
-                    WHEN (source_symbol_id NOT IN (SELECT id FROM valid_ids)
-                          AND source_symbol_id IN (SELECT id FROM excluded_ids))
-                      OR (target_symbol_id NOT IN (SELECT id FROM valid_ids)
-                          AND target_symbol_id IN (SELECT id FROM excluded_ids))
-                    THEN 'excluded_document'
-                    ELSE 'other'
-                END;
+                source_symbol_id,
+                target_symbol_id,
+                source_symbol_id NOT IN (SELECT id FROM valid_ids),
+                target_symbol_id NOT IN (SELECT id FROM valid_ids);
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        SqlIdList.Bind(command, "@excludedSymbolIds", excludedSymbolIds);
 
-        int external = 0, compilerSynthesized = 0, excludedDocument = 0, other = 0;
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-            switch (reader.GetString(0))
-            {
-                case "compiler_synthesized": compilerSynthesized++; break;
-                case "external": external++; break;
-                case "excluded_document": excludedDocument++; break;
-                case "other": other++; break;
-            }
+        var deleted = new List<(string Source, bool SourceInvalid, string Target, bool TargetInvalid)>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+                deleted.Add((reader.GetString(0), reader.GetBoolean(2), reader.GetString(1), reader.GetBoolean(3)));
+        }
 
-        var total = external + compilerSynthesized + excludedDocument + other;
-        return new OrphanEdgeDropSummary(total, external, compilerSynthesized, excludedDocument, other);
+        if (deleted.Count == 0)
+            return OrphanEdgeDropSummary.Empty;
+
+        var inScopeAssemblies = OrphanEdgeClassifier.InScopeAssemblies(ReadDeclaredSymbolIds(snapshotId));
+        var excluded = excludedSymbolIds.ToHashSet(StringComparer.Ordinal);
+        return OrphanEdgeClassifier.Summarize(deleted.Select(row => OrphanEdgeClassifier.Classify(
+            row.Source, row.SourceInvalid, row.Target, row.TargetInvalid, inScopeAssemblies, excluded)));
     }
 
     public void PruneSnapshotGraphNodes(string snapshotId)

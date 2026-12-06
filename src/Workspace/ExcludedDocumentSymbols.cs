@@ -5,10 +5,10 @@ namespace Lurp.Workspace;
 
 /// <summary>
 ///     Collects symbol IDs declared only in excluded compile items (<c>bin/</c>, or
-///     <c>obj/</c> outside the intermediate directory; D4, D167.5) so <see cref="SqliteIndexStore.DeleteOrphanEdges" /> buckets
+///     <c>obj/</c> outside the intermediate directory; D4, D167.5) so <see cref="Lurp.Storage.OrphanEdgeClassifier" /> buckets
 ///     orphan edges touching them under <c>excluded_document</c> instead of
-///     <c>other</c>. Runs once per index run (full or incremental) across all
-///     projects with excluded documents.
+///     <c>other</c>. Each index run (full or incremental) collects them for every
+///     project with excluded documents.
 /// </summary>
 internal static class ExcludedDocumentSymbols
 {
