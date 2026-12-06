@@ -1,17 +1,37 @@
 using System.ComponentModel;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
 
 namespace Lurp.Tests;
 
 /// <summary>
-///     Pins the <c>lurp_dead_candidates</c> tool description to the shared
-///     dead-candidate vocabulary, so a kind removed from
-///     <see cref="DeadCandidateLiveness" /> cannot linger in the description.
+///     Pins the short, model-facing <c>lurp_dead_candidates</c> tool description.
+///     The full suppression ladder and the response field list live in
+///     <see cref="DeadCandidateLadder.Ladder" /> and <see cref="DeadCandidateLadder.Response" />
+///     (tested in <see cref="DeadCandidateLadderTests" />), which feed
+///     <c>docs/CLI_REFERENCE.md</c>.
 /// </summary>
 public sealed class DeadCandidateToolDescriptionTests
 {
+    // The tool description goes into every tools/list of a client that does not defer
+    // tool schemas, so it has a hard size limit (mitigation P04).
+    private const int MaxDescriptionLength = 2_000;
+
+    // The status and reason vocabulary of the response contract
+    // (docs/CLI_REFERENCE.md, dead-candidates section: frozen handler-enums).
+    private static readonly string[] Statuses =
+        ["proved_dead", "uncertain_dead", "unresolved", "uncertain"];
+
+    private static readonly string[] Reasons =
+    [
+        "no_incoming_live_edges", "binding_incompleteness", "public_surface", "ef_convention",
+        "serialization_convention", "framework_convention", "possible_dispatch", "name_candidate",
+        "runtime_unknown", "generated_excluded", "test_harness", "entry_point_convention",
+        "external_interface_implementation"
+    ];
+
     private static string ReadDescription()
     {
         var method = typeof(DeadCandidatesTool).GetMethod(
@@ -21,10 +41,63 @@ public sealed class DeadCandidateToolDescriptionTests
         return attribute.Description;
     }
 
+    private static bool ContainsToken(string text, string token) =>
+        Regex.IsMatch(text, $@"(?<![\w-]){Regex.Escape(token)}(?![\w-])");
+
     [Fact]
-    public void Description_IsTheLadderConstant()
+    public void Description_IsTheToolDescriptionConstant()
     {
         Assert.Equal(DeadCandidateLadder.ToolDescription, ReadDescription());
+    }
+
+    [Fact]
+    public void Description_FitsTheLengthLimit()
+    {
+        var length = ReadDescription().Length;
+        Assert.True(
+            length <= MaxDescriptionLength,
+            $"the lurp_dead_candidates description has {length} characters; the limit is {MaxDescriptionLength}");
+    }
+
+    [Fact]
+    public void Description_NamesEveryStatusAndReason()
+    {
+        var text = ReadDescription();
+
+        foreach (var status in Statuses)
+            Assert.True(ContainsToken(text, status), $"description is missing the status '{status}'");
+        foreach (var reason in Reasons)
+            Assert.True(ContainsToken(text, reason), $"description is missing the reason '{reason}'");
+
+        // The hand-written lists above must be the contract constants, so a new status or
+        // reason cannot be added without this description.
+        Assert.True(ConstantValues(typeof(DeadCandidateStatus)).SetEquals(Statuses));
+        Assert.True(ConstantValues(typeof(DeadCandidateReason)).SetEquals(Reasons));
+    }
+
+    [Fact]
+    public void Description_StatesTheInterpretationRules()
+    {
+        var text = ReadDescription();
+
+        // The candidate definition: no incoming live edge of strong provenance.
+        Assert.Contains("no incoming live edge of strong provenance", text, StringComparison.Ordinal);
+        foreach (var provenance in DeadCandidateLiveness.StrongProvenance)
+            Assert.Contains(provenance, text, StringComparison.Ordinal);
+        foreach (var kind in DeadCandidateLiveness.CandidateKinds)
+            Assert.Contains(kind, text, StringComparison.Ordinal);
+
+        // The default exclusions and the parameters that lift them.
+        foreach (var parameter in new[] { "include_public", "include_generated", "include_tests" })
+            Assert.True(ContainsToken(text, parameter), $"description is missing the parameter '{parameter}'");
+        // F14: the description states the reference rule, not a project-name rule.
+        Assert.Contains("reference a test framework", text, StringComparison.Ordinal);
+
+        Assert.Contains("Liveness is one hop", text, StringComparison.Ordinal);
+
+        // The full ladder is in the CLI reference, not in the description.
+        Assert.Contains("--mode=dead-candidates", text, StringComparison.Ordinal);
+        Assert.Contains("docs/CLI_REFERENCE.md", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -63,110 +136,9 @@ public sealed class DeadCandidateToolDescriptionTests
             Assert.Contains(kind, kindDesc, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Description_NamesExactlyTheSharedLiveKindsAndStrongProvenance()
-    {
-        var text = ReadDescription();
-
-        foreach (var kind in DeadCandidateLiveness.LiveEdgeKinds)
-            Assert.Contains(kind, text);
-
-        Assert.Equal(["compiler_proved", "framework_derived"], DeadCandidateLiveness.StrongProvenance);
-
-        // B25 output: the description names the type-use kinds too.
-        foreach (var kind in DeadCandidateLiveness.TypeUseEdgeKinds)
-            Assert.Contains(kind, text);
-
-        // The parenthesised list right after "no incoming LIVE edge" names the live kinds.
-        const string anchor = "no incoming LIVE edge (";
-        var start = text.IndexOf(anchor, StringComparison.Ordinal);
-        Assert.True(start >= 0, $"description is missing '{anchor}'");
-        start += anchor.Length;
-        var end = text.IndexOf(')', start);
-        Assert.True(end > start, "description has no closing ')' after the live-kind list");
-        var listed = text.Substring(start, end - start);
-
-        // An exact compare catches a removed kind, a reordered list and a duplicate; a
-        // substring check would miss all three.
-        Assert.Equal(DeadCandidateLiveness.LiveEdgeKinds, listed.Split(", "));
-
-        const string strongAnchor = "of strong provenance (";
-        var strongStart = text.IndexOf(strongAnchor, StringComparison.Ordinal);
-        Assert.True(strongStart >= 0, $"description is missing '{strongAnchor}'");
-        strongStart += strongAnchor.Length;
-        var strongEnd = text.IndexOf(')', strongStart);
-        Assert.True(strongEnd > strongStart, "description has no closing ')' after the strong-provenance list");
-        var strongListed = text.Substring(strongStart, strongEnd - strongStart);
-        Assert.Equal(DeadCandidateLiveness.StrongProvenance, strongListed.Split(", "));
-
-        Assert.Contains($"live_provenance_rank[{DeadCandidateLiveness.StrongProvenance.Count}]", text);
-
-        // F14: the description states the reference rule, not a project-name rule.
-        Assert.Contains("references a test framework", text);
-    }
-
-    // Mirrors the check order in DeadCandidateStore.GetDeadCandidatesPage; change both together.
-    private static readonly string[] LadderReasonCodesInOrder =
-    {
-        DeadCandidateReason.BindingIncompleteness,
-        DeadCandidateReason.EntryPointConvention,
-        DeadCandidateReason.ExternalInterfaceImplementation,
-        DeadCandidateReason.PublicSurface,
-        DeadCandidateReason.GeneratedExcluded,
-        DeadCandidateReason.TestHarness,
-        DeadCandidateReason.PossibleDispatch,
-        DeadCandidateReason.FrameworkConvention,
-        DeadCandidateReason.NameCandidate,
-        DeadCandidateReason.RuntimeUnknown,
-        DeadCandidateReason.EfConvention,
-        DeadCandidateReason.SerializationConvention,
-        DeadCandidateReason.NoIncomingLiveEdges
-    };
-
-    [Fact]
-    public void Description_SuppressionLadder_NamesReasonCodesInCodeOrder()
-    {
-        var text = ReadDescription();
-
-        const string startAnchor = "Suppression ladder";
-        const string endAnchor = "Default excludes";
-        var start = text.IndexOf(startAnchor, StringComparison.Ordinal);
-        var end = text.IndexOf(endAnchor, StringComparison.Ordinal);
-        Assert.True(start >= 0, $"description is missing '{startAnchor}'");
-        Assert.True(end > start, $"description is missing '{endAnchor}' after '{startAnchor}'");
-
-        var slice = text.Substring(start, end - start);
-        Assert.Contains("If the included candidate has no incoming LIVE edge, first check step (10).", slice);
-
-        var previous = -1;
-        foreach (var code in LadderReasonCodesInOrder)
-        {
-            var position = slice.IndexOf(code, StringComparison.Ordinal);
-            Assert.True(position >= 0, $"ladder is missing the reason code '{code}'");
-            Assert.True(position > previous, $"reason code '{code}' is out of code order in the ladder");
-            previous = position;
-        }
-
-        // The order list and the reason constants must be the same set, so a new reason
-        // cannot be added without the ladder and this test.
-        var constCodes = typeof(DeadCandidateReason)
-            .GetFields(BindingFlags.Public | BindingFlags.Static)
+    private static HashSet<string> ConstantValues(Type type) =>
+        type.GetFields(BindingFlags.Public | BindingFlags.Static)
             .Where(f => f.IsLiteral && f.FieldType == typeof(string))
             .Select(f => (string)f.GetRawConstantValue()!)
             .ToHashSet(StringComparer.Ordinal);
-        Assert.True(
-            constCodes.SetEquals(LadderReasonCodesInOrder),
-            "the ladder reason list must be exactly the DeadCandidateReason constants");
-    }
-
-    [Fact]
-    public void Description_SerializationRule_NamesTheOptInAttributes()
-    {
-        var text = ReadDescription();
-
-        Assert.Contains("JsonInclude", text);
-        Assert.Contains("JsonProperty", text);
-        Assert.Contains("DataMember", text);
-        Assert.DoesNotContain("attribute-free", text);
-    }
 }
