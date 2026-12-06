@@ -278,20 +278,14 @@ internal sealed record CapsuleTierPage(
 ///     measure; per-item identity/provenance framing is excluded navigation
 ///     metadata). <c>delivery</c> is the whole emitted file the consumer must
 ///     reserve a context window for. The two are not interchangeable and
-///     <c>delivery</c> is always the larger; <c>windowSizingField</c> names the
-///     one to size from.
+///     <c>delivery</c> is always the larger, so it is the one to size a context
+///     window from.
 /// </summary>
 internal sealed record TokenEstimateAdvisory(
     [property: JsonPropertyName("budget_basis")]
     int BudgetBasis,
     [property: JsonPropertyName("delivery")]
-    int Delivery)
-{
-    [JsonPropertyName("basis")] public static string Basis => "content; per-item identity/provenance framing excluded";
-
-    [JsonPropertyName("window_sizing_field")]
-    public static string WindowSizingField => "delivery";
-}
+    int Delivery);
 
 internal sealed class ContextCapsule
 {
