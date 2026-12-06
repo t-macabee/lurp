@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Lurp.Parity.Shared;
+using Lurp.Shared;
 
 namespace Lurp.Tests.Mcp;
 
@@ -18,6 +19,20 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
         if (result.TryGetProperty("structuredContent", out var sc)) return sc.ToString();
         // Fallback: result itself may be the payload if SDK does not wrap
         return result.ToString();
+    }
+
+    /// <summary>
+    ///     MCP text is compact JSON (audit mitigation P03): <c>content[0].text</c> is the
+    ///     compact serialization of the payload that <c>structuredContent</c> carries. JSON
+    ///     forbids a raw CR or LF inside a string value, so any raw line break in the text
+    ///     is formatting outside string values.
+    /// </summary>
+    private static void AssertCompactText(string name, JsonElement result)
+    {
+        var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
+        Assert.False(text.Contains('\n') || text.Contains('\r'),
+            $"{name}: content[0].text has a line break outside string values");
+        Assert.Equal(JsonSerializer.Serialize(result.GetProperty("structuredContent"), LurpJsonOptions.Compact), text);
     }
 
     [Fact]
@@ -108,6 +123,7 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                     var text = ExtractInnerText(result) ?? result.ToString();
                     throw new InvalidOperationException($"Tool {name} returned isError=true: {text}");
                 }
+                AssertCompactText(name, result);
                 // Clone result for caller
                 return result.Clone();
             }
@@ -168,7 +184,14 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 var res = await CallTool("lurp_context", new { symbol = symbolId });
                 var innerText = ExtractInnerText(res);
                 using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("capsule", out _));
+                Assert.True(inner.RootElement.TryGetProperty("capsule", out var capsule));
+
+                // The delivery estimate describes the capsule as this surface emits it:
+                // characters ÷ 3 (docs/CLI_REFERENCE.md, "Capsule token estimates"), applied
+                // here to the capsule text inside content[0].text.
+                var expectedDelivery = capsule.GetRawText().Length / 3;
+                Assert.Equal(expectedDelivery, capsule.GetProperty("estimated_artifact_tokens").GetInt32());
+                Assert.Equal(expectedDelivery, capsule.GetProperty("token_estimate").GetProperty("delivery").GetInt32());
             }
 
             // 8. lurp_impact

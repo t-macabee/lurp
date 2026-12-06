@@ -86,7 +86,7 @@ internal sealed class GetSourceTool
                 slice.Source, normalized, slice.StartLine, slice.EndLine, slice.TotalLines, slice.Truncated,
                 outlinePayload, outlineNextCursor, outlineCount);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

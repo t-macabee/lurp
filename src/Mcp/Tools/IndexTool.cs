@@ -172,7 +172,7 @@ internal sealed class IndexTool
         JsonSerializer.Serialize(new IndexOperationResponse(
             snapshot.OperationId, snapshot.Status, snapshot.StartedAtUtc, snapshot.FinishedAtUtc,
             snapshot.Progress, snapshot.ErrorMessage, snapshot.ErrorCode, snapshot.ErrorData,
-            snapshot.ResultSnapshotId, snapshot.PreviousSnapshotId, snapshot.CancelRequested), LurpJsonOptions.Indented);
+            snapshot.ResultSnapshotId, snapshot.PreviousSnapshotId, snapshot.CancelRequested), LurpJsonOptions.Compact);
 
     private sealed class McpIndexOutputSink : IOutputSink
     {

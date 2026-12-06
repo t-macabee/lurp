@@ -16,7 +16,8 @@ internal sealed record ContextAssemblyOptions(
     bool IncludeGenerated = false,
     string? Scope = null,
     IReadOnlyList<string>? AffectedProjects = null,
-    bool IncludeCompletenessDetail = false
+    bool IncludeCompletenessDetail = false,
+    CapsuleDeliveryFormat DeliveryFormat = CapsuleDeliveryFormat.Indented
 );
 
 internal sealed class ContextAssembler
@@ -87,6 +88,7 @@ internal sealed class ContextAssembler
     public string? Scope { get; init; }
     public IReadOnlyList<string> AffectedProjects { get; init; } = [];
     public bool IncludeCompletenessDetail { get; init; }
+    public CapsuleDeliveryFormat DeliveryFormat { get; init; }
 
     public ContextCapsule Assemble(CancellationToken cancellationToken = default)
     {
@@ -137,7 +139,7 @@ internal sealed class ContextAssembler
 
         uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
 
-        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule);
+        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, DeliveryFormat);
 
         return capsule;
     }
@@ -456,7 +458,8 @@ internal sealed class ContextAssembler
                 IncludeGenerated = options.IncludeGenerated,
                 Scope = options.Scope,
                 AffectedProjects = options.AffectedProjects ?? [],
-                IncludeCompletenessDetail = options.IncludeCompletenessDetail
+                IncludeCompletenessDetail = options.IncludeCompletenessDetail,
+                DeliveryFormat = options.DeliveryFormat
             };
             return assembler.Assemble(cancellationToken);
         }
@@ -509,7 +512,7 @@ internal sealed class ContextAssembler
                 "location_gap",
                 $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index."));
 
-            CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule);
+            CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat);
 
             return gapCapsule;
         }
@@ -530,7 +533,8 @@ internal sealed class ContextAssembler
             IncludeGenerated = options.IncludeGenerated,
             Scope = options.Scope,
             AffectedProjects = options.AffectedProjects ?? [],
-            IncludeCompletenessDetail = options.IncludeCompletenessDetail
+            IncludeCompletenessDetail = options.IncludeCompletenessDetail,
+            DeliveryFormat = options.DeliveryFormat
         };
         return resolvedAssembler.Assemble(cancellationToken);
     }

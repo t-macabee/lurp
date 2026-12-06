@@ -6,17 +6,30 @@ using System.Text.Json;
 
 namespace Lurp.Workspace;
 
-// Canonical serializer for the emitted capsule representation; the handler
-// writes exactly this. Note which field describes it: estimated_tokens is a
-// content estimate and is smaller than this serialization, because per-item
-// identity/provenance framing is uncounted navigation metadata.
-// estimated_artifact_tokens is the estimate of this serialization itself.
+/// <summary>
+///     The format in which a surface delivers the capsule. The CLI writes an
+///     indented file, because file-read tools cut long lines. MCP sends compact
+///     text, because the model pays for every whitespace character.
+/// </summary>
+internal enum CapsuleDeliveryFormat
+{
+    Indented,
+    Compact
+}
+
+// Canonical serializer for the emitted capsule representation; each surface
+// writes exactly this, in its delivery format. Note which field describes it:
+// estimated_tokens is a content estimate and is smaller than this
+// serialization, because per-item identity/provenance framing is uncounted
+// navigation metadata. estimated_artifact_tokens is the estimate of this
+// serialization itself, in the delivery format of the surface.
 internal static class ContextCapsuleJson
 {
-    internal static readonly JsonSerializerOptions Options = LurpJsonOptions.IndentedIgnoreNull;
-
-    internal static string Serialize(ContextCapsule capsule)
+    internal static string Serialize(ContextCapsule capsule, CapsuleDeliveryFormat format)
     {
-        return JsonSerializer.Serialize(capsule, Options);
+        var options = format == CapsuleDeliveryFormat.Compact
+            ? LurpJsonOptions.CompactIgnoreNull
+            : LurpJsonOptions.IndentedIgnoreNull;
+        return JsonSerializer.Serialize(capsule, options);
     }
 }

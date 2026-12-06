@@ -669,7 +669,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             var suggestion = Assert.Single(capsule.SuggestedVerification);
             Assert.Contains("FullyQualifiedName~TestTargetTests", suggestion.Command);
 
-            var serialized = ContextCapsuleJson.Serialize(capsule);
+            var serialized = ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Indented);
             Assert.Equal(serialized.Length / 3, capsule.EstimatedArtifactTokens);
         }
         finally
@@ -1320,7 +1320,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             var options = DefaultOptions(5000, 1);
 
             var withCauses = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store, store);
-            using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(withCauses));
+            using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(withCauses, CapsuleDeliveryFormat.Indented));
             var root = document.RootElement;
 
             var pathCount = root.GetProperty("incoming_paths").GetArrayLength() + root.GetProperty("outgoing_paths").GetArrayLength();
@@ -1336,7 +1336,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
                     Assert.All(paths.EnumerateArray(), path => Assert.False(path.TryGetProperty("semantic_causes", out _)));
 
             var withoutCauses = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store);
-            using var emptyDocument = JsonDocument.Parse(ContextCapsuleJson.Serialize(withoutCauses));
+            using var emptyDocument = JsonDocument.Parse(ContextCapsuleJson.Serialize(withoutCauses, CapsuleDeliveryFormat.Indented));
             Assert.Empty(emptyDocument.RootElement.GetProperty("semantic_causes").EnumerateArray());
         }
         finally
@@ -1409,7 +1409,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             Assert.True(full.IncomingPaths.Count > 3, "The fixture needs more than three incoming paths.");
 
             var bounded = ContextAssembler.ResolveAndAssemble(store, store, lookup, DefaultOptions(full.EstimatedTokens - 1, 1), store, store, store);
-            using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(bounded));
+            using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(bounded, CapsuleDeliveryFormat.Indented));
             var root = document.RootElement;
 
             Assert.Equal(10, root.GetProperty("semantic_causes").GetArrayLength());
@@ -1455,7 +1455,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             var lookup = new ContextLookup(snapshotId, targetId, null, null);
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, DefaultOptions(100_000, 2), store, store, store);
 
-            using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(capsule));
+            using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Indented));
             var callHop = document.RootElement.GetProperty("incoming_paths").EnumerateArray()
                 .SelectMany(p => p.GetProperty("hops").EnumerateArray())
                 .Single(h => h.GetProperty("source_symbol_id").GetString() == twiceId

@@ -276,7 +276,8 @@ internal sealed record CapsuleTierPage(
 ///     Advisory restatement of the capsule's two token figures under role-named
 ///     fields. <c>budgetBasis</c> is what <c>--content-budget</c> bounded (the content
 ///     measure; per-item identity/provenance framing is excluded navigation
-///     metadata). <c>delivery</c> is the whole emitted file the consumer must
+///     metadata). <c>delivery</c> is the whole capsule as the surface delivers it
+///     (the indented CLI file or the compact MCP text), which the consumer must
 ///     reserve a context window for. The two are not interchangeable and
 ///     <c>delivery</c> is always the larger, so it is the one to size a context
 ///     window from.
@@ -359,7 +360,8 @@ internal sealed class ContextCapsule
     public int EstimatedTokens { get; set; }
 
     /// <summary>
-    ///     Estimate of the whole emitted artifact (serialized length ÷ 3, a model-neutral size hint),
+    ///     Estimate of the whole delivered capsule (serialized length ÷ 3, a model-neutral size hint,
+    ///     in the delivery format of the surface: the indented CLI file or the compact MCP text),
     ///     including the identity/provenance framing <see cref="EstimatedTokens" />
     ///     excludes. Reported, never budgeted against.
     /// </summary>

@@ -45,7 +45,7 @@ internal sealed class NavigateTool
 
             var envelope = new NavigateResponse(snapshotId, freshness, pinned: true, target);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

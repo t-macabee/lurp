@@ -55,7 +55,7 @@ internal sealed class GrepTool
             var envelope = new GrepResponse(snapshotId, freshness, pinned: true, query, ignoreCase,
                 results, page.TotalCount, page.NextCursor);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

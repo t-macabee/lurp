@@ -50,7 +50,7 @@ internal static class ContextHandler
             var lookup = new ContextLookup(snapshotId, binding!.ResolvedSymbolId, request.File, request.Line);
             var assemblyOptions = new ContextAssemblyOptions(
                 request.Intent, request.ContentBudget, request.MaxHops, request.IncludeGenerated,
-                request.Scope, request.AffectedProjects, request.CompletenessDetail);
+                request.Scope, request.AffectedProjects, request.CompletenessDetail, CapsuleDeliveryFormat.Indented);
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store);
 
             HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
@@ -149,7 +149,7 @@ internal static class ContextHandler
     private static void WriteCapsuleOutput(ContextCapsule capsule, ContextAssemblyOptions options, string outputDirArg,
         OutputMode outputMode, bool quiet, IOutputSink output)
     {
-        var json = ContextCapsuleJson.Serialize(capsule);
+        var json = ContextCapsuleJson.Serialize(capsule, options.DeliveryFormat);
         var outputPath = GetCapsuleOutputPath(outputDirArg, capsule, options);
         // Unique per-write temp name: two concurrent capsule runs for the same
         // symbol must not overwrite each other's scratch file before the move.

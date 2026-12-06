@@ -40,7 +40,8 @@ public sealed class McpImpactTests : ImpactIndexFixture
         using var cliDoc = JsonDocument.Parse(cli.Stdout);
         Assert.Equal(count, cliDoc.RootElement.GetProperty("groups").GetArrayLength());
         if (count == 50)
-            Assert.Equal(cliDoc.RootElement.GetProperty("groups").GetRawText(), first.RootElement.GetProperty("groups").GetRawText());
+            // The CLI writes indented JSON and MCP writes compact JSON, so compare the content.
+            Assert.True(JsonElement.DeepEquals(cliDoc.RootElement.GetProperty("groups"), first.RootElement.GetProperty("groups")));
     }
 
     // Contract/acceptance: pins the v2 lurp_impact response shape.

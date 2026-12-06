@@ -62,7 +62,7 @@ internal sealed class RetractAnnotationTool
                 var freshness = McpSessionContext.GetFreshnessJson(writable, snapshotId);
                 var envelope = new RetractAnnotationResponse("ok", snapshotId, annotationId,
                     retracted: true, freshness, pinned: true);
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
             }
             finally
             {

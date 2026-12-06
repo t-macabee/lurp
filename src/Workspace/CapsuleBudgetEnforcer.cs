@@ -146,13 +146,14 @@ internal static class CapsuleBudgetEnforcer
     ///     budgets. The field is part of the document it measures, so its own
     ///     digits change the length; iterate to a fixed point, and accept the
     ///     last value if the length oscillates across a digit boundary (the
-    ///     residual error is one character, far below one token).
+    ///     residual error is one character, far below one token). The estimate
+    ///     measures the capsule in the delivery format of the surface that emits it.
     /// </summary>
-    internal static void StampArtifactEstimate(ContextCapsule capsule)
+    internal static void StampArtifactEstimate(ContextCapsule capsule, CapsuleDeliveryFormat format)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var estimate = ContextAssembler.EstimateTokens(ContextCapsuleJson.Serialize(capsule));
+            var estimate = ContextAssembler.EstimateTokens(ContextCapsuleJson.Serialize(capsule, format));
             if (estimate == capsule.EstimatedArtifactTokens)
                 return;
             capsule.EstimatedArtifactTokens = estimate;

@@ -69,7 +69,7 @@ internal sealed class DiagnosticsTool
                 normalizedDocument, projectFilter, severityFilter, idFilter, include_generated,
                 analyzersSkipped, diagnostics, page.TotalCount, page.NextCursor);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

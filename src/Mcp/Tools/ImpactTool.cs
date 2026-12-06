@@ -72,6 +72,6 @@ internal sealed class ImpactTool
                 includeLimitEcho: true,
                 groupLimit: McpLimits.MaxImpactGroups);
 
-            return JsonSerializer.Serialize(response, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
         }, cancellationToken);
 }

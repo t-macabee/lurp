@@ -165,7 +165,7 @@ internal sealed class StatusTool
             {
                 var envelope = new StatusResponse(snapshotId, VersionConstants.CliMcpContractVersion,
                     freshness, true, resolvedAnalyzersSkipped, detailObj, documentFreshness, truncated);
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
             }
 
             bool Fits() => Encoding.UTF8.GetByteCount(Serialize(true)) <= maxBytes;

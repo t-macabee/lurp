@@ -57,7 +57,7 @@ internal sealed class OutlineTool
             var envelope = new OutlineResponse(snapshotId, freshness, pinned: true, normalized,
                 declarations, page.TotalCount, page.NextCursor);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

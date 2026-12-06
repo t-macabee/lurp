@@ -40,7 +40,7 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
         Assert.Equal("object", schema.GetProperty("type").GetString());
         Assert.Equal("text", content.GetProperty("type").GetString());
         Assert.True(JsonElement.DeepEquals(payload.RootElement, structured));
-        Assert.Equal(JsonSerializer.Serialize(structured, LurpJsonOptions.Indented), text);
+        Assert.Equal(JsonSerializer.Serialize(structured, LurpJsonOptions.Compact), text);
     }
 
     [Fact]

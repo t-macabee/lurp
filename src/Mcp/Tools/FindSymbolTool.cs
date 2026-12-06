@@ -38,6 +38,6 @@ internal sealed class FindSymbolTool
 
             var envelope = McpSymbolEnvelope.Build(snapshotId, freshness, info, locations);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }

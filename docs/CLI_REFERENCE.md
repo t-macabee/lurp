@@ -483,7 +483,7 @@ A capsule reports two different numbers, and they are not interchangeable:
 | Field | What it measures | Use it for |
 |---|---|---|
 | `estimated_tokens` | **Content only**: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, suggested verification, likely change sites, affected public surfaces, inclusion reasons). Per-item identity/provenance framing (symbol IDs, fully-qualified names, edge kinds, provenance, coordinates) is navigation metadata and is not counted. | Understanding what `--content-budget` bounded. This is the budget basis. |
-| `estimated_artifact_tokens` | The **whole emitted file** (serialized length ÷ 3), framing included. | Sizing a context window. |
+| `estimated_artifact_tokens` | The **whole delivered capsule** (serialized length ÷ 3), framing included. The CLI measures the indented capsule file. `lurp_context` measures the compact capsule JSON inside `content[0].text`. | Sizing a context window. |
 
 Both numbers are a model-neutral, character-based size hint (characters ÷ 3).
 They are not a token count for any model: Lurp does not know which model reads
@@ -510,7 +510,7 @@ entry per test; a class with a single test keeps its exact
 `FullyQualifiedName=<Test>` entry, and running the class filter runs every
 test it holds. Each command names the indexed project of the test. Without a stored project path (a snapshot from before 4.0.0), it names the indexed solution. `uncertainties` is assembled after the budget pass: it is
 neither counted against `--content-budget` nor trimmed.
-`estimated_artifact_tokens` is stamped last, over the emitted file, so it
+`estimated_artifact_tokens` is stamped last, over the delivered capsule, so it
 includes both sections.
 
 The same two numbers are restated under an advisory `token_estimate` block:
@@ -827,8 +827,8 @@ available from both surfaces (`--mode=retract-annotation` and
 `lurp_retract_annotation`).
 
 Each tool lists its payload properties in `outputSchema`. A successful call
-returns the payload object in `structuredContent` and the same payload as JSON
-text in `content[0].text`. A tool error returns `isError: true` and a text message.
+returns the payload object in `structuredContent` and the same payload as compact
+JSON text (no indentation) in `content[0].text`. A tool error returns `isError: true` and a text message.
 
 The `required` array in `inputSchema` lists the parameters each tool always needs. If a caller omits one, the tool returns a named error. Tool descriptions state conditional requirements such as the anchor rules for `lurp_context`. The table derives types, defaults and required markers from the tool attributes.
 

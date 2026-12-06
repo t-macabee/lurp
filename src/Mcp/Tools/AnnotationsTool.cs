@@ -76,7 +76,7 @@ internal sealed class AnnotationsTool
                 resolvedSymbol, normalizedDocument, kindFilter,
                 page.Items.Select(SurfacePayloads.AnnotationRow).ToList(), page.TotalCount, page.NextCursor);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

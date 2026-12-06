@@ -299,7 +299,8 @@ capsule found on disk can be checked against `status` and never shows a
 partial write. `UncertaintyDetector` fills `suggested_verification` before the
 budget pass, so it is measured and droppable; `uncertainties` is appended
 after it and is never trimmed; the artifact estimate is stamped last over the
-emitted file.
+capsule in the delivery format of the surface (the indented CLI file or the
+compact MCP text).
 
 ### 6.1 Declared boundaries
 

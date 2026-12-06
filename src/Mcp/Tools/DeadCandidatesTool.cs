@@ -67,6 +67,6 @@ internal sealed class DeadCandidatesTool
             var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests);
             var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }

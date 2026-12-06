@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Workspace;
@@ -96,27 +98,45 @@ internal sealed class ContextTool
                 };
                 var envelope = new ContextToolResponse(snapshotId, freshness, true, null, tierPage);
 
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
             }
 
             var lookup = new ContextLookup(snapshotId, binding!.ResolvedSymbolId, request.File, request.Line);
             var assemblyOptions = new ContextAssemblyOptions(
                 request.Intent, request.ContentBudget, request.MaxHops, request.IncludeGenerated,
-                request.Scope, request.AffectedProjects, request.CompletenessDetail);
+                request.Scope, request.AffectedProjects, request.CompletenessDetail, CapsuleDeliveryFormat.Compact);
 
             cancellationToken.ThrowIfCancellationRequested();
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store, cancellationToken);
 
-            var capsuleJson = ContextCapsuleJson.Serialize(capsule);
-            using var capsuleDoc = JsonDocument.Parse(capsuleJson);
-            var capsuleElement = capsuleDoc.RootElement.Clone();
-
-            var freshnessJson = McpSessionContext.GetFreshnessJson(store, snapshotId);
-
-            var capsuleEnvelope = new ContextToolResponse(snapshotId, freshnessJson, true, capsuleElement, null);
-
-            return JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Indented);
+            return WriteCapsuleEnvelope(snapshotId, McpSessionContext.GetFreshnessJson(store, snapshotId),
+                ContextCapsuleJson.Serialize(capsule, assemblyOptions.DeliveryFormat));
         }, cancellationToken);
+
+    /// <summary>
+    ///     Writes the capsule envelope around the capsule text that the delivery
+    ///     estimate measured, byte for byte. The property names and order are those
+    ///     of <see cref="ContextToolResponse"/>, the tool's output schema type.
+    /// </summary>
+    private static string WriteCapsuleEnvelope(string snapshotId, object freshness, string capsuleJson)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString(nameof(ContextToolResponse.snapshot_id), snapshotId);
+            writer.WritePropertyName(nameof(ContextToolResponse.freshness));
+            JsonSerializer.Serialize(writer, freshness, LurpJsonOptions.Compact);
+            writer.WriteBoolean(nameof(ContextToolResponse.pinned), true);
+            writer.WritePropertyName(nameof(ContextToolResponse.capsule));
+            // The serializer produced this text, so it is valid JSON.
+            writer.WriteRawValue(capsuleJson, skipInputValidation: true);
+            writer.WriteNull(nameof(ContextToolResponse.tier_page));
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
 }
 
 internal sealed record ContextToolResponse(

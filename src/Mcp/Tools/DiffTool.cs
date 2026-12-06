@@ -60,7 +60,7 @@ internal sealed class DiffTool
             var envelope = new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
                 changes.Count, skippedComparisons, offset + rows.Count < changes.Count ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode() : null, rows);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 
     private static void ValidateSnapshotExists(SqliteIndexStore store, string snapshotId)

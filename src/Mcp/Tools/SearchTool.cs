@@ -89,7 +89,7 @@ internal sealed class SearchTool
 
             var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, nextCursor);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
 

@@ -66,6 +66,6 @@ internal sealed class GetSymbolTool
             var envelope = new McpGetSymbolResponse(symbolResponse, source,
                 annotations.Select(SurfacePayloads.AnnotationRow).ToList());
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Indented);
+            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
 }
