@@ -1180,6 +1180,8 @@ cli:status:json $.manifest.metadata_reference_note string
 cli:status:json $.manifest.metadata_reference_total number
 cli:status:json $.manifest.output_schema_version number
 cli:status:json $.manifest.previous_snapshot_id string
+cli:status:json $.manifest.project_document_counts object
+cli:status:json $.manifest.project_document_counts.{*} number
 cli:status:json $.manifest.project_documents object
 cli:status:json $.manifest.project_documents.{*} array
 cli:status:json $.manifest.project_documents.{*}[] string
@@ -2097,6 +2099,8 @@ mcp:status $.detail.manifest.omitted_fields[].reason string
 mcp:status $.detail.manifest.omitted_note string
 mcp:status $.detail.manifest.output_schema_version number
 mcp:status $.detail.manifest.previous_snapshot_id string
+mcp:status $.detail.manifest.project_document_counts object
+mcp:status $.detail.manifest.project_document_counts.{*} number
 mcp:status $.detail.manifest.project_documents object
 mcp:status $.detail.manifest.project_documents.{*} array
 mcp:status $.detail.manifest.project_documents.{*}[] string

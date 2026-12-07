@@ -60,6 +60,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         "$.manifest.metadata_reference_counts",
         // SnapshotManifest.ProjectDocuments: keys are project names.
         "$.manifest.project_documents",
+        // SnapshotManifestJson.Render project_document_counts (--detail=documents off): keys are project names.
+        "$.manifest.project_document_counts",
         // SnapshotManifest.AssemblyNames: keys are project names.
         "$.manifest.assembly_names",
         // SnapshotManifest.InternalsVisibleTo: keys are project names.
@@ -81,6 +83,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         "$.detail.manifest.compilation_options_fingerprints",
         // SnapshotManifest.ProjectDocuments: keys are project names.
         "$.detail.manifest.project_documents",
+        // SnapshotManifestJson.Render project_document_counts (sections=documents off): keys are project names.
+        "$.detail.manifest.project_document_counts",
         // SnapshotManifest.AssemblyNames: keys are project names.
         "$.detail.manifest.assembly_names",
         // SnapshotManifest.InternalsVisibleTo: keys are project names.

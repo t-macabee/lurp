@@ -15,6 +15,7 @@ public sealed class SnapshotManifestJsonTests
     private static readonly string[] _bothProjects = ["A", "B"];
     private static readonly string[] _projectA = ["A"];
     private static readonly string[] _projectC = ["C"];
+    private static readonly string[] _threeProjects = ["A", "B", "C"];
     private static readonly string[] _bothDocuments = ["A/A.cs", "B/B.cs"];
     private static readonly string[] _aDocuments = ["A/A.cs"];
     private static readonly string[] _aIdentities = ["A1", "A2"];
@@ -157,19 +158,104 @@ public sealed class SnapshotManifestJsonTests
     }
 
     [Fact]
-    public void FitToSize_RemovesRemovablePart_ReasonBudgetExhausted()
+    public void FitToSize_SummarizesProjectDocuments_CountsReplacePaths()
     {
         var manifest = BuildManifestJson(referenceCount: 1, rowCount: 1);
         var paths = new JsonArray();
         for (var i = 0; i < 40; i++)
             paths.Add($"A/Project/File{i:D3}.cs");
-        manifest["project_documents"] = new JsonObject { ["A"] = paths };
+        manifest["project_documents"] = new JsonObject { ["A"] = paths, ["B"] = new JsonArray { "B/B.cs" } };
 
         var entries = SnapshotManifestJson.FitToSize(manifest, () => true, "the note");
 
         Assert.Equal("project_documents", Assert.Single(entries).Category);
-        Assert.Equal("budget_exhausted", entries[0].Reason);
+        Assert.Equal("summarized", entries[0].Reason);
         Assert.False(manifest.ContainsKey("project_documents"));
+        var counts = Assert.IsType<JsonObject>(manifest["project_document_counts"]);
+        Assert.Equal(2, counts.Count);
+        Assert.Equal(40, (int)counts["A"]!);
+        Assert.Equal(1, (int)counts["B"]!);
+    }
+
+    [Fact]
+    public void FitToSize_RemovesRemovablePart_ReasonBudgetExhausted()
+    {
+        var manifest = BuildManifestJson(referenceCount: 1, rowCount: 1);
+        var references = new JsonArray();
+        for (var i = 0; i < 40; i++)
+            references.Add($"Project{i:D3}");
+        manifest["project_graph"] = new JsonObject { ["A"] = references };
+
+        var entries = SnapshotManifestJson.FitToSize(manifest, () => true, "the note");
+
+        Assert.Equal("project_graph", Assert.Single(entries).Category);
+        Assert.Equal("budget_exhausted", entries[0].Reason);
+        Assert.False(manifest.ContainsKey("project_graph"));
+    }
+
+    [Fact]
+    public void FitToSize_SummarizesDocumentVersions_LeavesProjectDocumentsInFull()
+    {
+        var manifest = BuildManifestJson(referenceCount: 1, rowCount: 1);
+        var versions = new JsonObject();
+        for (var i = 0; i < 40; i++)
+            versions[$"A/Project/File{i:D3}.cs"] = $"hash-{i:D3}";
+        manifest["document_versions"] = versions;
+        var projectDocumentsBefore = manifest["project_documents"]!.ToJsonString();
+
+        var entries = SnapshotManifestJson.FitToSize(manifest, () => true, "the note");
+
+        Assert.Equal("document_versions", Assert.Single(entries).Category);
+        Assert.Equal("summarized", entries[0].Reason);
+        Assert.Equal(40, (int)manifest["document_count"]!);
+        Assert.Equal(projectDocumentsBefore, manifest["project_documents"]!.ToJsonString());
+        Assert.False(manifest.ContainsKey("project_document_counts"));
+        Assert.DoesNotContain(entries, entry => entry.Category == "project_documents");
+    }
+
+    [Fact]
+    public void Render_WithoutDocuments_SummarizesBothDocumentMaps()
+    {
+        var storage = BuildSnapshot();
+        storage.Documents.Add(new() { DocumentId = "C/C1.cs", FilePath = "C/C1.cs", ContentHash = "hash-c1" });
+        storage.Documents.Add(new() { DocumentId = "C/C2.cs", FilePath = "C/C2.cs", ContentHash = "hash-c2" });
+        storage.Projects.Add(new ProjectRow
+        {
+            Name = "C",
+            TargetFramework = "net10.0",
+            DocumentPaths = ["C/C1.cs", "C/C2.cs"]
+        });
+        var manifest = SnapshotManifest.FromStorageManifest(storage);
+
+        var node = Assert.IsType<JsonObject>(SnapshotManifestJson.Render(manifest, includeDocuments: false, includeReferences: true, "--detail=documents", "--detail=references"));
+
+        Assert.False(node.ContainsKey("document_versions"));
+        Assert.False(node.ContainsKey("project_documents"));
+        // Hand count from BuildSnapshot plus project C: A has A/A.cs, B has B/B.cs, C has C/C1.cs and C/C2.cs.
+        Assert.Equal(4, (int)node["document_count"]!);
+        var counts = Assert.IsType<JsonObject>(node["project_document_counts"]);
+        Assert.Equal(_threeProjects, counts.Select(kvp => kvp.Key));
+        Assert.Equal(1, (int)counts["A"]!);
+        Assert.Equal(1, (int)counts["B"]!);
+        Assert.Equal(2, (int)counts["C"]!);
+        var note = (string)node["documents_note"]!;
+        Assert.Contains("--detail=documents", note);
+        Assert.Contains("project_documents", note);
+    }
+
+    [Fact]
+    public void Render_WithDocuments_KeepsBothDocumentMaps()
+    {
+        var manifest = SnapshotManifest.FromStorageManifest(BuildSnapshot());
+
+        var node = Assert.IsType<JsonObject>(SnapshotManifestJson.Render(manifest, includeDocuments: true, includeReferences: true, "--detail=documents", "--detail=references"));
+
+        Assert.IsType<JsonObject>(node["document_versions"]);
+        var projectDocuments = Assert.IsType<JsonObject>(node["project_documents"]);
+        Assert.Equal(_aDocuments, projectDocuments["A"]!.AsArray().Select(path => (string)path!));
+        Assert.False(node.ContainsKey("project_document_counts"));
+        Assert.False(node.ContainsKey("document_count"));
+        Assert.False(node.ContainsKey("documents_note"));
     }
 
     [Fact]
@@ -198,10 +284,13 @@ public sealed class SnapshotManifestJsonTests
             expected.OrderBy(name => name, StringComparer.Ordinal),
             entries.Select(entry => entry.Category).OrderBy(name => name, StringComparer.Ordinal));
 
+        Assert.Equal("summarized", entries.Single(entry => entry.Category == "project_documents").Reason);
+
         Assert.Equal("snap-1", (string)manifest["snapshot_id"]!);
         Assert.NotNull(manifest["target_frameworks"]);
         Assert.NotNull(manifest["document_count"]);
         Assert.NotNull(manifest["metadata_reference_total"]);
+        Assert.Equal(1, (int)manifest["project_document_counts"]!["A"]!);
     }
 
     [Fact]

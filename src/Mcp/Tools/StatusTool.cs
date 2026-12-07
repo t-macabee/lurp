@@ -27,7 +27,7 @@ internal sealed class StatusTool
     public Task<string> LurpStatus(
         string? snapshot_id = null,
         [Description("Legacy; use sections. true selects sections=manifest; false or omitted selects none. Accepts true, false, 1 or 0; any other value is an error.")] object? detail = null,
-        [Description("Sections to include, comma-separated: freshness, manifest, documents, references, completeness or all. Values combine as a union; documents returns the per-document version map. Unknown values are an error.")] string? sections = null,
+        [Description("Sections to include, comma-separated: freshness, manifest, documents, references, completeness or all. Values combine as a union; documents returns the per-document version map and the per-project document paths. Unknown values are an error.")] string? sections = null,
         int? max_documents = null,
         int? max_mismatches = null,
         [Description("Array of document paths (strings) that selects the paths for the per-document freshness list (`document_freshness`). An empty array returns `null`. An empty or whitespace entry is an error.")] string[]? documents = null,

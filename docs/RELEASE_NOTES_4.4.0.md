@@ -80,11 +80,30 @@ A context capsule now delivers each piece of source once.
   repeated source. At the same `--content-budget`, a capsule can keep more
   tier items.
 
+### Status summarizes project document paths
+
+The `status` manifest now summarizes `project_documents` by default, as it
+already did for `document_versions`. Before, the manifest listed every
+document path of every project in every `status --output=json` and
+`lurp_status` manifest response.
+
+- Without `--detail=documents` (CLI) or `sections=documents` (MCP), the
+  manifest has `project_document_counts` (project name to document count) in
+  place of `project_documents`. `documents_note` names both maps and the
+  switch that restores them.
+- With the switch (or `all`), the manifest has `project_documents` as before.
+- When `lurp_status` fits a response to `max_bytes`, it summarizes
+  `project_documents` to `project_document_counts`. The `omitted_fields` entry
+  for `project_documents` has the reason `summarized`. Before, the tool
+  removed the map, and the reason was `budget_exhausted`.
+
 ### Tool descriptions
 
 The `lurp_impact`, `lurp_context` and `lurp_dead_candidates` descriptions now
 state the byte cap and the `limit`/`size` values. The `--limit=` (impact,
-dead-candidates) and `--tier-limit=` flag descriptions state it too.
+dead-candidates) and `--tier-limit=` flag descriptions state it too. The
+`--detail=` flag of `status` and the `sections` parameter of `lurp_status`
+state that `documents` also restores the per-project document paths.
 
 ## Compact MCP tool text
 

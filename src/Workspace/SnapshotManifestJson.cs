@@ -11,13 +11,13 @@ internal static class SnapshotManifestJson
     private static readonly string[] _summarizableParts =
     [
         "document_versions",
+        "project_documents",
         "metadata_reference_identities",
         BindingRowsPart
     ];
 
     private static readonly string[] _removableParts =
     [
-        "project_documents",
         "project_graph",
         "compilation_options_fingerprints",
         "assembly_names",
@@ -38,15 +38,16 @@ internal static class SnapshotManifestJson
     }
 
     /// <summary>
-    ///     Renders the manifest for JSON output, replacing the per-document version map with
-    ///     its count unless the caller asks for it with <paramref name="includeDocuments" />.
-    ///     The map is the single largest thing in the JSON status output (196 entries on the
-    ///     self-host solution) and is almost never what the caller wanted. It is *summarized*,
-    ///     not dropped: <c>document_count</c> takes its place, so the output never silently
-    ///     looks like a snapshot with no documents. Serializing through a node keeps every
-    ///     other manifest field bound to the model rather than to a hand-copied field list
-    ///     that would drift the first time the manifest gains a property. The caller passes
-    ///     the hint text, and both surfaces call it (B17).
+    ///     Renders the manifest for JSON output. Unless the caller asks for documents with
+    ///     <paramref name="includeDocuments" />, the two per-document maps are summarized:
+    ///     <c>document_count</c> replaces <c>document_versions</c>, and
+    ///     <c>project_document_counts</c> (project name to document count) replaces
+    ///     <c>project_documents</c>. The two maps are the largest parts of the status output
+    ///     (one entry per document) and are rarely what the caller wanted. They are
+    ///     summarized, not dropped, so the output never looks like a snapshot with no
+    ///     documents. Serializing through a node keeps every other manifest field bound to the
+    ///     model rather than to a hand-copied field list. The caller passes the hint text, and
+    ///     both surfaces call it (B17).
     /// </summary>
     internal static JsonNode? Render(SnapshotManifest manifest, bool includeDocuments, bool includeReferences, string documentsHint, string referencesHint)
     {
@@ -55,7 +56,10 @@ internal static class SnapshotManifestJson
             return node;
 
         if (!includeDocuments)
-            SummarizeDocuments(obj, $"Per-document versions omitted; pass {documentsHint} to include them.");
+        {
+            SummarizeDocumentVersions(obj, $"Per-document versions (document_versions) and per-project document paths (project_documents) omitted; pass {documentsHint} to include them.");
+            SummarizeProjectDocuments(obj);
+        }
 
         if (!includeReferences)
             SummarizeReferences(obj, $"Full identities omitted; pass {referencesHint} to include them.");
@@ -63,12 +67,30 @@ internal static class SnapshotManifestJson
         return node;
     }
 
-    private static void SummarizeDocuments(JsonObject manifest, string note)
+    private static void SummarizeDocumentVersions(JsonObject manifest, string note)
     {
         var documentCount = (manifest["document_versions"] as JsonObject)?.Count ?? 0;
         manifest.Remove("document_versions");
         manifest["document_count"] = documentCount;
         manifest["documents_note"] = note;
+    }
+
+    /// <summary>
+    ///     Replaces <c>project_documents</c> with <c>project_document_counts</c>, in the
+    ///     same project order. Touches no other property, so the fitter can summarize each
+    ///     document map on its own.
+    /// </summary>
+    private static void SummarizeProjectDocuments(JsonObject manifest)
+    {
+        if (manifest["project_documents"] is not JsonObject projectDocuments)
+            return;
+
+        var counts = new JsonObject();
+        foreach (var kvp in projectDocuments)
+            counts[kvp.Key] = (kvp.Value as JsonArray)?.Count ?? 0;
+
+        manifest.Remove("project_documents");
+        manifest["project_document_counts"] = counts;
     }
 
     private static void SummarizeReferences(JsonObject manifest, string note)
@@ -141,10 +163,18 @@ internal static class SnapshotManifestJson
             return;
         }
 
-        if (path == "document_versions")
-            SummarizeDocuments(manifest, FittedPartNote);
-        else
-            SummarizeReferences(manifest, FittedPartNote);
+        switch (path)
+        {
+            case "document_versions":
+                SummarizeDocumentVersions(manifest, FittedPartNote);
+                break;
+            case "project_documents":
+                SummarizeProjectDocuments(manifest);
+                break;
+            default:
+                SummarizeReferences(manifest, FittedPartNote);
+                break;
+        }
     }
 
     private static (string Path, bool Summarizable)? FindLargestPart(JsonObject manifest)

@@ -619,7 +619,7 @@ Show the current database status.
 | Argument | Required | Description |
 |---|---|---|
 | `--solution=<path>` | No | If provided, it must be an existing file; compares the current workspace against the latest snapshot. Every flag is checked before the database is read. |
-| `--detail=<documents\|references\|completeness\|all>` | No | Comma-separated sections to expand in `--json` output: `documents` restores the per-document version map, `references` the full metadata reference identities, `completeness` the per-document binding-incompleteness rows. Each is summarized by default; `all` expands every section. Unknown values are an error. |
+| `--detail=<documents\|references\|completeness\|all>` | No | Comma-separated sections to expand in `--json` output: `documents` restores the per-document version map and the per-project document paths, `references` the full metadata reference identities, `completeness` the per-document binding-incompleteness rows. Each is summarized by default; `all` expands every section. Unknown values are an error. |
 | `--json` | No | Emit structured JSON instead of plain text. Back-compat alias for `--output=json`. |
 | `--output=<summary\|json>` | No | Payload rendering (default: `summary` when neither flag is given). `jsonl` is rejected — the payload is a single document. |
 | `--max-mismatches=<n>` | No | Cap on the `mismatches` list in `--json` output (default: 50; positive integer). |
@@ -630,6 +630,12 @@ When the latest snapshot failed, `latest_failure` has `snapshot_id`, `reason_cod
 `status` never migrates the database. When the database schema version is not the one this build needs, `status` still exits 0: the text output prints both versions and the `--mode=index` hint, and `--json` returns the same key set with `schema_version_expected`, `schema_version_mismatch` and `schema_version_note` (`indexed` and `latest_failure` are `null`; see [Schema version of the database](#schema-version-of-the-database)).
 
 `status --json` prints the same keys in every branch; a key with no value in a branch is `null` (`indexed` is `null` in the schema-mismatch branch, `false` when not indexed, and `true` when indexed; `schema_version_mismatch` is `true` in the schema-mismatch branch, `null` when no database exists, and `false` otherwise; `freshness_checked` is `true` only when checked against a workspace; `latest_failure` is `null` in the schema-mismatch branch).
+
+Without `--detail=documents` (or `all`), the manifest summarizes both document
+maps: `document_count` replaces `document_versions`, `project_document_counts`
+(project name to document count) replaces `project_documents`, and
+`documents_note` names the flag that restores both maps. In MCP, `lurp_status`
+with `sections=documents` (or `all`) restores them.
 
 The manifest always carries a completeness block (`binding_incompleteness_summary`
 plus `binding_incompleteness_total`); `--detail=completeness` (or `all`) adds the
@@ -929,7 +935,9 @@ are `null`.
 `lurp_status`'s `sections` accepts `freshness`, `manifest`, `documents`, `references`,
 `completeness` or `all`, comma-separated and case-insensitive; the values combine
 as a union, so `documents` returns the per-document `document_versions` map and
-`references` the full identities. An unknown value is a tool error (`isError: true`).
+the per-project `project_documents` paths, and `references` the full identities.
+Without `documents`, the manifest has `document_count` and
+`project_document_counts` in their place. An unknown value is a tool error (`isError: true`).
 
 The legacy `detail` parameter accepts `true`, `false`, `1` or `0`; `true` is the
 same as `sections=manifest`, and `sections` wins when both are given. Any other
@@ -940,6 +948,7 @@ parts (default 40,000, maximum 400,000). If the response exceeds the target,
 the tool summarizes or omits the largest manifest parts first.
 `truncated` is true only when this happens, and `detail.manifest.omitted_fields`
 lists each affected part with the reason `summarized` or `budget_exhausted`.
+`project_documents` is summarized to `project_document_counts`, not removed.
 Freshness and document freshness are returned in full within their own input
 limits. Client size limits apply to both copies of the payload.
 

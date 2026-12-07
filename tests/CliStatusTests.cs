@@ -339,4 +339,72 @@ public sealed class CliStatusTests : IntegrationTestBase
         Assert.True(manifest.TryGetProperty("metadata_reference_identities", out var ids));
         Assert.Equal(JsonValueKind.Object, ids.ValueKind);
     }
+
+    // These properties stop MSBuild from adding GlobalUsings.g.cs, AssemblyInfo.cs and
+    // .AssemblyAttributes.cs to the compilation, so each project holds only the files written here.
+    private static readonly Dictionary<string, string> NoIntermediateSources = new()
+    {
+        ["ImplicitUsings"] = "disable",
+        ["GenerateAssemblyInfo"] = "false",
+        ["GenerateTargetFrameworkAttribute"] = "false"
+    };
+
+    private void CreateTwoCountedProjects()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["One.cs"] = "namespace App { public class One { public void M() {} } }",
+            ["Two.cs"] = "namespace App { public class Two { public void M() {} } }",
+            ["Three.cs"] = "namespace App { public class Three { public void M() {} } }"
+        }, msbuildProperties: NoIntermediateSources);
+        CreateProject("Lib", new Dictionary<string, string>
+        {
+            ["Only.cs"] = "namespace Lib { public class Only { public void M() {} } }"
+        }, msbuildProperties: NoIntermediateSources);
+    }
+
+    [Fact]
+    public async Task Status_Json_Default_SummarizesProjectDocumentsToCounts()
+    {
+        CreateTwoCountedProjects();
+        await RunFullIndexAsync(DbPath);
+
+        var result = await CapturingOutputSink.CaptureAsync(sink => StatusHandler.Run([
+            $"--output-dir={TestDir}", "--output=json"
+        ], sink));
+
+        Assert.Null(result.Failure);
+        using var doc = JsonDocument.Parse(result.Stdout);
+        var manifest = doc.RootElement.GetProperty("manifest");
+        Assert.False(manifest.TryGetProperty("project_documents", out _), "project_documents must be summarized without --detail=documents");
+        var counts = manifest.GetProperty("project_document_counts");
+        Assert.Equal(JsonValueKind.Object, counts.ValueKind);
+        // Hand count: App has One.cs, Two.cs and Three.cs; Lib has Only.cs.
+        Assert.Equal(2, counts.EnumerateObject().Count());
+        Assert.Equal(3, counts.GetProperty("App").GetInt32());
+        Assert.Equal(1, counts.GetProperty("Lib").GetInt32());
+        Assert.Contains("--detail=documents", manifest.GetProperty("documents_note").GetString());
+    }
+
+    [Fact]
+    public async Task Status_Json_DetailDocuments_KeepsProjectDocumentPaths()
+    {
+        CreateTwoCountedProjects();
+        await RunFullIndexAsync(DbPath);
+
+        var result = await CapturingOutputSink.CaptureAsync(sink => StatusHandler.Run([
+            $"--output-dir={TestDir}", "--output=json", "--detail=documents"
+        ], sink));
+
+        Assert.Null(result.Failure);
+        using var doc = JsonDocument.Parse(result.Stdout);
+        var manifest = doc.RootElement.GetProperty("manifest");
+        Assert.False(manifest.TryGetProperty("project_document_counts", out _));
+        Assert.False(manifest.TryGetProperty("documents_note", out _));
+        var paths = manifest.GetProperty("project_documents");
+        string[] app = ["src/App/One.cs", "src/App/Three.cs", "src/App/Two.cs"];
+        string[] lib = ["src/Lib/Only.cs"];
+        Assert.Equal(app, paths.GetProperty("App").EnumerateArray().Select(path => path.GetString()));
+        Assert.Equal(lib, paths.GetProperty("Lib").EnumerateArray().Select(path => path.GetString()));
+    }
 }

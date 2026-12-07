@@ -412,6 +412,9 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         Assert.True(manifest.TryGetProperty("documents_note", out var documentsNote), "manifest should contain documents_note when documents are omitted");
         Assert.Contains("sections=documents", documentsNote.GetString());
         Assert.False(manifest.TryGetProperty("document_versions", out _), "manifest should not contain document_versions when sections=manifest");
+        Assert.False(manifest.TryGetProperty("project_documents", out _), "manifest should not contain project_documents when sections=manifest");
+        Assert.True(manifest.TryGetProperty("project_document_counts", out var projectCounts), "manifest should contain project_document_counts");
+        Assert.Equal(JsonValueKind.Object, projectCounts.ValueKind);
         Assert.True(manifest.TryGetProperty("metadata_reference_counts", out _), "should contain counts");
         Assert.True(manifest.TryGetProperty("metadata_reference_total", out _));
         Assert.False(manifest.TryGetProperty("metadata_reference_identities", out _), "should not contain full identities when sections=manifest");
