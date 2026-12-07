@@ -60,10 +60,16 @@ public static class SourceLineMap
 
     public static string SliceUtf8(byte[] content, int start, int end, string documentVersionId)
     {
-        if (start < 0 || end > content.Length || start > end)
-            throw new InvalidOperationException(
-                $"Span [{start}, {end}) is outside the {content.Length} bytes of document version '{documentVersionId}'.");
+        ValidateSpan(content.Length, start, end, documentVersionId);
         return end == start ? string.Empty : Encoding.UTF8.GetString(content, start, end - start);
+    }
+
+    /// <summary>Throws when the span <c>[start, end)</c> does not lie inside content of <paramref name="contentLength" /> bytes.</summary>
+    public static void ValidateSpan(int contentLength, int start, int end, string documentVersionId)
+    {
+        if (start < 0 || end > contentLength || start > end)
+            throw new InvalidOperationException(
+                $"Span [{start}, {end}) is outside the {contentLength} bytes of document version '{documentVersionId}'.");
     }
 
     public static string ExtractLineText(byte[] content, int[] lineStarts, int lineIndex, string documentVersionId)

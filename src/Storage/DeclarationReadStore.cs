@@ -109,6 +109,62 @@ internal sealed class DeclarationReadStore
         return views.Count == 0 ? null : string.Join("\n\n", views);
     }
 
+    /// <summary>
+    ///     The query of <see cref="GetGeneratedOnlySourceSymbolIds" />: the rows that
+    ///     <see cref="GetSymbolSpanContents" /> reads for the full span of each listed symbol, with
+    ///     <c>length(dv.content)</c> in place of the content blob. The CROSS JOINs fix the loop
+    ///     order: id list, snapshot symbol, its declarations, then one link probe per
+    ///     declaration. Otherwise SQLite can read every declaration link of the snapshot.
+    /// </summary>
+    internal static string GeneratedOnlySourceSql() => $"""
+        SELECT ss.symbol_id, COALESCE(d.is_generated, 0) = 0, dv.document_version_id, dv.line_starts,
+               d.full_start, d.full_end, length(dv.content)
+        FROM json_each(@symbolIds) j
+        CROSS JOIN snapshot_symbols ss ON ss.snapshot_id = @snapshotId AND ss.symbol_id = j.value
+        CROSS JOIN declarations d ON d.symbol_id = ss.symbol_id
+        CROSS {SnapshotDeclarationLink.Join("d", "sdecl")}
+        JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+        JOIN documents doc ON doc.document_id = dv.document_id;
+        """;
+
+    /// <summary>
+    ///     One query for the generated-only test of many symbols. A declaration is readable when
+    ///     <see cref="GetSymbolSource" /> slices it: its content and both full-span endpoints are
+    ///     present. A symbol is listed when it has a readable declaration and none of its readable
+    ///     declarations passes the non-generated filter. Stored data that
+    ///     <see cref="GetSymbolSource" /> rejects throws here too: unparsable <c>line_starts</c> on
+    ///     any row, and a readable span outside its content.
+    /// </summary>
+    internal IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = GeneratedOnlySourceSql();
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", symbolIds);
+
+        var readable = new HashSet<string>(StringComparer.Ordinal);
+        var readableNonGenerated = new HashSet<string>(StringComparer.Ordinal);
+        var checkedLineStarts = new HashSet<string>(StringComparer.Ordinal);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var documentVersionId = reader.GetString(2);
+            if (checkedLineStarts.Add(documentVersionId))
+                SourceLineMap.ParseLineStarts(reader.IsDBNull(3) ? null : reader.GetString(3), documentVersionId);
+            if (reader.IsDBNull(4) || reader.IsDBNull(5) || reader.IsDBNull(6))
+                continue;
+
+            SourceLineMap.ValidateSpan(reader.GetInt32(6), reader.GetInt32(4), reader.GetInt32(5), documentVersionId);
+            var symbolId = reader.GetString(0);
+            readable.Add(symbolId);
+            if (reader.GetBoolean(1))
+                readableNonGenerated.Add(symbolId);
+        }
+
+        readable.ExceptWith(readableNonGenerated);
+        return readable;
+    }
+
     internal string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated)
     {
         using var command = _connection.CreateCommand();

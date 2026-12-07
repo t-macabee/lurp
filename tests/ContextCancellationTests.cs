@@ -138,7 +138,8 @@ public sealed class ContextCancellationTests : IntegrationTestBase
             .PopulateUncertainties(fullCapsule, []);
         var fullReads = fullProbe.Reads;
 
-        Assert.True(fullReads >= 20, $"The uncancelled uncertainty stage made {fullReads} edge reads; the fixture needs at least 20 to show depth.");
+        // The stage reads each neighborhood symbol once per direction, so 10 reads span at least five symbols.
+        Assert.True(fullReads >= 10, $"The uncancelled uncertainty stage made {fullReads} edge reads; the fixture needs at least 10 to show depth.");
 
         var failures = new List<string>();
 

@@ -102,6 +102,31 @@ Query plans changed:
 
 The stored facts, the snapshot IDs and the output do not change.
 
+## Fewer reads for capsules and dead candidates
+
+- The uncertainty stage of a capsule reads the incoming and outgoing edges of
+  each symbol once. Before, each of its passes read them again.
+- The check for symbols whose source is generated only is one query for all
+  symbols of the capsule, and it reads no document content. Before, it read
+  the full declaration source of each symbol two times.
+- `lurp_dead_candidates` and `--mode=dead-candidates` classify the candidates
+  without document content. They read the content and the line starts only
+  for the documents of the delivered page, to build `locations[]`. Before,
+  they read the content of every document of every candidate. The
+  incoming-edge read returns only the columns that the classification uses.
+- Stored line starts or a declaration span that cannot be read now stop only
+  the dead-candidate page that delivers a candidate of that document. Before,
+  they stopped every page.
+- The snapshot read for `status` no longer reads the line starts of each
+  document. The stale-extractor check stops at the first stale edge.
+
+On `Lurp.slnx`, median of 5 calls against the 4.4.0 build before this change:
+`lurp_context` on `SqliteIndexStore.Dispose` takes 627–636 ms (before,
+946–970 ms). CLI `--mode=context` takes 1,204–1,219 ms (before,
+1,642–1,764 ms). `lurp_dead_candidates limit=50` takes 462–484 ms (before,
+485–634 ms). For dead candidates, the change is not larger than the spread
+between runs. The output does not change.
+
 ## Versions
 
 | Component | 4.3.0 | 4.4.0 |

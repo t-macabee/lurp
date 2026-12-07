@@ -29,7 +29,8 @@ internal sealed class DeadCandidateStore
 
     /// <summary>
     ///     The incoming-edge query of <see cref="FetchIncomingEdgesBatched" />, for one
-    ///     edge-kind list and one JSON array of symbol ids. The unary <c>+</c> keeps the kind
+    ///     edge-kind list and one JSON array of symbol ids. It selects only the columns that the
+    ///     classification reads: endpoints, kind and provenance. The unary <c>+</c> keeps the kind
     ///     filter off the index choice: without planner statistics SQLite rates the literal
     ///     kind list as more selective than the JSON list and seeks
     ///     <c>idx_edges_snapshot_kind</c>, which reads every edge of those kinds.
@@ -38,7 +39,7 @@ internal sealed class DeadCandidateStore
     {
         var kindList = string.Join(",", kinds.Select(k => $"'{k}'"));
         return $"""
-            SELECT edge_id, source_symbol_id, target_symbol_id, kind, provenance, snapshot_id, extractor_version, source_document_path, source_start_line, source_start_column, source_end_line, source_end_column, is_cross_generated, type_arguments_json, receiver_type_constraints_json
+            SELECT edge_id, source_symbol_id, target_symbol_id, kind, provenance
             FROM edges
             WHERE snapshot_id = @snapshotId
               AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
@@ -248,11 +249,11 @@ internal sealed class DeadCandidateStore
         }
 
         // Evaluate each candidate to status/reason
-        var evaluated = new List<DeadCandidateEntry>();
+        var evaluated = new List<EvaluatedCandidate>();
 
         foreach (var cand in filteredCandidates)
         {
-            var decl = declInfo.TryGetValue(cand.SymbolId, out var d) ? d : new DeclInfo { IsGenerated = false, Locations = [], DeclarationCount = 0, DocumentPaths = [] };
+            var decl = declInfo.TryGetValue(cand.SymbolId, out var d) ? d : DeclInfo.Empty();
             var assemblyName = cand.AssemblyName;
 
             var incoming = BuildEffectiveIncoming(cand, incomingByTarget, typeUseByTarget, subtreeByType, accessorsByAssociatedSymbol);
@@ -281,47 +282,55 @@ internal sealed class DeadCandidateStore
             if (verdict is null)
                 continue;
 
-            var documentPath = decl.DocumentPaths.Count > 0 ? decl.DocumentPaths[0] : null;
-            var entry = new DeadCandidateEntry(
-                cand.SymbolId,
-                cand.Row.Fqn,
-                cand.Kind,
-                cand.Accessibility,
-                cand.EffectiveAccessibility,
-                documentPath,
-                decl.Locations,
-                assemblyName,
-                decl.DeclarationCount,
-                decl.IsGenerated,
-                verdict.Status,
-                verdict.Reason,
-                verdict.Uncertainties,
-                summary);
-            evaluated.Add(entry);
+            evaluated.Add(new EvaluatedCandidate(cand, decl, verdict, summary));
         }
 
-        var deadCount = evaluated.Count(e => e.Status == DeadCandidateStatus.ProvedDead);
-        var uncertainCount = evaluated.Count(e => e.Status == DeadCandidateStatus.UncertainDead || e.Status == DeadCandidateStatus.Uncertain);
-        var unresolvedCount = evaluated.Count(e => e.Status == DeadCandidateStatus.Unresolved);
+        var deadCount = evaluated.Count(e => e.Verdict.Status == DeadCandidateStatus.ProvedDead);
+        var uncertainCount = evaluated.Count(e => e.Verdict.Status == DeadCandidateStatus.UncertainDead || e.Verdict.Status == DeadCandidateStatus.Uncertain);
+        var unresolvedCount = evaluated.Count(e => e.Verdict.Status == DeadCandidateStatus.Unresolved);
 
         // The cursor is keyset over dead symbol ids, not over the candidate universe.
-        IEnumerable<DeadCandidateEntry> windowed = evaluated;
+        IEnumerable<EvaluatedCandidate> windowed = evaluated;
         if (cursor != null)
         {
-            windowed = windowed.Where(e => string.Compare(e.SymbolId, cursor.LastSymbolId, StringComparison.Ordinal) > 0);
+            windowed = windowed.Where(e => string.Compare(e.Candidate.SymbolId, cursor.LastSymbolId, StringComparison.Ordinal) > 0);
         }
-        var windowedList = windowed.ToList();
-        var pageItems = windowedList.Take(limit + 1).ToList();
+        var pageItems = windowed.Take(limit + 1).ToList();
         string? nextCursor = null;
         if (pageItems.Count > limit)
         {
             pageItems.RemoveAt(pageItems.Count - 1);
             var last = pageItems[^1];
-            nextCursor = new DeadCandidateCursor(snapshotId, fingerprint, last.SymbolId).Encode();
+            nextCursor = new DeadCandidateCursor(snapshotId, fingerprint, last.Candidate.SymbolId).Encode();
         }
 
-        return new DeadCandidatePage(pageItems, nextCursor, candidateCount, deadCount, uncertainCount, unresolvedCount);
+        // Locations are built for the delivered page only: no classification step reads them.
+        var locationsBySymbol = FetchLocations(pageItems);
+        var entries = pageItems.Select(item => new DeadCandidateEntry(
+                item.Candidate.SymbolId,
+                item.Candidate.Row.Fqn,
+                item.Candidate.Kind,
+                item.Candidate.Accessibility,
+                item.Candidate.EffectiveAccessibility,
+                item.Declarations.DocumentPaths.Count > 0 ? item.Declarations.DocumentPaths[0] : null,
+                locationsBySymbol[item.Candidate.SymbolId],
+                item.Candidate.AssemblyName,
+                item.Declarations.DeclarationCount,
+                item.Declarations.IsGenerated,
+                item.Verdict.Status,
+                item.Verdict.Reason,
+                item.Verdict.Uncertainties,
+                item.Summary))
+            .ToList();
+
+        return new DeadCandidatePage(entries, nextCursor, candidateCount, deadCount, uncertainCount, unresolvedCount);
     }
+
+    private sealed record EvaluatedCandidate(
+        CandidateFacts Candidate,
+        DeclInfo Declarations,
+        CandidateVerdict Verdict,
+        DeadCandidateIncomingSummary Summary);
 
     private List<CandidateRow> FetchCandidateRows(string snapshotId)
     {
@@ -751,7 +760,13 @@ internal sealed class DeadCandidateStore
         while (reader.Read())
         {
             var edgeId = reader.GetInt64(0);
-            var rec = EdgeRecordReader.Read(reader, 1);
+            var rec = new EdgeRecord
+            {
+                SourceSymbolId = reader.GetString(1),
+                TargetSymbolId = reader.GetString(2),
+                Kind = reader.GetString(3),
+                Provenance = reader.IsDBNull(4) ? string.Empty : reader.GetString(4)
+            };
             if (!byTarget.TryGetValue(rec.TargetSymbolId, out var lst))
             {
                 lst = [];
@@ -773,9 +788,9 @@ internal sealed class DeadCandidateStore
         coDeclaredPeers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var result = new Dictionary<string, DeclInfo>(StringComparer.Ordinal);
         if (symbolIds.Count == 0) return result;
-        // document_version_id -> (relative_path, line_starts, content), filled once per distinct
-        // document by the document query below.
-        var documentCache = new Dictionary<string, (string DocPath, int[]? LineStarts, byte[]? Content)>(StringComparer.Ordinal);
+        // document_version_id -> relative_path, filled once per distinct document by the document
+        // query below. Content and line_starts are not read here (see FetchLocations).
+        var documentPaths = new Dictionary<string, string>(StringComparer.Ordinal);
         // Declarations only, driven from the symbol ids. CROSS JOIN pins declarations as the
         // outer table so that with no sqlite_stat1 rows the planner cannot start from
         // snapshot_declarations and probe the IN list once per link row.
@@ -846,13 +861,12 @@ internal sealed class DeadCandidateStore
             }
         }
 
-        // Content and line_starts load once per distinct document_version_id, not once per
-        // declaration row.
+        // Paths load once per distinct document_version_id, not once per declaration row.
         if (pendingDocIds.Count > 0)
         {
             using var docCmd = _connection.CreateCommand();
             docCmd.CommandText = """
-                SELECT dv.document_version_id, doc.relative_path, dv.line_starts, dv.content
+                SELECT dv.document_version_id, doc.relative_path
                 FROM document_versions dv
                 JOIN documents doc ON doc.document_id = dv.document_id
                 WHERE dv.document_version_id IN (SELECT value FROM json_each(@documentVersionIds));
@@ -860,14 +874,7 @@ internal sealed class DeadCandidateStore
             SqlIdList.Bind(docCmd, "@documentVersionIds", pendingDocIds);
             using var docReader = docCmd.ExecuteReader();
             while (docReader.Read())
-            {
-                var docVersionId = docReader.GetString(0);
-                var docPath = docReader.GetString(1);
-                var lineStartsJson = docReader.IsDBNull(2) ? null : docReader.GetString(2);
-                var lineStarts = SourceLineMap.ParseLineStarts(lineStartsJson, docVersionId);
-                var content = docReader.IsDBNull(3) ? null : (byte[])docReader[3];
-                documentCache[docVersionId] = (docPath, lineStarts, content);
-            }
+                documentPaths[docReader.GetString(0)] = docReader.GetString(1);
         }
 
         foreach (var kv in perSymbol)
@@ -877,11 +884,11 @@ internal sealed class DeadCandidateStore
             // The old query only returned rows that joined document_versions/documents;
             // keep rows without document data out of locations while still counting them
             // (the old separate COUNT(*) query had no such join either).
-            var locatedRows = new List<(string DocPath, string DocVersionId, int? FullStart, int? FullEnd, int[]? LineStarts, byte[]? Content, int IsGenerated)>();
+            var locatedRows = new List<LocatedDeclaration>();
             foreach (var r in rows)
             {
-                if (documentCache.TryGetValue(r.DocVersionId, out var doc))
-                    locatedRows.Add((doc.DocPath, r.DocVersionId, r.FullStart, r.FullEnd, doc.LineStarts, doc.Content, r.IsGenerated));
+                if (documentPaths.TryGetValue(r.DocVersionId, out var docPath))
+                    locatedRows.Add(new LocatedDeclaration(docPath, r.DocVersionId, r.FullStart, r.FullEnd, r.IsGenerated == 1));
             }
 
             // Same order as the old ORDER BY d.symbol_id, doc.relative_path, d.full_start:
@@ -895,27 +902,72 @@ internal sealed class DeadCandidateStore
                 return byStart != 0 ? byStart : Comparer<int?>.Default.Compare(a.FullEnd, b.FullEnd);
             });
 
-            var isGeneratedOverall = locatedRows.Count > 0 && locatedRows.All(static r => r.IsGenerated == 1);
+            var isGeneratedOverall = locatedRows.Count > 0 && locatedRows.All(static r => r.IsGenerated);
             var declCount = locatedRows.Count > 0 ? rows.Count : 0;
-            var locations = new List<DeclarationLocation>();
             var docPaths = new List<string>();
             foreach (var r in locatedRows)
             {
-                var location = SourceLineMap.MapDeclaration(
-                    r.DocPath, r.FullStart, r.FullEnd, r.LineStarts, r.Content, r.IsGenerated == 1, r.DocVersionId, sid);
-                if (location != null)
-                    locations.Add(location);
                 if (!docPaths.Contains(r.DocPath, StringComparer.Ordinal)) docPaths.Add(r.DocPath);
             }
-            result[sid] = new DeclInfo { IsGenerated = isGeneratedOverall, Locations = locations, DeclarationCount = declCount, DocumentPaths = docPaths };
+            result[sid] = new DeclInfo { IsGenerated = isGeneratedOverall, LocatedRows = locatedRows, DeclarationCount = declCount, DocumentPaths = docPaths };
         }
 
         // Ensure symbols with no declarations (should not happen for snapshot_symbols but could for synthetic) still have entry
         foreach (var sid in symbolIds)
         {
             if (!result.ContainsKey(sid))
-                result[sid] = new DeclInfo { IsGenerated = false, Locations = [], DeclarationCount = 0, DocumentPaths = [] };
+                result[sid] = DeclInfo.Empty();
         }
+        return result;
+    }
+
+    /// <summary>
+    ///     Maps the located declarations of the page's candidates to line and column locations.
+    ///     Content and line_starts load once per distinct document of the page, and only here.
+    /// </summary>
+    private Dictionary<string, List<DeclarationLocation>> FetchLocations(List<EvaluatedCandidate> pageItems)
+    {
+        var documentVersionIds = pageItems
+            .SelectMany(static item => item.Declarations.LocatedRows)
+            .Select(static row => row.DocVersionId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var documents = new Dictionary<string, (int[]? LineStarts, byte[]? Content)>(StringComparer.Ordinal);
+        if (documentVersionIds.Count > 0)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT document_version_id, line_starts, content
+                FROM document_versions
+                WHERE document_version_id IN (SELECT value FROM json_each(@documentVersionIds));
+                """;
+            SqlIdList.Bind(command, "@documentVersionIds", documentVersionIds);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var documentVersionId = reader.GetString(0);
+                documents[documentVersionId] = (
+                    SourceLineMap.ParseLineStarts(reader.IsDBNull(1) ? null : reader.GetString(1), documentVersionId),
+                    reader.IsDBNull(2) ? null : (byte[])reader[2]);
+            }
+        }
+
+        var result = new Dictionary<string, List<DeclarationLocation>>(StringComparer.Ordinal);
+        foreach (var item in pageItems)
+        {
+            var locations = new List<DeclarationLocation>();
+            foreach (var row in item.Declarations.LocatedRows)
+            {
+                var document = documents[row.DocVersionId];
+                var location = SourceLineMap.MapDeclaration(
+                    row.DocPath, row.FullStart, row.FullEnd, document.LineStarts, document.Content, row.IsGenerated,
+                    row.DocVersionId, item.Candidate.SymbolId);
+                if (location != null)
+                    locations.Add(location);
+            }
+            result[item.Candidate.SymbolId] = locations;
+        }
+
         return result;
     }
 
@@ -1411,11 +1463,23 @@ internal sealed class DeadCandidateStore
 
     internal sealed record TypeSubtree(HashSet<string> Symbols, List<string> Descendants);
 
+    /// <summary>
+    ///     A declaration row whose document joins <c>documents</c>, in location order (ordinal
+    ///     path, then full span with NULL first). It holds no content and no line_starts.
+    /// </summary>
+    internal sealed record LocatedDeclaration(string DocPath, string DocVersionId, int? FullStart, int? FullEnd, bool IsGenerated);
+
+    /// <summary>
+    ///     The declaration facts that classification reads. Locations are not among them: they are
+    ///     built from <see cref="LocatedRows" /> for the delivered page only.
+    /// </summary>
     internal sealed class DeclInfo
     {
         public bool IsGenerated { get; set; }
-        public List<DeclarationLocation> Locations { get; set; } = [];
+        public List<LocatedDeclaration> LocatedRows { get; set; } = [];
         public int DeclarationCount { get; set; }
         public List<string> DocumentPaths { get; set; } = [];
+
+        public static DeclInfo Empty() => new() { IsGenerated = false, LocatedRows = [], DeclarationCount = 0, DocumentPaths = [] };
     }
 }

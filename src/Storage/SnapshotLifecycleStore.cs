@@ -610,7 +610,7 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
         using var command = _connection.CreateCommand();
         command.CommandText = """
             SELECT d.document_id, d.relative_path, dv.content_hash, dv.encoding,
-                   dv.line_starts, dv.is_generated, dv.origin
+                   dv.is_generated, dv.origin
             FROM snapshot_documents sd
             JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
             JOIN documents d ON d.document_id = dv.document_id
@@ -627,8 +627,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
                 FilePath = reader.GetString(1),
                 ContentHash = reader.GetString(2),
                 Encoding = reader.IsDBNull(3) ? "" : reader.GetString(3),
-                IsGenerated = reader.GetInt32(5) != 0,
-                Origin = reader.GetString(6)
+                IsGenerated = reader.GetInt32(4) != 0,
+                Origin = reader.GetString(5)
             });
         }
 

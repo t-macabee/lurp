@@ -1392,6 +1392,9 @@ public sealed class SemanticDifferTests : IDisposable
             return inner.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
         }
 
+        public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
+            inner.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
+
         public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated) =>
             inner.GetContainingTypeSource(symbolId, snapshotId, includeGenerated);
 

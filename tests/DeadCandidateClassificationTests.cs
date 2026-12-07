@@ -106,5 +106,5 @@ public sealed class DeadCandidateClassificationTests
     }
 
     private static DeadCandidateStore.DeclInfo MakeDecl() =>
-        new() { IsGenerated = false, Locations = [], DeclarationCount = 0, DocumentPaths = [] };
+        DeadCandidateStore.DeclInfo.Empty();
 }

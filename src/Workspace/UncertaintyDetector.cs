@@ -7,6 +7,11 @@ internal sealed class UncertaintyDetector
     private readonly IDeclarationStore _declarationStore;
     private readonly IEdgeStore _edgeStore;
     private readonly bool _includeGenerated;
+
+    // One store read per symbol and direction for this capsule. Each entry is the exact list
+    // the store query returned, so every pass sees the same edges in the same order.
+    private readonly Dictionary<string, List<EdgeRecord>> _incomingEdges = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<EdgeRecord>> _outgoingEdges = new(StringComparer.Ordinal);
     private readonly string _snapshotId;
     private readonly SnapshotRow? _snapshotMetadata;
     private readonly SymbolId _symbolId;
@@ -63,8 +68,8 @@ internal sealed class UncertaintyDetector
         AddSymbolIds(neighborhood, capsule.SecondDegreeContext);
         AddSymbolIds(neighborhood, capsule.SurroundingSource);
 
-        var anchorEdges = _edgeStore.GetIncomingEdges(_snapshotId, _symbolId.Value)
-            .Concat(_edgeStore.GetOutgoingEdges(_snapshotId, _symbolId.Value))
+        var anchorEdges = StoredIncomingEdges(_symbolId.Value)
+            .Concat(StoredOutgoingEdges(_symbolId.Value))
             .ToList();
 
         foreach (var edge in anchorEdges)
@@ -90,11 +95,25 @@ internal sealed class UncertaintyDetector
             capsule.Uncertainties.Add(new UncertaintyEntry([edge.SourceSymbolId, edge.TargetSymbolId], edge.Kind, description));
     }
 
+    private List<EdgeRecord> StoredIncomingEdges(string symbolId)
+    {
+        if (!_incomingEdges.TryGetValue(symbolId, out var edges))
+            _incomingEdges[symbolId] = edges = _edgeStore.GetIncomingEdges(_snapshotId, symbolId);
+        return edges;
+    }
+
+    private List<EdgeRecord> StoredOutgoingEdges(string symbolId)
+    {
+        if (!_outgoingEdges.TryGetValue(symbolId, out var edges))
+            _outgoingEdges[symbolId] = edges = _edgeStore.GetOutgoingEdges(_snapshotId, symbolId);
+        return edges;
+    }
+
     private IEnumerable<EdgeRecord> IncomingEdges(string symbolId) =>
-        _edgeStore.GetIncomingEdges(_snapshotId, symbolId).Where(IncludeEdge);
+        StoredIncomingEdges(symbolId).Where(IncludeEdge);
 
     private IEnumerable<EdgeRecord> OutgoingEdges(string symbolId) =>
-        _edgeStore.GetOutgoingEdges(_snapshotId, symbolId).Where(IncludeEdge);
+        StoredOutgoingEdges(symbolId).Where(IncludeEdge);
 
     private bool IncludeEdge(EdgeRecord edge) => _includeGenerated || !edge.IsCrossGenerated;
 
@@ -283,15 +302,11 @@ internal sealed class UncertaintyDetector
 
     private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
+        var generatedOnly = _declarationStore.GetGeneratedOnlySourceSymbolIds(_snapshotId, neighborhood);
         foreach (var symbolId in neighborhood)
-        {
-            _cancellationToken.ThrowIfCancellationRequested();
-            var hasGeneratedSource = _declarationStore.GetSymbolSource(symbolId, _snapshotId, ViewKind.Declaration, true);
-            var hasNonGeneratedSource = _declarationStore.GetSymbolSource(symbolId, _snapshotId, ViewKind.Declaration);
-
-            if (hasGeneratedSource != null && hasNonGeneratedSource == null)
+            if (generatedOnly.Contains(symbolId))
                 capsule.Uncertainties.Add(new UncertaintyEntry([symbolId], "generated_excluded", UncertaintyDescriptions.GeneratedExcludedFromCapsule(symbolId)));
-        }
     }
 
     private static void CollectUnmodeledMediatRPatternUncertainties(ContextCapsule capsule, IEnumerable<AnnotationRecord> patterns)
@@ -327,7 +342,7 @@ internal sealed class UncertaintyDetector
         foreach (var productionId in TestSymbolDiscovery.ExpandProductionSymbolIds(_symbolId.Value))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var outgoingEdges = _edgeStore.GetOutgoingEdges(_snapshotId, productionId);
+            var outgoingEdges = StoredOutgoingEdges(productionId);
             foreach (var edge in outgoingEdges)
             {
                 if (edge.Kind != nameof(EdgeKind.TestedBy) || !seen.Add(edge.TargetSymbolId))

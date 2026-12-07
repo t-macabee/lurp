@@ -58,11 +58,12 @@ internal sealed class ExtractorRegistryStore
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
-            SELECT COUNT(*) FROM edges
-            WHERE snapshot_id = @sid
-            AND extractor_version NOT IN (SELECT version FROM extractors);
+            SELECT EXISTS (
+                SELECT 1 FROM edges
+                WHERE snapshot_id = @sid
+                AND extractor_version NOT IN (SELECT version FROM extractors));
             """;
         command.Parameters.AddWithValue("@sid", snapshotId);
-        return (long)command.ExecuteScalar()! > 0;
+        return (long)command.ExecuteScalar()! == 1;
     }
 }
