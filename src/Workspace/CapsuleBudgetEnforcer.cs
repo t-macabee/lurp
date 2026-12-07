@@ -42,8 +42,14 @@ internal static class CapsuleBudgetEnforcer
 
     private static readonly JsonSerializerOptions SectionOptions = LurpJsonOptions.CompactIgnoreNull;
 
+    /// <param name="anchorCoversSiblings">
+    ///     True when <c>surrounding_source</c> left out siblings because the anchor source holds
+    ///     them. If the anchor source is then cut, those siblings are no longer delivered, so an
+    ///     <c>empty</c> record of the tier becomes <c>budget_exhausted</c> and the recovery
+    ///     instruction names <c>--tier=surrounding_source</c>.
+    /// </param>
     internal static void Enforce(ContextCapsule capsule, int budget, IReadOnlyList<string> tierPriority,
-        CapsuleAnnotationScope? annotations = null)
+        CapsuleAnnotationScope? annotations = null, bool anchorCoversSiblings = false)
     {
         var trimmer = new SectionTrimmer(capsule, tierPriority);
 
@@ -95,6 +101,13 @@ internal static class CapsuleBudgetEnforcer
                 // content alone still exceeds the budget (a pathologically
                 // small budget) is the overflow declared, honestly, with
                 // budget_exhausted.
+                //
+                // surrounding_source is cleared before this point, so a retained sibling
+                // and a cut anchor never meet. Siblings left out because the anchor held
+                // them are lost with the cut: mark the tier first, so the recovery
+                // instruction is stamped and measured before the anchor is bounded.
+                if (anchorCoversSiblings && AnchorSourceExceeds(capsule, budget) && MarkSiblingsCut(capsule))
+                    ComposeRecoveryInstruction(capsule, tierPriority);
                 if (BoundAnchorSourceToFit(capsule, budget))
                     RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
                 capsule.EstimatedTokens = Measure(capsule);
@@ -180,7 +193,7 @@ internal static class CapsuleBudgetEnforcer
         chars += SectionSourceChars(capsule.RelevantTests);
         chars += SectionSourceChars(capsule.SecondDegreeContext);
         chars += SectionSourceChars(capsule.SurroundingSource);
-        chars += SectionSourceChars(capsule.AffectedPublicSurfaces);
+        chars += SerializedChars(capsule.AffectedPublicSurfaces);
         chars += SerializedChars(capsule.IncomingPaths);
         chars += SerializedChars(capsule.OutgoingPaths);
         // The causes were part of the path sections before B60; they stay in the measure.
@@ -204,14 +217,35 @@ internal static class CapsuleBudgetEnforcer
     private static bool BoundAnchorSourceToFit(ContextCapsule capsule, int budget)
     {
         var source = capsule.Anchor.Source;
-        var otherChars = MeasureChars(capsule) - source.Length;
-        var allowed = Math.Max(budget * ContextAssembler.CharsPerToken - otherChars, 0);
+        var allowed = AllowedAnchorChars(capsule, budget);
         if (source.Length <= allowed)
             return false;
 
         var keepsMarker = allowed >= SourceTruncationMarker.Length;
         var contentChars = keepsMarker ? allowed - SourceTruncationMarker.Length : allowed;
         capsule.Anchor.Source = string.Concat(source.AsSpan(0, contentChars), keepsMarker ? SourceTruncationMarker : string.Empty);
+        return true;
+    }
+
+    private static int AllowedAnchorChars(ContextCapsule capsule, int budget)
+    {
+        var otherChars = MeasureChars(capsule) - capsule.Anchor.Source.Length;
+        return Math.Max(budget * ContextAssembler.CharsPerToken - otherChars, 0);
+    }
+
+    private static bool AnchorSourceExceeds(ContextCapsule capsule, int budget) =>
+        capsule.Anchor.Source.Length > AllowedAnchorChars(capsule, budget);
+
+    /// <summary>
+    ///     Changes an <c>empty</c> <c>surrounding_source</c> record to <c>budget_exhausted</c>.
+    ///     Returns false when the record has another reason: <c>unresolved</c> stays, because
+    ///     the tier was not observable either way.
+    /// </summary>
+    private static bool MarkSiblingsCut(ContextCapsule capsule)
+    {
+        if (!capsule.OmittedTiers.Any(static entry => entry is { Category: "surrounding_source", Reason: "empty" }))
+            return false;
+        RecordTruncation(capsule, new TruncationEntry("surrounding_source", "budget_exhausted"));
         return true;
     }
 

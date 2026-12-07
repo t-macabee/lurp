@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.3.0, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v8<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.3.0, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -256,6 +256,8 @@ and enforced by `CapsuleBudgetEnforcer`.
 | `diagnose` | `direct_callers`, `registered_implementations`, `contracts`, `direct_callees`, `relevant_tests`, `second_degree_context`, `surrounding_source` |
 
 For a type anchor, `relevant_tests` and `surrounding_source` swap positions wherever the intent placed them.
+
+A capsule delivers each piece of source once. `affected_public_surfaces` holds references (`from_tier` names the section with the source). In a capsule, `surrounding_source` leaves out the siblings whose source spans all lie inside the anchor source spans; a standalone tier page has no anchor source and keeps them. When the budget cuts the anchor source after siblings were left out, an `empty` `surrounding_source` record becomes `budget_exhausted`.
 
 Trim order (first dropped to last dropped; `uncertainties` is appended after the budget pass and is never counted or trimmed): `surrounding_source`, `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification`, then the remaining tiers from lowest priority up, then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget).
 

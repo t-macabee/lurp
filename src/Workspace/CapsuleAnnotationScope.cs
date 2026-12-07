@@ -73,7 +73,9 @@ internal sealed class CapsuleAnnotationScope
     {
         var ids = new HashSet<string>(_containingTypes, StringComparer.Ordinal) { capsule.Anchor.SymbolId };
         hasHandles = false;
-        foreach (var item in ContextAssembler.EnumerateTierItems(capsule).Concat(capsule.AffectedPublicSurfaces))
+        // affected_public_surfaces adds no symbol: each entry refers to the anchor or to an item
+        // of a tier, and the trim order clears the surfaces before any tier.
+        foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
         {
             _cancellationToken.ThrowIfCancellationRequested();
             ids.Add(item.SymbolId);

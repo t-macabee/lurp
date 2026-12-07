@@ -19,7 +19,7 @@ This creates `./out/index.db` containing all indexed symbols, edges, and source 
 
 **Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=`; see [Environment Variables](#environment-variables).
 
-**This document describes the CLI as of <!-- generated:versions -->tool 4.3.0, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v8<!-- /generated:versions -->.** Run `lurp --version` to compare.
+**This document describes the CLI as of <!-- generated:versions -->tool 4.3.0, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->.** Run `lurp --version` to compare.
 
 `--mode=index` always indexes the entire solution named by `--solution=`; there is
 no per-project or per-directory scoping flag. To point Lurp at one part of a larger
@@ -496,6 +496,29 @@ hop when the access can dispatch. `relevant_tests` uses the shortest distance
 to a covered symbol. A type capsule omits callers inside the type and its
 nested types. Each tier sorts by depth, then by symbol ID.
 
+#### Source appears once
+
+A capsule delivers each piece of source once.
+
+- `affected_public_surfaces` lists references, not source. Each entry has
+  `symbol_id`, `fully_qualified_name`, `kind`, `provenance`, the location
+  fields (`document_path`, `start_line`, `start_column`, `end_line`,
+  `end_column`) and `from_tier`. `from_tier` names the section that holds the
+  source: `anchor`, `contracts`, `direct_callers` or
+  `registered_implementations`.
+- `surrounding_source` leaves out a sibling when the anchor source already
+  holds all of its source: every source span of the sibling lies inside a
+  span of the anchor in the same document version. Examples are the members
+  of a type anchor (in every declaration part) and the accessors of a
+  property or event anchor. A sibling outside the anchor stays, for example
+  a member that the containing type of a nested type anchor declares.
+- If the budget then cuts the anchor source, the anchor no longer delivers
+  the siblings that were left out. An `empty` `surrounding_source` record
+  then becomes `budget_exhausted`, and
+  `inclusion_reasons["omitted_tiers_budget_exhausted"]` names `--tier=`.
+- `--tier=surrounding_source` (CLI) and `tier=surrounding_source` (MCP) carry
+  no anchor source, so their pages list every sibling.
+
 #### Capsule token estimates
 
 A capsule reports two different numbers, and they are not interchangeable:
@@ -546,7 +569,7 @@ the emitted capsule rather than the history of how it settled. Reasons:
 
 | Reason | Meaning |
 |---|---|
-| `empty` | Proved absence. The relation was observable and there is none. Safe to act on. |
+| `empty` | Proved absence. The relation was observable and there is none. Safe to act on. For `surrounding_source`, the absence is of siblings outside the anchor source (see "Source appears once"). |
 | `unresolved` | Lurp could not observe the relation. A gap capsule marks every tier this way. |
 | `unmodeled_construct` | The tier is empty because an unmodeled registration form exists (see Declared boundaries). It is not proof that no relation exists. |
 | `summarized` | Present but bounded: only the first paths kept, or item source truncated at the per-item cap. |

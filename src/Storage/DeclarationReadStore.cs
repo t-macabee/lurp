@@ -165,6 +165,51 @@ internal sealed class DeclarationReadStore
         return readable;
     }
 
+    /// <summary>
+    ///     The query of <see cref="GetDeclarationSourceSpans" />: the declarations that
+    ///     <see cref="GetSymbolSpanContents" /> reads for the full span of each listed symbol, cut
+    ///     to those that <see cref="GetSymbolSource" /> slices (content and both endpoints present),
+    ///     with no content blob. The CROSS JOINs fix the loop order as in
+    ///     <see cref="GeneratedOnlySourceSql" />.
+    /// </summary>
+    internal static string DeclarationSourceSpansSql(bool includeGenerated) => $"""
+        SELECT d.symbol_id, d.document_version_id, d.full_start, d.full_end
+        FROM json_each(@symbolIds) j
+        CROSS JOIN snapshot_symbols ss ON ss.snapshot_id = @snapshotId AND ss.symbol_id = j.value
+        CROSS JOIN declarations d ON d.symbol_id = ss.symbol_id
+        CROSS {SnapshotDeclarationLink.Join("d", "sdecl")}
+        JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+        JOIN documents doc ON doc.document_id = dv.document_id
+        WHERE d.full_start IS NOT NULL AND d.full_end IS NOT NULL AND dv.content IS NOT NULL
+        {(includeGenerated ? "" : "AND COALESCE(d.is_generated, 0) = 0")};
+        """;
+
+    /// <summary>
+    ///     For each listed symbol, the full spans of the declarations whose source
+    ///     <see cref="GetSymbolSource" /> (declaration view, same <paramref name="includeGenerated" />)
+    ///     joins into the symbol's source. A symbol with no such declaration has no entry. Reads
+    ///     no document content.
+    /// </summary>
+    internal Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = DeclarationSourceSpansSql(includeGenerated);
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", symbolIds);
+
+        var result = new Dictionary<string, List<DeclarationSourceSpan>>(StringComparer.Ordinal);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var symbolId = reader.GetString(0);
+            if (!result.TryGetValue(symbolId, out var spans))
+                result[symbolId] = spans = [];
+            spans.Add(new DeclarationSourceSpan(reader.GetString(1), reader.GetInt32(2), reader.GetInt32(3)));
+        }
+
+        return result;
+    }
+
     internal string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated)
     {
         using var command = _connection.CreateCommand();

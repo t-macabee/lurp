@@ -187,6 +187,45 @@ internal sealed class CapsuleItem
     };
 }
 
+/// <summary>
+///     One entry of <c>affected_public_surfaces</c>: a reference to the anchor or to an
+///     item of another tier, with no source. The source of a surface is already in the
+///     capsule, in the anchor or in the tier that <see cref="FromTier" /> names.
+/// </summary>
+internal sealed record CapsuleSurfaceReference(
+    [property: JsonPropertyName("symbol_id")]
+    string SymbolId,
+    [property: JsonPropertyName("fully_qualified_name")]
+    string FullyQualifiedName,
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("provenance")]
+    string Provenance,
+    [property: JsonPropertyName("document_path")]
+    string? DocumentPath,
+    [property: JsonPropertyName("start_line")]
+    int? StartLine,
+    [property: JsonPropertyName("start_column")]
+    int? StartColumn,
+    [property: JsonPropertyName("end_line")]
+    int? EndLine,
+    [property: JsonPropertyName("end_column")]
+    int? EndColumn,
+    [property: JsonPropertyName("from_tier")]
+    string FromTier)
+{
+    internal static CapsuleSurfaceReference FromAnchor(CapsuleAnchor anchor)
+    {
+        var location = anchor.Locations.FirstOrDefault();
+        return new CapsuleSurfaceReference(anchor.SymbolId, anchor.FullyQualifiedName, anchor.Kind, anchor.Provenance,
+            location?.DocumentPath, location?.StartLine, location?.StartColumn, location?.EndLine, location?.EndColumn,
+            "anchor");
+    }
+
+    internal static CapsuleSurfaceReference FromItem(CapsuleItem item, string tierName) =>
+        new(item.SymbolId, item.FullyQualifiedName, item.Kind, item.Provenance,
+            item.DocumentPath, item.StartLine, item.StartColumn, item.EndLine, item.EndColumn, tierName);
+}
+
 internal sealed record CapsuleConstraint(
     [property: JsonPropertyName("value")] string Value,
     [property: JsonPropertyName("origin")] string Origin,
@@ -358,7 +397,7 @@ internal sealed class ContextCapsule
     public List<LikelyChangeSite> LikelyChangeSites { get; init; } = [];
 
     [JsonPropertyName("affected_public_surfaces")]
-    public List<CapsuleItem> AffectedPublicSurfaces { get; init; } = [];
+    public List<CapsuleSurfaceReference> AffectedPublicSurfaces { get; init; } = [];
 
     // Null once the budget enforcer drops it: zeroed counts would read as a
     // positive "no references" claim. Its absence is declared in omitted_tiers.

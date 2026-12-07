@@ -93,8 +93,15 @@ internal sealed class ContextAssembler
     public ContextCapsule Assemble(CancellationToken cancellationToken = default)
     {
         var snapshotMetadata = SnapshotStore?.LoadSnapshotMetadata(SnapshotId);
+        // The spans of the anchor source, before the budget pass can cut it. The sibling tier
+        // leaves out the members whose source these spans already deliver.
+        var anchorSourceSpans = DeclarationStore.GetDeclarationSourceSpans(SnapshotId, [SymbolId.Value], IncludeGenerated)
+            .GetValueOrDefault(SymbolId.Value) ?? [];
         var context = new ContextTierContext(EdgeStore, DeclarationStore, SnapshotId, SymbolId, MaxHops, IncludeGenerated,
-            snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken);
+            snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken)
+        {
+            AnchorSourceSpans = anchorSourceSpans
+        };
         var anchor = BuildAnchor(context, snapshotMetadata?.ExtractorVersion ?? string.Empty);
         var capsule = new ContextCapsule(anchor)
         {
@@ -135,7 +142,8 @@ internal sealed class ContextAssembler
         // verification, ...) against the same estimator. Run enforcement before
         // uncertainty detection so tier sections get their full budget allocation
         // before untiered metadata (uncertainties) is appended.
-        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations);
+        var anchorCoversSiblings = tiers.OfType<SurroundingSiblingsTierBuilder>().Any(static tier => tier.AnchorCoveredCount > 0);
+        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings);
 
         uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
 
@@ -204,17 +212,19 @@ internal sealed class ContextAssembler
             return rankComparison != 0 ? rankComparison : string.Compare(left.Path, right.Path, StringComparison.Ordinal);
         });
 
-        var candidates = new List<CapsuleItem>();
-        candidates.AddRange(capsule.Contracts);
-        candidates.AddRange(capsule.DirectCallers);
-        candidates.AddRange(capsule.RegisteredImplementations);
+        // A surface is a reference to the anchor or to an item of another tier. Its source is
+        // already in the capsule there, so the reference carries none.
+        IEnumerable<CapsuleSurfaceReference> candidates =
+        [
+            CapsuleSurfaceReference.FromAnchor(capsule.Anchor),
+            .. capsule.Contracts.Select(static item => CapsuleSurfaceReference.FromItem(item, "contracts")),
+            .. capsule.DirectCallers.Select(static item => CapsuleSurfaceReference.FromItem(item, "direct_callers")),
+            .. capsule.RegisteredImplementations.Select(static item => CapsuleSurfaceReference.FromItem(item, "registered_implementations"))
+        ];
         var projects = snapshotMetadata != null ? ProjectFacts.FromRows(snapshotMetadata.Projects) : null;
         var surfaceIds = new HashSet<string>(StringComparer.Ordinal);
         var missingFriendFacts = false;
-        foreach (var candidate in candidates.Prepend(new CapsuleItem(
-                     capsule.Anchor.SymbolId, capsule.Anchor.Kind, capsule.Anchor.FullyQualifiedName,
-                     capsule.Anchor.Provenance, "anchor", capsule.Anchor.Source,
-                     capsule.Anchor.Locations.FirstOrDefault(), "anchor declaration")))
+        foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!surfaceIds.Add(candidate.SymbolId) || context.GetSymbolInfo(candidate.SymbolId) is not { } info)

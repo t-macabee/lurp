@@ -196,8 +196,8 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
     // unobservable record for EdgeLocationResolver (nameof(gitRoot) recorded as
     // unsupported_syntax) is now skipped by CallsEdgeExtractor, so these tiers
     // must prove their emptiness as "empty", not "unresolved".
-    private static void AssertSectionPresentOrOmitted(
-        ContextCapsule capsule, string category, List<CapsuleItem> items)
+    private static void AssertSectionPresentOrOmitted<T>(
+        ContextCapsule capsule, string category, List<T> items)
     {
         if (items.Count > 0)
             return;

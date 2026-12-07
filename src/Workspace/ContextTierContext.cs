@@ -22,6 +22,12 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     internal CancellationToken CancellationToken { get; } = cancellationToken;
     internal ProjectFacts? ProjectFacts { get; } = projectFacts;
 
+    /// <summary>
+    ///     The spans of the anchor source that an assembled capsule delivers, read before the
+    ///     budget pass. Null on a standalone tier page, which carries no anchor source.
+    /// </summary>
+    internal IReadOnlyList<DeclarationSourceSpan>? AnchorSourceSpans { get; init; }
+
     // Tier builders call this at each loop that reads the store, so a cancelled
     // request stops inside the assembly. The context is per request and never
     // shared, so holding the token here is safe.

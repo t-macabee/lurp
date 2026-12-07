@@ -564,6 +564,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
     }
 
+    public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated)
+    {
+        EnsureOpen();
+        return _declReader!.GetDeclarationSourceSpans(snapshotId, symbolIds, includeGenerated);
+    }
+
     public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated)
     {
         EnsureOpen();

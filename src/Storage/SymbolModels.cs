@@ -235,3 +235,15 @@ public sealed record DeclarationLocation(
     int EndColumn,
     [property: JsonPropertyName("is_generated")]
     bool IsGenerated);
+
+/// <summary>
+///     The full span of one declaration whose source <c>GetSymbolSource</c> delivers: UTF-8 byte
+///     offsets <c>[Start, End)</c> into the content of one document version.
+/// </summary>
+public sealed record DeclarationSourceSpan(string DocumentVersionId, int Start, int End)
+{
+    /// <summary>True when this span lies inside <paramref name="outer" /> in the same document version.</summary>
+    public bool IsInside(DeclarationSourceSpan outer) =>
+        string.Equals(DocumentVersionId, outer.DocumentVersionId, StringComparison.Ordinal)
+        && outer.Start <= Start && End <= outer.End;
+}

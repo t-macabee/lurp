@@ -55,6 +55,31 @@ is in the meta record and each symbol record carries `hop_indexes`.
 - The new `semantic_causes_truncated` field is `true` when the byte cap
   removed semantic causes from the page.
 
+### Capsule source appears once (output schema v9)
+
+A context capsule now delivers each piece of source once.
+
+- `affected_public_surfaces` entries are references. Each entry has
+  `symbol_id`, `fully_qualified_name`, `kind`, `provenance`, the location
+  fields and the new `from_tier` field (`anchor`, `contracts`,
+  `direct_callers` or `registered_implementations`), which names the section
+  that holds the source. The entries no longer have `source`, `edge_kind`,
+  `inclusion_reason`, `relationship` or `direct`. Before, each entry repeated
+  the source of the anchor or of a tier item.
+- `surrounding_source` leaves out a sibling when every source span of the
+  sibling lies inside the anchor source in the same document version: the
+  members of a type anchor, in every declaration part, and the accessors of
+  a property or event anchor. Before, the capsule delivered their source a
+  second time. A sibling outside the anchor stays.
+- When the budget cuts the anchor source after siblings were left out, the
+  `surrounding_source` record changes from `empty` to `budget_exhausted`,
+  and `inclusion_reasons["omitted_tiers_budget_exhausted"]` names `--tier=`.
+- `--tier=surrounding_source` and the `lurp_context` tier pages carry no
+  anchor source, so they still list every sibling.
+- `estimated_tokens` counts the serialized references in place of the
+  repeated source. At the same `--content-budget`, a capsule can keep more
+  tier items.
+
 ### Tool descriptions
 
 The `lurp_impact`, `lurp_context` and `lurp_dead_candidates` descriptions now
@@ -191,4 +216,4 @@ between runs. The output does not change.
 | Database schema | v58 | v59 |
 | Extractor | 1.16.0 | 1.16.0 |
 | CLI/MCP contract | v10 | v11 |
-| Output schema | v8 | v8 |
+| Output schema | v8 | v9 |

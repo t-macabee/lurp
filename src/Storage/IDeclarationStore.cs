@@ -13,6 +13,14 @@ public interface IDeclarationStore
     ///     Reads no document content.
     /// </summary>
     IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds);
+
+    /// <summary>
+    ///     For each listed symbol, the full spans of the declarations that
+    ///     <see cref="GetSymbolSource" /> joins into its declaration source with the same
+    ///     <paramref name="includeGenerated" />. A symbol without such a declaration has no entry.
+    ///     Reads no document content.
+    /// </summary>
+    Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated);
     string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated);
     string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated);
     List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false);

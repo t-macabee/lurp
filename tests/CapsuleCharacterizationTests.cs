@@ -982,7 +982,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
 
         capsule.InclusionReasons["contracts"] = "r1";
         capsule.InclusionReasons["direct_callers"] = "r2";
-        capsule.AffectedPublicSurfaces.Add(MakeItem("M:Surface"));
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(MakeItem("M:Surface"), "contracts"));
         capsule.LikelyChangeSites.Add(new LikelyChangeSite("a.cs", 0, "anchor", "T:A"));
         capsule.Constraints.Add(new CapsuleConstraint("c", "annotation"));
         capsule.SemanticCauses.Add(new SemanticCauseJson("s1", "s2", "signature_changed", "T:A", null));
