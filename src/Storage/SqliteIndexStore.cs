@@ -55,6 +55,9 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
             return;
 
         _connection = CreateConnection(SqliteOpenMode.ReadWriteCreate);
+        // The write connection lives for the whole index run, so a 64 MiB page cache
+        // (the default is 2 MiB) keeps the hot index pages of the large tables in memory.
+        ExecutePragma("PRAGMA cache_size=-65536;");
         AttachStores();
     }
 
@@ -98,9 +101,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         // Explicit busy handling for every connection: WAL lets readers proceed
         // while a writer commits, but writer-vs-writer still has to wait its turn
         // instead of failing with SQLITE_BUSY.
+        // synchronous=NORMAL is corruption-safe in WAL mode (MigrationRunner sets WAL): a power
+        // loss can roll back only the last commits, and an index run rebuilds them.
+        // temp_store=MEMORY keeps the sorter and temporary B-trees off the disk.
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "PRAGMA busy_timeout=30000;";
+            command.CommandText = "PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
             command.ExecuteNonQuery();
         }
 
@@ -938,18 +944,7 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         {
             _edgeOps!.RetireSitesByDocumentPaths(transaction, snapshotId, pathList);
 
-            using (var deleteBindingCmd = _connection.CreateCommand())
-            {
-                deleteBindingCmd.Transaction = transaction;
-                deleteBindingCmd.CommandText = """
-                        DELETE FROM binding_incompleteness
-                        WHERE snapshot_id = @snapshotId
-                          AND document_path IN (SELECT value FROM json_each(@documentPaths));
-                        """;
-                deleteBindingCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
-                SqlIdList.Bind(deleteBindingCmd, "@documentPaths", pathList);
-                deleteBindingCmd.ExecuteNonQuery();
-            }
+            _bindingIncompletenessStore!.DeleteByDocumentPaths(transaction, snapshotId, pathList);
 
             using (var deleteAnnotationsCmd = _connection.CreateCommand())
             {

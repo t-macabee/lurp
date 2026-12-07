@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.3.0, schema v58, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.3.0, schema v59, extractor 1.16.0, CLI/MCP contract v10, output schema v8<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---

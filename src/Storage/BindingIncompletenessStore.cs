@@ -11,9 +11,12 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
 {
     private readonly SqliteConnection _connection = connection ?? throw new ArgumentNullException(nameof(connection));
 
+    /// <summary>Writes the records in one transaction: one commit for the batch, not one per row.</summary>
     public void SaveBindingIncompleteness(string snapshotId, IEnumerable<BindingIncompletenessRecord> records)
     {
+        using var transaction = _connection.BeginTransaction();
         using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO binding_incompleteness
                 (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version)
@@ -22,18 +25,24 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
             DO UPDATE SET occurrence_count = excluded.occurrence_count,
                           extractor_version = excluded.extractor_version;
             """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        var projectName = command.Parameters.Add("@projectName", SqliteType.Text);
+        var documentPath = command.Parameters.Add("@documentPath", SqliteType.Text);
+        var reason = command.Parameters.Add("@reason", SqliteType.Text);
+        var count = command.Parameters.Add("@count", SqliteType.Integer);
+        var extractorVersion = command.Parameters.Add("@extractorVersion", SqliteType.Text);
 
         foreach (var record in records)
         {
-            command.Parameters.Clear();
-            command.Parameters.AddWithValue("@snapshotId", snapshotId);
-            command.Parameters.AddWithValue("@projectName", record.ProjectName);
-            command.Parameters.AddWithValue("@documentPath", record.DocumentPath ?? "");
-            command.Parameters.AddWithValue("@reason", record.Reason);
-            command.Parameters.AddWithValue("@count", record.Count);
-            command.Parameters.AddWithValue("@extractorVersion", record.ExtractorVersion);
+            projectName.Value = record.ProjectName;
+            documentPath.Value = record.DocumentPath ?? "";
+            reason.Value = record.Reason;
+            count.Value = record.Count;
+            extractorVersion.Value = record.ExtractorVersion;
             command.ExecuteNonQuery();
         }
+
+        transaction.Commit();
     }
 
     public List<BindingIncompletenessRecord> GetBindingIncompleteness(string snapshotId, string? projectName = null)
@@ -80,10 +89,20 @@ SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extrac
         command.ExecuteNonQuery();
     }
 
-    internal static string DeleteByProjectAndDocumentPathsSql() => """
+    internal const string DeleteByDocumentPathsSql = """
         DELETE FROM binding_incompleteness
         WHERE snapshot_id = @snapshotId
-          AND project_name = @projectName
           AND document_path IN (SELECT value FROM json_each(@documentPaths));
         """;
+
+    internal void DeleteByDocumentPaths(
+        SqliteTransaction transaction, string snapshotId, IReadOnlyCollection<string> documentPaths)
+    {
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = DeleteByDocumentPathsSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@documentPaths", documentPaths);
+        command.ExecuteNonQuery();
+    }
 }

@@ -29,7 +29,10 @@ internal sealed class DeadCandidateStore
 
     /// <summary>
     ///     The incoming-edge query of <see cref="FetchIncomingEdgesBatched" />, for one
-    ///     edge-kind list and one JSON array of symbol ids.
+    ///     edge-kind list and one JSON array of symbol ids. The unary <c>+</c> keeps the kind
+    ///     filter off the index choice: without planner statistics SQLite rates the literal
+    ///     kind list as more selective than the JSON list and seeks
+    ///     <c>idx_edges_snapshot_kind</c>, which reads every edge of those kinds.
     /// </summary>
     internal static string IncomingEdgesSql(IReadOnlyList<string> kinds)
     {
@@ -39,7 +42,7 @@ internal sealed class DeadCandidateStore
             FROM edges
             WHERE snapshot_id = @snapshotId
               AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
-              AND kind IN ({kindList});
+              AND +kind IN ({kindList});
             """;
     }
 
@@ -487,47 +490,51 @@ internal sealed class DeadCandidateStore
         public HashSet<string> FrameworkActivatedTypes { get; } = [];
     }
 
+    // INDEXED BY: see ContainsChildrenSql. CROSS JOIN keeps the recursive queue outer: without
+    // planner statistics SQLite otherwise reads every edge of the snapshot in each step.
+    internal const string ConventionFactsSql = """
+        WITH RECURSIVE
+            convention_edges(kind, source_id, target_id) AS MATERIALIZED (
+                SELECT kind, source_symbol_id, target_symbol_id
+                FROM edges INDEXED BY idx_edges_snapshot_kind
+                WHERE snapshot_id = @snapshotId AND kind IN (@mapsTo, @registers, @handles)
+            ),
+            mappings(source_id, target_id) AS MATERIALIZED (
+                SELECT source_id, target_id FROM convention_edges WHERE kind = @mapsTo
+            ),
+            member_types(symbol_id) AS (
+                SELECT target_id FROM mappings
+                UNION
+                SELECT e.target_symbol_id
+                FROM member_types m
+                CROSS JOIN edges e ON e.source_symbol_id = m.symbol_id
+                WHERE e.snapshot_id = @snapshotId AND e.kind = @inherits
+            )
+        SELECT 'ef_source', source_id FROM mappings
+        UNION
+        SELECT 'ef_target', target_id FROM mappings
+        UNION ALL
+        SELECT 'ef_member_type', symbol_id FROM member_types
+        UNION ALL
+        SELECT CASE
+            WHEN kind = 'serialization_contract' AND value IN ('implicit_read', 'implicit_write') THEN value
+            ELSE kind
+        END, symbol_id FROM annotations
+        WHERE snapshot_id = @snapshotId AND (
+            (kind = 'serialization_contract' AND (value IN ('included', 'implicit', 'implicit_read', 'implicit_write') OR value LIKE 'name=%'))
+            OR (kind = 'options_binding' AND value = 'configured')
+            OR kind = 'unmodeled_mediatr_pattern'
+            OR (kind = 'framework_activation' AND value = 'mvc_controller')
+        )
+        UNION ALL
+        SELECT DISTINCT kind, target_id FROM convention_edges WHERE kind <> @mapsTo;
+        """;
+
     private ConventionFacts FetchConventionFacts(string snapshotId)
     {
         var facts = new ConventionFacts();
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            WITH RECURSIVE
-                convention_edges(kind, source_id, target_id) AS MATERIALIZED (
-                    SELECT kind, source_symbol_id, target_symbol_id
-                    FROM edges
-                    WHERE snapshot_id = @snapshotId AND kind IN (@mapsTo, @registers, @handles)
-                ),
-                mappings(source_id, target_id) AS MATERIALIZED (
-                    SELECT source_id, target_id FROM convention_edges WHERE kind = @mapsTo
-                ),
-                member_types(symbol_id) AS (
-                    SELECT target_id FROM mappings
-                    UNION
-                    SELECT e.target_symbol_id
-                    FROM member_types m
-                    JOIN edges e ON e.source_symbol_id = m.symbol_id
-                    WHERE e.snapshot_id = @snapshotId AND e.kind = @inherits
-                )
-            SELECT 'ef_source', source_id FROM mappings
-            UNION
-            SELECT 'ef_target', target_id FROM mappings
-            UNION ALL
-            SELECT 'ef_member_type', symbol_id FROM member_types
-            UNION ALL
-            SELECT CASE
-                WHEN kind = 'serialization_contract' AND value IN ('implicit_read', 'implicit_write') THEN value
-                ELSE kind
-            END, symbol_id FROM annotations
-            WHERE snapshot_id = @snapshotId AND (
-                (kind = 'serialization_contract' AND (value IN ('included', 'implicit', 'implicit_read', 'implicit_write') OR value LIKE 'name=%'))
-                OR (kind = 'options_binding' AND value = 'configured')
-                OR kind = 'unmodeled_mediatr_pattern'
-                OR (kind = 'framework_activation' AND value = 'mvc_controller')
-            )
-            UNION ALL
-            SELECT DISTINCT kind, target_id FROM convention_edges WHERE kind <> @mapsTo;
-            """;
+        cmd.CommandText = ConventionFactsSql;
         cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
         cmd.Parameters.AddWithValue("@mapsTo", nameof(EdgeKind.MapsTo));
         cmd.Parameters.AddWithValue("@inherits", nameof(EdgeKind.Inherits));
@@ -701,10 +708,15 @@ internal sealed class DeadCandidateStore
         return false;
     }
 
+    // INDEXED BY: the statistics that ANALYZE writes with analysis_limit rate kind as not
+    // selective, and without statistics SQLite prefers the covering ux_edges_relation. Both read
+    // every edge of the snapshot. The seek by kind is about 90 times faster on Lurp.slnx (P06).
+    internal const string ContainsChildrenSql = "SELECT source_symbol_id, target_symbol_id FROM edges INDEXED BY idx_edges_snapshot_kind WHERE snapshot_id = @snapshotId AND kind = @kind;";
+
     private void FetchContainsChildren(string snapshotId, Dictionary<string, List<string>> result)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT source_symbol_id, target_symbol_id FROM edges WHERE snapshot_id = @snapshotId AND kind = @kind;";
+        cmd.CommandText = ContainsChildrenSql;
         cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
         cmd.Parameters.AddWithValue("@kind", nameof(EdgeKind.Contains));
         using var reader = cmd.ExecuteReader();
@@ -726,8 +738,8 @@ internal sealed class DeadCandidateStore
         var result = new Dictionary<string, List<EdgeRecord>>(StringComparer.Ordinal);
         if (symbolIds.Count == 0) return result;
         // edge_id is selected so each target's list can be ordered by it in C#. The old
-        // ORDER BY edge_id forced the planner onto idx_edges_snapshot_id (whose implicit
-        // rowid ordering satisfies the sort) and scanned the full snapshot edge set; without
+        // ORDER BY edge_id forced the planner onto the snapshot_id index of schema 58 (whose
+        // implicit rowid ordering satisfies the sort) and scanned the full snapshot edge set; without
         // it the planner probes idx_edges_snapshot_target per target id.
         // Order still matters: GetStrongestWeak resolves equal-rank ties by first occurrence.
         var byTarget = new Dictionary<string, List<(long EdgeId, EdgeRecord Record)>>(StringComparer.Ordinal);

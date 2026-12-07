@@ -519,6 +519,12 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
+                DROP INDEX idx_declarations_document_version;
+                DROP INDEX idx_binding_incompleteness_snapshot_document;
+                DROP INDEX idx_edges_snapshot_kind;
+                CREATE INDEX idx_edges_snapshot_id ON edges(snapshot_id);
+                DROP INDEX idx_semantic_changes_to_snapshot_symbol;
+                CREATE INDEX idx_semantic_changes_to_snapshot ON semantic_changes(to_snapshot_id);
                 DROP TABLE IF EXISTS snapshot_build_inputs;
                 DROP TABLE snapshot_excluded_symbols;
                 DROP TABLE workspace_annotations;

@@ -234,7 +234,8 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
         using var connection = TestDatabase.Open(_dbPath);
 
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_id', 'idx_annotations_snapshot_id');";
+        // Migration 059 replaced idx_edges_snapshot_id with idx_edges_snapshot_kind.
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_kind', 'idx_annotations_snapshot_id');";
         Assert.Equal(2L, (long)command.ExecuteScalar()!);
 
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_declarations_doc_version_generated', 'idx_declarations_doc_version', 'idx_declarations_generated', 'idx_declarations_symbol_id', 'idx_snapshot_symbols_snapshot_id', 'idx_snapshot_documents_snapshot_id');";
@@ -250,11 +251,48 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
         using var connection = TestDatabase.Open(_dbPath);
 
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_id', 'idx_edges_snapshot_target', 'ux_edges_relation');";
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_kind', 'idx_edges_snapshot_target', 'ux_edges_relation');";
         Assert.Equal(3L, (long)command.ExecuteScalar()!);
 
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_source', 'idx_edges_target', 'idx_edges_document');";
         Assert.Equal(0L, (long)command.ExecuteScalar()!);
+    }
+
+    [Fact]
+    public void RoundTrip_Migration059_QueryIndexSet()
+    {
+        var runner = new MigrationRunner(_dbPath);
+        runner.RunMigrations();
+
+        using var connection = TestDatabase.Open(_dbPath);
+
+        // Oracle: the P06 decision. Each new index has the table and the column list that the
+        // production filter names; the two replaced single-column indexes are gone.
+        var expected = new Dictionary<string, (string Table, string[] Columns)>
+        {
+            ["idx_declarations_document_version"] = ("declarations", ["document_version_id"]),
+            ["idx_binding_incompleteness_snapshot_document"] = ("binding_incompleteness", ["snapshot_id", "document_path"]),
+            ["idx_edges_snapshot_kind"] = ("edges", ["snapshot_id", "kind"]),
+            ["idx_semantic_changes_to_snapshot_symbol"] = ("semantic_changes", ["to_snapshot_id", "symbol_id"])
+        };
+        foreach (var (name, (table, columns)) in expected)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = @name;";
+            command.Parameters.AddWithValue("@name", name);
+            Assert.Equal(table, command.ExecuteScalar());
+
+            command.CommandText = "SELECT name FROM pragma_index_info(@name) ORDER BY seqno;";
+            var actual = new List<string>();
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                    actual.Add(reader.GetString(0));
+            Assert.Equal(columns, actual);
+        }
+
+        using var absent = connection.CreateCommand();
+        absent.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_id', 'idx_semantic_changes_to_snapshot');";
+        Assert.Equal(0L, (long)absent.ExecuteScalar()!);
     }
 
     [Fact]

@@ -1,5 +1,10 @@
 # Lurp 4.4.0 (draft)
 
+Run an index after the upgrade to schema v59. An incremental index is
+enough: the migration adds and replaces indexes only, and the stored facts do
+not change. Until the migration runs, a read command stops with the schema
+message and names the index command.
+
 ## Compact MCP tool text
 
 Every MCP tool now writes `content[0].text` as compact JSON, with no
@@ -53,12 +58,56 @@ The full-index timing rows measure different work:
 - `extraction_loop` now includes the collection of excluded-document symbols.
   It writes only the relations that remain.
 
+## Query indexes and write batches (schema v59)
+
+Schema v59 adds two indexes and replaces two indexes:
+
+- `idx_declarations_document_version` on `declarations(document_version_id)`.
+  Schema v44 removed the last index that started with this column. Since
+  then, an incremental index read every declaration to find the declarations
+  of the changed document versions.
+- `idx_binding_incompleteness_snapshot_document` on
+  `binding_incompleteness(snapshot_id, document_path)`. An incremental index
+  deletes the rows of the changed documents. Before, the delete read every row
+  of the snapshot.
+- `idx_edges_snapshot_kind` on `edges(snapshot_id, kind)` replaces
+  `idx_edges_snapshot_id`. The dead-candidate reads by edge kind now read only
+  the edges of that kind. Before, they read every edge of the snapshot. A read
+  of every edge of a snapshot in `edge_id` order now sorts the edges.
+- `idx_semantic_changes_to_snapshot_symbol` on
+  `semantic_changes(to_snapshot_id, symbol_id)` replaces
+  `idx_semantic_changes_to_snapshot`. It serves the read of one symbol's
+  changes.
+
+The index writes changed too:
+
+- The binding-incompleteness save writes its rows in one transaction. Before,
+  each row was a separate commit, and a failed row left the rows before it.
+- The declaration save prepares each of its five statements once for a
+  batch. Before, it prepared each statement again for each declaration.
+- Store connections use `synchronous=NORMAL` and `temp_store=MEMORY`. The
+  index database uses WAL mode, so `synchronous=NORMAL` cannot corrupt it. A
+  power loss can lose the last commits, and the next index run writes them
+  again. The write connection uses a 64 MiB page cache.
+
+Query plans changed:
+
+- Without planner statistics, the dead-candidate incoming-edge read probes
+  `idx_edges_snapshot_target` by target. Its kind filter does not take part
+  in the index choice.
+- Without planner statistics, the recursive `Inherits` step of the
+  dead-candidate convention read now looks up each type by its ID. Before, it
+  read every edge of the snapshot in each step. Lurp writes statistics after
+  each index run, so this applies to a database without statistics.
+
+The stored facts, the snapshot IDs and the output do not change.
+
 ## Versions
 
 | Component | 4.3.0 | 4.4.0 |
 | --- | --- | --- |
 | Tool | 4.3.0 | 4.4.0 |
-| Database schema | v58 | v58 |
+| Database schema | v58 | v59 |
 | Extractor | 1.16.0 | 1.16.0 |
 | CLI/MCP contract | v10 | v10 |
 | Output schema | v8 | v8 |

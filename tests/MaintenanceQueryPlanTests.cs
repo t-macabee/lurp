@@ -64,10 +64,15 @@ public sealed class MaintenanceQueryPlanTests : IntegrationTestBase
             new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@projectNames"] = ListJson });
         Assert.DoesNotContain(diagnosticsPlan, detail => detail.Contains("idx_diagnostics_snapshot_id", StringComparison.Ordinal));
 
+        // The incremental fact retirement deletes by (snapshot_id, document_path) for every project.
+        // Without an index that leads with that pair, SQLite reads every row of the snapshot.
         var bindingPlan = QueryPlanFixture.Explain(
             connection,
-            Lurp.Storage.BindingIncompletenessStore.DeleteByProjectAndDocumentPathsSql(),
-            new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@projectName"] = "MaintenancePlanProbe", ["@documentPaths"] = ListJson });
-        Assert.DoesNotContain(bindingPlan, detail => detail.Contains("idx_binding_incompleteness_snapshot_reason", StringComparison.Ordinal));
+            Lurp.Storage.BindingIncompletenessStore.DeleteByDocumentPathsSql,
+            new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@documentPaths"] = ListJson });
+        Assert.Contains(bindingPlan, detail =>
+            detail.StartsWith("SEARCH binding_incompleteness USING", StringComparison.Ordinal) &&
+            detail.Contains("idx_binding_incompleteness_snapshot_document (snapshot_id=? AND document_path=?)", StringComparison.Ordinal));
+        Assert.DoesNotContain(bindingPlan, detail => detail.StartsWith("SCAN binding_incompleteness", StringComparison.Ordinal));
     }
 }

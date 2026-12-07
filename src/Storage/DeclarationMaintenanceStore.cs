@@ -25,6 +25,16 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
         command.ExecuteNonQuery();
     }
 
+    internal const string DeleteSnapshotDeclarationsByDocumentVersionIdsSql = """
+        DELETE FROM snapshot_declarations
+        WHERE snapshot_id = @snapshotId
+          AND declaration_id IN (
+              SELECT d.declaration_id
+              FROM declarations d
+              WHERE d.document_version_id IN (SELECT value FROM json_each(@documentVersionIds))
+          );
+        """;
+
     internal void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds)
     {
         var idList = documentVersionIds as IReadOnlyCollection<string> ?? [.. documentVersionIds];
@@ -36,15 +46,7 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
         {
             using var command = _connection.CreateCommand();
             command.Transaction = transaction;
-            command.CommandText = """
-                DELETE FROM snapshot_declarations
-                WHERE snapshot_id = @snapshotId
-                  AND declaration_id IN (
-                      SELECT d.declaration_id
-                      FROM declarations d
-                      WHERE d.document_version_id IN (SELECT value FROM json_each(@documentVersionIds))
-                  );
-                """;
+            command.CommandText = DeleteSnapshotDeclarationsByDocumentVersionIdsSql;
             command.Parameters.AddWithValue("@snapshotId", snapshotId);
             SqlIdList.Bind(command, "@documentVersionIds", idList);
             command.ExecuteNonQuery();

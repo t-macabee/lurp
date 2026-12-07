@@ -31,7 +31,7 @@ public sealed class SemanticDiffQueryPlanTests : IntegrationTestBase
             connection,
             Lurp.Storage.EdgeOperationsStore.EdgesTouchingSymbolsSql(),
             new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@symbolIds"] = ListJson });
-        Assert.DoesNotContain(edgePlan, detail => detail.Contains("idx_edges_snapshot_id", StringComparison.Ordinal));
+        Assert.DoesNotContain(edgePlan, detail => detail.Contains("idx_edges_snapshot_kind", StringComparison.Ordinal));
         Assert.Contains(edgePlan, detail => detail.StartsWith("SCAN j ", StringComparison.Ordinal));
 
         var documentVersionPlan = QueryPlanFixture.Explain(

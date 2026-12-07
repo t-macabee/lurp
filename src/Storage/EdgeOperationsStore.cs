@@ -450,15 +450,18 @@ internal sealed class EdgeOperationsStore
         return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
+    // INDEXED BY: see DeadCandidateStore.ContainsChildrenSql.
+    internal static string EdgesByKindSql => $"""
+        SELECT {EdgeRecordColumns}
+        FROM edges INDEXED BY idx_edges_snapshot_kind
+        WHERE snapshot_id = @snapshotId AND kind = @kind
+        ORDER BY edge_id;
+        """;
+
     public List<EdgeRecord> GetEdgesByKind(string snapshotId, string kind)
     {
         using var command = _connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT {EdgeRecordColumns}
-            FROM edges
-            WHERE snapshot_id = @snapshotId AND kind = @kind
-            ORDER BY edge_id;
-            """;
+        command.CommandText = EdgesByKindSql;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         command.Parameters.AddWithValue("@kind", kind);
 
