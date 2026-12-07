@@ -100,10 +100,13 @@ document path of every project in every `status --output=json` and
 ### Tool descriptions
 
 The `lurp_impact`, `lurp_context` and `lurp_dead_candidates` descriptions now
-state the byte cap and the `limit`/`size` values. The `--limit=` (impact,
-dead-candidates) and `--tier-limit=` flag descriptions state it too. The
-`--detail=` flag of `status` and the `sections` parameter of `lurp_status`
-state that `documents` also restores the per-project document paths.
+state the byte cap and the `limit`/`size` values. The `lurp_impact`
+description also states that each witness path indexes the page's `hops`
+table. The `--limit=` (impact, dead-candidates) and `--tier-limit=` flag
+descriptions state the byte cap too. The dead-candidate response text in
+`docs/CLI_REFERENCE.md` names `page_end`. The `--detail=` flag of `status`
+and the `sections` parameter of `lurp_status` state that `documents` also
+restores the per-project document paths.
 
 ## Compact MCP tool text
 
@@ -127,16 +130,18 @@ indented capsule file, as before. `estimated_tokens` and
 
 ## Short `lurp_dead_candidates` description
 
-The `lurp_dead_candidates` tool description is now 1,878 characters. Before,
-it was 6,969 characters. It contained the full suppression ladder, the store
-algorithm and the response field list, and a client that does not defer tool
-schemas sends it in every `tools/list`. The new description gives the
+The `lurp_dead_candidates` tool description is now 1,965 characters, with the
+page-end sentence of "Bounded pages". Before, it was 6,969 characters. It
+contained the full suppression ladder, the store algorithm and the response
+field list, and a client that does not defer tool schemas sends it in every
+`tools/list`. The new description gives the
 candidate definition, each `status` and `reason` value, the default
 exclusions and the parameters that lift them, and the one-hop rule. It points
 to the `--mode=dead-candidates` section of `docs/CLI_REFERENCE.md` for the
 full ladder. The tool's `outputSchema` declares the response fields. The
-classification, the parameters and the response do not change. The full
-ladder and response text in `docs/CLI_REFERENCE.md` do not change.
+classification and the parameters do not change. The full ladder text in
+`docs/CLI_REFERENCE.md` does not change. The response text there names the
+new `page_end` field of "Bounded pages".
 
 ## A full index writes no orphan edge
 
