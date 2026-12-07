@@ -106,7 +106,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             Assert.Equal(1L, symbol.GetProperty("shortest_path_count").GetInt64());
             var witness = symbol.GetProperty("witness_path");
             Assert.True(witness.GetProperty("total_steps").GetInt32() >= 1);
-            Assert.NotEmpty(witness.GetProperty("hops").EnumerateArray());
+            Assert.NotEmpty(ImpactJson.WitnessHops(fullRoot, symbol));
         }
 
         // 2. Page through the results with --limit=1 and --cursor=<truncated.cursor> until truncated is null.
@@ -311,7 +311,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
         using var doc = JsonDocument.Parse(result.Stdout);
         var twiceSymbol = doc.RootElement.GetProperty("symbols").EnumerateArray()
             .Single(s => s.GetProperty("symbol_id").GetString() == twiceId);
-        var hop = Assert.Single(twiceSymbol.GetProperty("witness_path").GetProperty("hops").EnumerateArray());
+        var hop = Assert.Single(ImpactJson.WitnessHops(doc.RootElement, twiceSymbol));
 
         Assert.Equal(7, hop.GetProperty("source_line").GetInt32());
         Assert.Equal(8, hop.GetProperty("source_end_line").GetInt32());
@@ -370,7 +370,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
         using var doc = JsonDocument.Parse(result.Stdout);
         var manySymbol = doc.RootElement.GetProperty("symbols").EnumerateArray()
             .Single(s => s.GetProperty("symbol_id").GetString() == manyId);
-        var hop = Assert.Single(manySymbol.GetProperty("witness_path").GetProperty("hops").EnumerateArray());
+        var hop = Assert.Single(ImpactJson.WitnessHops(doc.RootElement, manySymbol));
 
         // First Target(); is on 1-based line 7; 20th is on 1-based line 26; 25th is on line 31.
         Assert.Equal(25, hop.GetProperty("site_count").GetInt32());

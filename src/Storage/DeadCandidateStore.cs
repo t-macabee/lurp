@@ -156,7 +156,7 @@ internal sealed class DeadCandidateStore
         var candidateCount = filteredCandidates.Count;
 
         if (filteredCandidates.Count == 0)
-            return new DeadCandidatePage([], null, candidateCount, 0, 0, 0);
+            return new DeadCandidatePage([], null, candidateCount, 0, 0, 0, snapshotId, fingerprint);
 
         // Sort for deterministic keyset
         filteredCandidates.Sort((a, b) => string.Compare(a.SymbolId, b.SymbolId, StringComparison.Ordinal));
@@ -323,7 +323,7 @@ internal sealed class DeadCandidateStore
                 item.Summary))
             .ToList();
 
-        return new DeadCandidatePage(entries, nextCursor, candidateCount, deadCount, uncertainCount, unresolvedCount);
+        return new DeadCandidatePage(entries, nextCursor, candidateCount, deadCount, uncertainCount, unresolvedCount, snapshotId, fingerprint);
     }
 
     private sealed record EvaluatedCandidate(

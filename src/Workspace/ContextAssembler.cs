@@ -365,7 +365,49 @@ internal sealed class ContextAssembler
             items.Count,
             offset,
             page,
-            offset + page.Count < items.Count);
+            offset + page.Count < items.Count,
+            offset + page.Count < items.Count ? PageEnds.Limit : null);
+    }
+
+    /// <summary>Ends the source of a tier item that alone does not fit in a page.</summary>
+    internal const string PageSourceTruncationMarker =
+        "\n// … source truncated to fit the page; read the whole declaration with get-source (CLI) or lurp_get_source (MCP) …";
+
+    /// <summary>
+    ///     Cuts a tier page to the items that fit in <see cref="PageByteCap.MaxBytes" />, as
+    ///     <paramref name="measureBytes" /> measures the caller's surface, and sets
+    ///     <see cref="CapsuleTierPage.PageEnd" /> to <c>size</c> when the cap ended the page.
+    ///     When the first item alone does not fit, the page carries that one item with its
+    ///     source cut and <see cref="PageSourceTruncationMarker" /> appended, so the cursor
+    ///     still moves on.
+    /// </summary>
+    internal static CapsuleTierPage FitTierPage(CapsuleTierPage page, Func<CapsuleTierPage, int> measureBytes)
+    {
+        bool Fits(CapsuleTierPage candidate) => PageByteCap.Fits(measureBytes(candidate));
+
+        CapsuleTierPage Cut(int count) => count == page.Items.Count
+            ? page
+            : page with { Items = page.Items.Take(count).ToList(), HasMore = true, PageEnd = PageEnds.Size };
+
+        if (page.Items.Count == 0)
+            return page;
+
+        var count = PageByteCap.LargestFitting(1, page.Items.Count, n => Fits(Cut(n)));
+        if (count is { } fitting)
+            return Cut(fitting);
+
+        var single = Cut(1);
+        var first = page.Items[0];
+        if (string.IsNullOrEmpty(first.Source))
+            return single;
+
+        var source = first.Source;
+        CapsuleTierPage Bounded(int length) => single with
+        {
+            Items = [first.WithSource(PageByteCap.Prefix(source, length) + PageSourceTruncationMarker)]
+        };
+
+        return Bounded(PageByteCap.LargestFitting(0, source.Length - 1, length => Fits(Bounded(length))) ?? 0);
     }
 
     internal static IEnumerable<CapsuleItem> EnumerateTierItems(ContextCapsule capsule) =>

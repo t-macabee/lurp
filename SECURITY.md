@@ -98,6 +98,7 @@ tool error (`isError: true`).
 | Parameter | Maximum |
 |---|---|
 | First-page groups on `lurp_impact` | 50 |
+| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page and a `lurp_dead_candidates` page | 40000 |
 | `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |
 | `limit` on `lurp_dead_candidates` | 200 |
 | `content_budget` on `lurp_context` (estimated tokens) | 200000 |

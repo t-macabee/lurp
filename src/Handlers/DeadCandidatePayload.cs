@@ -52,7 +52,7 @@ internal static class DeadCandidatePayload
         IReadOnlyList<object>? candidates) =>
         new(snapshotId, filters, DeadCandidateLiveness.LiveEdgeKinds, DeadCandidateLiveness.TypeUseEdgeKinds,
             DeadCandidateLiveness.StrongProvenance, DeadCandidateLiveness.UncertainProvenance,
-            page.CandidateCount, page.DeadCount, page.UncertainCount, page.UnresolvedCount, candidates, page.NextCursor);
+            page.CandidateCount, page.DeadCount, page.UncertainCount, page.UnresolvedCount, candidates, page.NextCursor, page.PageEnd);
 
     internal record PageResponse(
         [property: JsonPropertyOrder(-2)] string snapshot_id,
@@ -63,7 +63,8 @@ internal static class DeadCandidatePayload
         IReadOnlyList<string> uncertain_provenance,
         int candidate_count, int dead_count, int uncertain_count, int unresolved_count,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<object>? candidates,
-        string? next_cursor);
+        string? next_cursor,
+        string? page_end);
 
     internal sealed record CliResponse : PageResponse
     {
@@ -84,8 +85,33 @@ internal static class DeadCandidatePayload
         public bool pinned { get; } = true;
     }
 
+    /// <summary>
+    ///     Cuts a page to the candidates that fit in <see cref="PageByteCap.MaxBytes" />, as
+    ///     <paramref name="measureBytes" /> measures the caller's surface. A page always
+    ///     delivers its first candidate: when that candidate alone does not fit, its
+    ///     <c>locations[]</c> is cut (<c>declaration_count</c> still gives the full count),
+    ///     so the cursor still moves on.
+    /// </summary>
+    internal static DeadCandidatePage Fit(DeadCandidatePage page, Func<DeadCandidatePage, int> measureBytes)
+    {
+        if (page.Candidates.Count == 0)
+            return page;
+
+        bool Fits(DeadCandidatePage candidate) => PageByteCap.Fits(measureBytes(candidate));
+
+        var count = PageByteCap.LargestFitting(1, page.Candidates.Count, n => Fits(page.Take(n)));
+        if (count is { } fitting)
+            return page.Take(fitting);
+
+        var single = page.Take(1);
+        var locations = single.Candidates[0].Locations.Count;
+        return single.WithLocationCap(
+            PageByteCap.LargestFitting(0, Math.Max(locations - 1, 0), cap => Fits(single.WithLocationCap(cap))) ?? 0);
+    }
+
     internal static List<object> Candidates(DeadCandidatePage page)
     {
+        var locationCap = page.LocationCap ?? int.MaxValue;
         return page.Candidates.Select(e => (object)new
         {
             symbol_id = e.SymbolId,
@@ -94,7 +120,7 @@ internal static class DeadCandidatePayload
             accessibility = e.Accessibility,
             effective_accessibility = e.EffectiveAccessibility,
             document_path = e.DocumentPath,
-            locations = e.Locations.Select(l => new
+            locations = e.Locations.Take(locationCap).Select(l => new
             {
                 document_path = l.DocumentPath,
                 start_line = l.StartLine,

@@ -65,6 +65,8 @@ internal sealed class DeadCandidatesTool
 
             var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
             var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests);
+            page = DeadCandidatePayload.Fit(page, candidate => PageByteCap.Utf8Bytes(
+                JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)));
             var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);
 
             return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);

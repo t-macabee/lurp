@@ -90,7 +90,7 @@ public static class Program
             [
                 FlagCatalog.Symbol with { Requirement = FlagRequirement.Required },
                 FlagCatalog.Direction, FlagCatalog.Kinds, FlagCatalog.Provenance, FlagCatalog.MaxDepth,
-                FlagCatalog.Limit with { Description = $"Symbols per page (default: {ImpactRequest.DefaultLimit}). When more exist, the response carries `truncated.{{reason,returned,total,remaining,cursor}}`." },
+                FlagCatalog.Limit with { Description = $"Most symbols per page (default: {ImpactRequest.DefaultLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes. When more exist, the response carries `truncated.{{reason,returned,total,remaining,cursor}}`; `reason` is `limit` or `size`." },
                 FlagCatalog.Cursor with { Description = "Continue from a previous page's `truncated.cursor`." },
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
@@ -182,7 +182,7 @@ public static class Program
                 FlagCatalog.Project with { Description = "Filter to this project (assembly simple name, e.g. `eNote.API`)." },
                 FlagCatalog.Document with { Description = "Filter to symbols declared in this document (forward-slash, relative to the solution root, not the repo root)." },
                 FlagCatalog.Kind with { Description = "Filter by symbol kind (case-insensitive)." },
-                FlagCatalog.Limit with { Description = $"Max dead candidates per page (default: {DeadCandidateLiveness.DefaultPageSize}, max: {DeadCandidateLiveness.MaxPageSize})." },
+                FlagCatalog.Limit with { Description = $"Max dead candidates per page (default: {DeadCandidateLiveness.DefaultPageSize}, max: {DeadCandidateLiveness.MaxPageSize}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes; `page_end` says which bound ended it." },
                 FlagCatalog.Cursor,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet,

@@ -166,6 +166,25 @@ internal sealed class CapsuleItem
     /// </summary>
     [JsonPropertyName("direct")]
     public bool? Direct { get; init; }
+
+    /// <summary>A copy of the item with <paramref name="source" /> in place of its source.</summary>
+    internal CapsuleItem WithSource(string? source) => new()
+    {
+        SymbolId = SymbolId,
+        Kind = Kind,
+        FullyQualifiedName = FullyQualifiedName,
+        Provenance = Provenance,
+        EdgeKind = EdgeKind,
+        Source = source,
+        DocumentPath = DocumentPath,
+        StartLine = StartLine,
+        StartColumn = StartColumn,
+        EndLine = EndLine,
+        EndColumn = EndColumn,
+        InclusionReason = InclusionReason,
+        Relationship = Relationship,
+        Direct = Direct
+    };
 }
 
 internal sealed record CapsuleConstraint(
@@ -270,7 +289,8 @@ internal sealed record CapsuleTierPage(
     int TotalItems,
     int Offset,
     List<CapsuleItem> Items,
-    bool HasMore);
+    bool HasMore,
+    string? PageEnd);
 
 /// <summary>
 ///     Advisory restatement of the capsule's two token figures under role-named

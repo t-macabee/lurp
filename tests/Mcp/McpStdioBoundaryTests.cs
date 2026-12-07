@@ -151,9 +151,7 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
         var list = await server.Client.SendAsync("tools/list", null, timeout);
         var impact = list.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Single(tool => tool.GetProperty("name").GetString() == "lurp_impact");
-        var symbols = impact.GetProperty("outputSchema").GetProperty("properties").GetProperty("symbols");
-        var path = symbols.GetProperty("items").GetProperty("properties").GetProperty("witness_path");
-        var hops = path.GetProperty("properties").GetProperty("hops");
+        var hops = impact.GetProperty("outputSchema").GetProperty("properties").GetProperty("hops");
         var endLine = hops.GetProperty("items").GetProperty("properties").GetProperty("source_end_line");
 
         Assert.Equal(["integer", "null"], endLine.GetProperty("type").EnumerateArray().Select(type => type.GetString()));

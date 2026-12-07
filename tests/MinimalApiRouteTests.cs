@@ -119,14 +119,14 @@ public sealed class MinimalApiRouteTests
 
         using var lambda = Impact(index, "M:PhaseService.FromLambda(System.Int32)" + Web);
         var lambdaRows = lambda.RootElement.GetProperty("symbols").EnumerateArray().ToArray();
-        AssertImpactRoute(lambdaRows, "route://GET /get/{id:int}");
+        AssertImpactRoute(lambda.RootElement, lambdaRows, "route://GET /get/{id:int}");
         var main = Assert.Single(lambdaRows, row => SymbolId(row) == Main);
         Assert.Equal(1, main.GetProperty("depth").GetInt32());
 
         using var books = Impact(index, "M:Endpoints.LibraryHandlers.GetBook(System.Int32)" + Endpoints);
         var bookRows = books.RootElement.GetProperty("symbols").EnumerateArray().ToArray();
-        AssertImpactRoute(bookRows, "route://GET /v1/books/{id:int}");
-        AssertImpactRoute(bookRows, "route://GET /v2/books/{id:int}");
+        AssertImpactRoute(books.RootElement, bookRows, "route://GET /v1/books/{id:int}");
+        AssertImpactRoute(books.RootElement, bookRows, "route://GET /v2/books/{id:int}");
 
         using var context = index.Json("context", "--symbol=M:PhaseService.FromLambda(System.Int32)" + Web);
         var route = Assert.Single(context.RootElement.GetProperty("direct_callers").EnumerateArray(),
@@ -136,7 +136,7 @@ public sealed class MinimalApiRouteTests
         using var anonymous = Impact(index, "M:PhaseService.FromAnonymous" + Web);
         var anonymousRows = anonymous.RootElement.GetProperty("symbols").EnumerateArray().ToArray();
         Assert.Single(anonymousRows, row => SymbolId(row).StartsWith("route://", StringComparison.Ordinal));
-        AssertImpactRoute(anonymousRows, "route://GET /anon");
+        AssertImpactRoute(anonymous.RootElement, anonymousRows, "route://GET /anon");
     }
 
     internal static int AnchorLine(SourceGeneratorTree tree, string anchor) =>
@@ -164,14 +164,14 @@ public sealed class MinimalApiRouteTests
     private static JsonDocument Impact(GeneratorIndex index, string symbol) =>
         index.Json("impact", $"--symbol={symbol}", "--direction=upstream", "--limit=100");
 
-    private static void AssertImpactRoute(JsonElement[] rows, string id)
+    private static void AssertImpactRoute(JsonElement response, JsonElement[] rows, string id)
     {
         var matches = rows.Where(row => SymbolId(row) == id).ToArray();
         Assert.True(matches.Length == 1,
             $"Expected one upstream impact row for {id}. Actual symbols: {string.Join(", ", rows.Select(SymbolId))}.");
         var route = Assert.Single(matches);
         Assert.Equal(1, route.GetProperty("depth").GetInt32());
-        var hop = Assert.Single(route.GetProperty("witness_path").GetProperty("hops").EnumerateArray());
+        var hop = Assert.Single(ImpactJson.WitnessHops(response, route));
         Assert.Equal("RoutesTo", hop.GetProperty("edge_kind").GetString());
         Assert.Equal("framework_derived", hop.GetProperty("provenance").GetString());
     }

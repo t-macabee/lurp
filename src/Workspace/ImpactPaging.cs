@@ -11,10 +11,11 @@ internal sealed record ImpactSymbolGroup(
     int max_depth);
 
 /// <summary>
-///     The v2 impact response: reached symbols with witness paths, grouped by
-///     first hop. Built once in <see cref="ImpactPaging.BuildSymbolsResponse" />
-///     for both the CLI and the MCP tool; the MCP envelope adds only
-///     <c>pinned</c> and the page-size echo (<c>limit</c>).
+///     The impact response: reached symbols with witness paths, grouped by first hop.
+///     Built once in <see cref="ImpactPaging.BuildSymbolsResponse" /> for both the CLI
+///     and the MCP tool; the MCP envelope adds only <c>pinned</c> and the page-size echo
+///     (<c>limit</c>). <c>hops</c> holds each hop of the page once; a symbol's
+///     <c>witness_path.hop_indexes</c> names its hops in path order.
 /// </summary>
 internal sealed record ImpactResponse(
     string snapshot_id,
@@ -27,11 +28,13 @@ internal sealed record ImpactResponse(
     int symbol_count_total,
     int frontier_count,
     int offset,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? group_count_total,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? groups_truncated,
+    int group_count_total,
+    bool groups_truncated,
     IReadOnlyList<ImpactSymbolGroup> groups,
     IReadOnlyList<SemanticCauseJson> semantic_causes,
+    bool semantic_causes_truncated,
     object? truncated,
+    IReadOnlyList<ImpactHopJson> hops,
     IReadOnlyList<ImpactSymbolJson> symbols);
 
 internal sealed record ImpactSymbolJson(
@@ -41,7 +44,7 @@ internal sealed record ImpactSymbolJson(
     bool frontier,
     ImpactWitnessPathJson witness_path);
 
-internal sealed record ImpactWitnessPathJson(int total_steps, IReadOnlyList<ImpactHopJson> hops);
+internal sealed record ImpactWitnessPathJson(int total_steps, IReadOnlyList<int> hop_indexes);
 
 internal sealed record ImpactHopJson(
     string source_symbol_id,
@@ -56,13 +59,24 @@ internal sealed record ImpactHopJson(
 
 internal static class ImpactPaging
 {
+    /// <summary>The most first-hop groups that the first page carries.</summary>
+    public const int MaxFirstPageGroups = 50;
+
     /// <summary>
-    ///     Builds the v2 symbols response. One builder for the CLI and the MCP
-    ///     tool: page the core's depth-then-symbol-ID order, group every reached
-    ///     symbol by the first hop of its witness path (before the page cut), and
-    ///     emit each page symbol's witness path. The caller owns serialization and
-    ///     the freshness object, so the two envelopes differ only in
-    ///     <c>pinned</c> and the <c>limit</c> echo.
+    ///     Builds the impact response. One builder for the CLI and the MCP tool: page the
+    ///     core's depth-then-symbol-ID order, group every reached symbol by the first hop
+    ///     of its witness path (before the page cut), and emit each page symbol's witness
+    ///     path through the page's hop table. The caller owns serialization and the
+    ///     freshness object, so the two envelopes differ only in <c>pinned</c> and the
+    ///     <c>limit</c> echo.
+    ///     <para>
+    ///     <paramref name="measureBytes" /> returns the bytes that the caller's surface emits
+    ///     for a response. The page ends at <paramref name="limit" /> symbols or at the last
+    ///     symbol that keeps the page within <see cref="PageByteCap.MaxBytes" />, whichever
+    ///     comes first. When not even one symbol fits, the page keeps one symbol and trims,
+    ///     in this order, the first-page groups, the semantic causes and the sites of each
+    ///     hop, until it fits.
+    ///     </para>
     /// </summary>
     public static ImpactResponse BuildSymbolsResponse(
         string snapshotId,
@@ -77,44 +91,119 @@ internal static class ImpactPaging
         int limit,
         string fingerprint,
         string cursorKind,
+        Func<ImpactResponse, int> measureBytes,
         bool pinned = false,
-        bool includeLimitEcho = false,
-        int? groupLimit = null)
+        bool includeLimitEcho = false)
     {
         var allSymbols = reachability.Symbols;
-        var page = allSymbols.Skip(offset).Take(limit).ToList();
-        var pagePaths = page.Select(symbol => reachability.WitnessPath(symbol.SymbolId)).ToList();
-        siteLoader.PopulateSites(pagePaths.SelectMany(static path => path));
-        var remaining = Math.Max(0, allSymbols.Count - (offset + page.Count));
-        object? truncated = remaining > 0
-            ? new
-            {
-                reason = "limit",
-                returned = page.Count,
-                total = allSymbols.Count,
-                remaining,
-                cursor = new SequenceCursor(snapshotId, fingerprint, cursorKind, offset + page.Count).Encode()
-            }
-            : null;
+        var window = allSymbols.Skip(offset).Take(limit).ToList();
+        var windowPaths = window.Select(symbol => reachability.WitnessPath(symbol.SymbolId)).ToList();
+        siteLoader.PopulateSites(windowPaths.SelectMany(static path => path));
 
-        var groups = BuildFirstHopGroups(allSymbols, reachability, direction);
-        return new ImpactResponse(
-            snapshot_id: snapshotId,
-            freshness: freshness,
-            pinned: pinned ? true : null,
-            symbol_id: symbolId,
-            direction: direction == ImpactDirection.Downstream ? "downstream" : "upstream",
-            max_depth: maxDepth,
-            limit: includeLimitEcho ? limit : null,
-            symbol_count_total: allSymbols.Count,
-            frontier_count: allSymbols.Count(static symbol => symbol.IsFrontier),
-            offset: offset,
-            group_count_total: groupLimit.HasValue ? groups.Count : null,
-            groups_truncated: groupLimit.HasValue ? groups.Count > groupLimit.Value : null,
-            groups: groupLimit.HasValue ? (offset == 0 ? groups.Take(groupLimit.Value).ToList() : []) : groups,
-            semantic_causes: semanticCauses.Select(SemanticCauseJson.From).ToList(),
-            truncated: truncated,
-            symbols: page.Zip(pagePaths, ToSymbolJson).ToList());
+        var allGroups = BuildFirstHopGroups(allSymbols, reachability, direction);
+        var firstPageGroups = offset == 0 ? allGroups.Take(MaxFirstPageGroups).ToList() : [];
+        var causes = semanticCauses.Select(SemanticCauseJson.From).ToList();
+        var frontierCount = allSymbols.Count(static symbol => symbol.IsFrontier);
+
+        ImpactResponse Compose(int symbolCount, int groupCount, int causeCount, int siteCap)
+        {
+            var remaining = Math.Max(0, allSymbols.Count - (offset + symbolCount));
+            object? truncated = remaining > 0
+                ? new
+                {
+                    reason = symbolCount < window.Count ? PageEnds.Size : PageEnds.Limit,
+                    returned = symbolCount,
+                    total = allSymbols.Count,
+                    remaining,
+                    cursor = new SequenceCursor(snapshotId, fingerprint, cursorKind, offset + symbolCount).Encode()
+                }
+                : null;
+
+            var (hops, symbols) = BuildHopTable(window.Take(symbolCount), windowPaths, siteCap);
+            return new ImpactResponse(
+                snapshot_id: snapshotId,
+                freshness: freshness,
+                pinned: pinned ? true : null,
+                symbol_id: symbolId,
+                direction: direction == ImpactDirection.Downstream ? "downstream" : "upstream",
+                max_depth: maxDepth,
+                limit: includeLimitEcho ? limit : null,
+                symbol_count_total: allSymbols.Count,
+                frontier_count: frontierCount,
+                offset: offset,
+                group_count_total: allGroups.Count,
+                // A later page carries no groups; the flag still describes the first page.
+                groups_truncated: allGroups.Count > (offset == 0 ? groupCount : MaxFirstPageGroups),
+                groups: firstPageGroups.Take(groupCount).ToList(),
+                semantic_causes: causes.Take(causeCount).ToList(),
+                semantic_causes_truncated: causeCount < causes.Count,
+                truncated: truncated,
+                hops: hops,
+                symbols: symbols);
+        }
+
+        bool Fits(ImpactResponse response) => PageByteCap.Fits(measureBytes(response));
+
+        var minimum = Math.Min(1, window.Count);
+        var fullGroups = firstPageGroups.Count;
+        var count = PageByteCap.LargestFitting(minimum, window.Count,
+            n => Fits(Compose(n, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop)));
+        if (count is { } fitting)
+            return Compose(fitting, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop);
+
+        // Not even one symbol fits with the full metadata: keep one symbol and trim the
+        // metadata. A page that still does not fit without groups, causes and sites is
+        // delivered as it is, because no smaller page can make progress.
+        var groups = PageByteCap.LargestFitting(0, fullGroups,
+            g => Fits(Compose(minimum, g, causes.Count, ImpactHop.MaxSitesPerHop)));
+        if (groups is { } groupCount)
+            return Compose(minimum, groupCount, causes.Count, ImpactHop.MaxSitesPerHop);
+
+        var causeCount = PageByteCap.LargestFitting(0, causes.Count,
+            c => Fits(Compose(minimum, 0, c, ImpactHop.MaxSitesPerHop)));
+        if (causeCount is { } fittingCauses)
+            return Compose(minimum, 0, fittingCauses, ImpactHop.MaxSitesPerHop);
+
+        var siteCap = PageByteCap.LargestFitting(0, ImpactHop.MaxSitesPerHop,
+            s => Fits(Compose(minimum, 0, 0, s))) ?? 0;
+        return Compose(minimum, 0, 0, siteCap);
+    }
+
+    /// <summary>
+    ///     Lists each hop of the page's witness paths once, keyed by
+    ///     <c>(source, target, kind)</c>, in order of first use. The store keeps one
+    ///     relation per key, so every hop with a key carries the same location and
+    ///     sites. Each symbol names its path through indexes into that list.
+    /// </summary>
+    private static (List<ImpactHopJson> Hops, List<ImpactSymbolJson> Symbols) BuildHopTable(
+        IEnumerable<ImpactReachedSymbol> symbols, List<List<ImpactHop>> paths, int siteCap)
+    {
+        var hops = new List<ImpactHopJson>();
+        var indexByKey = new Dictionary<(string Source, string Target, string Kind), int>();
+        var result = new List<ImpactSymbolJson>();
+        var position = 0;
+        foreach (var symbol in symbols)
+        {
+            var path = paths[position++];
+            var indexes = new List<int>(path.Count);
+            foreach (var hop in path)
+            {
+                var key = (hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind);
+                if (!indexByKey.TryGetValue(key, out var index))
+                {
+                    index = hops.Count;
+                    indexByKey[key] = index;
+                    hops.Add(ToHopJson(hop, siteCap));
+                }
+
+                indexes.Add(index);
+            }
+
+            result.Add(new ImpactSymbolJson(symbol.SymbolId, symbol.Depth, symbol.ShortestPathCount, symbol.IsFrontier,
+                new ImpactWitnessPathJson(path.Count, indexes)));
+        }
+
+        return (hops, result);
     }
 
     /// <summary>
@@ -155,13 +244,10 @@ internal static class ImpactPaging
             .ToList();
     }
 
-    private static ImpactSymbolJson ToSymbolJson(ImpactReachedSymbol symbol, List<ImpactHop> witnessPath) =>
-        new(symbol.SymbolId, symbol.Depth, symbol.ShortestPathCount, symbol.IsFrontier,
-            new ImpactWitnessPathJson(witnessPath.Count, witnessPath.Select(ToHopJson).ToList()));
-
-    private static ImpactHopJson ToHopJson(ImpactHop hop) =>
+    private static ImpactHopJson ToHopJson(ImpactHop hop, int siteCap) =>
         new(hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind, hop.Provenance, hop.SourceDocument,
-            hop.SourceLine, hop.SourceEndLine, hop.SiteCount, hop.Sites);
+            hop.SourceLine, hop.SourceEndLine, hop.SiteCount,
+            hop.Sites.Count <= siteCap ? hop.Sites : hop.Sites.Take(siteCap).ToList());
 
     /// <summary>
     ///     Total order for cursor stability: first hop, then length, then the full hop chain.

@@ -123,7 +123,9 @@ internal static class ImpactHandler
                 binding.Offset,
                 request.Limit,
                 binding.Fingerprint,
-                ImpactRequest.CursorKind);
+                ImpactRequest.CursorKind,
+                candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
+                    CliOutputWriter.JsonlItemTypes["impact"], candidate.symbols));
 
             CliOutputWriter.Write(outputMode, output, () =>
             {
@@ -132,7 +134,7 @@ internal static class ImpactHandler
                 // what a consumer feeds back into --symbol=.
                 var displayName = MakeNameResolver(store, snapshotId);
                 WriteSummary(displayName(response.symbol_id), response.direction, response.symbol_count_total, response.symbols.Count, binding.Offset,
-                    response.groups.Count, response.frontier_count,
+                    response.group_count_total, response.frontier_count,
                     response.groups.Select(group => ($"{displayName(group.first_hop_source_symbol_id)} → {displayName(group.first_hop_target_symbol_id)} [{group.edge_kind}]", group.symbol_count)),
                     response.truncated, output);
             },
@@ -179,8 +181,15 @@ internal static class ImpactHandler
     {
         output.WriteLine($"impact {direction} of {symbolName}");
         output.WriteLine($"  symbols: {total} total, {returned} in this page (offset {offset}); {groupCount} distinct first hop(s); {frontierCount} at max depth");
+        var shown = 0;
         foreach (var (label, count) in groupLines)
+        {
             output.WriteLine($"  {count,5}  {label}");
+            shown++;
+        }
+
+        if (shown < groupCount && offset == 0)
+            output.WriteLine($"  ({groupCount - shown} more first hop(s) not listed)");
 
         if (truncated is not null)
             output.WriteLine("  truncated: pass --cursor=<token from --output=json> to continue.");
@@ -188,7 +197,8 @@ internal static class ImpactHandler
 
     private static JsonObject BuildJsonlMeta(ImpactResponse response)
     {
-        // The meta record is the response without the per-symbol rows.
+        // The meta record is the response without the per-symbol rows; the hop table
+        // stays in it, and each symbol record names its hops by index.
         var meta = JsonSerializer.SerializeToNode(response, HandlerBootstrap.CompactJson)!.AsObject();
         meta.Remove("symbols");
         return meta;

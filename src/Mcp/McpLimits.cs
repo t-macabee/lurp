@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Lurp.Workspace;
 using ModelContextProtocol;
 
 namespace Lurp.Mcp;
@@ -11,7 +12,14 @@ namespace Lurp.Mcp;
 internal static class McpLimits
 {
     [Description("First-page groups on `lurp_impact`")]
-    public const int MaxImpactGroups = 50;
+    public const int MaxImpactGroups = ImpactPaging.MaxFirstPageGroups;
+
+    /// <remarks>
+    ///     The same cap bounds CLI <c>--output=json</c> and <c>--output=jsonl</c> pages of
+    ///     <c>impact</c>, <c>context --tier=</c> and <c>dead-candidates</c>.
+    /// </remarks>
+    [Description("UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page and a `lurp_dead_candidates` page")]
+    public const int MaxPageBytes = PageByteCap.MaxBytes;
 
     [Description("`limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status`")]
     public const int MaxLimit = 500;

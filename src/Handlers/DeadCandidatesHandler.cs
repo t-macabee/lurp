@@ -44,6 +44,12 @@ internal static class DeadCandidatesHandler
             var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
             var filters = DeadCandidatePayload.Filters(projectFilter, documentFilter, kindFilter, includePublic, includeGenerated, includeTests);
             var freshnessJson = FreshnessJson.Cheap(freshness);
+            var itemType = CliOutputWriter.JsonlItemTypes["dead-candidates"];
+            page = DeadCandidatePayload.Fit(page, candidate => CliOutputWriter.MeasureBytes(outputMode,
+                () => DeadCandidatePayload.Envelope(candidate, filters, snapshotId, freshnessJson),
+                () => DeadCandidatePayload.Meta(candidate, filters, snapshotId, freshnessJson),
+                itemType,
+                DeadCandidatePayload.Candidates(candidate)));
 
             CliOutputWriter.Write(outputMode, output, () =>
             {
@@ -57,7 +63,7 @@ internal static class DeadCandidatesHandler
             },
             () => DeadCandidatePayload.Envelope(page, filters, snapshotId, freshnessJson),
             () => DeadCandidatePayload.Meta(page, filters, snapshotId, freshnessJson),
-            CliOutputWriter.JsonlItemTypes["dead-candidates"],
+            itemType,
             outputMode == OutputMode.Jsonl ? DeadCandidatePayload.Candidates(page) : []);
         }, output);
     }

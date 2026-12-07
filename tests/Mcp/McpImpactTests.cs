@@ -15,10 +15,14 @@ public sealed class McpImpactTests : ImpactIndexFixture
 
     private McpSessionContext CreateSession() => McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
 
+    // Contract: both surfaces carry at most ImpactPaging.MaxFirstPageGroups (50) first-hop
+    // groups, on the first page only, and describe the full set with group_count_total and
+    // groups_truncated. Expected counts come from the fixture: each of the count callers
+    // M00..M{count-1} is its own first hop into Target.
     [Theory]
     [InlineData(50)]
     [InlineData(60)]
-    public async Task Impact_GroupsAreLimitedOnlyOnMcpFirstPage(int count)
+    public async Task Impact_GroupsAreLimitedOnTheFirstPageOfBothSurfaces(int count)
     {
         var methods = string.Join("\n", Enumerable.Range(0, count).Select(i => $"public void M{i:D2}() {{ Target(); }}"));
         var snapshot = await IndexFullAsync("Groups", new Dictionary<string, string>
@@ -35,13 +39,15 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var cursor = first.RootElement.GetProperty("truncated").GetProperty("cursor").GetString();
         using var second = JsonDocument.Parse(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, cursor: cursor));
         Assert.Empty(second.RootElement.GetProperty("groups").EnumerateArray());
+
         var cli = CapturingOutputSink.Capture(sink => ImpactHandler.Run(["--mode=impact", $"--symbol={target}", "--direction=upstream", "--kinds=Calls", "--limit=1", $"--output-dir={TestDir}", "--output=json"], sink));
         Assert.Null(cli.Failure);
         using var cliDoc = JsonDocument.Parse(cli.Stdout);
-        Assert.Equal(count, cliDoc.RootElement.GetProperty("groups").GetArrayLength());
-        if (count == 50)
-            // The CLI writes indented JSON and MCP writes compact JSON, so compare the content.
-            Assert.True(JsonElement.DeepEquals(cliDoc.RootElement.GetProperty("groups"), first.RootElement.GetProperty("groups")));
+        Assert.Equal(count, cliDoc.RootElement.GetProperty("group_count_total").GetInt32());
+        Assert.Equal(count > 50, cliDoc.RootElement.GetProperty("groups_truncated").GetBoolean());
+        Assert.Equal(50, cliDoc.RootElement.GetProperty("groups").GetArrayLength());
+        // The CLI writes indented JSON and MCP writes compact JSON, so compare the content.
+        Assert.True(JsonElement.DeepEquals(cliDoc.RootElement.GetProperty("groups"), first.RootElement.GetProperty("groups")));
     }
 
     // Contract/acceptance: pins the v2 lurp_impact response shape.
@@ -137,7 +143,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
             Assert.True(symbol.TryGetProperty("frontier", out _));
             var witness = symbol.GetProperty("witness_path");
             Assert.True(witness.GetProperty("total_steps").GetInt32() >= 1);
-            foreach (var hop in witness.GetProperty("hops").EnumerateArray())
+            foreach (var hop in ImpactJson.WitnessHops(docFull.RootElement, symbol))
             {
                 Assert.True(hop.TryGetProperty("source_symbol_id", out _));
                 Assert.True(hop.TryGetProperty("target_symbol_id", out _));
@@ -260,11 +266,12 @@ public sealed class McpImpactTests : ImpactIndexFixture
 
         var cliFields = cliDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         var mcpFields = mcpDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.True(cliFields.SetEquals(mcpFields.Except(["pinned", "limit", "group_count_total", "groups_truncated"])));
+        Assert.True(cliFields.SetEquals(mcpFields.Except(["pinned", "limit"])));
 
         Assert.True(cliDoc.RootElement.TryGetProperty("symbols", out var cliSymbols));
         Assert.True(mcpDoc.RootElement.TryGetProperty("symbols", out var mcpSymbols));
         Assert.True(JsonElement.DeepEquals(cliSymbols, mcpSymbols));
+        Assert.True(JsonElement.DeepEquals(cliDoc.RootElement.GetProperty("hops"), mcpDoc.RootElement.GetProperty("hops")));
         foreach (var symbol in mcpSymbols.EnumerateArray())
         {
             Assert.True(symbol.TryGetProperty("symbol_id", out _));
@@ -273,7 +280,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
             Assert.True(symbol.TryGetProperty("frontier", out _));
             Assert.True(symbol.TryGetProperty("witness_path", out var witness));
             Assert.True(witness.TryGetProperty("total_steps", out _));
-            Assert.True(witness.TryGetProperty("hops", out _));
+            Assert.NotEmpty(ImpactJson.WitnessHops(mcpDoc.RootElement, symbol));
         }
 
         foreach (var group in mcpDoc.RootElement.GetProperty("groups").EnumerateArray())

@@ -5,6 +5,62 @@ enough: the migration adds and replaces indexes only, and the stored facts do
 not change. Until the migration runs, a read command stops with the schema
 message and names the index command.
 
+## Breaking changes (CLI/MCP contract version 11)
+
+### Bounded pages
+
+A page of `--mode=impact`, `--mode=context --tier=` and
+`--mode=dead-candidates`, and of `lurp_impact`, `lurp_context` tier pages and
+`lurp_dead_candidates`, now ends before it passes 40,000 UTF-8 bytes, or at
+its item limit, whichever comes first. Before, only the item limit ended a
+page. On `Lurp.slnx` the audit measured 83,927 bytes for 50 dead candidates.
+
+- The CLI counts the bytes that it writes: the indented `--output=json`
+  document with its line ending, or every `--output=jsonl` record with its
+  line ending. `--output=summary` has no byte cap. The MCP tools count the
+  bytes of `content[0].text`. A JSON page holds fewer items than a compact
+  MCP page.
+- Impact `truncated.reason` is now `limit` or `size`. Tier pages and
+  dead-candidate pages have a new `page_end` field with the same values, and
+  `null` on the last page. The cursor continues after the last delivered
+  item.
+- The dead-candidate totals (`candidate_count`, `dead_count`,
+  `uncertain_count`, `unresolved_count`) stay exact on every page.
+- A page always delivers at least one item. When one item alone does not fit,
+  the page cuts it: a tier item's `source` ends with
+  `// … source truncated to fit the page; read the whole declaration with get-source (CLI) or lurp_get_source (MCP) …`;
+  a dead candidate's `locations[]` is shortened, and `declaration_count` and
+  `declaration_span` keep their full values; an impact page keeps one symbol
+  and removes first-page groups, then semantic causes, then hop sites.
+- `McpLimits` lists the cap, so the MCP limits tables in
+  `docs/CLI_REFERENCE.md` and `SECURITY.md` show it.
+
+### Impact hop table
+
+An impact response has a new page-level `hops` table. It lists each hop of the
+page's witness paths once, keyed by source, target and edge kind, in order of
+first use. `witness_path` is now `{total_steps, hop_indexes}`: the hops of the
+path, first hop first, as indexes into `hops`. Before, each symbol repeated
+every hop of its path with two symbol IDs and up to 20 sites, and symbols
+that share a path prefix repeated the same hops. In `--output=jsonl`, `hops`
+is in the meta record and each symbol record carries `hop_indexes`.
+
+### Impact groups and semantic causes
+
+- The CLI now also writes at most 50 first-hop groups, on the first page
+  only, with `group_count_total` and `groups_truncated`. Before, the CLI
+  wrote every group on every page, and only `lurp_impact` applied the limit.
+  `--output=summary` names the number of first hops that it does not list.
+- `group_count_total` and `groups_truncated` are now always present.
+- The new `semantic_causes_truncated` field is `true` when the byte cap
+  removed semantic causes from the page.
+
+### Tool descriptions
+
+The `lurp_impact`, `lurp_context` and `lurp_dead_candidates` descriptions now
+state the byte cap and the `limit`/`size` values. The `--limit=` (impact,
+dead-candidates) and `--tier-limit=` flag descriptions state it too.
+
 ## Compact MCP tool text
 
 Every MCP tool now writes `content[0].text` as compact JSON, with no
@@ -134,5 +190,5 @@ between runs. The output does not change.
 | Tool | 4.3.0 | 4.4.0 |
 | Database schema | v58 | v59 |
 | Extractor | 1.16.0 | 1.16.0 |
-| CLI/MCP contract | v10 | v10 |
+| CLI/MCP contract | v10 | v11 |
 | Output schema | v8 | v8 |

@@ -69,31 +69,53 @@ internal static class ContextHandler
         SqliteIndexStore store, string[] args, string snapshotId, ContextRequest request, ContextBinding binding,
         OutputMode outputMode, IOutputSink output)
     {
-        var page = ContextAssembler.BuildTierPage(
+        var fullPage = ContextAssembler.BuildTierPage(
             store, store, store, snapshotId, SymbolId.Parse(binding.ResolvedSymbolId!), request.Tier!,
             request.MaxHops, request.IncludeGenerated, binding.Offset, request.TierLimit);
 
-        var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
+        var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output));
 
-        var nextCursor = page.HasMore
-            ? new SequenceCursor(snapshotId, binding.Fingerprint!, ContextRequest.CursorKind, binding.Offset + page.Items.Count).Encode()
+        string? NextCursor(CapsuleTierPage tierPage) => tierPage.HasMore
+            ? new SequenceCursor(snapshotId, binding.Fingerprint!, ContextRequest.CursorKind, binding.Offset + tierPage.Items.Count).Encode()
             : null;
 
-        var meta = new
+        // The tier is rebuilt in isolation, so no capsule token budget applies here.
+        // budget_applied says so and keeps the page from being mistaken for a budgeted
+        // capsule section.
+        object Meta(CapsuleTierPage tierPage) => new
         {
             snapshot_id = snapshotId,
-            freshness = FreshnessJson.Cheap(freshness),
-            symbol_id = page.SymbolId,
-            fully_qualified_name = page.FullyQualifiedName,
-            kind = page.Kind,
-            tier = page.TierName,
-            total_items = page.TotalItems,
-            offset = page.Offset,
-            next_cursor = nextCursor,
-            // The tier is rebuilt in isolation, so no capsule token budget applies here.
-            // Saying so keeps this page from being mistaken for a budgeted capsule section.
+            freshness,
+            symbol_id = tierPage.SymbolId,
+            fully_qualified_name = tierPage.FullyQualifiedName,
+            kind = tierPage.Kind,
+            tier = tierPage.TierName,
+            total_items = tierPage.TotalItems,
+            offset = tierPage.Offset,
+            next_cursor = NextCursor(tierPage),
+            page_end = tierPage.PageEnd,
             budget_applied = false
         };
+
+        object Json(CapsuleTierPage tierPage) => new
+        {
+            snapshot_id = snapshotId,
+            freshness,
+            symbol_id = tierPage.SymbolId,
+            fully_qualified_name = tierPage.FullyQualifiedName,
+            kind = tierPage.Kind,
+            tier = tierPage.TierName,
+            total_items = tierPage.TotalItems,
+            offset = tierPage.Offset,
+            next_cursor = NextCursor(tierPage),
+            page_end = tierPage.PageEnd,
+            budget_applied = false,
+            items = tierPage.Items
+        };
+
+        var page = ContextAssembler.FitTierPage(fullPage, candidate => CliOutputWriter.MeasureBytes(
+            outputMode, () => Json(candidate), () => Meta(candidate), CliOutputWriter.JsonlItemTypes["context"], candidate.Items));
+        var nextCursor = NextCursor(page);
 
         CliOutputWriter.Write(outputMode, output, () =>
         {
@@ -108,21 +130,8 @@ internal static class ContextHandler
             if (nextCursor != null)
                 output.WriteLine("  more available: re-run with --cursor=<next_cursor from --output=json>.");
         },
-        () => new
-        {
-            meta.snapshot_id,
-            meta.freshness,
-            meta.symbol_id,
-            meta.fully_qualified_name,
-            meta.kind,
-            meta.tier,
-            meta.total_items,
-            meta.offset,
-            meta.next_cursor,
-            meta.budget_applied,
-            items = page.Items
-        },
-        () => meta,
+        () => Json(page),
+        () => Meta(page),
         CliOutputWriter.JsonlItemTypes["context"],
         page.Items);
     }

@@ -20,7 +20,7 @@ internal sealed class ImpactTool
 
     [McpServerTool(Name = "lurp_impact", Title = "Lurp Impact", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ImpactResponse))]
-    [Description("Trace impact downstream or upstream for a symbol: reached symbols and witness paths, plus up to 50 first-hop groups on the first page. group_count_total and groups_truncated describe the full group set. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set.")]
+    [Description("Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table, plus up to 50 first-hop groups on the first page. group_count_total and groups_truncated describe the full group set. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; truncated.reason is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set.")]
     public string LurpImpact(
         [McpRequired] string? symbol = null,
         string? direction = null,
@@ -68,9 +68,9 @@ internal sealed class ImpactTool
                 request.Limit,
                 binding.Fingerprint,
                 ImpactRequest.CursorKind,
+                candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate, LurpJsonOptions.Compact)),
                 pinned: true,
-                includeLimitEcho: true,
-                groupLimit: McpLimits.MaxImpactGroups);
+                includeLimitEcho: true);
 
             return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
         }, cancellationToken);

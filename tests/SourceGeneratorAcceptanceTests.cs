@@ -144,7 +144,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         var reached = response.RootElement.GetProperty("symbols").EnumerateArray().ToArray();
         var caller = Assert.Single(reached, row => row.GetProperty("symbol_id").GetString() == BindCaller);
         Assert.Equal(4, caller.GetProperty("depth").GetInt32());
-        var hops = caller.GetProperty("witness_path").GetProperty("hops").EnumerateArray().ToArray();
+        var hops = ImpactJson.WitnessHops(response.RootElement, caller);
         Assert.Collection(hops,
             hop => AssertHop(hop, "BindingExtensions.BindCore", OptionsValue, "Writes", Binder, 72),
             hop => AssertHop(hop, "BindingExtensions.GetCore", hops[0].GetProperty("source_symbol_id").GetString(), "Calls", Binder, 59),
