@@ -19,9 +19,16 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store)
     ///     incompleteness, which is persisted separately — seeding the frontier with
     ///     them turns an absence the BFS cannot see into one it can.
     /// </remarks>
+    /// <param name="seedConventionScans">
+    ///     True to seed the frontier with <see cref="BindingIncompletenessReason.ConventionScan" />
+    ///     rows. A scan's match set changes only when a type is added to the scanned assembly,
+    ///     and only a declaration-level change adds a type. The caller passes true only when the
+    ///     run has a declaration-level trigger. The other frontier reasons always seed.
+    /// </param>
     internal DocumentClosureResult FindAffectedDocPaths(string previousSnapshotId, HashSet<string> changedPaths,
         IReadOnlyDictionary<string, IReadOnlyList<string>> projectDocuments,
         IReadOnlyDictionary<string, IReadOnlyList<string>> previousProjectDocuments,
+        bool seedConventionScans,
         double fallbackRatio = DefaultFallbackRatio)
     {
         var affectedPaths = new HashSet<string>(PathNormalizer.PathComparer);
@@ -39,6 +46,8 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store)
                 continue;
             if (!BindingIncompletenessReason.IncrementalFrontierReasons.Contains(record.Reason))
                 continue;
+            if (!seedConventionScans && record.Reason == BindingIncompletenessReason.ConventionScan)
+                continue;
             if (!visitedPaths.Add(record.DocumentPath))
                 continue;
 
@@ -52,14 +61,15 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store)
             var oldDocVersionIds = store.GetDocumentVersionIdsForDocuments(previousSnapshotId, frontier);
             var symbolIds = store.GetSymbolIdsByDocumentVersionIds(previousSnapshotId, oldDocVersionIds);
             var next = new HashSet<string>(PathNormalizer.PathComparer);
-            foreach (var symbolId in symbolIds)
-                foreach (var edge in store.GetIncomingEdges(previousSnapshotId, symbolId))
-                    foreach (var path in ResolveSourceDocumentPaths(previousSnapshotId, edge, visitedPaths))
-                    {
-                        affectedPaths.Add(path);
-                        touchedProjects.UnionWith(owners[path]);
-                        next.Add(path);
-                    }
+            foreach (var path in ResolveWaveSourcePaths(previousSnapshotId, symbolIds))
+            {
+                if (!visitedPaths.Add(path))
+                    continue;
+
+                affectedPaths.Add(path);
+                touchedProjects.UnionWith(owners[path]);
+                next.Add(path);
+            }
 
             frontier = next;
 
@@ -84,33 +94,44 @@ internal sealed class ReverseEdgeClosure(SqliteIndexStore store)
         return new DocumentClosureResult(affectedPaths, fellBack);
     }
 
-    private IEnumerable<string> ResolveSourceDocumentPaths(string previousSnapshotId, EdgeRecord edge, HashSet<string> visitedPaths)
+    /// <summary>
+    ///     The source document paths of every incoming edge of one wave's symbols, in at most
+    ///     three queries. Each edge resolves to its stored source document path; else to the
+    ///     non-generated declaration paths of its source symbol; else to those of the source's
+    ///     containing type. The wave result is a set, so the batch order does not matter.
+    /// </summary>
+    private IEnumerable<string> ResolveWaveSourcePaths(string previousSnapshotId, IReadOnlyCollection<string> symbolIds)
     {
-        if (edge.SourceDocumentPath != null)
+        var unlocatedSources = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (sourceSymbolId, sourceDocumentPath) in store.GetIncomingEdgeSources(previousSnapshotId, symbolIds))
         {
-            if (visitedPaths.Add(edge.SourceDocumentPath))
-                yield return edge.SourceDocumentPath;
-            yield break;
+            if (sourceDocumentPath != null)
+                yield return sourceDocumentPath;
+            else if (!string.IsNullOrEmpty(sourceSymbolId))
+                unlocatedSources.Add(sourceSymbolId);
         }
 
-        if (string.IsNullOrEmpty(edge.SourceSymbolId))
+        if (unlocatedSources.Count == 0)
             yield break;
 
-        var locs = store.GetDeclarationLocations(edge.SourceSymbolId, previousSnapshotId);
-        if (locs.Count > 0)
+        var sourcePaths = store.GetDeclarationDocumentPaths(previousSnapshotId, unlocatedSources);
+        var containingTypes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var sourceSymbolId in unlocatedSources)
         {
-            foreach (var loc in locs.Where(loc => visitedPaths.Add(loc.DocumentPath)))
-                yield return loc.DocumentPath;
-            yield break;
+            if (sourcePaths.TryGetValue(sourceSymbolId, out var paths))
+            {
+                foreach (var path in paths)
+                    yield return path;
+            }
+            else if (SymbolId.DeriveContainingTypeSymbolId(sourceSymbolId) is { } containingTypeSymbolId)
+            {
+                containingTypes.Add(containingTypeSymbolId);
+            }
         }
 
-        var containingTypeSymbolId = SymbolId.DeriveContainingTypeSymbolId(edge.SourceSymbolId);
-        if (containingTypeSymbolId == null)
-            yield break;
-
-        var typeLocs = store.GetDeclarationLocations(containingTypeSymbolId, previousSnapshotId);
-        foreach (var loc in typeLocs.Where(loc => visitedPaths.Add(loc.DocumentPath)))
-            yield return loc.DocumentPath;
+        foreach (var paths in store.GetDeclarationDocumentPaths(previousSnapshotId, containingTypes).Values)
+            foreach (var path in paths)
+                yield return path;
     }
 
     /// <param name="AffectedPaths">

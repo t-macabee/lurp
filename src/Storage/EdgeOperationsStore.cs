@@ -468,6 +468,37 @@ internal sealed class EdgeOperationsStore
         return ReadEdgeRecords(command);
     }
 
+    /// <summary>
+    ///     The distinct source of every incoming edge of the target IDs: the source symbol ID and the
+    ///     stored source document path. One query for a whole reverse-closure wave; the caller reads
+    ///     the rows as a set, so the query has no order. INDEXED BY: without planner statistics,
+    ///     SQLite prefers <c>ux_edges_relation (snapshot_id=?)</c> with a bloom filter on the
+    ///     target list, which reads every edge of the snapshot.
+    /// </summary>
+    internal const string IncomingEdgeSourcesSql = """
+        SELECT DISTINCT source_symbol_id, source_document_path
+        FROM edges INDEXED BY idx_edges_snapshot_target
+        WHERE snapshot_id = @snapshotId
+          AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds));
+        """;
+
+    internal List<(string SourceSymbolId, string? SourceDocumentPath)> GetIncomingEdgeSources(
+        string snapshotId, IReadOnlyCollection<string> targetSymbolIds)
+    {
+        var results = new List<(string SourceSymbolId, string? SourceDocumentPath)>();
+        if (targetSymbolIds.Count == 0)
+            return results;
+
+        using var command = _connection.CreateCommand();
+        command.CommandText = IncomingEdgeSourcesSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", targetSymbolIds);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            results.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+        return results;
+    }
+
     public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)
     {
         using var command = _connection.CreateCommand();

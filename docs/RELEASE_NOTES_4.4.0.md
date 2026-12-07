@@ -232,6 +232,37 @@ On `Lurp.slnx`, median of 5 calls against the 4.4.0 build before this change:
 485–634 ms). For dead candidates, the change is not larger than the spread
 between runs. The output does not change.
 
+## Cheaper incremental closure
+
+- The reverse-edge closure of an incremental index reads each wave in at
+  most three queries: the incoming-edge sources of all symbols of the wave,
+  the declaration paths of the sources without a stored document, and the
+  declaration paths of their containing types. Before, it ran one query for
+  each symbol and one for each edge without a source document. The path read
+  returns no document content and no line starts.
+- A `convention_scan` site seeds the closure only when the run has a
+  declaration-level change. A scan's match set changes only when a type is
+  added to the scanned assembly, and only a declaration-level change adds a
+  type. Before, every incremental run re-extracted every scan-site document,
+  also after a body-only edit. The other incompleteness reasons seed as
+  before.
+- The semantic diff skips the metadata comparison of a symbol whose metadata
+  text is equal in both snapshots. It reads the two bodies of a symbol only
+  when the two signatures are equal.
+- The closure no longer reads the line starts and spans of a source
+  declaration. Unreadable stored line starts or an unreadable declaration
+  span no longer stop the closure. The readers that map positions still stop
+  on them.
+
+On `Lurp.slnx`, after a body-only edit of one file, `affected_project_resolution`
+takes 190 ms (before, 243 ms). The values are the median of 5 runs that
+alternate with the 4.4.0 build before this change and start from the same
+database. The wall time (28,961 ms, before 29,591 ms) and the other steps do
+not change more than the spread between runs. `Lurp.slnx` has no convention
+scan, so the change to the scan seed does not show there.
+
+The stored facts and the output do not change.
+
 ## Versions
 
 | Component | 4.3.0 | 4.4.0 |

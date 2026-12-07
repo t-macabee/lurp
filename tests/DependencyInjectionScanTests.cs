@@ -181,6 +181,94 @@ public sealed class DependencyInjectionScanTests : IntegrationTestBase
             Registers(snapshotId));
     }
 
+    private const string ModeledRegistration = """
+                                               public static class Registration
+                                               {
+                                                   public static void Configure(IServiceCollection services) =>
+                                                       services.Scan(scan => scan.FromAssemblyOf<A>().AddClasses().AsImplementedInterfaces());
+                                               }
+                                               """;
+
+    /// <summary>
+    ///     A scan's match set changes only when a type is added to the scanned assembly, and only a
+    ///     declaration-level change adds a type. A body-only edit in project Lib, which neither
+    ///     references nor is referenced by App, has no persisted edge into App. So the run re-extracts
+    ///     Lib only, and the <c>convention_scan</c> site in App's Registration.cs does not pull App in.
+    /// </summary>
+    [Fact]
+    public async Task BodyOnlyEdit_ElsewhereInTheSolution_DoesNotReextractTheScanDocument()
+    {
+        CreateProject("App",
+            new Dictionary<string, string> { ["Registration.cs"] = Types + ModeledRegistration },
+            ["Scrutor@4.2.2"]);
+        CreateProject("Lib",
+            new Dictionary<string, string> { ["Util.cs"] = UtilSource("return 1;") });
+
+        RestoreSolution();
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+        {
+            var site = Assert.Single(store.GetBindingIncompleteness(snapshotA),
+                row => row.Reason == BindingIncompletenessReason.ConventionScan);
+            Assert.Equal("src/App/Registration.cs", site.DocumentPath);
+        }
+
+        WriteFile("Lib", "Util.cs", UtilSource("return 2;"));
+        var result = await RunIncrementalIndexWithResultAsync();
+
+        Assert.NotEqual(snapshotA, result.NewSnapshotId);
+        Assert.Equal(1, result.ProjectsReextracted);
+
+        static string UtilSource(string statement) => $$"""
+                                                       namespace Lib;
+
+                                                       public static class Util
+                                                       {
+                                                           public static int Value()
+                                                           {
+                                                               {{statement}}
+                                                           }
+                                                       }
+                                                       """;
+    }
+
+    /// <summary>
+    ///     A new class in an existing document of the scanned assembly is a declaration-level change,
+    ///     so the run seeds the <c>convention_scan</c> site and re-extracts the scan document. The scan
+    ///     then registers IE → E next to the four pairs of <see cref="ModeledScan_GivesThePairsThatScrutorRegisters" />,
+    ///     and the incremental snapshot has the Registers edges of a full index of the same files.
+    /// </summary>
+    [Fact]
+    public async Task ClassAddedToTheScannedAssembly_ReextractsTheScanDocument_AndMatchesAFullIndex()
+    {
+        CreateProject("App",
+            new Dictionary<string, string>
+            {
+                ["Registration.cs"] = Types + ModeledRegistration,
+                ["Extra.cs"] = "namespace App;\n\npublic interface IE { }\n"
+            },
+            ["Scrutor@4.2.2"]);
+
+        RestoreSolution();
+        var snapshotA = await RunFullIndexAsync(DbPath);
+
+        WriteFile("App", "Extra.cs", "namespace App;\n\npublic interface IE { }\npublic class E : IE { }\n");
+        var snapshotB = await RunIncrementalIndexAsync();
+        Assert.NotEqual(snapshotA, snapshotB);
+
+        Assert.Equal(Sorted(
+                ("T:App.IA", "T:App.A", Provenance.Convention),
+                ("T:App.IB", "T:App.B", Provenance.Convention),
+                ("T:App.IRepo`1", "T:App.Repo`1", Provenance.Convention),
+                ("T:App.IA", "T:App.Outer.NestedPublic", Provenance.Convention),
+                ("T:App.IE", "T:App.E", Provenance.Convention)),
+            Registers(snapshotB));
+
+        var cleanDbPath = Path.Combine(TestDir, "clean.db");
+        var snapshotC = await RunFullIndexAsync(cleanDbPath);
+        Assert.Equal(Registers(snapshotC, cleanDbPath), Registers(snapshotB));
+    }
+
     private static List<(string Source, string Target, string Provenance)> Sorted(params (string Source, string Target, string Provenance)[] edges)
     {
         return [.. edges.Order()];
@@ -190,9 +278,9 @@ public sealed class DependencyInjectionScanTests : IntegrationTestBase
     ///     The Registers edges of the snapshot: a symbol as its documentation-comment id, a placeholder
     ///     with the assembly name only (the display name without version, culture and key).
     /// </summary>
-    private List<(string Source, string Target, string Provenance)> Registers(string snapshotId)
+    private List<(string Source, string Target, string Provenance)> Registers(string snapshotId, string? dbPath = null)
     {
-        using var store = OpenStore(DbPath);
+        using var store = OpenStore(dbPath ?? DbPath);
         return [.. store.GetEdges(snapshotId)
             .Where(edge => edge.Kind == nameof(EdgeKind.Registers))
             .Select(edge => (Name(edge.SourceSymbolId), Name(edge.TargetSymbolId), edge.Provenance))

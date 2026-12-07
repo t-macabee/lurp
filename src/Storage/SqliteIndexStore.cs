@@ -582,6 +582,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetSurroundingLines(symbolId, snapshotId, contextLines, includeGenerated);
     }
 
+    internal Dictionary<string, List<string>> GetDeclarationDocumentPaths(string snapshotId, IReadOnlyCollection<string> symbolIds)
+    {
+        EnsureOpen();
+        return _declReader!.GetDeclarationDocumentPaths(snapshotId, symbolIds);
+    }
+
     public List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false)
     {
         EnsureOpen();
@@ -758,6 +764,13 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     {
         EnsureOpen();
         return _edgeOps!.GetEdgesByKind(snapshotId, kind);
+    }
+
+    internal List<(string SourceSymbolId, string? SourceDocumentPath)> GetIncomingEdgeSources(
+        string snapshotId, IReadOnlyCollection<string> targetSymbolIds)
+    {
+        EnsureOpen();
+        return _edgeOps!.GetIncomingEdgeSources(snapshotId, targetSymbolIds);
     }
 
     public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)

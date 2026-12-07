@@ -261,6 +261,53 @@ internal sealed class DeclarationReadStore
         return views.Count == 0 ? null : string.Join("\n\n", views);
     }
 
+    /// <summary>
+    ///     The document paths of the declarations that <see cref="GetDeclarationLocations" /> maps to a
+    ///     location with <c>includeGenerated: false</c>, for many symbols in one query. The predicate is
+    ///     the null test of <see cref="SourceLineMap.MapDeclaration" />, applied in SQL, so neither the
+    ///     content blob nor the line starts leave the database. Positions are not computed, so the span
+    ///     and line-start checks of the location reader do not run here. CROSS JOIN keeps
+    ///     <c>declarations</c> outermost: without planner statistics, SQLite otherwise starts from
+    ///     every declaration link of the snapshot.
+    /// </summary>
+    internal static string DeclarationDocumentPathsSql => $"""
+        SELECT DISTINCT d.symbol_id, doc.relative_path
+        FROM declarations d
+        CROSS {SnapshotDeclarationLink.Join("d", "sdecl")}
+        JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+        JOIN documents doc ON doc.document_id = dv.document_id
+        WHERE d.symbol_id IN (SELECT value FROM json_each(@symbolIds))
+          AND COALESCE(d.is_generated, 0) = 0
+          AND d.full_start IS NOT NULL AND d.full_end IS NOT NULL
+          AND dv.line_starts IS NOT NULL AND dv.line_starts <> ''
+          AND dv.content IS NOT NULL;
+        """;
+
+    /// <returns>
+    ///     Symbol ID to its declaration document paths. A symbol with no such declaration has no key.
+    /// </returns>
+    internal Dictionary<string, List<string>> GetDeclarationDocumentPaths(string snapshotId, IReadOnlyCollection<string> symbolIds)
+    {
+        var results = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (symbolIds.Count == 0)
+            return results;
+
+        using var command = _connection.CreateCommand();
+        command.CommandText = DeclarationDocumentPathsSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", symbolIds);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var symbolId = reader.GetString(0);
+            if (!results.TryGetValue(symbolId, out var paths))
+                results[symbolId] = paths = [];
+            paths.Add(reader.GetString(1));
+        }
+
+        return results;
+    }
+
     internal List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false)
     {
         using var command = _connection.CreateCommand();

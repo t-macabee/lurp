@@ -396,6 +396,10 @@ public class SemanticDiffer
     {
         var changes = new List<SemanticChange>();
 
+        // Equal strings parse to equal dictionaries, so every comparison below reports no change.
+        if (string.Equals(fromJson, toJson, StringComparison.Ordinal))
+            return changes;
+
         var fromMeta = ToMetadataDictionary(SymbolMetadata.Parse(fromJson, symbolId));
         var toMeta = ToMetadataDictionary(SymbolMetadata.Parse(toJson, symbolId));
 
@@ -468,11 +472,12 @@ public class SemanticDiffer
             return (changes, 1);
         }
 
-        var fromBody = _declarationStore.GetSymbolSource(symbolId, fromSnapshotId, ViewKind.Body);
-        var toBody = _declarationStore.GetSymbolSource(symbolId, toSnapshotId, ViewKind.Body);
-
+        // A changed signature ends the comparison: the body is compared only under an equal signature.
         if (fromSig != toSig)
             return (changes, 0);
+
+        var fromBody = _declarationStore.GetSymbolSource(symbolId, fromSnapshotId, ViewKind.Body);
+        var toBody = _declarationStore.GetSymbolSource(symbolId, toSnapshotId, ViewKind.Body);
 
         if (fromBody != toBody)
             changes.Add(MakeChange(fromSnapshotId, toSnapshotId, ChangeType.BodyOnlyChanged, symbolId, new { note = "signature unchanged, body differs" }));

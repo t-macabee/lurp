@@ -13,7 +13,8 @@ public static class BindingIncompletenessReason
     ///     A DI convention scan site whose match set is open: any type added to the
     ///     scanned assembly may newly match, and no persisted edge witnesses the new
     ///     match. Included in <see cref="IncrementalFrontierReasons" /> so incremental
-    ///     refresh re-examines the scan-site document, and excluded from
+    ///     refresh re-examines the scan-site document after a declaration-level change
+    ///     (only such a change adds a type; <c>ReverseEdgeClosure</c>), and excluded from
     ///     <see cref="UnobservableReasons" /> because a modeled scan does not hide
     ///     dead code in its own document (D51, D170).
     /// </summary>

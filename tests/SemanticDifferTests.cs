@@ -1189,6 +1189,39 @@ public sealed class SemanticDifferTests : IDisposable
         Assert.True(countingStore.DeclarationLocationCalls("M:Ns.BodyOnly|asm1") > 0);
     }
 
+    /// <summary>
+    ///     A changed signature ends the source comparison, so neither body is read. SigEdit's
+    ///     signature spans hold "public void SigEdit(int x)" and "public void SigEdit(ref int x)":
+    ///     unequal. BodyOnly's signature spans both hold "public void BodyOnly()" and its bodies
+    ///     differ ("{ return; }" and "{ return 1; }"), so both bodies are read and compared.
+    /// </summary>
+    [Fact]
+    public void CompareSource_ReadsNoBody_WhenTheSignatureChanged()
+    {
+        using var store = OpenStore();
+        SaveFastPathSnapshots(store);
+        SaveFastPathDeclarations(store);
+
+        var countingStore = new CountingDeclarationStore(store, fastPathEnabled: true);
+        var differ = MakeDiffer(store, countingStore);
+
+        var (changes, skipped) = differ.ComputeDiff(FastPathFromSnapshotId, FastPathToSnapshotId);
+
+        Assert.Equal(0, countingStore.BodyReads("M:Ns.SigEdit|asm1"));
+        var sigEdit = Assert.Single(changes, c => c.SymbolId == "M:Ns.SigEdit|asm1");
+        Assert.Equal(ChangeType.SignatureChanged, sigEdit.ChangeType);
+        using (var detail = JsonDocument.Parse(sigEdit.DetailJson!))
+        {
+            Assert.Equal("void SigEdit(int x)", detail.RootElement.GetProperty("before").GetString());
+            Assert.Equal("void SigEdit(ref int x)", detail.RootElement.GetProperty("after").GetString());
+        }
+
+        Assert.Equal(2, countingStore.BodyReads("M:Ns.BodyOnly|asm1"));
+        var bodyOnly = Assert.Single(changes, c => c.SymbolId == "M:Ns.BodyOnly|asm1");
+        Assert.Equal(ChangeType.BodyOnlyChanged, bodyOnly.ChangeType);
+        Assert.Equal(0, skipped);
+    }
+
     [Fact]
     public void FullDiff_PreloadsSymbolInfo_WithoutPerSymbolCalls()
     {
@@ -1344,8 +1377,10 @@ public sealed class SemanticDifferTests : IDisposable
     {
         private readonly Dictionary<string, int> _declarationLocationCalls = [];
         private readonly Dictionary<string, int> _symbolSourceCalls = [];
+        private readonly Dictionary<string, int> _bodyReads = [];
 
         public int SymbolSourceCalls(string symbolId) => _symbolSourceCalls.GetValueOrDefault(symbolId);
+        public int BodyReads(string symbolId) => _bodyReads.GetValueOrDefault(symbolId);
         public int DeclarationLocationCalls(string symbolId) => _declarationLocationCalls.GetValueOrDefault(symbolId);
         public int SymbolInfoCalls { get; private set; }
         public int SymbolDiffInfoPreloads { get; private set; }
@@ -1389,6 +1424,8 @@ public sealed class SemanticDifferTests : IDisposable
         public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
         {
             _symbolSourceCalls[symbolId] = _symbolSourceCalls.GetValueOrDefault(symbolId) + 1;
+            if (viewKind == ViewKind.Body)
+                _bodyReads[symbolId] = _bodyReads.GetValueOrDefault(symbolId) + 1;
             return inner.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
         }
 

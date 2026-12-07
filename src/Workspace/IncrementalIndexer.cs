@@ -125,7 +125,8 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
 
         var closure = new ReverseEdgeClosure(_store);
         var (closurePaths, fellBackToProjectScope) = closure.FindAffectedDocPaths(previousSnapshotId, changedPaths,
-            workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments);
+            workspaceInfo.ProjectDocuments, previousRichManifest.ProjectDocuments,
+            seedConventionScans: triggerPaths.Count > 0);
         if (triggerPaths.Count > 0)
             _output.WriteLine($"  {triggerPaths.Count} declaration-level change(s); widened scope to {widePaths.Count} document(s).");
 
