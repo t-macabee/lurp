@@ -33,4 +33,34 @@ public sealed class BindingIncompletenessWriteTests : IntegrationTestBase
         using var verify = OpenStore(DbPath);
         Assert.Empty(verify.GetBindingIncompleteness(snapshotId, "AtomicProbe"));
     }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task SaveBindingIncompleteness_CallerTransaction_CallerDecidesTheOutcome(bool commit, int expectedRows)
+    {
+        CreateProject("BindingJoinProbe", new Dictionary<string, string>
+        {
+            ["Probe.cs"] = "namespace BindingJoinProbe; internal class Probe { }"
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+
+        using (var connection = new SqliteConnection($"Data Source={DbPath};Pooling=False"))
+        {
+            connection.Open();
+            using var transaction = connection.BeginTransaction();
+            new BindingIncompletenessStore(connection).SaveBindingIncompleteness(
+                snapshotId,
+                [new BindingIncompletenessRecord("JoinProbe", "A.cs", "compiler_error", 1, "v-test")],
+                transaction);
+
+            if (commit)
+                transaction.Commit();
+            else
+                transaction.Rollback();
+        }
+
+        using var verify = OpenStore(DbPath);
+        Assert.Equal(expectedRows, verify.GetBindingIncompleteness(snapshotId, "JoinProbe").Count);
+    }
 }

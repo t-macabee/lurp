@@ -15,6 +15,14 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
     public void SaveBindingIncompleteness(string snapshotId, IEnumerable<BindingIncompletenessRecord> records)
     {
         using var transaction = _connection.BeginTransaction();
+        SaveBindingIncompleteness(snapshotId, records, transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>Joins the caller's transaction. The caller commits or rolls back.</summary>
+    internal void SaveBindingIncompleteness(
+        string snapshotId, IEnumerable<BindingIncompletenessRecord> records, SqliteTransaction transaction)
+    {
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
@@ -41,8 +49,6 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
             extractorVersion.Value = record.ExtractorVersion;
             command.ExecuteNonQuery();
         }
-
-        transaction.Commit();
     }
 
     public List<BindingIncompletenessRecord> GetBindingIncompleteness(string snapshotId, string? projectName = null)
