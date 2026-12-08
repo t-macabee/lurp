@@ -292,7 +292,9 @@ keeps the first three incoming or outgoing paths whole, in witness-path order,
 and drops the rest (`summarized`), never cutting a path; tiers are included in
 priority order (greedy-prefix) until the budget is exhausted; omitted tiers
 are reported with reason (`budget_exhausted`, `empty`, `unresolved`,
-`summarized`, `unmodeled_construct`). `unmodeled_construct` is used by the
+`summarized`, `unmodeled_construct`). A tier cut to a greedy prefix stays
+`budget_exhausted` when the source of a kept item is also truncated at the
+per-item cap. `unmodeled_construct` is used by the
 registered-implementations tier when an unmodeled registration form exists.
 Individual tiers can be refetched with `--tier=<name>`.
 

@@ -32,7 +32,9 @@ namespace Lurp.Workspace;
 //
 // omitted_tiers carries exactly ONE terminal record per category: a later trim
 // of a category supersedes its earlier record in place, so the list describes
-// the settled capsule rather than the history of how it settled.
+// the settled capsule rather than the history of how it settled. The one
+// exception: summarized never supersedes budget_exhausted, because a tier cut
+// to a prefix still misses items after its kept item source is bounded.
 internal static class CapsuleBudgetEnforcer
 {
     private const int MaxBoundPaths = 3;
@@ -279,11 +281,14 @@ internal static class CapsuleBudgetEnforcer
         // steps forces the consumer to reconstruct which record is current.
         // The later record supersedes the earlier one in place, so ordering
         // stays deterministic and the list always describes the emitted state.
+        // Exception: summarized never supersedes budget_exhausted. A tier that the
+        // budgeter cut to a prefix still misses items after its kept item source is
+        // bounded, and summarized would claim that no item is missing.
         var existing = capsule.OmittedTiers.FindIndex(record => string.Equals(record.Category, entry.Category, StringComparison.Ordinal));
-        if (existing >= 0)
-            capsule.OmittedTiers[existing] = entry;
-        else
+        if (existing < 0)
             capsule.OmittedTiers.Add(entry);
+        else if (!(entry.Reason == "summarized" && capsule.OmittedTiers[existing].Reason == "budget_exhausted"))
+            capsule.OmittedTiers[existing] = entry;
     }
 
     // Dropped, not zeroed. A retained topology whose counts are all zero
@@ -400,15 +405,7 @@ internal static class CapsuleBudgetEnforcer
     {
         var source = item.Source!;
         var bounded = string.Concat(source.AsSpan(0, maxChars), SourceTruncationMarker);
-        return new CapsuleItem(
-            item.SymbolId, item.Kind, item.FullyQualifiedName, item.Provenance, item.EdgeKind,
-            bounded,
-            item.DocumentPath != null
-                ? new DeclarationLocation(item.DocumentPath, item.StartLine ?? 0, item.StartColumn ?? 0, item.EndLine ?? 0, item.EndColumn ?? 0, false)
-                : null,
-            item.InclusionReason,
-            item.Relationship,
-            item.Direct);
+        return item.WithSource(bounded);
     }
 
     private sealed class SectionTrimmer

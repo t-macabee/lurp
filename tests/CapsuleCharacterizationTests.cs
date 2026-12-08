@@ -966,6 +966,28 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
     }
 
     [Fact]
+    public void SourceBound_KeepsBudgetExhaustedOnAPrefixTier()
+    {
+        // The tier budgeter kept a prefix of direct_callers and recorded the dropped rest as
+        // budget_exhausted. The kept item is longer than the 800-character item cap, so the
+        // enforcer bounds its source. The record must still say that callers are missing.
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public void A() {}"));
+        var longSource = "public void Caller()\n{\n" + new string('x', 2000) + "\n}";
+        ContextAssembler.AddTierToCapsule(capsule, "direct_callers",
+            [new CapsuleItem("M:Caller", nameof(IndexedSymbolKind.Method), "Caller", Provenance.CompilerProved, "Calls", longSource)]);
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add("direct_callers");
+        capsule.OmittedTiers.Add(new TruncationEntry("direct_callers", "budget_exhausted"));
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 600, ContextAssembler.TierNames);
+
+        var kept = Assert.Single(capsule.DirectCallers);
+        Assert.True(kept.Source!.Length < longSource.Length);
+        var record = Assert.Single(capsule.OmittedTiers, e => e.Category == "direct_callers");
+        Assert.Equal("budget_exhausted", record.Reason);
+    }
+
+    [Fact]
     public void TrimOrder_FollowsD64()
     {
         static CapsuleItem MakeItem(string id) => new(id, nameof(IndexedSymbolKind.Method), id, Provenance.CompilerProved, "Calls", "public void M() {}");

@@ -575,7 +575,7 @@ the emitted capsule rather than the history of how it settled. Reasons:
 | `unresolved` | Lurp could not observe the relation. A gap capsule marks every tier this way. |
 | `unmodeled_construct` | The tier is empty because an unmodeled registration form exists (see Declared boundaries). It is not proof that no relation exists. |
 | `summarized` | Present but bounded: only the first paths kept, or item source truncated at the per-item cap. |
-| `budget_exhausted` | Bounded by budget. **With items still present in the section**, the included items are a complete greedy prefix of the tier in its relevance order. **With no items**, the tier was fully omitted. |
+| `budget_exhausted` | Bounded by budget. **With items still present in the section**, the included items are a complete greedy prefix of the tier in its relevance order. The source of a kept item can also be truncated at the per-item cap; the record stays `budget_exhausted` because items are still missing. **With no items**, the tier was fully omitted. |
 
 For contracts, direct callees and surrounding source, Lurp checks for binding
 loss in the anchor documents. For callers, relevant tests, registered
