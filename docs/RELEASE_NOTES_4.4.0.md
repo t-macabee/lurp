@@ -1,4 +1,4 @@
-# Lurp 4.4.0 (draft)
+# Lurp 4.4.0
 
 Run an index after the upgrade to schema v59. An incremental index is
 enough: the migration adds and replaces indexes only, and the stored facts do
