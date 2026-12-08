@@ -364,6 +364,79 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
     // ---------------------------------------------------------------- context tier
 
+    private Page FetchTier(Surface surface, ContextTool tool, string anchor, string? cursor)
+    {
+        if (surface == Surface.Mcp)
+            return ParseMcp(tool.LurpContext(symbol: anchor, tier: "direct_callers", cursor: cursor), "items", "tier_page");
+
+        var args = new List<string>
+        {
+            "--mode=context", $"--symbol={anchor}", "--tier=direct_callers", $"--output-dir={TestDir}",
+            surface == Surface.CliJson ? "--output=json" : "--output=jsonl"
+        };
+        if (cursor != null)
+            args.Add($"--cursor={cursor}");
+        var result = CapturingOutputSink.Capture(sink => ContextHandler.Run([.. args], sink));
+        Assert.Null(result.Failure);
+        return ParseCli(result.Stdout, surface, "item", "items");
+    }
+
+    /// <summary>
+    ///     20 callers of <c>Target.Hit</c>, each with a 3,000-character string literal. By
+    ///     hand: the sources alone pass the cap, so the cap ends a page between whole items.
+    ///     One item is under 5,000 bytes on every surface, so a page that cannot take the
+    ///     next item holds more than 35,000 bytes. The default tier limit of 25 does not
+    ///     end a page.
+    /// </summary>
+    [Fact]
+    public async Task TierPage_CutsBetweenWholeItems_AndFillsEachPageUpToTheCap()
+    {
+        const int callers = 20;
+        const int maxItemBytes = 5_000;
+        var literal = new string('a', 3_000);
+        var declarations = Enumerable.Range(0, callers)
+            .Select(i => $"public string Caller{i:D2}(Target t) {{ t.Hit(); return \"{literal}\"; }}")
+            .ToList();
+        var snapshot = await IndexFullAsync("TierMany", new Dictionary<string, string>
+        {
+            ["TierMany.cs"] = $$"""
+                namespace TierMany;
+                public class Target { public void Hit() { } }
+                public class Callers
+                {
+                {{string.Join("\n", declarations)}}
+                }
+                """
+        });
+        var anchor = ResolveSymbolId(snapshot, "global::TierMany.Target.Hit");
+        var sources = Enumerable.Range(0, callers).ToDictionary(
+            i => ResolveSymbolId(snapshot, $"global::TierMany.Callers.Caller{i:D2}"),
+            i => declarations[i],
+            StringComparer.Ordinal);
+        // Contract: a tier sorts by depth, then by symbol ID. All callers are at depth 1.
+        var expected = sources.Keys.Order(StringComparer.Ordinal).ToList();
+        await using var session = CreateSession();
+        var tool = new ContextTool(session);
+
+        foreach (var surface in Enum.GetValues<Surface>())
+        {
+            var pages = Follow(cursor => FetchTier(surface, tool, anchor, cursor), "next_cursor");
+
+            Assert.True(pages.Count > 1, $"{surface}: the tier came in one page");
+            Assert.All(pages.SkipLast(1), page =>
+            {
+                Assert.Equal("size", page.Meta.GetProperty("page_end").GetString());
+                Assert.True(page.Bytes > Cap - maxItemBytes, $"{surface}: a page ends at {page.Bytes} bytes, with room for another item");
+            });
+            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page_end").ValueKind);
+            Assert.All(pages, page => Assert.Equal(callers, page.Meta.GetProperty("total_items").GetInt32()));
+
+            var items = pages.SelectMany(page => page.Items).ToList();
+            Assert.Equal(expected, items.Select(item => item.GetProperty("symbol_id").GetString()!).ToList());
+            Assert.All(items, item => Assert.Equal(sources[item.GetProperty("symbol_id").GetString()!], item.GetProperty("source").GetString()));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -393,22 +466,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
         foreach (var surface in Enum.GetValues<Surface>())
         {
-            var pages = Follow(cursor =>
-            {
-                if (surface == Surface.Mcp)
-                    return ParseMcp(tool.LurpContext(symbol: anchor, tier: "direct_callers", cursor: cursor), "items", "tier_page");
-
-                var args = new List<string>
-                {
-                    "--mode=context", $"--symbol={anchor}", "--tier=direct_callers", $"--output-dir={TestDir}",
-                    surface == Surface.CliJson ? "--output=json" : "--output=jsonl"
-                };
-                if (cursor != null)
-                    args.Add($"--cursor={cursor}");
-                var result = CapturingOutputSink.Capture(sink => ContextHandler.Run([.. args], sink));
-                Assert.Null(result.Failure);
-                return ParseCli(result.Stdout, surface, "item", "items");
-            }, "next_cursor");
+            var pages = Follow(cursor => FetchTier(surface, tool, anchor, cursor), "next_cursor");
 
             Assert.Equal(2, pages.Count);
             var first = Assert.Single(pages[0].Items);

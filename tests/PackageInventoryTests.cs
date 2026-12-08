@@ -98,12 +98,12 @@ public sealed class PackageInventoryTests : IDisposable
         foreach (var path in otherRuntimeAssets)
             Assert.True(unfilteredEntries[path].AsSpan().SequenceEqual(candidateEntries[path]), $"{path} differs.");
 
-        // The dependency manifest names no removed asset, and every asset it names is in the package.
-        var unfilteredDeps = DepsRuntimeTargets(unfilteredEntries);
-        var candidateDeps = DepsRuntimeTargets(candidateEntries);
-        Assert.Empty(ExpectedRemoved.Except(unfilteredDeps, StringComparer.Ordinal));
-        Assert.Empty(ExpectedRemoved.Intersect(candidateDeps, StringComparer.Ordinal));
-        Assert.DoesNotContain(candidateDeps, path => !candidateEntries.ContainsKey(ToolRoot + path));
+        // The dependency manifest names each retained runtime asset and no other.
+        Assert.Equal(
+            sqliteTargets.Keys.Concat(EventLogAssets)
+                .Except(ExpectedRemoved, StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal),
+            DepsRuntimeTargets(candidateEntries).Order(StringComparer.Ordinal));
     }
 
     private (string Package, string AssetsFile) Pack(string name, bool prune)
