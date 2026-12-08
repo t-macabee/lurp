@@ -311,11 +311,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
-        with:
-          global-json-file: global.json
-
       - name: Download and verify the CI nupkg
         if: ${{ needs.real-parity.result == 'success' }}
         shell: pwsh
