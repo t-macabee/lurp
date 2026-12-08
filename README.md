@@ -64,7 +64,7 @@ separately.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and Lurp 4.3.0, run from the root of the eNoteV2 clone:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp from `b103a03` (the 4.4.0 draft), run from the root of the eNoteV2 clone:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
@@ -75,9 +75,9 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
-  snapshot: 99464b8981d85fbeeba1657d8bbaf01d  intent: inspect  maxHops: 3
-  content tokens:  7518/8000  (estimated_tokens: the budget basis)
-  delivery tokens: ~17854  (estimated_artifact_tokens: whole emitted file; size the context window from this)
+  snapshot: dcc39359b07bacc71575babf741cc1e4  intent: inspect  maxHops: 3
+  content tokens:  7684/8000  (estimated_tokens: the budget basis)
+  delivery tokens: ~17321  (estimated_artifact_tokens: whole emitted file; size the context window from this)
   truncated: True
   contracts                    1
   direct_callees               11
@@ -177,6 +177,8 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 - **MSBuild warnings show in the workspace load list**: Roslyn reports each MSBuild error and each MSBuild warning of the workspace load (for example a NuGet audit warning) with the same kind, with the text "Msbuild failed when processing the file" and without its MSBuild code. So the index run prints all of them under `WARNING: the workspace load reported N error(s) or warning(s):`, one `  - <message>` line each, and does not say which are errors. A warning does not stop the index.
 
 ## Performance
+
+These values are for Lurp 4.3.0. The values for 4.4.0 are pending until the release.
 
 | Measurement | Value |
 |---|---|

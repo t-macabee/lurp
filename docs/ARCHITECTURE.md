@@ -92,11 +92,12 @@ WorkspaceLoader.LoadAsync
   → WorkspaceInfo (solution identity, compilation inputs)
   → SnapshotIdentity.Create (deterministic, content-derived)
   → IndexRunner.RunFullIndexAsync
-      → CompilationFactExtractor (per-document extraction)
+      → CompilationFactExtractor.ExtractAll (per project)
           → symbol/declaration/edge/extractors + framework adapters
-      → EdgeOperationsStore.SaveEdges (merge-on-write, provenance-ranked)
+      → EdgeOperationsStore.FilterFullIndexEdges (collapse, provenance-ranked; drop orphan relations)
+      → EdgeOperationsStore.SaveFilteredEdges (write the remaining relations)
       → SemanticDiffStep (compare against previous snapshot)
-      → SnapshotLifecycleStore.Commit
+      → SqliteIndexStore.CompleteIndex (mark the snapshot complete)
 ```
 
 Language-version recovery runs only after a failed evaluation. It uses the
@@ -257,7 +258,7 @@ and enforced by `CapsuleBudgetEnforcer`.
 
 For a type anchor, `relevant_tests` and `surrounding_source` swap positions wherever the intent placed them.
 
-A capsule delivers each piece of source once. `affected_public_surfaces` holds references (`from_tier` names the section with the source). In a capsule, `surrounding_source` leaves out the siblings whose source spans all lie inside the anchor source spans; a standalone tier page has no anchor source and keeps them. When the budget cuts the anchor source after siblings were left out, the `surrounding_source` record (`empty` or `unresolved`) becomes `budget_exhausted`.
+A capsule delivers each piece of source once: `affected_public_surfaces` holds references, and `surrounding_source` leaves out the siblings that the anchor source already holds. The rules are in [Source appears once](CLI_REFERENCE.md#source-appears-once).
 
 Trim order (first dropped to last dropped; `uncertainties` is appended after the budget pass and is never counted or trimmed): `surrounding_source`, `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification`, then the remaining tiers from lowest priority up, then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget).
 
