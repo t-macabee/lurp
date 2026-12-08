@@ -988,6 +988,31 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
     }
 
     [Fact]
+    public void SourceBound_NeverLengthensAnItemSourcePastTheCap()
+    {
+        // The item cap is 800 characters and includes the truncation marker. An 810-character
+        // source is bounded to exactly 800 characters, not cut to 800 and then lengthened by the
+        // marker. The 2000-character item gives the bound enough savings to fit the budget.
+        const int cap = 800;
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public void A() {}"));
+        var longSource = "public void Long()\n{\n" + new string('x', 2000) + "\n}";
+        var nearCapSource = "public void Near()\n{\n" + new string('y', 810 - 23) + "\n}";
+        Assert.Equal(810, nearCapSource.Length);
+        ContextAssembler.AddTierToCapsule(capsule, "direct_callers",
+        [
+            new CapsuleItem("M:Long", nameof(IndexedSymbolKind.Method), "Long", Provenance.CompilerProved, "Calls", longSource),
+            new CapsuleItem("M:Near", nameof(IndexedSymbolKind.Method), "Near", Provenance.CompilerProved, "Calls", nearCapSource)
+        ]);
+
+        CapsuleBudgetEnforcer.Enforce(capsule, CapsuleBudgetEnforcer.Measure(capsule) - 10, ContextAssembler.TierNames);
+
+        var near = Assert.Single(capsule.DirectCallers, item => item.SymbolId == "M:Near");
+        Assert.Equal(cap, near.Source!.Length);
+        Assert.EndsWith("source truncated by token budget …", near.Source, StringComparison.Ordinal);
+        Assert.StartsWith(nearCapSource[..700], near.Source, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TrimOrder_FollowsD64()
     {
         static CapsuleItem MakeItem(string id) => new(id, nameof(IndexedSymbolKind.Method), id, Provenance.CompilerProved, "Calls", "public void M() {}");

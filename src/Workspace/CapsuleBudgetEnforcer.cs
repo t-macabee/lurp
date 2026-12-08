@@ -401,10 +401,16 @@ internal static class CapsuleBudgetEnforcer
         };
     }
 
+    /// <summary>
+    ///     Bounds the item source to <paramref name="maxChars" /> characters. The
+    ///     truncation marker counts toward the cap, as in
+    ///     <see cref="BoundAnchorSourceToFit" />, so a bounded source is never
+    ///     longer than the cap or than the original source.
+    /// </summary>
     private static CapsuleItem BoundItemSource(CapsuleItem item, int maxChars)
     {
         var source = item.Source!;
-        var bounded = string.Concat(source.AsSpan(0, maxChars), SourceTruncationMarker);
+        var bounded = string.Concat(source.AsSpan(0, maxChars - SourceTruncationMarker.Length), SourceTruncationMarker);
         return item.WithSource(bounded);
     }
 
