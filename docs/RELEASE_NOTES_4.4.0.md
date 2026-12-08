@@ -292,6 +292,26 @@ spread between runs. The edges keep their `edge_id` order.
 
 The stored facts and the output do not change.
 
+## Smaller tool package
+
+The package no longer contains the native SQLite files for browser, Android,
+iOS, iOS simulator and Mac Catalyst (11 files, 24,353,182 bytes
+uncompressed). No .NET tool host loads these files. `Lurp.deps.json` no longer
+names them.
+
+Supported hosts:
+
+- **Index a solution:** a Windows, macOS or Linux desktop or server host with
+  a .NET SDK that can build the solution.
+- **Read a prebuilt index:** a Windows, macOS or Linux host with a .NET 10 or
+  later runtime.
+
+The package keeps the native SQLite files for Windows (x86, x64, arm64), macOS
+(x64, arm64) and every Linux architecture and libc variant that it had
+before. The assets of other packages do not change.
+
+The package is 38,454,985 bytes (4.3.0: 50,423,038 bytes).
+
 ## Versions
 
 | Component | 4.3.0 | 4.4.0 |

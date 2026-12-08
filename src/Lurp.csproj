@@ -55,4 +55,36 @@
     <PackageReference Include="System.IO.Hashing" />
   </ItemGroup>
 
+  <!-- The tool runs on Windows, macOS and Linux desktop or server hosts only.
+       SQLitePCLRaw.lib.e_sqlite3 also ships native SQLite for browser, Android,
+       iOS, iOS simulator and Mac Catalyst. No .NET tool host loads those files,
+       but every user downloads them. Remove them from the copy-local items
+       before the build and publish steps read those items. The copied files
+       and Lurp.deps.json then agree in bin, publish and the package.
+       The filter matches the package ID and the asset RID family. It keeps
+       every asset of other packages (for example the generic `win` EventLog
+       assets) and every SQLite RID family that is not in the list.
+       PackageInventoryTests packs with LurpPruneSqliteNativeAssets=false to
+       get the unfiltered package to compare against. -->
+  <PropertyGroup>
+    <LurpPruneSqliteNativeAssets Condition="'$(LurpPruneSqliteNativeAssets)' == ''">true</LurpPruneSqliteNativeAssets>
+    <!-- RID family = the RID text before the first '-'. -->
+    <_LurpUnsupportedSqliteRidFamilies>;android;browser;ios;iossimulator;maccatalyst;</_LurpUnsupportedSqliteRidFamilies>
+  </PropertyGroup>
+
+  <Target Name="LurpPruneSqliteNativeAssets"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(LurpPruneSqliteNativeAssets)' == 'true'">
+    <ItemGroup>
+      <_LurpSqliteRuntimeTarget Include="@(RuntimeTargetsCopyLocalItems)"
+                                Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'SQLitePCLRaw.lib.e_sqlite3'">
+        <RidFamily>$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').Split('-')[0])</RidFamily>
+      </_LurpSqliteRuntimeTarget>
+      <_LurpPrunedSqliteAsset Include="@(_LurpSqliteRuntimeTarget)"
+                              Condition="$(_LurpUnsupportedSqliteRidFamilies.Contains(';%(_LurpSqliteRuntimeTarget.RidFamily);'))" />
+      <RuntimeTargetsCopyLocalItems Remove="@(_LurpPrunedSqliteAsset)" />
+    </ItemGroup>
+    <Message Importance="low" Text="Lurp: removed unsupported SQLite native asset %(_LurpPrunedSqliteAsset.DestinationSubPath)" />
+  </Target>
+
 </Project>
