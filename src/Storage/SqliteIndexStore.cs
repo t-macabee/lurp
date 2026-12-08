@@ -55,9 +55,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
             return;
 
         _connection = CreateConnection(SqliteOpenMode.ReadWriteCreate);
-        // The write connection lives for the whole index run, so a 64 MiB page cache
-        // (the default is 2 MiB) keeps the hot index pages of the large tables in memory.
-        ExecutePragma("PRAGMA cache_size=-65536;");
         AttachStores();
     }
 

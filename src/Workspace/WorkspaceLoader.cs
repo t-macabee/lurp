@@ -107,7 +107,6 @@ internal sealed class WorkspaceLoader : IDisposable
         _output.WriteLine($"done ({solution.Projects.Count()} projects).");
         ReportLoadDiagnostics();
         ReportProjectsOutsideRedirect(solution, solutionPath);
-        var analyzerLoadFailures = AnalyzerLoadCheck.Report(solution, _output);
         sw.Stop();
 
         // Restore compiler fidelity: MSBuildWorkspace can silently fall back to
@@ -119,8 +118,7 @@ internal sealed class WorkspaceLoader : IDisposable
 
         return new LoadedSolution(recovered, sw.ElapsedMilliseconds)
         {
-            UnloadedProjects = unloadedProjects,
-            AnalyzerLoadFailures = analyzerLoadFailures
+            UnloadedProjects = unloadedProjects
         };
     }
 
@@ -229,7 +227,4 @@ internal sealed class WorkspaceLoader : IDisposable
 internal sealed record LoadedSolution(Solution Solution, long LoadElapsedMilliseconds)
 {
     public IReadOnlyList<string> UnloadedProjects { get; init; } = [];
-
-    /// <summary>Roslyn project name to the number of analyzer or generator assemblies that did not load.</summary>
-    public IReadOnlyDictionary<string, int> AnalyzerLoadFailures { get; init; } = new Dictionary<string, int>();
 }

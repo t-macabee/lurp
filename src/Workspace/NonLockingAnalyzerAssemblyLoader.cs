@@ -32,7 +32,6 @@ internal static class WorkspaceHostServices
         // composition does not depend on load order.
         IEnumerable<Assembly> assemblies = MefHostServices.DefaultAssemblies
             .Add(typeof(Microsoft.CodeAnalysis.Workspace).Assembly)
-            .Add(typeof(Microsoft.CodeAnalysis.CSharp.CSharpCompilation).Assembly)
             .Add(typeof(Microsoft.CodeAnalysis.CSharp.Formatting.CSharpFormattingOptions).Assembly)
             .Add(typeof(MSBuildWorkspace).Assembly)
             .Add(typeof(WorkspaceLoader).Assembly);

@@ -194,7 +194,7 @@ The index writes changed too:
 - Store connections use `synchronous=NORMAL` and `temp_store=MEMORY`. The
   index database uses WAL mode, so `synchronous=NORMAL` cannot corrupt it. A
   power loss can lose the last commits, and the next index run writes them
-  again. The write connection uses a 64 MiB page cache.
+  again.
 
 Query plans changed:
 
@@ -292,6 +292,19 @@ this change. `extraction_loop` and the wall time do not change more than the
 spread between runs. The edges keep their `edge_id` order.
 
 The stored facts and the output do not change.
+
+## Full status loads no analyzers
+
+A full freshness check (`--mode=status --solution=`, and `lurp_status` with
+`full`) no longer loads the analyzer and generator assemblies of the
+solution. Only an index run loads them, to find the assemblies that do not
+load. Before, each full check loaded every assembly and created each analyzer
+and generator type, but used none of them. In `--mode=serve`, the process kept
+these assemblies in memory until it stopped.
+
+The index run writes the same analyzer warnings and the same
+`analyzer_load_failed` rows as before. The `solution_load` timing row still
+includes the check.
 
 ## Smaller tool package
 

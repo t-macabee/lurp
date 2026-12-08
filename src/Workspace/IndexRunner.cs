@@ -64,11 +64,17 @@ public static class IndexRunner
         using var loader = new WorkspaceLoader(sink);
         var loaded = await loader.LoadAsync(solutionPath, gitRoot, cancellationToken, capturedBuildInputs.CaptureExternalProjects);
         var (solution, loadElapsed) = loaded;
+        // Only an index run records analyzer load failures. The check loads every
+        // analyzer and generator assembly, so freshness-only loads must not run it.
+        // Its time counts in solution_load, as it did when the loader ran it.
+        var swAnalyzerCheck = Stopwatch.StartNew();
+        var analyzerLoadFailures = AnalyzerLoadCheck.Report(solution, sink);
+        loadElapsed += swAnalyzerCheck.ElapsedMilliseconds;
 
         var swWorkspaceInfo = Stopwatch.StartNew();
         sink.Write("Building workspace info... ");
 
-        var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects, loaded.AnalyzerLoadFailures);
+        var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects, analyzerLoadFailures);
         // Analyzer binaries, analyzer-config files and additional files that the
         // pre-load walk does not visit are captured here. A named *.globalconfig
         // inside the tree is a walked input, and a cache-root file is not a
