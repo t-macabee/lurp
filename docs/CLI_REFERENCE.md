@@ -494,7 +494,27 @@ A `RoutesTo` source is a Route item: it has no source text or declaration locati
 Access through an interface or virtual method, property or event adds a dispatch
 hop when the access can dispatch. `relevant_tests` uses the shortest distance
 to a covered symbol. A type capsule omits callers inside the type and its
-nested types. Each tier sorts by depth, then by symbol ID.
+nested types. `direct_callers`, `second_degree_context` and `relevant_tests` sort by
+depth, then by symbol ID.
+
+The other four tiers do not sort. They keep the order of the stored edges that they
+read (`edge_id` order). Their anchor scope is the anchor, then the members that a type
+anchor declares (in `edge_id` order) or the accessors of a property or event anchor (in
+symbol-ID order). A symbol appears once, at its first position.
+
+- `contracts`: the anchor scope in order. For each symbol, the targets of outgoing
+  `Inherits`, `Implements` and `Overrides` edges come first. The sources of incoming
+  proved interface `MayDispatchTo` edges come next. Each group is in `edge_id` order.
+- `direct_callees`: the direct targets across the anchor scope come first, in
+  `edge_id` order (call-site order). The `MayDispatchTo` candidates come next, in
+  dispatch-site order, then in `edge_id` order.
+- `registered_implementations`: each symbol of the anchor scope, followed by its
+  declaring types. For each symbol, the sources of incoming `MayDispatchTo` and
+  `Registers` edges come first. The targets of outgoing `MayDispatchTo`, `Handles` and
+  `Registers` edges come next. Each group is in `edge_id` order.
+- `surrounding_source`: the `Declares` and `Contains` edges of the containing
+  declaration, in `edge_id` order. For a nested type anchor, its own members and nested
+  types come first. The members that its containing type declares come next.
 
 #### Source appears once
 
