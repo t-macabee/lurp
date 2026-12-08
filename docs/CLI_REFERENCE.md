@@ -513,9 +513,11 @@ A capsule delivers each piece of source once.
   property or event anchor. A sibling outside the anchor stays, for example
   a member that the containing type of a nested type anchor declares.
 - If the budget then cuts the anchor source, the anchor no longer delivers
-  the siblings that were left out. An `empty` `surrounding_source` record
-  then becomes `budget_exhausted`, and
+  the siblings that were left out. The `surrounding_source` record (`empty` or
+  `unresolved`) then becomes `budget_exhausted`, and
   `inclusion_reasons["omitted_tiers_budget_exhausted"]` names `--tier=`.
+  `inclusion_reasons["omitted_tiers_unresolved"]` stays only while another
+  record is `unresolved`.
 - `--tier=surrounding_source` (CLI) and `tier=surrounding_source` (MCP) carry
   no anchor source, so their pages list every sibling.
 

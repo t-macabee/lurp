@@ -2,6 +2,7 @@ using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Storage;
 using Lurp.Workspace;
 
 namespace Lurp.Tests;
@@ -44,11 +45,19 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         }
     }
 
-    private JsonElement Assemble(string snapshot, string symbolId, int budget)
+    /// <param name="losses">
+    ///     Replaces the stored binding rows when not empty. <paramref name="missingReader" />
+    ///     removes the binding reader.
+    /// </param>
+    private JsonElement Assemble(string snapshot, string symbolId, int budget, bool missingReader = false,
+        params BindingIncompletenessRecord[] losses)
     {
         using var store = OpenStore(DbPath);
+        IBindingIncompletenessStore? bindings = missingReader ? null
+            : losses.Length == 0 ? store
+            : new CapsuleCharacterizationTests.CapsuleBindingReader([.. losses]);
         var capsule = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, symbolId, null, null),
-            new ContextAssemblyOptions(ContextIntent.Inspect, budget, ContextRequest.DefaultMaxHops), store, store);
+            new ContextAssemblyOptions(ContextIntent.Inspect, budget, ContextRequest.DefaultMaxHops), bindings, store);
         var json = ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Indented);
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
@@ -238,6 +247,88 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         Assert.Contains("--tier=<category>",
             capsule.GetProperty("inclusion_reasons").GetProperty("omitted_tiers_budget_exhausted").GetString(),
             StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CutTypeAnchor_UnobservableSiblingTier_IsStillBudgetExhausted(bool missingReader)
+    {
+        var padding = new string('x', 3_000);
+        var (snapshot, part, _) = await IndexPartialTypeAsync($"public string AlphaMethod() {{ return \"{padding}\"; }}");
+        // Without the binding reader, or with a loss that covers the whole project, the empty
+        // tiers of the anchor documents are unresolved.
+        BindingIncompletenessRecord[] losses = missingReader
+            ? []
+            : [new BindingIncompletenessRecord("Dup", null, BindingIncompletenessReason.CompilerError, 1, "0.0.0")];
+
+        var capsule = Assemble(snapshot, part, 300, missingReader, losses);
+
+        Assert.DoesNotContain("BetaMethod", capsule.GetProperty("anchor").GetProperty("source").GetString(),
+            StringComparison.Ordinal);
+        // The two members were observed and the cut dropped them: a budget loss.
+        Assert.Equal("budget_exhausted", OmittedReason(capsule, "surrounding_source"));
+        var reasons = capsule.GetProperty("inclusion_reasons");
+        Assert.Contains("--tier=<category>", reasons.GetProperty("omitted_tiers_budget_exhausted").GetString(),
+            StringComparison.Ordinal);
+        // Part has no contract, so that tier stays unresolved and keeps its explanation.
+        Assert.Equal("unresolved", OmittedReason(capsule, "contracts"));
+        Assert.True(reasons.TryGetProperty("omitted_tiers_unresolved", out _));
+    }
+
+    [Fact]
+    public async Task CutTypeAnchor_WithOneUnresolvedTier_ReplacesItsExplanationAtEveryBudget()
+    {
+        var snapshot = await IndexFullAsync("Dup", new Dictionary<string, string>
+        {
+            ["Part.cs"] = $$"""
+                namespace Dup;
+                public class Part : IPart
+                {
+                    public int AlphaMethod() { return Helper.Seed(); }
+                    {{BetaSource}}
+                }
+                """,
+            ["Other.cs"] = "namespace Dup; public interface IPart { } public static class Helper { public static int Seed() { return 1; } }"
+        });
+        var part = ResolveSymbolId(snapshot, "global::Dup.Part");
+        var anchor = Assemble(snapshot, part, 50_000).GetProperty("anchor");
+        var fullSource = anchor.GetProperty("source").GetString()!;
+        // The loss names the anchor document and a project outside the snapshot, so only the
+        // anchor documents are unobservable. Part has a contract and a callee, so
+        // surrounding_source is the one tier that can be unresolved.
+        var loss = new BindingIncompletenessRecord("Outside",
+            anchor.GetProperty("locations")[0].GetProperty("document_path").GetString(),
+            BindingIncompletenessReason.CompilerError, 1, "0.0.0");
+
+        var cutBudgets = 0;
+        var wholeBudgets = 0;
+        // The range runs from a budget that empties the anchor to one that fits the capsule. It
+        // crosses the budgets where the anchor fits only without the unresolved explanation.
+        for (var budget = 100; budget <= 1_500; budget += 10)
+        {
+            var capsule = Assemble(snapshot, part, budget, false, loss);
+            var cut = capsule.GetProperty("anchor").GetProperty("source").GetString() != fullSource;
+            var reasons = capsule.GetProperty("inclusion_reasons");
+            var expected = cut ? "budget_exhausted" : "unresolved";
+
+            Assert.True(expected == OmittedReason(capsule, "surrounding_source"),
+                $"budget {budget}, anchor cut {cut}: surrounding_source is {OmittedReason(capsule, "surrounding_source")}");
+            Assert.True(!cut == reasons.TryGetProperty("omitted_tiers_unresolved", out _),
+                $"budget {budget}, anchor cut {cut}: wrong presence of omitted_tiers_unresolved");
+            if (cut)
+            {
+                cutBudgets++;
+                Assert.Contains("--tier=<category>", reasons.GetProperty("omitted_tiers_budget_exhausted").GetString(),
+                    StringComparison.Ordinal);
+            }
+            else
+            {
+                wholeBudgets++;
+            }
+        }
+
+        Assert.True(cutBudgets > 0 && wholeBudgets > 0, $"cut {cutBudgets}, whole {wholeBudgets}");
     }
 
     [Fact]

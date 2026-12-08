@@ -299,7 +299,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         }
     }
 
-    private sealed class CapsuleBindingReader(List<BindingIncompletenessRecord> records) : IBindingIncompletenessStore
+    internal sealed class CapsuleBindingReader(List<BindingIncompletenessRecord> records) : IBindingIncompletenessStore
     {
         public List<BindingIncompletenessRecord> GetBindingIncompleteness(string snapshotId, string? projectName) => records;
     }

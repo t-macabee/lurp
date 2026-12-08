@@ -44,9 +44,9 @@ internal static class CapsuleBudgetEnforcer
 
     /// <param name="anchorCoversSiblings">
     ///     True when <c>surrounding_source</c> left out siblings because the anchor source holds
-    ///     them. If the anchor source is then cut, those siblings are no longer delivered, so an
-    ///     <c>empty</c> record of the tier becomes <c>budget_exhausted</c> and the recovery
-    ///     instruction names <c>--tier=surrounding_source</c>.
+    ///     them. If the anchor source is then cut, those siblings are no longer delivered, so the
+    ///     record of the tier becomes <c>budget_exhausted</c> and the recovery instruction names
+    ///     <c>--tier=surrounding_source</c>.
     /// </param>
     internal static void Enforce(ContextCapsule capsule, int budget, IReadOnlyList<string> tierPriority,
         CapsuleAnnotationScope? annotations = null, bool anchorCoversSiblings = false)
@@ -104,11 +104,20 @@ internal static class CapsuleBudgetEnforcer
                 //
                 // surrounding_source is cleared before this point, so a retained sibling
                 // and a cut anchor never meet. Siblings left out because the anchor held
-                // them are lost with the cut: mark the tier first, so the recovery
-                // instruction is stamped and measured before the anchor is bounded.
-                if (anchorCoversSiblings && AnchorSourceExceeds(capsule, budget) && MarkSiblingsCut(capsule))
+                // them are lost with the cut: mark the tier first, so the inclusion
+                // reasons are final and measured before the anchor is bounded.
+                var allowed = AllowedAnchorChars(capsule, budget);
+                if (anchorCoversSiblings && capsule.Anchor.Source.Length > allowed)
+                {
+                    MarkSiblingsCut(capsule);
                     ComposeRecoveryInstruction(capsule, tierPriority);
-                if (BoundAnchorSourceToFit(capsule, budget))
+                    // A removed unresolved explanation can free more characters than the
+                    // recovery instruction adds. The record says the siblings are lost, so
+                    // the anchor stays cut.
+                    allowed = Math.Min(AllowedAnchorChars(capsule, budget), capsule.Anchor.Source.Length - 1);
+                }
+
+                if (BoundAnchorSourceToFit(capsule, allowed))
                     RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
                 capsule.EstimatedTokens = Measure(capsule);
                 if (capsule.EstimatedTokens > budget)
@@ -208,16 +217,15 @@ internal static class CapsuleBudgetEnforcer
     }
 
     /// <summary>
-    ///     Last-resort trim: bounds the anchor's own source so the settled
-    ///     content measure fits the budget, keeping the truncation marker
+    ///     Last-resort trim: bounds the anchor's own source to
+    ///     <paramref name="allowed" /> characters, keeping the truncation marker
     ///     whenever it fits so the bounded source declares its own truncation
     ///     the same way tier item sources do. Returns false when the anchor
     ///     already fits and the overage is residual non-anchor content.
     /// </summary>
-    private static bool BoundAnchorSourceToFit(ContextCapsule capsule, int budget)
+    private static bool BoundAnchorSourceToFit(ContextCapsule capsule, int allowed)
     {
         var source = capsule.Anchor.Source;
-        var allowed = AllowedAnchorChars(capsule, budget);
         if (source.Length <= allowed)
             return false;
 
@@ -233,20 +241,16 @@ internal static class CapsuleBudgetEnforcer
         return Math.Max(budget * ContextAssembler.CharsPerToken - otherChars, 0);
     }
 
-    private static bool AnchorSourceExceeds(ContextCapsule capsule, int budget) =>
-        capsule.Anchor.Source.Length > AllowedAnchorChars(capsule, budget);
-
     /// <summary>
-    ///     Changes an <c>empty</c> <c>surrounding_source</c> record to <c>budget_exhausted</c>.
-    ///     Returns false when the record has another reason: <c>unresolved</c> stays, because
-    ///     the tier was not observable either way.
+    ///     Records <c>surrounding_source</c> as <c>budget_exhausted</c>. It supersedes
+    ///     <c>empty</c> and <c>unresolved</c>: the siblings were observed, and the budget drops
+    ///     them. The <c>unresolved</c> explanation leaves with the last record that it explains.
     /// </summary>
-    private static bool MarkSiblingsCut(ContextCapsule capsule)
+    private static void MarkSiblingsCut(ContextCapsule capsule)
     {
-        if (!capsule.OmittedTiers.Any(static entry => entry is { Category: "surrounding_source", Reason: "empty" }))
-            return false;
         RecordTruncation(capsule, new TruncationEntry("surrounding_source", "budget_exhausted"));
-        return true;
+        if (!capsule.OmittedTiers.Any(static entry => entry.Reason == "unresolved"))
+            capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
 
     private static int SourceChars(string? text)

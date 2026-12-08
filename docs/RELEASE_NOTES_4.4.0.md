@@ -72,8 +72,9 @@ A context capsule now delivers each piece of source once.
   a property or event anchor. Before, the capsule delivered their source a
   second time. A sibling outside the anchor stays.
 - When the budget cuts the anchor source after siblings were left out, the
-  `surrounding_source` record changes from `empty` to `budget_exhausted`,
-  and `inclusion_reasons["omitted_tiers_budget_exhausted"]` names `--tier=`.
+  `surrounding_source` record (`empty` or `unresolved`) changes to
+  `budget_exhausted`, and
+  `inclusion_reasons["omitted_tiers_budget_exhausted"]` names `--tier=`.
 - `--tier=surrounding_source` and the `lurp_context` tier pages carry no
   anchor source, so they still list every sibling.
 - `estimated_tokens` counts the serialized references in place of the
