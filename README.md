@@ -22,9 +22,9 @@ level of every edge, the DI, routing, MediatR and EF Core surfaces that the solu
 has, and the full edge ledgers behind them. A switcher at the top of each page opens
 the other pages. [`scripts/model-view/`](scripts/model-view/) regenerates them.
 
-- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 4.3.0 index (extractor 1.16.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
-- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 4.3.0 index (extractor 1.16.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
-- [Lurp](https://t-macabee.github.io/lurp/MODEL_VIEW_LURP.html): a Lurp 4.3.0 index (extractor 1.16.0) of [Lurp](https://github.com/t-macabee/lurp) itself (`Lurp.slnx` at `42a434d`, 9 projects). A CLI tool has few framework surfaces, so the survey shows only the MCP host registrations; the ledgers carry the full graph.
+- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 4.4.0 index (extractor 1.16.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
+- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 4.4.0 index (extractor 1.16.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
+- [Lurp](https://t-macabee.github.io/lurp/MODEL_VIEW_LURP.html): a Lurp 4.4.0 index (extractor 1.16.0) of [Lurp](https://github.com/t-macabee/lurp) itself (`Lurp.slnx` at `42a434d`, 9 projects). A CLI tool has few framework surfaces, so the survey shows only the MCP host registrations; the ledgers carry the full graph.
 
 ## Why this exists
 
@@ -64,7 +64,7 @@ separately.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp from `b103a03` (the 4.4.0 draft), run from the root of the eNoteV2 clone:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 4.4.0 (`b103a03`), run from the root of the eNoteV2 clone:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
@@ -75,7 +75,7 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
-  snapshot: dcc39359b07bacc71575babf741cc1e4  intent: inspect  maxHops: 3
+  snapshot: 05c831694dd611557a2ac9aed663332d  intent: inspect  maxHops: 3
   content tokens:  7684/8000  (estimated_tokens: the budget basis)
   delivery tokens: ~17321  (estimated_artifact_tokens: whole emitted file; size the context window from this)
   truncated: True

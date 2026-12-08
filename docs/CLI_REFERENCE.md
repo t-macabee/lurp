@@ -834,7 +834,7 @@ Strategy: incremental
 No changes detected. Skipping incremental index.
 Workspace load skipped: stored snapshot is still current.
 
-  Previous snapshot: dcc39359b07bacc71575babf741cc1e4
+  Previous snapshot: 05c831694dd611557a2ac9aed663332d
   documents_changed_this_run:          0      documents_in_snapshot: 425
   projects_reextracted_this_run:       0/7
   declarations_extracted_this_run:     0      symbols_in_snapshot: 3658
@@ -843,10 +843,10 @@ Workspace load skipped: stored snapshot is still current.
   diagnostics_extracted_this_run:      0      diagnostics_in_snapshot: 286
   Schema v59
 Pruning old snapshots... done.
-Index complete. Snapshot: dcc39359b07bacc71575babf741cc1e4
+Index complete. Snapshot: 05c831694dd611557a2ac9aed663332d
 ```
 
-(eNoteV2 at `4ba9901`, a Release build of Lurp from `b103a03`, 425 documents.) The 3 newest complete snapshots are retained; older ones are pruned automatically.
+(eNoteV2 at `4ba9901`, a Release build of Lurp 4.4.0 (`b103a03`), 425 documents.) The 3 newest complete snapshots are retained; older ones are pruned automatically.
 
 ### Schema version of the database
 
