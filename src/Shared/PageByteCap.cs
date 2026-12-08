@@ -25,12 +25,15 @@ internal static class PageByteCap
     public static int Utf8Bytes(string text) => Encoding.UTF8.GetByteCount(text);
 
     /// <summary>
-    ///     The largest value in <paramref name="low" />..<paramref name="high" /> for which
+    ///     A value in <paramref name="low" />..<paramref name="high" /> for which
     ///     <paramref name="fits" /> holds, or null when none does. <paramref name="high" /> is
     ///     tested first, because a whole page usually fits. Below <paramref name="high" /> the
-    ///     search is binary: the caller's page must not shrink when the value grows. For item
-    ///     counts this holds because each item adds more bytes than the cursor of the page can
-    ///     change; only the last page drops its cursor, and that page is <paramref name="high" />.
+    ///     search is binary, so the result is the largest fitting value only when the byte count
+    ///     does not shrink as the value grows. Not every caller is monotone: a keyset cursor
+    ///     base64-encodes a symbol ID, so a page that adds a short ID after a long one can be
+    ///     smaller than the page before it. The returned value always fits, which keeps the page
+    ///     within the cap and lets the cursor advance past the items that it keeps; on a
+    ///     non-monotone page a later larger fitting value may go unfound.
     /// </summary>
     public static int? LargestFitting(int low, int high, Func<int, bool> fits)
     {

@@ -27,9 +27,9 @@ public sealed class CliMcpContractSnapshotTests
     [Fact]
     public void OutputSchemaVersion_IsExpected()
     {
-        // D102: the capsule document version. Source: RELEASE_NOTES_3.6.0.md "Versions" table
-        // (Output schema v6) and RELEASE_NOTES_3.0.0.md (5 -> 6). It moves only on a breaking
-        // change of the capsule document (VERSIONING.md).
+        // D102: the capsule document version. Source: RELEASE_NOTES_4.4.0.md "Versions" table
+        // (Output schema v9, from v8) and its "Capsule source appears once" section. It moves only
+        // on a breaking change of the capsule document (VERSIONING.md).
         Assert.Equal(9, VersionConstants.OutputSchemaVersion);
     }
 

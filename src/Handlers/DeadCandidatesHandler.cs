@@ -49,7 +49,7 @@ internal static class DeadCandidatesHandler
                 () => DeadCandidatePayload.Envelope(candidate, filters, snapshotId, freshnessJson),
                 () => DeadCandidatePayload.Meta(candidate, filters, snapshotId, freshnessJson),
                 itemType,
-                DeadCandidatePayload.Candidates(candidate)));
+                outputMode == OutputMode.Jsonl ? DeadCandidatePayload.Candidates(candidate) : []));
 
             CliOutputWriter.Write(outputMode, output, () =>
             {

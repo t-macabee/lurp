@@ -3,8 +3,9 @@ using Lurp.Shared;
 namespace Lurp.Storage;
 
 /// <summary>
-/// Single text source for the dead-candidate suppression ladder and response shape,
-/// shared by the MCP tool description and the generated sections of <c>docs/CLI_REFERENCE.md</c>.
+/// Text source for the dead-candidate suppression ladder (<see cref="Ladder" />) and response shape
+/// (<see cref="Response" />), which feed the generated sections of <c>docs/CLI_REFERENCE.md</c>.
+/// <see cref="ToolDescription" /> holds the short MCP tool description.
 /// </summary>
 public static class DeadCandidateLadder
 {

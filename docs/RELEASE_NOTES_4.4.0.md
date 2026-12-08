@@ -280,6 +280,9 @@ The stored facts and the output do not change.
   visited body once for each test project. Before, it computed them again for
   each test that reached them. Each test still walks breadth-first, so the
   edges keep their order.
+- An incremental index that finds no change no longer registers MSBuild, and
+  it no longer prints the `MSBuild:` line. The line now comes after the
+  `Strategy:` lines.
 
 On `Lurp.slnx`, the test adapter takes 817 ms for `Lurp.Tests` and allocates
 114.6 MB (before, 1,018 ms and 225.6 MB). On eNoteV2, `eNote.Tests` takes
@@ -287,9 +290,6 @@ On `Lurp.slnx`, the test adapter takes 817 ms for `Lurp.Tests` and allocates
 median of 3 cold full index runs that alternate with the 4.4.0 build before
 this change. `extraction_loop` and the wall time do not change more than the
 spread between runs. The edges keep their `edge_id` order.
-- An incremental index that finds no change no longer registers MSBuild, and
-  it no longer prints the `MSBuild:` line. The line now comes after the
-  `Strategy:` lines.
 
 The stored facts and the output do not change.
 

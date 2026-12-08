@@ -21,7 +21,7 @@ internal sealed class DeadCandidateStore
     ///     plan tests pin this text, so a change here is what they see.
     /// </summary>
     internal static string DeclarationSql() => $"""
-        SELECT d.symbol_id, d.document_version_id, d.full_start, d.full_end, COALESCE(d.is_generated,0), d.is_partial
+        SELECT d.symbol_id, d.document_version_id, d.full_start, d.full_end, COALESCE(d.is_generated,0)
         FROM declarations d
         CROSS {SnapshotDeclarationLink.Join("d", "sdecl")}
         WHERE d.symbol_id IN (SELECT value FROM json_each(@symbolIds));

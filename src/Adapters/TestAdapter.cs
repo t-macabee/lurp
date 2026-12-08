@@ -44,14 +44,10 @@ public sealed class TestAdapter : IFrameworkAdapter
         var bodyInputs = context.Inputs with { ScopeDocuments = null, Incompleteness = null };
         var memberCtx = new MemberEdgeExtractionContext(bodyInputs);
         var operationExtractor = new OperationShapeExtractor(memberCtx);
-        var targetsByOwner = new Dictionary<string, List<(string Kind, ISymbol Target)>>(StringComparer.Ordinal);
         var factoryDefinition = context.Compilation.GetTypeByMetadataName(WebApplicationFactoryMetadataName);
 
-        IReadOnlyList<(string Kind, ISymbol Target)> GetBodyTargetsForOwner(ISymbol owner, string ownerId)
+        IReadOnlyList<(string Kind, ISymbol Target)> GetBodyTargetsForOwner(ISymbol owner)
         {
-            if (targetsByOwner.TryGetValue(ownerId, out var existing))
-                return existing;
-
             var list = new List<(string Kind, ISymbol Target)>();
             operationExtractor.VisitBodyTargets(owner, (kind, target) =>
             {
@@ -60,7 +56,6 @@ public sealed class TestAdapter : IFrameworkAdapter
                     list.Add((kind, target));
             }, onBodyRoot);
 
-            targetsByOwner[ownerId] = list;
             return list;
         }
 
@@ -508,7 +503,7 @@ public sealed class TestAdapter : IFrameworkAdapter
     /// </summary>
     private sealed class TraversalCache(
         AdapterExtractionContext context,
-        Func<ISymbol, string, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
+        Func<ISymbol, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
         INamedTypeSymbol? factoryDefinition)
     {
         private readonly IAssemblySymbol _testAssembly = context.Compilation.Assembly;
@@ -552,7 +547,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                 return cached;
 
             var steps = new List<TraversalStep>();
-            foreach (var (kind, targetSymbol) in getBodyTargetsForOwner(owner, ownerId))
+            foreach (var (kind, targetSymbol) in getBodyTargetsForOwner(owner))
             {
                 var reachedType = targetSymbol switch
                 {
