@@ -107,9 +107,10 @@ public sealed class TestAdapter : IFrameworkAdapter
             }
         }
 
+        var traversal = new TraversalCache(context, GetBodyTargetsForOwner, factoryDefinition);
         foreach (var (method, frameworks) in tests)
         {
-            if (context.MakeSymbolId(method) is not { } testMethodId)
+            if (traversal.Id(method) is not { } testMethodId)
                 continue;
 
             CollectTestedByForMethod(
@@ -122,8 +123,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                 assemblyFixtures,
                 msTestAssemblySetup,
                 tUnitAssemblySetup,
-                GetBodyTargetsForOwner,
-                factoryDefinition,
+                traversal,
                 context,
                 edges);
         }
@@ -201,12 +201,6 @@ public sealed class TestAdapter : IFrameworkAdapter
         }
 
         return false;
-    }
-
-    private static bool IsInTestAssembly(ISymbol symbol, string testAssemblyIdentity)
-    {
-        var assembly = symbol.ContainingAssembly;
-        return assembly != null && assembly.Identity.GetDisplayName() == testAssemblyIdentity;
     }
 
     private static IEnumerable<(INamedTypeSymbol Provider, string? Member)> DataSourcesFor(IMethodSymbol method)
@@ -321,13 +315,12 @@ public sealed class TestAdapter : IFrameworkAdapter
         IReadOnlyList<INamedTypeSymbol> assemblyFixtures,
         IReadOnlyList<IMethodSymbol> msTestAssemblySetup,
         IReadOnlyList<IMethodSymbol> tUnitAssemblySetup,
-        Func<ISymbol, string, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
-        INamedTypeSymbol? factoryDefinition,
+        TraversalCache traversal,
         AdapterExtractionContext context,
         List<EdgeRecord> edges)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        var queue = new Queue<(ISymbol Symbol, bool ExpandAccessors)>();
+        var queue = new Queue<(ISymbol Symbol, string Id, bool ExpandAccessors)>();
         var accessorsExpanded = new HashSet<string>(StringComparer.Ordinal);
         var emittedProductionIds = new HashSet<string>(StringComparer.Ordinal);
         var setupDependencies = new HashSet<string>(StringComparer.Ordinal);
@@ -336,20 +329,16 @@ public sealed class TestAdapter : IFrameworkAdapter
         {
             // Reflected setup has no call site. Give the reverse document closure a path
             // from a setup or data provider edit to the test document.
-            if (IsInTestAssembly(symbol, context.AssemblyIdentity) &&
-                context.MakeSymbolId(symbol) is { } id && setupDependencies.Add(id))
+            if (traversal.IsInTestAssembly(symbol) &&
+                traversal.Id(symbol) is { } id && setupDependencies.Add(id))
             {
                 edges.Add(context.MakeEdge(testMethodId, id, nameof(EdgeKind.References),
                     Provenance.FrameworkDerived, AdapterVersion, location));
             }
         }
 
-        void EmitTestedBy(INamedTypeSymbol productionType)
+        void EmitTestedBy(string? productionId)
         {
-            if (IsInTestAssembly(productionType, context.AssemblyIdentity) || !context.IsSolutionSymbol(productionType))
-                return;
-
-            var productionId = context.MakeSymbolId(productionType);
             if (productionId != null && emittedProductionIds.Add(productionId))
             {
                 edges.Add(context.MakeEdge(productionId, testMethodId,
@@ -357,45 +346,24 @@ public sealed class TestAdapter : IFrameworkAdapter
             }
         }
 
-        // A test that starts the app through WebApplicationFactory<TEntryPoint> reaches TEntryPoint.
-        // Code that the app runs behind HTTP stays unlinked (declared boundary http_pipeline_tests).
-        void EmitStartedEntryPoint(INamedTypeSymbol? reachedType)
-        {
-            if (StartedEntryPoint(reachedType, factoryDefinition) is { } entryPoint)
-                EmitTestedBy(entryPoint);
-        }
-
         void EnqueueSymbol(ISymbol? symbol, bool expandAccessors = true)
         {
-            if (symbol == null)
-                return;
+            if (symbol != null && traversal.Id(symbol) is { } id)
+                EnqueueNode(symbol, id, expandAccessors);
+        }
 
-            var id = context.MakeSymbolId(symbol);
-            if (id == null)
-                return;
-
+        void EnqueueNode(ISymbol symbol, string id, bool expandAccessors)
+        {
             var needBody = visited.Add(id);
             var needAccessors = expandAccessors && symbol is IPropertySymbol or IEventSymbol && accessorsExpanded.Add(id);
             if (needBody || needAccessors)
-                queue.Enqueue((symbol, needAccessors));
-        }
-
-        void EnqueueInstanceInitializers(INamedTypeSymbol startType)
-        {
-            for (var cur = startType; cur != null && IsInTestAssembly(cur, context.AssemblyIdentity); cur = cur.BaseType)
-            {
-                foreach (var member in cur.GetMembers())
-                {
-                    if (member is (IFieldSymbol or IPropertySymbol) && !member.IsStatic)
-                        EnqueueSymbol(member, expandAccessors: false);
-                }
-            }
+                queue.Enqueue((symbol, id, needAccessors));
         }
 
         void EnqueueSetup(INamedTypeSymbol startType, Func<IMethodSymbol, bool>? isSetupMethod = null,
             bool includeXunitInitialization = true)
         {
-            for (var cur = startType; cur != null && IsInTestAssembly(cur, context.AssemblyIdentity); cur = cur.BaseType)
+            for (var cur = startType; cur != null && traversal.IsInTestAssembly(cur); cur = cur.BaseType)
             {
                 foreach (var member in cur.GetMembers())
                 {
@@ -452,7 +420,7 @@ public sealed class TestAdapter : IFrameworkAdapter
         {
             foreach (var fixture in FixturesFor(testType, collectionDefinitions).Concat(assemblyFixtures))
             {
-                EmitStartedEntryPoint(fixture);
+                EmitTestedBy(traversal.StartedEntryPointId(fixture));
                 RecordSetupDependency(fixture);
                 EnqueueSetup(fixture);
             }
@@ -469,12 +437,12 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         foreach (var (provider, memberName) in DataSourcesFor(testMethod))
         {
-            if (!IsInTestAssembly(provider, context.AssemblyIdentity))
+            if (!traversal.IsInTestAssembly(provider))
                 continue;
 
             if (memberName != null)
             {
-                for (var current = provider; current != null && IsInTestAssembly(current, context.AssemblyIdentity); current = current.BaseType)
+                for (var current = provider; current != null && traversal.IsInTestAssembly(current); current = current.BaseType)
                 {
                     foreach (var member in current.GetMembers(memberName).Where(m => m.IsStatic))
                     {
@@ -495,32 +463,14 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         while (queue.Count > 0)
         {
-            var (current, expandAccessors) = queue.Dequeue();
-            var currentId = context.MakeSymbolId(current);
+            var (current, currentId, expandAccessors) = queue.Dequeue();
 
-            if (currentId != null)
+            foreach (var step in traversal.BodySteps(current, currentId))
             {
-                foreach (var (kind, targetSymbol) in getBodyTargetsForOwner(current, currentId))
-                {
-                    var reachedType = targetSymbol switch
-                    {
-                        INamespaceSymbol or ITypeParameterSymbol => null,
-                        INamedTypeSymbol named => named,
-                        _ => targetSymbol.ContainingType
-                    };
-                    EmitStartedEntryPoint(reachedType);
-
-                    if (IsInTestAssembly(targetSymbol, context.AssemblyIdentity))
-                    {
-                        EnqueueSymbol(targetSymbol.OriginalDefinition);
-                        if (kind == nameof(EdgeKind.Constructs) && targetSymbol is INamedTypeSymbol constructedType)
-                            EnqueueInstanceInitializers(constructedType);
-                    }
-                    else if (reachedType != null)
-                    {
-                        EmitTestedBy(reachedType.OriginalDefinition);
-                    }
-                }
+                if (step.ProductionId != null)
+                    EmitTestedBy(step.ProductionId);
+                else
+                    EnqueueNode(step.Symbol!, step.SymbolId!, step.ExpandAccessors);
             }
 
             if (expandAccessors)
@@ -537,6 +487,112 @@ public sealed class TestAdapter : IFrameworkAdapter
                         break;
                 }
             }
+        }
+    }
+
+    /// <summary>
+    ///     A step of one traversal node's body, in the order the walk takes it: either a production
+    ///     type to link (<see cref="ProductionId" />) or a test-assembly symbol to visit.
+    /// </summary>
+    private readonly record struct TraversalStep(string? ProductionId, ISymbol? Symbol, string? SymbolId, bool ExpandAccessors)
+    {
+        internal static TraversalStep Emit(string productionId) => new(productionId, null, null, false);
+        internal static TraversalStep Visit(ISymbol symbol, string id, bool expandAccessors) => new(null, symbol, id, expandAccessors);
+    }
+
+    /// <summary>
+    ///     Work that every test of one compilation would otherwise repeat: symbol IDs and the ordered
+    ///     steps of each traversal node's body. The per-test walk still runs breadth-first over these
+    ///     steps, so each test emits its edges in the same order as before. A store read of incoming or
+    ///     outgoing edges orders rows by <c>edge_id</c>, which follows that emission order.
+    /// </summary>
+    private sealed class TraversalCache(
+        AdapterExtractionContext context,
+        Func<ISymbol, string, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
+        INamedTypeSymbol? factoryDefinition)
+    {
+        private readonly IAssemblySymbol _testAssembly = context.Compilation.Assembly;
+        private readonly Dictionary<ISymbol, string?> _ids = new(SymbolEqualityComparer.Default);
+
+        // Keyed by node ID, as the body targets are: the first symbol seen for an ID defines its body.
+        private readonly Dictionary<string, TraversalStep[]> _bodySteps = new(StringComparer.Ordinal);
+
+        internal string? Id(ISymbol symbol)
+        {
+            if (!_ids.TryGetValue(symbol, out var id))
+            {
+                id = context.MakeSymbolId(symbol);
+                _ids[symbol] = id;
+            }
+
+            return id;
+        }
+
+        internal bool IsInTestAssembly(ISymbol symbol)
+        {
+            return SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _testAssembly);
+        }
+
+        /// <summary>The ID of a production type that a test links to, or null when it links to no edge.</summary>
+        internal string? ProductionId(INamedTypeSymbol productionType)
+        {
+            return IsInTestAssembly(productionType) || !context.IsSolutionSymbol(productionType) ? null : Id(productionType);
+        }
+
+        // A test that starts the app through WebApplicationFactory<TEntryPoint> reaches TEntryPoint.
+        // Code that the app runs behind HTTP stays unlinked (declared boundary http_pipeline_tests).
+        internal string? StartedEntryPointId(INamedTypeSymbol? reachedType)
+        {
+            return StartedEntryPoint(reachedType, factoryDefinition) is { } entryPoint ? ProductionId(entryPoint) : null;
+        }
+
+        internal TraversalStep[] BodySteps(ISymbol owner, string ownerId)
+        {
+            if (_bodySteps.TryGetValue(ownerId, out var cached))
+                return cached;
+
+            var steps = new List<TraversalStep>();
+            foreach (var (kind, targetSymbol) in getBodyTargetsForOwner(owner, ownerId))
+            {
+                var reachedType = targetSymbol switch
+                {
+                    INamespaceSymbol or ITypeParameterSymbol => null,
+                    INamedTypeSymbol named => named,
+                    _ => targetSymbol.ContainingType
+                };
+                if (StartedEntryPointId(reachedType) is { } entryPointId)
+                    steps.Add(TraversalStep.Emit(entryPointId));
+
+                if (IsInTestAssembly(targetSymbol))
+                {
+                    AddVisit(steps, targetSymbol.OriginalDefinition, expandAccessors: true);
+                    if (kind == nameof(EdgeKind.Constructs) && targetSymbol is INamedTypeSymbol constructedType)
+                    {
+                        for (var cur = constructedType; cur != null && IsInTestAssembly(cur); cur = cur.BaseType)
+                        {
+                            foreach (var member in cur.GetMembers())
+                            {
+                                if (member is (IFieldSymbol or IPropertySymbol) && !member.IsStatic)
+                                    AddVisit(steps, member, expandAccessors: false);
+                            }
+                        }
+                    }
+                }
+                else if (reachedType != null && ProductionId(reachedType.OriginalDefinition) is { } productionId)
+                {
+                    steps.Add(TraversalStep.Emit(productionId));
+                }
+            }
+
+            cached = steps.ToArray();
+            _bodySteps[ownerId] = cached;
+            return cached;
+        }
+
+        private void AddVisit(List<TraversalStep> steps, ISymbol symbol, bool expandAccessors)
+        {
+            if (Id(symbol) is { } id)
+                steps.Add(TraversalStep.Visit(symbol, id, expandAccessors));
         }
     }
 }

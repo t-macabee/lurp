@@ -200,6 +200,43 @@ internal static class ExtractionUtils
     }
 
     /// <summary>
+    ///     True when <see cref="FullMetadataName" /> of <paramref name="type" /> equals
+    ///     <paramref name="fullMetadataName" />. It compares each name segment from the end of
+    ///     <paramref name="fullMetadataName" /> outward and builds no string.
+    /// </summary>
+    internal static bool HasFullMetadataName(INamedTypeSymbol type, ReadOnlySpan<char> fullMetadataName)
+    {
+        var remaining = fullMetadataName;
+        var current = type;
+        while (true)
+        {
+            if (!TrimEnd(ref remaining, current.MetadataName))
+                return false;
+            if (current.ContainingType is not { } containingType)
+                break;
+            if (!TrimEnd(ref remaining, "+"))
+                return false;
+            current = containingType;
+        }
+
+        for (var ns = current.ContainingNamespace; ns is { IsGlobalNamespace: false }; ns = ns.ContainingNamespace)
+        {
+            if (!TrimEnd(ref remaining, ".") || !TrimEnd(ref remaining, ns.Name))
+                return false;
+        }
+
+        return remaining.IsEmpty;
+
+        static bool TrimEnd(ref ReadOnlySpan<char> text, string suffix)
+        {
+            if (!text.EndsWith(suffix, StringComparison.Ordinal))
+                return false;
+            text = text[..^suffix.Length];
+            return true;
+        }
+    }
+
+    /// <summary>
     ///     True when <paramref name="symbol" /> is declared in an assembly other than the
     ///     compilation's own. A symbol with no containing assembly is not outside it.
     /// </summary>

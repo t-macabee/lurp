@@ -501,6 +501,23 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task NoOpIncremental_InFreshProcess_DoesNotRegisterMSBuild()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = RecoveryStateA });
+        var (target, _) = await RunIndexAsync("full");
+
+        // A fresh process has no MSBuild registration. The no-op check reads only stored
+        // inputs, so the run must end before WorkspaceLoader registers MSBuild.
+        var result = RunCli("--mode=index", $"--solution={SolutionPath}", "--strategy=incremental");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("No changes detected. Skipping incremental index.", result.Stdout);
+        Assert.DoesNotContain("MSBuild: ", result.Stdout + result.Stderr);
+        using var store = OpenStore(DbPath);
+        Assert.Equal(target, store.GetSelectedLatestSnapshotId());
+    }
+
     private static string WithoutFreshnessTimestamp(string response)
     {
         var json = JsonNode.Parse(response)!.AsObject();

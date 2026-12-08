@@ -2,23 +2,22 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
-using System.Text;
 
 namespace Lurp.Workspace;
 
 internal static class DeclarationSpanComputer
 {
     public static (DeclarationSpan Full, DeclarationSpan Signature, DeclarationSpan Body, DeclarationSpan Name)
-        ComputeSpans(SyntaxNode node, string sourceText, Encoding encoding)
+        ComputeSpans(SyntaxNode node, Utf8OffsetMap offsets)
     {
         var fullCharSpan = TextSpan.FromBounds(FindFullStart(node), node.Span.End);
-        var fullStart = CharOffsetToByteOffset(sourceText, fullCharSpan.Start, encoding);
-        var fullEnd = CharOffsetToByteOffset(sourceText, fullCharSpan.End, encoding);
+        var fullStart = offsets.ToByteOffset(fullCharSpan.Start);
+        var fullEnd = offsets.ToByteOffset(fullCharSpan.End);
         var full = new DeclarationSpan(fullStart, fullEnd);
 
-        var name = ComputeNameSpan(node, sourceText, encoding, full);
-        var (body, signatureCharEnd) = ComputeBodyAndSignatureEnd(node, sourceText, encoding, fullCharSpan);
-        var signature = new DeclarationSpan(fullStart, CharOffsetToByteOffset(sourceText, signatureCharEnd, encoding));
+        var name = ComputeNameSpan(node, offsets, full);
+        var (body, signatureCharEnd) = ComputeBodyAndSignatureEnd(node, offsets, fullCharSpan);
+        var signature = new DeclarationSpan(fullStart, offsets.ToByteOffset(signatureCharEnd));
 
         return (full, signature, body, name);
     }
@@ -50,23 +49,17 @@ internal static class DeclarationSpanComputer
         return start;
     }
 
-    private static DeclarationSpan ComputeNameSpan(SyntaxNode node, string sourceText, Encoding encoding, DeclarationSpan full)
+    private static DeclarationSpan ComputeNameSpan(SyntaxNode node, Utf8OffsetMap offsets, DeclarationSpan full)
     {
         var idToken = GetIdentifier(node);
         if (idToken != null)
-        {
-            var idStart = CharOffsetToByteOffset(sourceText, idToken.Value.SpanStart, encoding);
-            var idEnd = CharOffsetToByteOffset(sourceText, idToken.Value.Span.End, encoding);
-            return new DeclarationSpan(idStart, idEnd);
-        }
+            return SpanFromCharSpan(offsets, idToken.Value.Span);
 
         var tokens = node.ChildTokens().Where(t => t.IsKind(SyntaxKind.IdentifierToken) || t.IsKind(SyntaxKind.GlobalKeyword)).ToArray();
         if (tokens.Length == 0)
             return full;
 
-        var firstId = tokens[0];
-        return new DeclarationSpan(CharOffsetToByteOffset(sourceText, firstId.SpanStart, encoding),
-            CharOffsetToByteOffset(sourceText, firstId.Span.End, encoding));
+        return SpanFromCharSpan(offsets, tokens[0].Span);
 
         static SyntaxToken? GetIdentifier(SyntaxNode n)
         {
@@ -85,7 +78,7 @@ internal static class DeclarationSpanComputer
         }
     }
 
-    private static (DeclarationSpan Body, int SignatureCharEnd) ComputeBodyAndSignatureEnd(SyntaxNode node, string sourceText, Encoding encoding, TextSpan fullCharSpan)
+    private static (DeclarationSpan Body, int SignatureCharEnd) ComputeBodyAndSignatureEnd(SyntaxNode node, Utf8OffsetMap offsets, TextSpan fullCharSpan)
     {
         (TextSpan Span, SyntaxToken StartToken)? body = node switch
         {
@@ -107,34 +100,24 @@ internal static class DeclarationSpanComputer
         if (signatureEnd <= node.SpanStart)
             signatureEnd = fullCharSpan.End;
 
-        return (SpanFromCharSpan(sourceText, sourceBody.Span, encoding), signatureEnd);
+        return (SpanFromCharSpan(offsets, sourceBody.Span), signatureEnd);
 
         static bool IsPresent(SyntaxToken token) => !token.IsMissing && !token.IsKind(SyntaxKind.None);
     }
 
-    private static DeclarationSpan SpanFromCharSpan(string sourceText, TextSpan charSpan, Encoding encoding)
+    private static DeclarationSpan SpanFromCharSpan(Utf8OffsetMap offsets, TextSpan charSpan)
     {
-        return new DeclarationSpan(CharOffsetToByteOffset(sourceText, charSpan.Start, encoding),
-            CharOffsetToByteOffset(sourceText, charSpan.End, encoding));
+        return new DeclarationSpan(offsets.ToByteOffset(charSpan.Start), offsets.ToByteOffset(charSpan.End));
     }
 
-    public static int CharOffsetToByteOffset(string text, int charOffset, Encoding encoding)
+    /// <summary>
+    ///     Declaration spans are UTF-8 byte offsets. Indexing stores every document as UTF-8, so any other
+    ///     encoding is a defect: it would give silently wrong offsets.
+    /// </summary>
+    public static void RequireUtf8(string encoding, string documentPath)
     {
-        if (charOffset <= 0)
-            return 0;
-        if (charOffset >= text.Length)
-            return encoding.GetByteCount(text);
-
-        return encoding.GetByteCount(text.AsSpan(0, charOffset));
-    }
-
-    public static Encoding GetEncoding(string encodingName)
-    {
-        return encodingName?.ToLowerInvariant() switch
-        {
-            "utf-16-le" => Encoding.Unicode,
-            "utf-16-be" => Encoding.BigEndianUnicode,
-            _ => Encoding.UTF8
-        };
+        if (!string.Equals(encoding, "utf-8", StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"Document '{documentPath}' has stored encoding '{encoding}'. Declaration spans require 'utf-8'.");
     }
 }

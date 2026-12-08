@@ -17,7 +17,7 @@ internal static class FrameworkTypes
     internal static bool Is(ITypeSymbol? type, string fullMetadataName, string? assemblyName = null)
     {
         return type?.OriginalDefinition is INamedTypeSymbol named &&
-               ExtractionUtils.FullMetadataName(named) == fullMetadataName &&
+               ExtractionUtils.HasFullMetadataName(named, fullMetadataName) &&
                (assemblyName == null || named.ContainingAssembly?.Name == assemblyName);
     }
 

@@ -263,6 +263,35 @@ scan, so the change to the scan seed does not show there.
 
 The stored facts and the output do not change.
 
+## Less work per declaration and per test
+
+- The declaration extractor builds the ID, the name and the metadata of a
+  symbol only when the symbol has a declaration in the indexed scope.
+- Declaration spans use one UTF-8 offset map for each syntax tree. Before,
+  each span end counted the bytes from the start of the file, and each
+  declaration copied the whole file into a new string.
+- Indexing stores every document as UTF-8. The span code now stops with an
+  error that names the document if a stored encoding is not `utf-8`. Before,
+  it had branches for UTF-16 that no stored document reached.
+- The test adapter compares assembly symbols, and the adapters compare a type
+  with a framework metadata name without building the name string.
+- The test adapter computes each symbol ID and the ordered steps of each
+  visited body once for each test project. Before, it computed them again for
+  each test that reached them. Each test still walks breadth-first, so the
+  edges keep their order.
+
+On `Lurp.slnx`, the test adapter takes 817 ms for `Lurp.Tests` and allocates
+114.6 MB (before, 1,018 ms and 225.6 MB). On eNoteV2, `eNote.Tests` takes
+123 ms and allocates 11.7 MB (before, 185 ms and 22.3 MB). The values are the
+median of 3 cold full index runs that alternate with the 4.4.0 build before
+this change. `extraction_loop` and the wall time do not change more than the
+spread between runs. The edges keep their `edge_id` order.
+- An incremental index that finds no change no longer registers MSBuild, and
+  it no longer prints the `MSBuild:` line. The line now comes after the
+  `Strategy:` lines.
+
+The stored facts and the output do not change.
+
 ## Versions
 
 | Component | 4.3.0 | 4.4.0 |

@@ -20,8 +20,6 @@ public static class IndexRunner
 
         var sink = output ?? ConsoleOutputSink.Instance;
 
-        using var loader = new WorkspaceLoader(sink);
-
         var strategy = ResolveStrategy(store, strategyArg, sink);
 
         sink.WriteLine($"Strategy: {strategy}");
@@ -62,6 +60,8 @@ public static class IndexRunner
             }
         }
 
+        // The no-op path above uses no MSBuild, so MSBuild is registered only here.
+        using var loader = new WorkspaceLoader(sink);
         var loaded = await loader.LoadAsync(solutionPath, gitRoot, cancellationToken, capturedBuildInputs.CaptureExternalProjects);
         var (solution, loadElapsed) = loaded;
 

@@ -41,6 +41,10 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
     // is scanned once per extraction pass.
     private readonly Dictionary<DocumentId, string?> _generatorIdentities = new();
 
+    // One UTF-8 offset map per syntax tree for one extraction pass, so the spans of every
+    // declaration in a tree share one scan of its text.
+    private readonly Dictionary<SyntaxTree, Utf8OffsetMap> _offsetMaps = new(ReferenceEqualityComparer.Instance);
+
     private static readonly SymbolDisplayFormat SignatureFormat = new(
         SymbolDisplayGlobalNamespaceStyle.Omitted,
         SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
@@ -139,25 +143,15 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
 
     private void AddSymbolDeclarations(ISymbol symbol, List<SymbolDeclaration> results)
     {
-        var docCommentId = SymbolIdFactory.GetDocCommentId(symbol, context.LocationResolver.DocumentIds);
-        if (docCommentId == null)
-            return;
-
-        var fqn = BuildFullyQualifiedName(symbol);
-        var kind = MapKind(symbol);
-        var metadataJson = BuildMetadataJson(symbol);
-
-        var symbolId = new SymbolId(docCommentId, context.AssemblyIdentity, fqn);
         // A partial type has all its parts on one symbol. A partial member has a symbol per
         // part, and the members of a type list only the defining one.
         var declaringReferences = ExtractionUtils.DeclaringReferencesOf(symbol).ToList();
-        var isPartial = declaringReferences.Count > 1;
 
+        // A symbol with no in-scope declaration writes nothing, so its ID, name and metadata are not built.
+        List<(SyntaxReference Reference, DocumentId DocumentId, DocumentVersionId VersionId)>? inScope = null;
         foreach (var syntaxRef in declaringReferences)
         {
-            var syntaxNode = syntaxRef.GetSyntax();
             var syntaxTree = syntaxRef.SyntaxTree;
-
             if (!context.IsInScope(syntaxTree))
                 continue;
 
@@ -171,21 +165,38 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
             if (!context.DocumentContents.TryGetValue(documentId.Value, out var contentInfo))
                 continue;
 
-            var encoding = DeclarationSpanComputer.GetEncoding(contentInfo.Encoding);
-            var sourceText = syntaxTree.GetText();
-            var sourceString = sourceText.ToString();
+            DeclarationSpanComputer.RequireUtf8(contentInfo.Encoding, documentId.Value.RelativePath);
+            (inScope ??= []).Add((syntaxRef, documentId.Value, versionId));
+        }
 
+        if (inScope == null)
+            return;
+
+        var docCommentId = SymbolIdFactory.GetDocCommentId(symbol, context.LocationResolver.DocumentIds);
+        if (docCommentId == null)
+            return;
+
+        var fqn = BuildFullyQualifiedName(symbol);
+        var kind = MapKind(symbol);
+        var metadataJson = BuildMetadataJson(symbol);
+
+        var symbolId = new SymbolId(docCommentId, context.AssemblyIdentity, fqn);
+        var isPartial = declaringReferences.Count > 1;
+
+        foreach (var (syntaxRef, documentId, versionId) in inScope)
+        {
+            var syntaxTree = syntaxRef.SyntaxTree;
             var (fullSpan, signatureSpan, bodySpan, nameSpan) = DeclarationSpanComputer.ComputeSpans(
-                EdgeLocationResolver.DeclarationNode(symbol, syntaxNode), sourceString, encoding);
+                EdgeLocationResolver.DeclarationNode(symbol, syntaxRef.GetSyntax()), OffsetMapFor(syntaxTree));
 
-            var isGenerated = context.GeneratedDocuments.Contains(documentId.Value);
+            var isGenerated = context.GeneratedDocuments.Contains(documentId);
             var generatorIdentity = context.GetGeneratorIdentity(syntaxTree);
             if (isGenerated && generatorIdentity == null)
             {
-                if (!_generatorIdentities.TryGetValue(documentId.Value, out generatorIdentity))
+                if (!_generatorIdentities.TryGetValue(documentId, out generatorIdentity))
                 {
-                    generatorIdentity = DeriveGeneratorIdentity(syntaxTree, sourceString);
-                    _generatorIdentities[documentId.Value] = generatorIdentity;
+                    generatorIdentity = DeriveGeneratorIdentity(syntaxTree, syntaxTree.GetText().ToString());
+                    _generatorIdentities[documentId] = generatorIdentity;
                 }
             }
 
@@ -205,6 +216,17 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 TargetFramework = context.TargetFramework
             });
         }
+    }
+
+    private Utf8OffsetMap OffsetMapFor(SyntaxTree syntaxTree)
+    {
+        if (!_offsetMaps.TryGetValue(syntaxTree, out var map))
+        {
+            map = Utf8OffsetMap.Create(syntaxTree.GetText());
+            _offsetMaps[syntaxTree] = map;
+        }
+
+        return map;
     }
 
     private static string BuildFullyQualifiedName(ISymbol symbol)

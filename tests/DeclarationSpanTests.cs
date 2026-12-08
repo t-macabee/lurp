@@ -26,7 +26,7 @@ public sealed class DeclarationSpanTests : IntegrationTestBase
         if (isMember)
             node = ((ClassDeclarationSyntax)node).Members.Single();
 
-        var spans = DeclarationSpanComputer.ComputeSpans(node, source, Encoding.UTF8);
+        var spans = DeclarationSpanComputer.ComputeSpans(node, Utf8OffsetMap.Create(node.SyntaxTree.GetText()));
         var bytes = Encoding.UTF8.GetBytes(source);
 
         Assert.Equal(signature, Encoding.UTF8.GetString(bytes.AsSpan(spans.Signature.Start!.Value..spans.Signature.End!.Value)));

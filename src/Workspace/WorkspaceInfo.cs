@@ -623,7 +623,7 @@ public sealed class WorkspaceInfo
             }
         }
 
-        return new Dictionary<string, string>(map, StringComparer.Ordinal);
+        return map;
     }
 
     private static Dictionary<string, string> BuildAssemblyNameMap(Solution solution)
