@@ -19,7 +19,7 @@ This creates `./out/index.db` containing all indexed symbols, edges, and source 
 
 **Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=`; see [Environment Variables](#environment-variables).
 
-**This document describes the CLI as of <!-- generated:versions -->tool 4.4.0, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->.** Run `lurp --version` to compare.
+**This document describes the CLI as of <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->.** Run `lurp --version` to compare.
 
 `--mode=index` always indexes the entire solution named by `--solution=`; there is
 no per-project or per-directory scoping flag. To point Lurp at one part of a larger
@@ -854,7 +854,7 @@ Strategy: incremental
 No changes detected. Skipping incremental index.
 Workspace load skipped: stored snapshot is still current.
 
-  Previous snapshot: 05c831694dd611557a2ac9aed663332d
+  Previous snapshot: 2c67b79f357b4f489be0d5b6bb0c77af
   documents_changed_this_run:          0      documents_in_snapshot: 425
   projects_reextracted_this_run:       0/7
   declarations_extracted_this_run:     0      symbols_in_snapshot: 3658
@@ -863,10 +863,10 @@ Workspace load skipped: stored snapshot is still current.
   diagnostics_extracted_this_run:      0      diagnostics_in_snapshot: 286
   Schema v59
 Pruning old snapshots... done.
-Index complete. Snapshot: 05c831694dd611557a2ac9aed663332d
+Index complete. Snapshot: 2c67b79f357b4f489be0d5b6bb0c77af
 ```
 
-(eNoteV2 at `4ba9901`, a Release build of Lurp 4.4.0 (`b103a03`), 425 documents.) The 3 newest complete snapshots are retained; older ones are pruned automatically.
+(eNoteV2 at `4ba9901`, a Release build of Lurp 4.4.1 (from `a6859c9` with the 4.4.1 release changes), 425 documents.) The 3 newest complete snapshots are retained; older ones are pruned automatically.
 
 ### Schema version of the database
 
