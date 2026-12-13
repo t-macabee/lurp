@@ -555,6 +555,19 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
         };
     }
 
+    internal string? GetSnapshotGitRoot(string snapshotId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT w.git_root
+            FROM snapshots s
+            JOIN workspaces w ON w.workspace_id = s.workspace_id
+            WHERE s.snapshot_id = @snapshotId;
+            """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        return command.ExecuteScalar() as string;
+    }
+
     private static SnapshotRow ReadSnapshotRow(SqliteDataReader reader)
     {
         var snapshotId = reader.GetString(0);

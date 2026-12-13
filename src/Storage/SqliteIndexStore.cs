@@ -715,10 +715,8 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         bool includeGenerated = false)
     {
         EnsureOpen();
-        var snapshot = _lifecycle!.LoadSnapshot(snapshotId);
-        var gitRoot = snapshot?.GitRoot;
-        var (pathSet, generatedPathSet) = _documents!.GetSnapshotDocumentPaths(snapshotId);
-        return _diagnostics!.GetDiagnosticsPage(snapshotId, projectName, documentPath, severity, excludeHidden, includeGenerated, id, limit, cursor, gitRoot, pathSet, generatedPathSet);
+        var gitRoot = _lifecycle!.GetSnapshotGitRoot(snapshotId);
+        return _diagnostics!.GetDiagnosticsPage(snapshotId, projectName, documentPath, severity, excludeHidden, includeGenerated, id, limit, cursor, gitRoot);
     }
 
     public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null)

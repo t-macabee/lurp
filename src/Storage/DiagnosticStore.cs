@@ -11,6 +11,10 @@ internal sealed class DiagnosticStore
     public DiagnosticStore(SqliteConnection connection)
     {
         _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+        _connection.CreateFunction<byte[]?, byte[]?, long, byte[]?>(
+            "lurp_diag_norm_marked", DiagnosticNormMarked, isDeterministic: true);
+        _connection.CreateFunction<byte[]?, bool>(
+            "lurp_diag_external_generated", IsExternalGeneratedPath, isDeterministic: true);
     }
 
     public void SaveDiagnostics(string snapshotId, IEnumerable<DiagnosticRecord> diagnostics)
@@ -108,8 +112,8 @@ internal sealed class DiagnosticStore
     ///     Supports pushdown filtering by project, severity, and id in SQL.
     ///     Schema 58 and later store relative <c>DocumentId</c> values in
     ///     <c>document_path</c>. Older snapshots can contain rooted paths.
-    ///     This method normalizes rooted paths before it filters by document path
-    ///     and calculates <c>in_snapshot</c> in memory.
+    ///     Both the count and page queries normalize rooted paths and apply the
+    ///     document and generated filters in SQL before paging.
     /// </summary>
     public DiagnosticsPage GetDiagnosticsPage(
         string snapshotId,
@@ -121,9 +125,7 @@ internal sealed class DiagnosticStore
         string? id,
         int limit,
         DiagnosticsCursor? cursor,
-        string? gitRoot,
-        HashSet<string> snapshotDocumentPaths,
-        HashSet<string> generatedDocumentPaths)
+        string? gitRoot)
     {
         if (string.IsNullOrEmpty(snapshotId))
             throw new ArgumentException("snapshotId is required.", nameof(snapshotId));
@@ -148,43 +150,42 @@ internal sealed class DiagnosticStore
             cursor.Validate(snapshotId, fingerprint);
         }
 
-        // SQL query — push down project, severity (or excludeHidden), and id.
-        // Document and in_snapshot are computed post-read.
-        using var cmd = _connection.CreateCommand();
-        var where = "WHERE snapshot_id = @snapshotId";
-        if (projectName != null)
-            where += " AND project_name = @projectName";
+        var hasProject = projectName != null;
+        var hasSeverityFilter = severity != null && !string.Equals(severity, "all", StringComparison.OrdinalIgnoreCase);
+        var severityIsWildcard = severity != null && string.Equals(severity, "all", StringComparison.OrdinalIgnoreCase);
+        var hasId = id != null;
+        var hasDocument = documentPath != null;
 
-        if (severity != null)
+        string? normalizedGitRoot = null;
+        var gitRootInvalid = false;
+        if (gitRoot != null)
         {
-            if (!string.Equals(severity, "all", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                where += " AND severity = @severity COLLATE NOCASE";
-                cmd.Parameters.AddWithValue("@severity", severity);
+                normalizedGitRoot = PathNormalizer.NormalizeRoot(gitRoot);
             }
-            // else wildcard: no severity filter, include Hidden
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                gitRootInvalid = true;
+            }
         }
-        else if (excludeHidden)
+
+        int totalCount;
+        using (var countCmd = _connection.CreateCommand())
         {
-            where += " AND severity != 'Hidden' COLLATE NOCASE";
+            countCmd.CommandText = DiagnosticsCountSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId, hasDocument, includeGenerated);
+            BindDiagnosticParameters(countCmd, snapshotId, normalizedGitRoot, gitRootInvalid, projectName, hasSeverityFilter, severity, hasId, id, documentPath);
+            totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
-        if (id != null)
-            where += " AND id = @id";
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = DiagnosticsPageSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId, hasDocument, includeGenerated, cursor != null);
+        BindDiagnosticParameters(cmd, snapshotId, normalizedGitRoot, gitRootInvalid, projectName, hasSeverityFilter, severity, hasId, id, documentPath);
+        if (cursor != null)
+            cmd.Parameters.AddWithValue("@cursorLast", cursor.LastDiagnosticId);
+        cmd.Parameters.AddWithValue("@pageLimit", (long)limit + 1);
 
-        cmd.CommandText = $"""
-            SELECT diagnostic_id, project_name, document_path, severity, id, message,
-                   start_line, start_column, end_line, end_column
-            FROM diagnostics
-            {where}
-            ORDER BY diagnostic_id;
-            """;
-        cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
-        if (projectName != null) cmd.Parameters.AddWithValue("@projectName", projectName);
-        if (id != null) cmd.Parameters.AddWithValue("@id", id);
-
-        // Read all SQL-filtered rows, normalize paths, compute in_snapshot.
-        var all = new List<(long Id, DiagnosticEntry Entry)>();
+        var rows = new List<(long Id, DiagnosticEntry Entry)>();
         using (var reader = cmd.ExecuteReader())
         {
             while (reader.Read())
@@ -202,54 +203,11 @@ internal sealed class DiagnosticStore
                     EndLine = reader.IsDBNull(8) ? null : reader.GetInt32(8),
                     EndColumn = reader.IsDBNull(9) ? null : reader.GetInt32(9)
                 };
-
-                string? normalized = raw.DocumentPath;
-                bool? inSnapshot;
-
-                if (raw.DocumentPath == null)
-                {
-                    // No source location (compilation-wide errors) — no document to be in/out of snapshot.
-                    inSnapshot = null;
-                }
-                else if (gitRoot != null && Path.IsPathRooted(raw.DocumentPath))
-                {
-                    try
-                    {
-                        normalized = PathNormalizer.ToGitRelative(raw.DocumentPath, gitRoot);
-                        inSnapshot = snapshotDocumentPaths.Contains(normalized);
-                    }
-                    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-                    {
-                        // Path.GetFullPath (on the git root) throws for an invalid or too-long
-                        // path, and Path.GetRelativePath throws for an empty one. A path
-                        // outside the git root does not throw: it comes back with a leading
-                        // '..'. Leave it as-is and mark it out-of-snapshot.
-                        normalized = raw.DocumentPath;
-                        inSnapshot = false;
-                    }
-                }
-                else
-                {
-                    inSnapshot = snapshotDocumentPaths.Contains(raw.DocumentPath);
-                }
-
-                all.Add((diagId, new DiagnosticEntry(raw, normalized, inSnapshot)));
+                string? normalized = reader.IsDBNull(10) ? null : reader.GetString(10);
+                bool? inSnapshot = reader.IsDBNull(11) ? null : reader.GetInt32(11) != 0;
+                rows.Add((diagId, new DiagnosticEntry(raw, normalized, inSnapshot)));
             }
         }
-
-        // In-memory document filter (can't push into SQL until path column is normalized).
-        IEnumerable<(long Id, DiagnosticEntry Entry)> filtered = all;
-        if (documentPath != null)
-            filtered = all.Where(x => string.Equals(x.Entry.NormalizedDocumentPath, documentPath, StringComparison.Ordinal));
-        if (!includeGenerated)
-            filtered = filtered.Where(x => !IsGeneratedDiagnostic(x.Entry, generatedDocumentPaths));
-
-        // Keyset pagination: skip past cursor, take limit + 1.
-        var windowed = filtered;
-        if (cursor != null)
-            windowed = windowed.Where(x => x.Id > cursor.LastDiagnosticId);
-
-        var rows = windowed.Take(limit + 1).ToList();
 
         string? nextCursor = null;
         if (rows.Count > limit)
@@ -259,22 +217,214 @@ internal sealed class DiagnosticStore
             nextCursor = new DiagnosticsCursor(snapshotId, fingerprint, last.Id).Encode();
         }
 
-        // Total count is the post-filter count (excluding pagination).
-        var totalCount = filtered.Count();
         var items = rows.Select(r => r.Entry).ToList();
         return new DiagnosticsPage(items, nextCursor, totalCount);
     }
 
-    private static bool IsGeneratedDiagnostic(DiagnosticEntry entry, HashSet<string> generatedDocumentPaths)
+    private static void BindDiagnosticParameters(
+        SqliteCommand command,
+        string snapshotId,
+        string? normalizedGitRoot,
+        bool gitRootInvalid,
+        string? projectName,
+        bool hasSeverityFilter,
+        string? severity,
+        bool hasId,
+        string? id,
+        string? documentPath)
     {
-        if (string.IsNullOrEmpty(entry.NormalizedDocumentPath))
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@gitRootNorm", (object?)normalizedGitRoot ?? DBNull.Value);
+        command.Parameters.AddWithValue("@gitRootInvalid", gitRootInvalid ? 1L : 0L);
+        if (projectName != null)
+            command.Parameters.AddWithValue("@projectName", projectName);
+        if (hasSeverityFilter)
+            command.Parameters.AddWithValue("@severity", severity!);
+        if (hasId)
+            command.Parameters.AddWithValue("@id", id!);
+        if (documentPath != null)
+            command.Parameters.AddWithValue("@documentPath", System.Text.Encoding.UTF8.GetBytes(documentPath));
+    }
+
+    private const string SnapshotDocumentExistsSql = """
+        EXISTS (
+            SELECT 1
+            FROM snapshot_documents sd
+            JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
+            JOIN documents doc ON doc.document_id = dv.document_id
+            WHERE sd.snapshot_id = @snapshotId
+              AND doc.relative_path COLLATE BINARY = normalized_path
+        )
+        """;
+
+    private const string SnapshotGeneratedExistsSql = """
+        EXISTS (
+            SELECT 1
+            FROM snapshot_documents sd
+            JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
+            JOIN documents doc ON doc.document_id = dv.document_id
+            WHERE sd.snapshot_id = @snapshotId
+              AND doc.relative_path COLLATE BINARY = normalized_path
+              AND dv.is_generated <> 0
+        )
+        """;
+
+    private const string GeneratedCaseSql = $"""
+        CASE
+            WHEN normalized_path IS NULL OR normalized_path = '' THEN 0
+            WHEN path_failed <> 0 THEN lurp_diag_external_generated(x'01' || CAST(normalized_path AS BLOB))
+            WHEN {SnapshotDocumentExistsSql}
+                THEN CASE WHEN {SnapshotGeneratedExistsSql} THEN 1 ELSE 0 END
+            ELSE lurp_diag_external_generated(x'01' || CAST(normalized_path AS BLOB))
+        END
+        """;
+
+    private const string InSnapshotCaseSql = $"""
+        CASE
+            WHEN document_path IS NULL THEN NULL
+            WHEN path_failed <> 0 THEN 0
+            WHEN {SnapshotDocumentExistsSql} THEN 1
+            ELSE 0
+        END
+        """;
+
+    internal static string DiagnosticsPageSql(
+        bool hasProject,
+        bool hasSeverityFilter,
+        bool severityIsWildcard,
+        bool excludeHidden,
+        bool hasId,
+        bool hasDocument,
+        bool includeGenerated,
+        bool hasCursor) => $"""
+        SELECT diagnostic_id, project_name, document_path, severity, id, message,
+               start_line, start_column, end_line, end_column,
+               normalized_path,
+               {InSnapshotCaseSql} AS in_snapshot
+        FROM (
+            {DiagnosticsInnerSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId)}
+        )
+        {DiagnosticsOuterWhereSql(hasDocument, includeGenerated, hasCursor)}
+        ORDER BY diagnostic_id
+        LIMIT @pageLimit;
+        """;
+
+    internal static string DiagnosticsCountSql(
+        bool hasProject,
+        bool hasSeverityFilter,
+        bool severityIsWildcard,
+        bool excludeHidden,
+        bool hasId,
+        bool hasDocument,
+        bool includeGenerated) => $"""
+        SELECT COUNT(*)
+        FROM (
+            {DiagnosticsInnerSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId)}
+        )
+        {DiagnosticsOuterWhereSql(hasDocument, includeGenerated, hasCursor: false)};
+        """;
+
+    private static string DiagnosticsInnerSql(
+        bool hasProject,
+        bool hasSeverityFilter,
+        bool severityIsWildcard,
+        bool excludeHidden,
+        bool hasId)
+    {
+        var where = "WHERE d.snapshot_id = @snapshotId";
+        if (hasProject)
+            where += " AND d.project_name = @projectName";
+
+        if (hasSeverityFilter)
+            where += " AND d.severity = @severity COLLATE NOCASE";
+        else if (!severityIsWildcard && excludeHidden)
+            where += " AND d.severity <> 'Hidden' COLLATE NOCASE";
+
+        if (hasId)
+            where += " AND d.id = @id";
+
+        return $"""
+            SELECT diagnostic_id, project_name, document_path, severity, id, message,
+                   start_line, start_column, end_line, end_column,
+                   CAST(substr(norm_marked, 2) AS TEXT) AS normalized_path,
+                   (substr(norm_marked, 1, 1) = x'03') AS path_failed
+            FROM (
+                SELECT d.diagnostic_id, d.project_name, d.document_path, d.severity, d.id, d.message,
+                       d.start_line, d.start_column, d.end_line, d.end_column,
+                       lurp_diag_norm_marked(x'01' || CAST(d.document_path AS BLOB), x'01' || CAST(@gitRootNorm AS BLOB), @gitRootInvalid) AS norm_marked
+                FROM diagnostics d
+                {where}
+                ORDER BY d.diagnostic_id
+                LIMIT -1
+            )
+            """;
+    }
+
+    private static string DiagnosticsOuterWhereSql(bool hasDocument, bool includeGenerated, bool hasCursor)
+    {
+        var parts = new List<string>();
+        if (hasDocument)
+            parts.Add("CAST(normalized_path AS BLOB) = @documentPath");
+        if (!includeGenerated)
+            parts.Add($"({GeneratedCaseSql}) = 0");
+        if (hasCursor)
+            parts.Add("diagnostic_id > @cursorLast");
+        return parts.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", parts);
+    }
+
+    private static byte[]? DiagnosticNormMarked(byte[]? documentPathBytes, byte[]? gitRootNormBytes, long gitRootInvalid)
+    {
+        var documentPath = DecodePathBytes(documentPathBytes);
+        if (documentPath is null)
+            return null;
+
+        string normalized;
+        bool conversionFailed;
+        if (gitRootInvalid != 0)
+        {
+            conversionFailed = Path.IsPathRooted(documentPath);
+            normalized = documentPath;
+        }
+        else if (gitRootNormBytes is null || !Path.IsPathRooted(documentPath))
+        {
+            conversionFailed = false;
+            normalized = documentPath;
+        }
+        else
+        {
+            var normalizedRoot = DecodePathBytes(gitRootNormBytes)!;
+            try
+            {
+                normalized = PathNormalizer.ToGitRelativeFromNormalizedRoot(documentPath, normalizedRoot);
+                conversionFailed = false;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                normalized = documentPath;
+                conversionFailed = true;
+            }
+        }
+
+        var normalizedBytes = System.Text.Encoding.UTF8.GetBytes(normalized);
+        var marked = new byte[normalizedBytes.Length + 1];
+        marked[0] = conversionFailed ? (byte)3 : (byte)1;
+        normalizedBytes.CopyTo(marked, 1);
+        return marked;
+    }
+
+    private static string? DecodePathBytes(byte[]? bytes) =>
+        bytes is null ? null
+        : bytes.Length == 0 ? string.Empty
+        : System.Text.Encoding.UTF8.GetString(bytes, 1, bytes.Length - 1);
+
+    private static bool IsExternalGeneratedPath(byte[]? normalizedPathBytes)
+    {
+        var normalizedPath = DecodePathBytes(normalizedPathBytes);
+        if (string.IsNullOrEmpty(normalizedPath))
             return false;
 
-        if (entry.InSnapshot == true)
-            return generatedDocumentPaths.Contains(entry.NormalizedDocumentPath);
-
-        var normalized = PathNormalizer.ToForwardSlash(entry.NormalizedDocumentPath);
-        return GeneratedFilePaths.IsGenerated(normalized) || BuildOutputPaths.IsBuildOutputPath(normalized);
+        var forward = PathNormalizer.ToForwardSlash(normalizedPath);
+        return GeneratedFilePaths.IsGenerated(forward) || BuildOutputPaths.IsBuildOutputPath(forward);
     }
 
     public void CopySnapshotDiagnostics(string fromSnapshotId, string toSnapshotId)

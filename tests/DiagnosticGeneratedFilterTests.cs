@@ -125,6 +125,48 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    private static void InsertDiagEx(SqliteConnection conn, string? path, string severity, string id, string message, string project = "App")
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message, start_line, start_column, end_line, end_column)
+            VALUES (@sid, @project, @path, @severity, @id, @msg, 1, 0, 1, 5);
+            """;
+        cmd.Parameters.AddWithValue("@sid", SnapshotId);
+        cmd.Parameters.AddWithValue("@project", project);
+        cmd.Parameters.AddWithValue("@path", (object?)path ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@severity", severity);
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@msg", message);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static void InsertDocVersion(SqliteConnection conn, string docId, string versionId, bool isGenerated)
+    {
+        var bytes = Encoding.UTF8.GetBytes("public class Dup { }\n");
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var lineStarts = LineBreaks.ComputeLineStartsJson(bytes);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO document_versions (document_version_id, document_id, content_hash, content, encoding, byte_count, line_starts, is_generated)
+            VALUES (@vid, @did, @hash, @content, 'utf-8', @bc, @ls, @gen);
+            """;
+        cmd.Parameters.AddWithValue("@vid", versionId);
+        cmd.Parameters.AddWithValue("@did", docId);
+        cmd.Parameters.AddWithValue("@hash", hash);
+        cmd.Parameters.AddWithValue("@content", bytes);
+        cmd.Parameters.AddWithValue("@bc", bytes.Length);
+        cmd.Parameters.AddWithValue("@ls", lineStarts);
+        cmd.Parameters.AddWithValue("@gen", isGenerated ? 1 : 0);
+        cmd.ExecuteNonQuery();
+
+        using var cmd2 = conn.CreateCommand();
+        cmd2.CommandText = "INSERT INTO snapshot_documents (snapshot_id, document_version_id) VALUES (@sid, @vid);";
+        cmd2.Parameters.AddWithValue("@sid", SnapshotId);
+        cmd2.Parameters.AddWithValue("@vid", versionId);
+        cmd2.ExecuteNonQuery();
+    }
+
     private void SeedExtraVisibleAndHiddenDiagnostics()
     {
         using var conn = TestDatabase.Open(_dbPath);
@@ -208,5 +250,284 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         Assert.Equal(
             continuedOmitted.GetProperty("diagnostics").GetRawText(),
             continuedEmpty.GetProperty("diagnostics").GetRawText());
+    }
+
+    private string SeedMatrix()
+    {
+        using var conn = TestDatabase.Open(_dbPath);
+        InsertDoc(conn, "src/Linked.cs", "public class Linked { }\n", "doc-linked", "ver-linked-a", isGenerated: false);
+        InsertDocVersion(conn, "doc-linked", "ver-linked-b", isGenerated: false);
+        InsertDoc(conn, "src/Dup.cs", "public class Dup { }\n", "doc-dup", "ver-dup-a", isGenerated: false);
+        InsertDocVersion(conn, "doc-dup", "ver-dup-b", isGenerated: true);
+
+        var outsideDir = Path.Combine(Path.GetTempPath(), $"lurp-diag-outside-{Guid.NewGuid():N}");
+        var outsidePath = Path.Combine(outsideDir, "Out.cs");
+        var outsideGenPath = Path.Combine(outsideDir, "ModelSnapshot.cs");
+        var badPath = Path.Combine(_gitRoot, "src", "Bad\0.cs");
+
+        InsertDiagEx(conn, Path.Combine(_gitRoot, "src", "A.cs"), "Hidden", "CS0168", "m01-hidden-linked");
+        InsertDiagEx(conn, "src/Linked.cs", "Warning", "CS0168", "m02-relative-linked");
+        InsertDiagEx(conn, "src/External.g.cs", "Warning", "CS0168", "m03-relative-external-generated");
+        InsertDiagEx(conn, null, "Warning", "CS0168", "m04-pathless");
+        InsertDiagEx(conn, Path.Combine(_gitRoot, "src", "Linked.cs"), "Warning", "CS0168", "m05-absolute-linked");
+        InsertDiagEx(conn, outsidePath, "Warning", "CS0168", "m06-absolute-outside");
+        InsertDiagEx(conn, outsideGenPath, "Warning", "CS0168", "m07-outside-generated-name");
+        InsertDiagEx(conn, @"C:\repo\src\Win.cs", "Warning", "CS0168", "m08-windows-plain");
+        InsertDiagEx(conn, @"C:\repo\src\Win.g.cs", "Warning", "CS0168", "m09-windows-generated");
+        InsertDiagEx(conn, "src/Dup.cs", "Warning", "CS0168", "m10-dup-any-generated");
+        InsertDiagEx(conn, "src/obj/Thing.cs", "Warning", "CS0168", "m11-relative-build-output");
+        InsertDiagEx(conn, Path.Combine(_gitRoot, "src", "Dup.cs"), "Warning", "CS0168", "m12-absolute-dup-generated");
+        InsertDiagEx(conn, "src/Linked.cs", "Error", "CS7777", "m13-other-project", project: "Other");
+        InsertDiagEx(conn, "", "Warning", "CS0168", "m14-empty-path");
+        InsertDiagEx(conn, badPath, "Warning", "CS0168", "m15-failed-conversion");
+        return badPath;
+    }
+
+    private static List<string> Messages(DiagnosticsPage page) =>
+        page.Items.Select(i => i.Record.Message).ToList();
+
+    [Fact]
+    public void PagedDiagnostics_MatrixPreservesOrderTotalsAndMembership()
+    {
+        var badPath = SeedMatrix();
+
+        string[] expectedDefault =
+            ["diag in A", "diag in Gone", "m02-relative-linked", "m04-pathless", "m05-absolute-linked",
+             "m06-absolute-outside", "m08-windows-plain", "m13-other-project", "m14-empty-path", "m15-failed-conversion"];
+
+        var defaultPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(expectedDefault, Messages(defaultPage));
+        Assert.Equal(expectedDefault.Length, defaultPage.TotalCount);
+        Assert.Null(defaultPage.NextCursor);
+
+        var exactPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: null,
+            excludeHidden: true, id: null, limit: expectedDefault.Length, cursor: null, includeGenerated: false);
+        Assert.Equal(expectedDefault.Length, exactPage.Items.Count);
+        Assert.Null(exactPage.NextCursor);
+
+        var walked = new List<string>();
+        DiagnosticsCursor? cursor = null;
+        var pages = 0;
+        do
+        {
+            var page = _store.GetDiagnosticsPage(
+                SnapshotId, projectName: null, documentPath: null, severity: null,
+                excludeHidden: true, id: null, limit: 1, cursor: cursor, includeGenerated: false);
+            Assert.Equal(expectedDefault.Length, page.TotalCount);
+            walked.AddRange(Messages(page));
+            cursor = page.NextCursor is null ? null : DiagnosticsCursor.TryDecode(page.NextCursor);
+            if (page.NextCursor is not null)
+                Assert.Single(page.Items);
+            pages++;
+            Assert.True(pages <= expectedDefault.Length);
+        } while (cursor is not null);
+        Assert.Equal(expectedDefault, walked);
+        Assert.Equal(expectedDefault.Length, pages);
+
+        long maxId;
+        using (var conn = TestDatabase.Open(_dbPath))
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COALESCE(MAX(diagnostic_id), 0) FROM diagnostics WHERE snapshot_id = @sid;";
+            cmd.Parameters.AddWithValue("@sid", SnapshotId);
+            maxId = Convert.ToInt64(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var beyondCursor = new DiagnosticsCursor(
+            SnapshotId, DiagnosticsCursor.ComputeFingerprint(null, null, null, true, false, null), maxId);
+        var beyondPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: null,
+            excludeHidden: true, id: null, limit: 5, cursor: beyondCursor, includeGenerated: false);
+        Assert.Empty(beyondPage.Items);
+        Assert.Equal(expectedDefault.Length, beyondPage.TotalCount);
+        Assert.Null(beyondPage.NextCursor);
+
+        var allSeverities = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: "all",
+            excludeHidden: false, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(11, allSeverities.TotalCount);
+        Assert.Contains("m01-hidden-linked", Messages(allSeverities));
+
+        var withGenerated = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: true);
+        Assert.Equal(18, withGenerated.TotalCount);
+        Assert.Equal(
+            ["diag in A", "diag in Hdr", "diag in obj", "diag in Gone", "m02-relative-linked",
+             "m03-relative-external-generated", "m04-pathless", "m05-absolute-linked", "m06-absolute-outside",
+             "m07-outside-generated-name", "m08-windows-plain", "m09-windows-generated", "m10-dup-any-generated",
+             "m11-relative-build-output", "m12-absolute-dup-generated", "m13-other-project", "m14-empty-path",
+             "m15-failed-conversion"],
+            Messages(withGenerated));
+
+        var byMessage = withGenerated.Items.ToDictionary(i => i.Record.Message, StringComparer.Ordinal);
+        Assert.Null(byMessage["m04-pathless"].NormalizedDocumentPath);
+        Assert.Null(byMessage["m04-pathless"].InSnapshot);
+        Assert.Equal("", byMessage["m14-empty-path"].NormalizedDocumentPath);
+        Assert.False(byMessage["m14-empty-path"].InSnapshot);
+        Assert.Equal(badPath, byMessage["m15-failed-conversion"].NormalizedDocumentPath);
+        Assert.False(byMessage["m15-failed-conversion"].InSnapshot);
+        Assert.Equal(@"C:\repo\src\Win.cs", byMessage["m08-windows-plain"].NormalizedDocumentPath);
+        Assert.False(byMessage["m08-windows-plain"].InSnapshot);
+        Assert.True(byMessage["m02-relative-linked"].InSnapshot);
+        Assert.Equal("src/Linked.cs", byMessage["m02-relative-linked"].NormalizedDocumentPath);
+        Assert.Equal("src/Linked.cs", byMessage["m05-absolute-linked"].NormalizedDocumentPath);
+        Assert.True(byMessage["m05-absolute-linked"].InSnapshot);
+        Assert.True(byMessage["m10-dup-any-generated"].InSnapshot);
+        Assert.True(byMessage["m12-absolute-dup-generated"].InSnapshot);
+        Assert.False(byMessage["m06-absolute-outside"].InSnapshot);
+        Assert.StartsWith("../", byMessage["m06-absolute-outside"].NormalizedDocumentPath!, StringComparison.Ordinal);
+        Assert.EndsWith("Out.cs", byMessage["m06-absolute-outside"].NormalizedDocumentPath!, StringComparison.Ordinal);
+        Assert.False(byMessage["m03-relative-external-generated"].InSnapshot);
+
+        var documentPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: "src/Linked.cs", severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(["m02-relative-linked", "m05-absolute-linked", "m13-other-project"], Messages(documentPage));
+        Assert.Equal(3, documentPage.TotalCount);
+        Assert.All(documentPage.Items, item => Assert.True(item.InSnapshot));
+
+        var windowsDocumentPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: @"C:\repo\src\Win.cs", severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(["m08-windows-plain"], Messages(windowsDocumentPage));
+
+        var badDocumentPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: badPath, severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(["m15-failed-conversion"], Messages(badDocumentPage));
+
+        var projectPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: "App", documentPath: null, severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(9, projectPage.TotalCount);
+        Assert.DoesNotContain("m13-other-project", Messages(projectPage));
+
+        var idPage = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: null,
+            excludeHidden: true, id: "CS7777", limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(["m13-other-project"], Messages(idPage));
+        Assert.Equal(1, idPage.TotalCount);
+    }
+
+    [Fact]
+    public void PagedDiagnostics_LargeFixtureWalkMatchesHandList()
+    {
+        var expected = new List<string> { "diag in A", "diag in Gone" };
+        using (var conn = TestDatabase.Open(_dbPath))
+        using (var transaction = conn.BeginTransaction())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message, start_line, start_column, end_line, end_column)
+                VALUES (@sid, 'App', @path, @severity, 'CS0168', @msg, 1, 0, 1, 5);
+                """;
+            var aPath = Path.Combine(_gitRoot, "src", "A.cs");
+            for (var i = 0; i < 1945; i++)
+            {
+                var message = $"bulk-{i:D4}";
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("@sid", SnapshotId);
+                if (i % 97 == 96)
+                {
+                    cmd.Parameters.AddWithValue("@path", "src/Bulk.g.cs");
+                    cmd.Parameters.AddWithValue("@severity", "Warning");
+                }
+                else if (i % 89 == 88)
+                {
+                    cmd.Parameters.AddWithValue("@path", aPath);
+                    cmd.Parameters.AddWithValue("@severity", "Hidden");
+                }
+                else
+                {
+                    cmd.Parameters.AddWithValue("@path", aPath);
+                    cmd.Parameters.AddWithValue("@severity", "Warning");
+                    expected.Add(message);
+                }
+                cmd.Parameters.AddWithValue("@msg", message);
+                cmd.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+
+        var walked = new List<string>();
+        DiagnosticsCursor? cursor = null;
+        do
+        {
+            var page = _store.GetDiagnosticsPage(
+                SnapshotId, projectName: null, documentPath: null, severity: null,
+                excludeHidden: true, id: null, limit: 100, cursor: cursor, includeGenerated: false);
+            Assert.Equal(expected.Count, page.TotalCount);
+            walked.AddRange(Messages(page));
+            cursor = page.NextCursor is null ? null : DiagnosticsCursor.TryDecode(page.NextCursor);
+        } while (cursor is not null);
+
+        Assert.Equal(expected, walked);
+    }
+
+    [Fact]
+    public void PagedDiagnosticsSql_PageIsBoundedAndCountSharesThePredicate()
+    {
+        var pageSql = DiagnosticStore.DiagnosticsPageSql(
+            hasProject: true, hasSeverityFilter: true, severityIsWildcard: false,
+            excludeHidden: true, hasId: true, hasDocument: true, includeGenerated: false, hasCursor: true);
+        Assert.Contains("LIMIT @pageLimit", pageSql, StringComparison.Ordinal);
+        Assert.Contains("diagnostic_id > @cursorLast", pageSql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY diagnostic_id", pageSql, StringComparison.Ordinal);
+        Assert.Contains("CAST(normalized_path AS BLOB) = @documentPath", pageSql, StringComparison.Ordinal);
+        Assert.Contains("lurp_diag_norm_marked", pageSql, StringComparison.Ordinal);
+
+        var countSql = DiagnosticStore.DiagnosticsCountSql(
+            hasProject: true, hasSeverityFilter: true, severityIsWildcard: false,
+            excludeHidden: true, hasId: true, hasDocument: true, includeGenerated: false);
+        Assert.DoesNotContain("LIMIT @pageLimit", countSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("@cursorLast", countSql, StringComparison.Ordinal);
+        Assert.Contains("CAST(normalized_path AS BLOB) = @documentPath", countSql, StringComparison.Ordinal);
+        Assert.Contains("lurp_diag_norm_marked", countSql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PagedDiagnosticsSql_PagePlanSearchesBySnapshotIndex()
+    {
+        using var conn = TestDatabase.Open(_dbPath);
+        _ = new DiagnosticStore(conn);
+        var pageSql = DiagnosticStore.DiagnosticsPageSql(
+            hasProject: false, hasSeverityFilter: false, severityIsWildcard: false,
+            excludeHidden: true, hasId: false, hasDocument: false, includeGenerated: false, hasCursor: true);
+        var plan = QueryPlanFixture.Explain(conn, pageSql, new Dictionary<string, object>
+        {
+            ["@snapshotId"] = SnapshotId,
+            ["@gitRootNorm"] = _gitRoot,
+            ["@gitRootInvalid"] = 0L,
+            ["@cursorLast"] = 0L,
+            ["@pageLimit"] = 2L
+        });
+        Assert.Contains(plan, detail => detail.Contains("idx_diagnostics_snapshot_id", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN d", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, detail => detail.Contains("USE TEMP B-TREE FOR ORDER BY", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PagedDiagnostics_DoesNotLoadFullSnapshot()
+    {
+        using (var conn = TestDatabase.Open(_dbPath))
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO projects (snapshot_id, name, document_paths_json)
+                VALUES (@sid, 'Poison', 'not-json');
+                """;
+            cmd.Parameters.AddWithValue("@sid", SnapshotId);
+            cmd.ExecuteNonQuery();
+        }
+
+        var page = _store.GetDiagnosticsPage(
+            SnapshotId, projectName: null, documentPath: null, severity: null,
+            excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
+        Assert.Equal(["diag in A", "diag in Gone"], Messages(page));
+        Assert.Equal(2, page.TotalCount);
     }
 }
