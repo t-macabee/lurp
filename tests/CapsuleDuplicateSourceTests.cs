@@ -69,6 +69,17 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             .Select(entry => entry.GetProperty("reason").GetString())
             .SingleOrDefault();
 
+    private static void AssertSurfaceNeutralRecovery(JsonElement capsule)
+    {
+        var recovery = capsule.GetProperty("inclusion_reasons")
+            .GetProperty("omitted_tiers_budget_exhausted").GetString()!;
+        Assert.Contains("omitted tier", recovery, StringComparison.Ordinal);
+        Assert.Contains("this anchor", recovery, StringComparison.Ordinal);
+        Assert.Contains("next_cursor", recovery, StringComparison.Ordinal);
+        Assert.DoesNotContain("--tier=", recovery, StringComparison.Ordinal);
+        Assert.DoesNotContain("--content-budget", recovery, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task PublicSurface_IsAReference_SoTheCallerSourceAppearsOnce()
     {
@@ -389,12 +400,10 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         Assert.Equal("summarized", OmittedReason(capsule, "anchor"));
 
         // The anchor no longer delivers the members that surrounding_source left out, so the
-        // tier is not a proved absence: it is budget_exhausted and recoverable with --tier=.
+        // tier is not a proved absence: it is budget_exhausted and recoverable with a tier fetch.
         Assert.Empty(capsule.GetProperty("surrounding_source").EnumerateArray());
         Assert.Equal("budget_exhausted", OmittedReason(capsule, "surrounding_source"));
-        Assert.Contains("--tier=<category>",
-            capsule.GetProperty("inclusion_reasons").GetProperty("omitted_tiers_budget_exhausted").GetString(),
-            StringComparison.Ordinal);
+        AssertSurfaceNeutralRecovery(capsule);
     }
 
     [Theory]
@@ -417,8 +426,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         // The two members were observed and the cut dropped them: a budget loss.
         Assert.Equal("budget_exhausted", OmittedReason(capsule, "surrounding_source"));
         var reasons = capsule.GetProperty("inclusion_reasons");
-        Assert.Contains("--tier=<category>", reasons.GetProperty("omitted_tiers_budget_exhausted").GetString(),
-            StringComparison.Ordinal);
+        AssertSurfaceNeutralRecovery(capsule);
         // Part has no contract, so that tier stays unresolved and keeps its explanation.
         Assert.Equal("unresolved", OmittedReason(capsule, "contracts"));
         Assert.True(reasons.TryGetProperty("omitted_tiers_unresolved", out _));
@@ -467,8 +475,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             if (cut)
             {
                 cutBudgets++;
-                Assert.Contains("--tier=<category>", reasons.GetProperty("omitted_tiers_budget_exhausted").GetString(),
-                    StringComparison.Ordinal);
+                AssertSurfaceNeutralRecovery(capsule);
             }
             else
             {

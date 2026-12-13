@@ -47,8 +47,8 @@ internal static class CapsuleBudgetEnforcer
     /// <param name="anchorCoversSiblings">
     ///     True when <c>surrounding_source</c> left out siblings because the anchor source holds
     ///     them. If the anchor source is then cut, those siblings are no longer delivered, so the
-    ///     record of the tier becomes <c>budget_exhausted</c> and the recovery instruction names
-    ///     <c>--tier=surrounding_source</c>.
+    ///     record of the tier becomes <c>budget_exhausted</c> and the recovery instruction offers
+    ///     a tier fetch.
     /// </param>
     internal static void Enforce(ContextCapsule capsule, int budget, IReadOnlyList<string> tierPriority,
         CapsuleAnnotationScope? annotations = null, bool anchorCoversSiblings = false)
@@ -79,12 +79,11 @@ internal static class CapsuleBudgetEnforcer
         while (true)
         {
             // The recovery instruction is (re)stamped here, from the CURRENT
-            // omitted_tiers, so it only promises --tier=<category> for categories
-            // the CLI can serve and its own cost stays inside every measured
-            // estimate. Budget-governed sections outside the tier list
-            // (likely_change_sites, affected_public_surfaces, paths, topology, ...)
-            // are dropped for budget, not fetchable: the instruction names them
-            // and states the only honest recovery, a larger --content-budget.
+            // omitted_tiers, in surface-neutral terms, and its own cost stays
+            // inside every measured estimate. Budget-governed sections outside
+            // the tier list (likely_change_sites, affected_public_surfaces,
+            // paths, topology, ...) are dropped for budget, not fetchable: the
+            // instruction states a larger content budget as their recovery.
             ComposeRecoveryInstruction(capsule, tierPriority);
 
             var estimate = Measure(capsule);
@@ -135,7 +134,7 @@ internal static class CapsuleBudgetEnforcer
     private static void ComposeRecoveryInstruction(ContextCapsule capsule, IReadOnlyList<string> tierPriority)
     {
         var fetchableOmitted = false;
-        var nonFetchableOmitted = new List<string>();
+        var nonFetchableOmitted = false;
         foreach (var entry in capsule.OmittedTiers)
             switch (entry.Reason)
             {
@@ -144,21 +143,18 @@ internal static class CapsuleBudgetEnforcer
                     fetchableOmitted = true;
                     break;
                 case "budget_exhausted":
-                    nonFetchableOmitted.Add(entry.Category);
+                    nonFetchableOmitted = true;
                     break;
             }
 
-        if (!fetchableOmitted && nonFetchableOmitted.Count == 0)
+        if (!fetchableOmitted && !nonFetchableOmitted)
             return;
 
         var parts = new List<string>();
         if (fetchableOmitted)
-            parts.Add("Fetch an omitted tier on its own, unbudgeted: --mode=context --tier=<category> "
-                      + "--symbol=<anchor symbolId> [--cursor=<next_cursor>].");
-        if (nonFetchableOmitted.Count > 0)
-            parts.Add("Sections not served by --tier ("
-                      + string.Join(", ", nonFetchableOmitted)
-                      + ") were dropped to fit the budget; re-run with a larger --content-budget to retain them.");
+            parts.Add("Fetch an omitted tier for this anchor on its own, unbudgeted, and follow next_cursor for further pages.");
+        if (nonFetchableOmitted)
+            parts.Add("Sections not served by a tier fetch were dropped to fit the budget; request a larger content budget to retain them.");
 
         capsule.InclusionReasons["omitted_tiers_budget_exhausted"] = string.Join(" ", parts);
     }
@@ -191,10 +187,10 @@ internal static class CapsuleBudgetEnforcer
     /// </summary>
     internal static int Measure(ContextCapsule capsule)
     {
-        return MeasureChars(capsule) / ContextAssembler.CharsPerToken;
+        return (int)(MeasureChars(capsule) / ContextAssembler.CharsPerToken);
     }
 
-    private static int MeasureChars(ContextCapsule capsule)
+    private static long MeasureChars(ContextCapsule capsule)
     {
         var chars = SourceChars(capsule.Anchor.Source);
         chars += SectionSourceChars(capsule.Contracts);
@@ -233,14 +229,14 @@ internal static class CapsuleBudgetEnforcer
 
         var keepsMarker = allowed >= SourceTruncationMarker.Length;
         var contentChars = keepsMarker ? allowed - SourceTruncationMarker.Length : allowed;
-        capsule.Anchor.Source = string.Concat(source.AsSpan(0, contentChars), keepsMarker ? SourceTruncationMarker : string.Empty);
+        capsule.Anchor.Source = string.Concat(PageByteCap.Prefix(source, contentChars), keepsMarker ? SourceTruncationMarker : string.Empty);
         return true;
     }
 
     private static int AllowedAnchorChars(ContextCapsule capsule, int budget)
     {
         var otherChars = MeasureChars(capsule) - capsule.Anchor.Source.Length;
-        return Math.Max(budget * ContextAssembler.CharsPerToken - otherChars, 0);
+        return (int)Math.Clamp(3L * budget + 2 - otherChars, 0, int.MaxValue);
     }
 
     /// <summary>
@@ -255,17 +251,17 @@ internal static class CapsuleBudgetEnforcer
             capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
 
-    private static int SourceChars(string? text)
+    private static long SourceChars(string? text)
     {
         return (text ?? string.Empty).Length;
     }
 
-    private static int SectionSourceChars(IEnumerable<CapsuleItem> items)
+    private static long SectionSourceChars(IEnumerable<CapsuleItem> items)
     {
-        return items.Sum(static item => item.Source?.Length ?? 0);
+        return items.Sum(static item => (long)ContextAssembler.ItemChars(item));
     }
 
-    private static int SerializedChars<T>(T value)
+    private static long SerializedChars<T>(T value)
     {
         return JsonSerializer.Serialize(value, SectionOptions).Length;
     }
@@ -410,7 +406,7 @@ internal static class CapsuleBudgetEnforcer
     private static CapsuleItem BoundItemSource(CapsuleItem item, int maxChars)
     {
         var source = item.Source!;
-        var bounded = string.Concat(source.AsSpan(0, maxChars - SourceTruncationMarker.Length), SourceTruncationMarker);
+        var bounded = string.Concat(PageByteCap.Prefix(source, maxChars - SourceTruncationMarker.Length), SourceTruncationMarker);
         return item.WithSource(bounded);
     }
 

@@ -4,7 +4,8 @@
 `surrounding_source` tier of a context capsule, inherited dispatch
 candidates in `direct_callees`, project-wide binding loss warnings in
 capsule uncertainties and the order in which capsule candidates are
-selected. The extractor, the database schema, the
+selected. Capsule content also has one shared character cost, source cuts
+keep text intact, and the budget recovery reason is surface-neutral. The extractor, the database schema, the
 CLI/MCP contract and the output schema do not change in these corrections.
 No index run is needed.
 
@@ -100,6 +101,33 @@ inside a collector by kind, symbol IDs and description.
 Suggested verification entries sort by normalized project path, then full
 ID, with a full-suite entry first when present. No stored edge order
 changes, and tier pages return the same order as the capsule.
+
+### One content cost, intact source cuts and a surface-neutral recovery reason
+
+Tier selection charged an item with no source 160 characters. The final
+budget measure charged it nothing, and each item was rounded to tokens on
+its own. Three source-less items cost 159 tokens at selection and 160 in
+the final measure.
+
+Both passes now use one item character cost: the source length, or 160
+characters when an item has no source. The anchor counts its source length,
+and each substantive section counts its compact JSON length with nulls
+omitted. The summed characters are divided by three once, so a budget of N
+tokens admits up to 3N+2 counted characters.
+
+Anchor and tier-item source cuts could separate a surrogate pair and emit
+half of a character that needs two UTF-16 code units. Cuts now keep the
+pair whole or drop it. The truncation marker counts inside the
+800-character tier cap and inside the anchor allowance, so a cut never
+lengthens a source.
+
+`inclusion_reasons["omitted_tiers_budget_exhausted"]` no longer contains CLI
+flags. It states that an omitted tier can be fetched for this anchor,
+following `next_cursor`, on the CLI and over MCP, and it names a larger
+content budget for sections that no tier fetch serves. The CLI summary
+still offers `--tier=` because printed CLI text is CLI-only. A
+`depth_bounded`, `unresolved` or `unmodeled_construct` record gets no fetch
+offer from this reason.
 
 ## Versions
 

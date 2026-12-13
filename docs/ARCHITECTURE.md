@@ -287,7 +287,12 @@ removes their last in-scope occurrence. MediatR warnings use the final
 scope. A wrapper pattern also qualifies if a `Handles` edge touches the
 effective anchor scope or a surviving item carries that edge kind.
 
-Budgeting: `--content-budget` bounds content tokens; over the budget, the capsule
+Budgeting: `--content-budget` bounds content tokens. Counted characters are the
+anchor source length, each item's source length (160 characters for an item with
+no source) and the compact ignore-null JSON length of each substantive section.
+Both passes sum the characters in wide integers and divide by three once, so
+budget B admits up to 3B+2 counted characters; tier selection reserves three
+characters per reserved token of that admission for the non-tier sections. Over the budget, the capsule
 keeps the first three incoming or outgoing paths whole, in witness-path order,
 and drops the rest (`summarized`), never cutting a path; tiers are included in
 priority order (greedy-prefix) until the budget is exhausted; omitted tiers
@@ -299,7 +304,12 @@ registered-implementations tier when an unmodeled registration form exists.
 `depth_bounded` is used by the second-degree tier when the hop limit is below
 two. The tier is not examined then, so the reason is neither a proved absence
 nor a binding loss.
-Individual tiers can be refetched with `--tier=<name>`.
+Individual tiers can be fetched on their own. The capsule's recovery reason
+states this in surface-neutral terms (an omitted tier, this anchor,
+`next_cursor`); CLI flags appear only in CLI output, and non-tier sections
+name a larger content budget as their recovery. Source cuts keep surrogate
+pairs whole, and the truncation marker counts inside the per-item cap and
+inside the anchor allowance.
 
 Every capsule records its origin at the top level (`snapshot_id`,
 `tool_version`, `output_schema_version`) and is written atomically, so a

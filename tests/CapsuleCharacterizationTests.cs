@@ -606,15 +606,22 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
                 kv => kv.Key == "omitted_tiers_budget_exhausted");
 
             var template = budgetedCapsule.InclusionReasons["omitted_tiers_budget_exhausted"];
-            Assert.Contains("--mode=context --tier=<category> --symbol=<anchor symbolId>", template);
+            Assert.Contains("omitted tier", template, StringComparison.Ordinal);
+            Assert.Contains("this anchor", template, StringComparison.Ordinal);
+            Assert.Contains("next_cursor", template, StringComparison.Ordinal);
+            Assert.DoesNotContain("--tier=", template, StringComparison.Ordinal);
+            Assert.DoesNotContain("--symbol=", template, StringComparison.Ordinal);
+            Assert.DoesNotContain("--cursor=", template, StringComparison.Ordinal);
+            Assert.DoesNotContain("--content-budget", template, StringComparison.Ordinal);
+            Assert.DoesNotContain("--mode=", template, StringComparison.Ordinal);
 
             var hasNonFetchable = budgetedCapsule.OmittedTiers.Any(e =>
                 e.Reason == "budget_exhausted" &&
                 !ContextAssembler.TierNames.Contains(e.Category, StringComparer.Ordinal));
             if (hasNonFetchable)
-                Assert.Contains("larger --content-budget", template);
+                Assert.Contains("larger content budget", template, StringComparison.Ordinal);
             else
-                Assert.DoesNotContain("larger --content-budget", template);
+                Assert.DoesNotContain("larger content budget", template, StringComparison.Ordinal);
 
             var page = ContextAssembler.BuildTierPage(
                 store, store, store, snapshotId, SymbolId.Parse(targetId),
@@ -627,6 +634,10 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             Assert.Equal(
                 expectedIds.Take(budgetedCapsule.DirectCallers.Count),
                 budgetedCapsule.DirectCallers.Select(i => i.SymbolId));
+
+            var summary = await CliModeRunner.RunAsync("context", [
+                $"--symbol={targetId}", "--content-budget=1", "--output=summary", $"--output-dir={TestDir}"]);
+            Assert.Contains("omitted: direct_callers (budget_exhausted) : fetch with --tier=direct_callers", summary);
         }
         finally
         {
@@ -1110,6 +1121,163 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         Assert.StartsWith(nearCapSource[..700], near.Source, StringComparison.Ordinal);
     }
 
+    private static CapsuleItem BudgeterItem(string id, string? source) =>
+        new(id, nameof(IndexedSymbolKind.Method), id, Provenance.CompilerProved, "Calls", source);
+
+    [Fact]
+    public void ContentMeasure_Charges160CharsForEachSourceLessItem()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), string.Empty))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        capsule.DirectCallers.Add(BudgeterItem("M:Null", null));
+        capsule.DirectCallers.Add(BudgeterItem("M:Empty", string.Empty));
+        capsule.DirectCallers.Add(BudgeterItem("M:NullAgain", null));
+
+        // 480 item characters plus 24 section characters (eight empty containers at
+        // 2 characters each, topology and completeness null at 4 each): 504 / 3 = 168.
+        Assert.Equal(168, CapsuleBudgetEnforcer.Measure(capsule));
+    }
+
+    [Fact]
+    public void ContentMeasure_AnchorBoundary_Allows3BPlus2Chars()
+    {
+        static ContextCapsule CapsuleWithAnchorChars(int chars) =>
+            new(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), new string('a', chars)))
+            {
+                Topology = null,
+                Completeness = null
+            };
+
+        // 24 section characters: a budget of 100 allows 302 counted characters in all.
+        Assert.Equal(100, CapsuleBudgetEnforcer.Measure(CapsuleWithAnchorChars(278)));
+        Assert.Equal(101, CapsuleBudgetEnforcer.Measure(CapsuleWithAnchorChars(279)));
+    }
+
+    [Fact]
+    public void TierBudgeter_SumsItemCharsBeforeDividingByThree()
+    {
+        static int AppliedTotal(params CapsuleItem[] items)
+        {
+            var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), string.Empty));
+            return ContextBudgeter.Apply(capsule, [new FixedTierBuilder("direct_callers", items)], 1000, 0,
+                new BindingObservation(false, false, false, false));
+        }
+
+        Assert.Equal(53, AppliedTotal(BudgeterItem("M:Null", null)));
+        Assert.Equal(160, AppliedTotal(BudgeterItem("M:Null", null), BudgeterItem("M:Empty", string.Empty), BudgeterItem("M:NullAgain", null)));
+        Assert.Equal(1, AppliedTotal(BudgeterItem("M:First", "ab"), BudgeterItem("M:Second", "cd")));
+    }
+
+    [Fact]
+    public void TierBudgeter_BudgetBAdmits3BPlus2ItemChars()
+    {
+        static (ContextCapsule Capsule, int Total) ApplyItems(int budget, int anchorChars, params CapsuleItem[] items)
+        {
+            var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), string.Empty));
+            var total = ContextBudgeter.Apply(capsule, [new FixedTierBuilder("direct_callers", items)], budget, anchorChars,
+                new BindingObservation(false, false, false, false));
+            return (capsule, total);
+        }
+
+        var fits = ApplyItems(53, 0, BudgeterItem("M:First", new string('a', 80)), BudgeterItem("M:Second", new string('b', 81)));
+        Assert.Equal(2, fits.Capsule.DirectCallers.Count);
+        Assert.Equal(53, fits.Total);
+
+        var over = ApplyItems(53, 0, BudgeterItem("M:First", new string('a', 80)), BudgeterItem("M:Second", new string('b', 82)));
+        Assert.Single(over.Capsule.DirectCallers);
+        Assert.Equal(26, over.Total);
+
+        var anchoredFits = ApplyItems(53, 100, BudgeterItem("M:Only", new string('a', 61)));
+        Assert.Single(anchoredFits.Capsule.DirectCallers);
+        Assert.Equal(53, anchoredFits.Total);
+
+        var anchoredOver = ApplyItems(53, 100, BudgeterItem("M:Only", new string('a', 62)));
+        Assert.Empty(anchoredOver.Capsule.DirectCallers);
+        Assert.Equal(33, anchoredOver.Total);
+    }
+
+    [Fact]
+    public void SourceBound_TierItemCut_KeepsSurrogatePairWholeInside800Chars()
+    {
+        var source = new string('x', 759) + "\U0001F600" + new string('y', 2000);
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public void A() {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        ContextAssembler.AddTierToCapsule(capsule, "direct_callers",
+            [BudgeterItem("M:Long", source)]);
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 400, ContextAssembler.TierNames);
+
+        var kept = Assert.Single(capsule.DirectCallers);
+        Assert.Equal(799, kept.Source!.Length);
+        Assert.EndsWith("source truncated by token budget …", kept.Source, StringComparison.Ordinal);
+        _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(kept.Source);
+    }
+
+    [Fact]
+    public void AnchorBound_MarkerCase_KeepsSurrogatePairWhole()
+    {
+        var source = "aaa" + "\U0001F600" + new string('x', 1000);
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), source))
+        {
+            Topology = null,
+            Completeness = null
+        };
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 22, ContextAssembler.TierNames);
+
+        Assert.Equal("aaa\n// … source truncated by token budget …", capsule.Anchor.Source);
+        _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(capsule.Anchor.Source);
+    }
+
+    [Fact]
+    public void AnchorBound_JustShortOfMarker_KeepsSurrogatePairWhole()
+    {
+        var source = new string('a', 35) + "\U0001F600" + "b" + new string('x', 1000);
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), source))
+        {
+            Topology = null,
+            Completeness = null
+        };
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 20, ContextAssembler.TierNames);
+
+        Assert.Equal(new string('a', 35) + "\U0001F600" + "b", capsule.Anchor.Source);
+        _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(capsule.Anchor.Source);
+    }
+
+    [Fact]
+    public void CapsuleCutPrefix_At39Chars_KeepsSurrogatePairWhole()
+    {
+        var text = new string('a', 38) + "\U0001F600" + "tail";
+        Assert.Equal(new string('a', 38), PageByteCap.Prefix(text, 39));
+        Assert.Equal(new string('a', 38) + "\U0001F600", PageByteCap.Prefix(text, 40));
+    }
+
+    [Fact]
+    public void ArtifactEstimate_MatchesWholeSerialization_InBothFormats()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "ab"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        capsule.DirectCallers.Add(BudgeterItem("M:B", "cd"));
+
+        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, CapsuleDeliveryFormat.Indented);
+        Assert.Equal(ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Indented).Length / 3,
+            capsule.EstimatedArtifactTokens);
+
+        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, CapsuleDeliveryFormat.Compact);
+        Assert.Equal(ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Compact).Length / 3,
+            capsule.EstimatedArtifactTokens);
+    }
+
     [Fact]
     public void TrimOrder_FollowsD64()
     {
@@ -1164,12 +1332,11 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
     }
 
     /// <summary>
-    ///     Pins the contract introduced by the T6 framing fix: tier selection must
-    ///     not treat a source-less (path-only) item as free, while source-bearing
-    ///     items and the anchor pass keep their original estimates.
+    ///     Pins the one item character cost: a source-less item counts 160 characters
+    ///     in tier selection and in the final measure, never zero.
     /// </summary>
     [Fact]
-    public void EstimateTokens_ChargesFramingForPathOnlyItems()
+    public void ItemCharCost_UsesSourceLengthOr160ForSourceLessItems()
     {
         var pathOnly = new CapsuleItem(
             "T:System.IDisposable|System.Runtime, Version=10.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a",
@@ -1178,9 +1345,16 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             "compiler_proved",
             "Implements",
             null);
-        Assert.True(ContextAssembler.EstimateTokens(pathOnly) > 0,
-            "A source-less (path-only) item must not be estimated as free: tier selection "
-            + "would otherwise let a path-heavy tier leapfrog a source-bearing tier.");
+        Assert.Equal(160, ContextAssembler.ItemChars(pathOnly));
+
+        var emptySource = new CapsuleItem(
+            "T:System.IDisposable|System.Runtime",
+            nameof(IndexedSymbolKind.Type),
+            "System.IDisposable",
+            "compiler_proved",
+            "Implements",
+            string.Empty);
+        Assert.Equal(160, ContextAssembler.ItemChars(emptySource));
 
         const string source = "public int UsedByCaller(int x) => x;";
         var withSource = new CapsuleItem(
@@ -1190,32 +1364,21 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             "compiler_proved",
             "Calls",
             source);
-        // CLI_REFERENCE.md "estimated_tokens": characters / 3. The source is 36 characters: 36 / 3 = 12.
-        Assert.Equal(12, ContextAssembler.EstimateTokens(withSource));
+        Assert.Equal(36, ContextAssembler.ItemChars(withSource));
 
-        // The anchor pass keeps the string overload: a null anchor source stays 0
-        // (the anchor carries no JSON framing).
         Assert.Equal(0, ContextAssembler.EstimateTokens((string?)null));
     }
 
     /// <summary>
-    ///     REGRESSION test for the T6 framing fix (commit 286f72a): a path-heavy
-    ///     tier must not leapfrog a source-bearing tier at the selection boundary.
-    ///     The selection boundary is exercised through <see cref="ContextBudgeter.Apply" />
-    ///     directly (the exact code T6 changed at ContextBudgeter.cs:37,50) with a
-    ///     source-bearing tier first and a path-only tier second, at a budget that
-    ///     admits the source tier plus half the path-only framing charge (40/2). The
-    ///     path-only tier fits under the old 0-cost estimate (anchor + source tier + 0)
-    ///     but not under the new 40-token-per-item estimate, so pre-T6 it was admitted
-    ///     for free and post-T6 it is truncated while the source tier survives.
-    ///     This deliberately does not run the full <c>ResolveAndAssemble</c> pipeline:
-    ///     CapsuleBudgetEnforcer's retained floor (the omitted_tiers_* recovery
-    ///     instruction, ~150-195 tokens at CharsPerToken 3 for a capsule with budget_exhausted tiers)
-    ///     exceeds the budgeter's path-tier exclusion window (anchor + source tier +
-    ///     40 at most), so at every budget where the path tier is excluded the
-    ///     enforcer also clears the source tier — the selection difference T6 makes is
-    ///     not observable in the final artifact. The boundary assertion therefore pins
-    ///     the selection stage, which is the layer T6 changed.
+    ///     A path-heavy tier must not leapfrog a source-bearing tier at the selection
+    ///     boundary. The selection boundary is exercised through
+    ///     <see cref="ContextBudgeter.Apply" /> directly with a source-bearing tier
+    ///     first and a source-less tier second. The budget admits 260 characters
+    ///     (3x86+2): the anchor and source tier (200 characters) fit, the 160-character
+    ///     source-less item does not. This deliberately does not run the full
+    ///     <c>ResolveAndAssemble</c> pipeline, where the enforcer's retained floor
+    ///     would also clear the source tier at this budget; the boundary assertion
+    ///     therefore pins the selection stage.
     /// </summary>
     [Fact]
     public void PathHeavyTier_DoesNotLeapfrogSourceTier_AtSelectionBoundary()
@@ -1224,7 +1387,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             "T:TestProject.ExternalContract|TestProject",
             "TestProject.ExternalContract",
             nameof(IndexedSymbolKind.Type),
-            new string('a', 100)); // anchor cost = 25 tokens
+            new string('a', 100));
 
         var sourceItem = new CapsuleItem(
             "M:TestProject.LeapfrogCaller.CallAnchor()|TestProject",
@@ -1232,10 +1395,8 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             "TestProject.LeapfrogCaller.CallAnchor",
             "compiler_proved",
             "Calls",
-            new string('b', 100)); // source tier cost = 25 tokens
+            new string('b', 100));
 
-        // Path-only item: no source. Pre-T6 this estimated at 0 tokens; post-T6
-        // it is charged PathOnlyFramingChars / CharsPerToken = 53 tokens.
         var pathItem = new CapsuleItem(
             "T:System.IDisposable|System.Runtime",
             nameof(IndexedSymbolKind.Type),
@@ -1245,22 +1406,14 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             null);
 
         var capsule = new ContextCapsule(anchor);
-        var anchorCost = ContextAssembler.EstimateTokens(anchor.Source);
-        var sourceTierCost = ContextAssembler.EstimateTokens(sourceItem);
-        // Boundary budget: anchor + source tier + 20, less than the 53-token
-        // path-only framing charge. PathOnlyFramingChars is the deciding factor:
-        // the path tier fits at anchor + source tier + 0 (old estimate) but not
-        // at + 53.
-        var budget = anchorCost + sourceTierCost + 20;
-
         ContextBudgeter.Apply(
             capsule,
             [
                 new FixedTierBuilder("direct_callers", sourceItem),
                 new FixedTierBuilder("contracts", pathItem)
             ],
-            budget,
-            anchorCost,
+            86,
+            anchor.Source.Length,
             new BindingObservation(false, false, false, false));
 
         // The source-bearing tier (higher priority) is admitted at the boundary...

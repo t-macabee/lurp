@@ -122,7 +122,7 @@ internal sealed class ContextAssembler
         var nonTierReserve = Math.Min(Budget / 4, 500);
         var tiers = GetTierBuilders(context);
         var runningTotal = ContextBudgeter.Apply(capsule, tiers, Budget - nonTierReserve,
-            EstimateTokens(anchor.Source), observation);
+            anchor.Source.Length, observation);
         cancellationToken.ThrowIfCancellationRequested();
         capsule.EstimatedTokens = runningTotal;
 
@@ -170,11 +170,11 @@ internal sealed class ContextAssembler
         //
         // The instruction is composed by CapsuleBudgetEnforcer from the omissions the
         // tier budgeter and this trim pass actually recorded, stamped before every
-        // measured estimate so its own cost is always counted. It promises
-        // --tier=<category> only for the tier-builder tiers the CLI can serve; sections
-        // that are budget-governed but not fetchable (likely_change_sites,
-        // affected_public_surfaces) are named with the only honest recovery: re-running
-        // with a larger --content-budget.
+        // measured estimate so its own cost is always counted. It names fetchable
+        // tiers, the anchor and next_cursor in surface-neutral terms; CLI flags stay
+        // in CLI output only. Sections that are budget-governed but not fetchable
+        // (likely_change_sites, affected_public_surfaces) state a larger content
+        // budget as the recovery.
 
         var reachability = new ImpactReachability(EdgeStore, SnapshotId, DeclarationStore);
         var incoming = reachability.Trace(SymbolId.Value, ImpactDirection.Upstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
@@ -473,26 +473,14 @@ internal sealed class ContextAssembler
     }
 
     /// <summary>
-    ///     Estimates the token cost of one tier item, charging a small framing
-    ///     constant for path-only items that carry no source. The anchor pass
-    ///     keeps the string overload (a null anchor source costs nothing: the
-    ///     anchor carries no JSON framing), but tier selection must not treat a
-    ///     source-less item as free — a path-heavy tier would otherwise leapfrog
-    ///     a source-bearing tier at the selection boundary.
+    ///     The one item character cost both budget passes charge: the source length,
+    ///     or 160 characters for an item with no source. Summed characters are
+    ///     divided by three once, never per item.
     /// </summary>
-    internal static int EstimateTokens(CapsuleItem item)
-    {
-        if (!string.IsNullOrEmpty(item.Source))
-            return item.Source!.Length / CharsPerToken;
+    internal const int SourceLessItemChars = 160;
 
-        // Framing estimate for a path-only item: path + FQN + provenance +
-        // edge_kind + coordinates + inclusion_reason, matching the JSON
-        // envelope emitted by CapsuleBudgetEnforcer's serializer. Keep the
-        // constant conservative so it bounds tier selection without
-        // starving low-priority tiers that legitimately carry small sources.
-        const int PathOnlyFramingChars = 160; // ~53 tokens
-        return PathOnlyFramingChars / CharsPerToken;
-    }
+    internal static int ItemChars(CapsuleItem item) =>
+        string.IsNullOrEmpty(item.Source) ? SourceLessItemChars : item.Source.Length;
 
     public static ContextCapsule ResolveAndAssemble(IEdgeStore edgeStore, IDeclarationStore declarationStore, ContextLookup lookup, ContextAssemblyOptions options, IBindingIncompletenessStore? bindingIncompletenessStore = null,
         SqliteIndexStore? snapshotStore = null, ISemanticDiffStore? semanticDiffStore = null, CancellationToken cancellationToken = default)

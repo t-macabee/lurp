@@ -453,7 +453,7 @@ Assemble a context capsule for a symbol or source location.
 | `--file=<path>` | Yes* | Source file path (use with `--line`). |
 | `--line=<n>` | Yes* | Line number in the source file. |
 | `--intent=<inspect\|modify\|diagnose>` | No | Intent hint for assembly (default: `inspect`). |
-| `--content-budget=<n>` | No | Token budget for capsule content (default: 8000, or 16000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted: a type's callee/caller tiers scale with member fan-out, so the default is kind-aware. An explicit `--content-budget=` is always honored as-is). Even at 16000, a large type anchor can still exhaust the budget before its lowest-priority tiers are reached (typically `relevant_tests` and `second_degree_context`). That is not a failure to budget away: refetch those tiers on their own with `--tier=`, e.g. `lurp --mode=context --symbol=<symbol-id> --tier=relevant_tests` (see `--tier=` below). Reported as `estimated_tokens`: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, verification, likely change sites, affected public surfaces, inclusion reasons). `uncertainties` is appended after this pass, so it is not counted and is never trimmed. Per-item identity/provenance framing is navigation metadata and is not counted, so the emitted file is larger than `estimated_tokens`: size a context window from `estimated_artifact_tokens`. Over-budget capsules first keep only the first whole paths and bound item source (recorded as `summarized`), then clear the lowest-priority sections greedily (`budget_exhausted`); `suggested_verification` is measured and can be cleared this way, while `uncertainties` is not. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
+| `--content-budget=<n>` | No | Token budget for capsule content (default: 8000, or 16000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted: a type's callee/caller tiers scale with member fan-out, so the default is kind-aware. An explicit `--content-budget=` is always honored as-is). Even at 16000, a large type anchor can still exhaust the budget before its lowest-priority tiers are reached (typically `relevant_tests` and `second_degree_context`). That is not a failure to budget away: refetch those tiers on their own with `--tier=`, e.g. `lurp --mode=context --symbol=<symbol-id> --tier=relevant_tests` (see `--tier=` below). Reported as `estimated_tokens`: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, verification, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length, so a budget of N allows up to 3N+2 counted characters. `uncertainties` is appended after this pass, so it is not counted and is never trimmed. Per-item identity/provenance framing is navigation metadata and is not counted, so the emitted file is larger than `estimated_tokens`: size a context window from `estimated_artifact_tokens`. Over-budget capsules first keep only the first whole paths and bound item source (recorded as `summarized`), then clear the lowest-priority sections greedily (`budget_exhausted`); `suggested_verification` is measured and can be cleared this way, while `uncertainties` is not. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
 | `--max-hops=<n>` | No | Maximum graph hops to expand (default: 3). |
 | `--scope=<label>` | No | Logical scope label recorded on the anchor (default: the symbol ID). |
 | `--affected-project=<name>` | No | Repeatable. A project affected by the change. May be repeated. |
@@ -551,7 +551,9 @@ A capsule delivers each piece of source once.
 - If the budget then cuts the anchor source, the anchor no longer delivers
   the siblings that were left out. The `surrounding_source` record (`empty` or
   `unresolved`) then becomes `budget_exhausted`, and
-  `inclusion_reasons["omitted_tiers_budget_exhausted"]` names `--tier=`.
+  `inclusion_reasons["omitted_tiers_budget_exhausted"]` states that an omitted
+  tier can be fetched for this anchor, following `next_cursor`. The CLI
+  summary adds the `--tier=` form.
   `inclusion_reasons["omitted_tiers_unresolved"]` stays only while another
   record is `unresolved`.
 - `--tier=surrounding_source` (CLI) and `tier=surrounding_source` (MCP) carry
@@ -563,10 +565,13 @@ A capsule reports two different numbers, and they are not interchangeable:
 
 | Field | What it measures | Use it for |
 |---|---|---|
-| `estimated_tokens` | **Content only**: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, suggested verification, likely change sites, affected public surfaces, inclusion reasons). Per-item identity/provenance framing (symbol IDs, fully-qualified names, edge kinds, provenance, coordinates) is navigation metadata and is not counted. | Understanding what `--content-budget` bounded. This is the budget basis. |
+| `estimated_tokens` | **Content only**: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, suggested verification, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once, rounding down: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length with nulls omitted, so a budget of N allows up to 3N+2 counted characters. Per-item identity/provenance framing (symbol IDs, fully-qualified names, edge kinds, provenance, coordinates) is navigation metadata and is not counted. | Understanding what `--content-budget` bounded. This is the budget basis. |
 | `estimated_artifact_tokens` | The **whole delivered capsule** (serialized length ÷ 3), framing included. The CLI measures the indented capsule file. `lurp_context` measures the compact capsule JSON inside `content[0].text`. | Sizing a context window. |
 
 Both numbers are a model-neutral, character-based size hint (characters ÷ 3).
+`estimated_tokens` divides its summed counted characters by three once, so
+rounding happens a single time for the whole capsule, and
+`estimated_artifact_tokens` divides the whole serialized length by three.
 They are not a token count for any model: Lurp does not know which model reads
 the capsule and ships no tokenizer. The divisor 3 was chosen once, from
 measurements on eNoteV2 capsules (whole file, characters per token): OpenAI
@@ -623,10 +628,16 @@ with no document path covers its whole project. If Lurp cannot recover that
 project's documents, the loss also makes the anchor documents unobservable.
 Assembly names match without regard to case.
 
-Both `budget_exhausted` shapes are recovered the same way: refetch that one tier
-unbudgeted with `--tier=<category>` (see `inclusion_reasons["omitted_tiers_budget_exhausted"]`,
-which is retained in the capsule even when budget pressure clears every other
-inclusion reason).
+Both `budget_exhausted` shapes are recovered the same way: fetch that one tier
+on its own, unbudgeted (CLI `--tier=<category>`, MCP `tier=<category>`), and
+follow `next_cursor` for further pages. The capsule's
+`inclusion_reasons["omitted_tiers_budget_exhausted"]` states this in
+surface-neutral terms — an omitted tier, this anchor, `next_cursor` — with no
+CLI flags, and it is retained even when budget pressure clears every other
+inclusion reason. The omitted tier itself is the `omitted_tiers` record for
+the category. Sections that no tier fetch serves state a larger content
+budget as their recovery there too (CLI `--content-budget`, MCP
+`content_budget`).
 
 `depth_bounded` is recovered differently. Re-run with `--max-hops` of two or
 more. Fetching `second_degree_context` at the same hop limit returns the same

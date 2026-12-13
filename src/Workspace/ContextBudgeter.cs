@@ -6,11 +6,13 @@ namespace Lurp.Workspace;
 
 internal static class ContextBudgeter
 {
-    internal static int Apply(ContextCapsule capsule, IEnumerable<IContextTierBuilder> tiers, int budget, int runningTotal, BindingObservation observation)
+    internal static int Apply(ContextCapsule capsule, IEnumerable<IContextTierBuilder> tiers, int budget, int anchorChars, BindingObservation observation)
     {
         var truncatedCategories = new List<string>();
         var omittedTiers = new List<TruncationEntry>();
-        var budgetExhausted = runningTotal > budget;
+        var admissionChars = 3L * budget + 2;
+        var runningChars = (long)anchorChars;
+        var budgetExhausted = runningChars > admissionChars;
 
         foreach (var tier in tiers)
         {
@@ -29,11 +31,11 @@ internal static class ContextBudgeter
                 continue;
             }
 
-            var tierCost = items.Sum(ContextAssembler.EstimateTokens);
-            if (runningTotal + tierCost <= budget)
+            var tierChars = items.Sum(static item => (long)ContextAssembler.ItemChars(item));
+            if (runningChars + tierChars <= admissionChars)
             {
                 ContextAssembler.AddTierToCapsule(capsule, tier.Name, items);
-                runningTotal += tierCost;
+                runningChars += tierChars;
                 continue;
             }
 
@@ -42,15 +44,15 @@ internal static class ContextBudgeter
             // first item that cannot fit.
             foreach (var item in items)
             {
-                var itemCost = ContextAssembler.EstimateTokens(item);
-                if (runningTotal + itemCost > budget)
+                var itemChars = (long)ContextAssembler.ItemChars(item);
+                if (runningChars + itemChars > admissionChars)
                 {
                     budgetExhausted = true;
                     break;
                 }
 
                 ContextAssembler.AddTierToCapsule(capsule, tier.Name, [item]);
-                runningTotal += itemCost;
+                runningChars += itemChars;
             }
 
             truncatedCategories.Add(tier.Name);
@@ -60,6 +62,6 @@ internal static class ContextBudgeter
         capsule.Truncated = truncatedCategories.Count > 0;
         capsule.TruncatedCategories = truncatedCategories;
         capsule.OmittedTiers = omittedTiers;
-        return runningTotal;
+        return (int)(runningChars / ContextAssembler.CharsPerToken);
     }
 }

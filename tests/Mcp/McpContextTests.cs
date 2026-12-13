@@ -340,6 +340,35 @@ public sealed class McpContextTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Context_BudgetRecoveryIsSurfaceNeutral_AndTierFetchReturnsTheTier()
+    {
+        await IndexFixtureAndGetSnapshot();
+        var (session, tool) = CreateSessionTool();
+        await using (session)
+        {
+            using var budgeted = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", content_budget: 1));
+            var capsule = budgeted.RootElement.GetProperty("capsule");
+            Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
+                entry => entry.GetProperty("category").GetString() == "direct_callers"
+                         && entry.GetProperty("reason").GetString() == "budget_exhausted");
+            var recovery = capsule.GetProperty("inclusion_reasons")
+                .GetProperty("omitted_tiers_budget_exhausted").GetString()!;
+            Assert.Contains("omitted tier", recovery, StringComparison.Ordinal);
+            Assert.Contains("this anchor", recovery, StringComparison.Ordinal);
+            Assert.Contains("next_cursor", recovery, StringComparison.Ordinal);
+            Assert.DoesNotContain("--tier=", recovery, StringComparison.Ordinal);
+            Assert.DoesNotContain("--content-budget", recovery, StringComparison.Ordinal);
+            Assert.DoesNotContain("--mode=", recovery, StringComparison.Ordinal);
+
+            using var tierPage = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers"));
+            var page = tierPage.RootElement.GetProperty("tier_page");
+            Assert.Equal("direct_callers", page.GetProperty("tier").GetString());
+            Assert.Contains(page.GetProperty("items").EnumerateArray(),
+                item => item.GetProperty("fully_qualified_name").GetString()!.Contains("Caller", StringComparison.Ordinal));
+        }
+    }
+
     // Covers the entry check only: it passes with or without the token forwarded into assembly.
     [Fact]
     public async Task Context_PreCancelledToken_Throws()
