@@ -118,6 +118,7 @@ internal sealed class EdgeOperationsStore
 
             using var insertSession = new EdgeInsertSession(_connection, transaction, snapshotId);
             using var siteSession = new SiteWriteSession(_connection, transaction);
+            using var mergeSession = new ExistingEdgeMergeSession(_connection, transaction);
 
             var existing = FetchExistingEdges(snapshotId, collapsed, transaction);
             var mergedEdges = new List<long>(existing.Count);
@@ -127,9 +128,9 @@ internal sealed class EdgeOperationsStore
                 if (existing.TryGetValue(key, out var edgeId))
                 {
                     if (edge.TypeArgumentsJson != null || edge.ReceiverTypeConstraintsJson != null)
-                        MergePayloads(transaction, edgeId, edge);
+                        mergeSession.MergePayloads(edgeId, edge);
                     if (edge.SourceDocumentPath == null)
-                        PromoteUnlocatedWinner(transaction, edgeId, edge);
+                        mergeSession.PromoteUnlocatedWinner(edgeId, edge);
                     mergedEdges.Add(edgeId);
                 }
                 else
@@ -193,58 +194,6 @@ internal sealed class EdgeOperationsStore
         }
 
         return existing;
-    }
-
-    private void MergePayloads(SqliteTransaction transaction, long edgeId, EdgeRecord edge)
-    {
-        using var command = _connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            SELECT type_arguments_json, receiver_type_constraints_json FROM edges WHERE edge_id = @edgeId;
-            """;
-        command.Parameters.AddWithValue("@edgeId", edgeId);
-
-        string? typeArguments;
-        string? constraints;
-        using (var reader = command.ExecuteReader())
-        {
-            reader.Read();
-            typeArguments = reader.IsDBNull(0) ? null : reader.GetString(0);
-            constraints = reader.IsDBNull(1) ? null : reader.GetString(1);
-        }
-
-        var mergedTypeArguments = EdgeMerge.MergeTypeArguments(typeArguments, edge.TypeArgumentsJson);
-        var mergedConstraints = EdgeMerge.MergeReceiverTypeConstraints(constraints, edge.ReceiverTypeConstraintsJson);
-        if (mergedTypeArguments == typeArguments && mergedConstraints == constraints)
-            return;
-
-        command.CommandText = """
-            UPDATE edges
-            SET type_arguments_json = @typeArguments, receiver_type_constraints_json = @constraints
-            WHERE edge_id = @edgeId;
-            """;
-        command.Parameters.AddWithValue("@typeArguments", (object?)mergedTypeArguments ?? DBNull.Value);
-        command.Parameters.AddWithValue("@constraints", (object?)mergedConstraints ?? DBNull.Value);
-        command.ExecuteNonQuery();
-    }
-
-    private void PromoteUnlocatedWinner(SqliteTransaction transaction, long edgeId, EdgeRecord edge)
-    {
-        using var command = _connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            UPDATE edges
-            SET provenance = @provenance, extractor_version = @version, is_cross_generated = @crossGenerated,
-                source_document_path = NULL, source_start_line = NULL, source_start_column = NULL,
-                source_end_line = NULL, source_end_column = NULL
-            WHERE edge_id = @edgeId AND @rank > lurp_provenance_rank(provenance);
-            """;
-        command.Parameters.AddWithValue("@edgeId", edgeId);
-        command.Parameters.AddWithValue("@provenance", (object?)edge.Provenance ?? DBNull.Value);
-        command.Parameters.AddWithValue("@version", (object?)edge.ExtractorVersion ?? DBNull.Value);
-        command.Parameters.AddWithValue("@crossGenerated", edge.IsCrossGenerated);
-        command.Parameters.AddWithValue("@rank", EdgeMerge.ProvenanceRank(edge.Provenance));
-        command.ExecuteNonQuery();
     }
 
     private void ProjectEvidence(SqliteTransaction transaction, IReadOnlyCollection<long> edgeIds,
@@ -323,6 +272,119 @@ internal sealed class EdgeOperationsStore
         }
 
         public void Dispose() => _insertCmd.Dispose();
+    }
+
+    private sealed class ExistingEdgeMergeSession : IDisposable
+    {
+        private readonly SqliteCommand _readCmd;
+        private readonly SqliteCommand _updateCmd;
+        private readonly SqliteCommand _promoteCmd;
+        private readonly SqliteParameter _readEdgeId;
+        private readonly SqliteParameter _updateEdgeId;
+        private readonly SqliteParameter _updateTypeArguments;
+        private readonly SqliteParameter _updateConstraints;
+        private readonly SqliteParameter _promoteEdgeId;
+        private readonly SqliteParameter _promoteProvenance;
+        private readonly SqliteParameter _promoteVersion;
+        private readonly SqliteParameter _promoteCrossGenerated;
+        private readonly SqliteParameter _promoteRank;
+        private bool _readPrepared;
+        private bool _updatePrepared;
+        private bool _promotePrepared;
+
+        public ExistingEdgeMergeSession(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            _readCmd = connection.CreateCommand();
+            _readCmd.Transaction = transaction;
+            _readCmd.CommandText = """
+                SELECT type_arguments_json, receiver_type_constraints_json FROM edges WHERE edge_id = @edgeId;
+                """;
+            _readEdgeId = _readCmd.Parameters.Add("@edgeId", SqliteType.Integer);
+
+            _updateCmd = connection.CreateCommand();
+            _updateCmd.Transaction = transaction;
+            _updateCmd.CommandText = """
+                UPDATE edges
+                SET type_arguments_json = @typeArguments, receiver_type_constraints_json = @constraints
+                WHERE edge_id = @edgeId;
+                """;
+            _updateTypeArguments = _updateCmd.Parameters.Add("@typeArguments", SqliteType.Text);
+            _updateConstraints = _updateCmd.Parameters.Add("@constraints", SqliteType.Text);
+            _updateEdgeId = _updateCmd.Parameters.Add("@edgeId", SqliteType.Integer);
+
+            _promoteCmd = connection.CreateCommand();
+            _promoteCmd.Transaction = transaction;
+            _promoteCmd.CommandText = """
+                UPDATE edges
+                SET provenance = @provenance, extractor_version = @version, is_cross_generated = @crossGenerated,
+                    source_document_path = NULL, source_start_line = NULL, source_start_column = NULL,
+                    source_end_line = NULL, source_end_column = NULL
+                WHERE edge_id = @edgeId AND @rank > lurp_provenance_rank(provenance);
+                """;
+            _promoteProvenance = _promoteCmd.Parameters.Add("@provenance", SqliteType.Text);
+            _promoteVersion = _promoteCmd.Parameters.Add("@version", SqliteType.Text);
+            _promoteCrossGenerated = _promoteCmd.Parameters.Add("@crossGenerated", SqliteType.Integer);
+            _promoteEdgeId = _promoteCmd.Parameters.Add("@edgeId", SqliteType.Integer);
+            _promoteRank = _promoteCmd.Parameters.Add("@rank", SqliteType.Integer);
+        }
+
+        public void MergePayloads(long edgeId, EdgeRecord edge)
+        {
+            if (!_readPrepared)
+            {
+                _readCmd.Prepare();
+                _readPrepared = true;
+            }
+
+            _readEdgeId.Value = edgeId;
+            string? typeArguments;
+            string? constraints;
+            using (var reader = _readCmd.ExecuteReader())
+            {
+                reader.Read();
+                typeArguments = reader.IsDBNull(0) ? null : reader.GetString(0);
+                constraints = reader.IsDBNull(1) ? null : reader.GetString(1);
+            }
+
+            var mergedTypeArguments = EdgeMerge.MergeTypeArguments(typeArguments, edge.TypeArgumentsJson);
+            var mergedConstraints = EdgeMerge.MergeReceiverTypeConstraints(constraints, edge.ReceiverTypeConstraintsJson);
+            if (mergedTypeArguments == typeArguments && mergedConstraints == constraints)
+                return;
+
+            if (!_updatePrepared)
+            {
+                _updateCmd.Prepare();
+                _updatePrepared = true;
+            }
+
+            _updateEdgeId.Value = edgeId;
+            _updateTypeArguments.Value = (object?)mergedTypeArguments ?? DBNull.Value;
+            _updateConstraints.Value = (object?)mergedConstraints ?? DBNull.Value;
+            _updateCmd.ExecuteNonQuery();
+        }
+
+        public void PromoteUnlocatedWinner(long edgeId, EdgeRecord edge)
+        {
+            if (!_promotePrepared)
+            {
+                _promoteCmd.Prepare();
+                _promotePrepared = true;
+            }
+
+            _promoteEdgeId.Value = edgeId;
+            _promoteProvenance.Value = (object?)edge.Provenance ?? DBNull.Value;
+            _promoteVersion.Value = (object?)edge.ExtractorVersion ?? DBNull.Value;
+            _promoteCrossGenerated.Value = edge.IsCrossGenerated ? 1 : 0;
+            _promoteRank.Value = EdgeMerge.ProvenanceRank(edge.Provenance);
+            _promoteCmd.ExecuteNonQuery();
+        }
+
+        public void Dispose()
+        {
+            _readCmd.Dispose();
+            _updateCmd.Dispose();
+            _promoteCmd.Dispose();
+        }
     }
 
     private sealed class SiteWriteSession : IDisposable

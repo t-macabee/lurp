@@ -958,4 +958,225 @@ public sealed class EdgeWritePathTests : IDisposable
             EdgeMerge.ProvenanceRank("global_implementation_relation") < EdgeMerge.ProvenanceRank(Provenance.RuntimeUnknown),
             "Capsule grade global_implementation_relation must rank below runtime_unknown.");
     }
+
+    [Fact]
+    public void SaveEdges_ExistingKeys_MixedPayloadsAndUnlocatedEvidence_MergeAsHandListed()
+    {
+        using var store = OpenStore();
+
+        store.SaveEdges(SnapshotId,
+        [
+            MakeEdge("s-ident", "tgt", "MayDispatchTo", Provenance.CompilerProved, """[["TA"]]""", """[["R1"]]""", 10, 10),
+            MakeEdge("s-union", "tgt", "MayDispatchTo", Provenance.CompilerProved, """[["TA"]]""", """[["R1"]]""", 10, 10),
+            MakeEdge("s-nulls", "tgt", "MayDispatchTo", Provenance.CompilerProved, """[["TA"]]""", """[["R1"]]""", 10, 10),
+            MakeEdge("s-strong", "tgt", "Calls", Provenance.NameCandidate, sourceStartLine: 10, sourceEndLine: 10),
+            MakeEdge("s-weak", "tgt", "Calls", Provenance.CompilerProved, sourceStartLine: 10, sourceEndLine: 10),
+            MakeEdge("s-equal", "tgt", "Calls", Provenance.CompilerProved, sourceStartLine: 10, sourceEndLine: 10),
+            MakeEdge("s-strong-ev", "tgt", "Calls", Provenance.NameCandidate, sourceStartLine: 10, sourceEndLine: 10)
+        ]);
+
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE payload_update_log (source_symbol_id TEXT NOT NULL);
+                CREATE TRIGGER payload_update_counter
+                AFTER UPDATE OF type_arguments_json, receiver_type_constraints_json ON edges
+                BEGIN
+                  INSERT INTO payload_update_log (source_symbol_id)
+                  SELECT source_symbol_id FROM edges WHERE edge_id = NEW.edge_id;
+                END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        store.SaveEdges(SnapshotId,
+        [
+            MakeEdge("s-ident", "tgt", "MayDispatchTo", Provenance.CompilerProved, """[["TA"]]""", """[["R1"]]""", 20, 20),
+            MakeEdge("s-union", "tgt", "MayDispatchTo", Provenance.Possible, """[["TB"]]""", """[["R2"]]""", 1, 1),
+            MakeEdge("s-nulls", "tgt", "MayDispatchTo", Provenance.NameCandidate, null, null, 99, 99),
+            MakeSiteEdge("s-strong", "tgt", "Calls", Provenance.CompilerProved, null, null, null, null, null, "2.0.0", true),
+            MakeSiteEdge("s-weak", "tgt", "Calls", Provenance.NameCandidate, null, null, null, null, null, "2.0.0", true),
+            MakeSiteEdge("s-equal", "tgt", "Calls", Provenance.CompilerProved, null, null, null, null, null, "2.0.0", true),
+            MakeSiteEdge("s-strong-ev", "tgt", "Calls", Provenance.CompilerProved, null, null, null, null, null, "2.0.0", true),
+            MakeSiteEdge("s-strong-ev", "tgt", "Calls", Provenance.Possible, "src/Test.cs", 5, 0, 5, 5, "1.5.0")
+        ]);
+
+        var bySource = store.GetEdges(SnapshotId).ToDictionary(edge => edge.SourceSymbolId);
+
+        var ident = bySource["s-ident"];
+        Assert.Equal("""[["TA"]]""", ident.TypeArgumentsJson);
+        Assert.Equal("""[["R1"]]""", ident.ReceiverTypeConstraintsJson);
+        Assert.Equal(Provenance.CompilerProved, ident.Provenance);
+        Assert.Equal("src/Test.cs", ident.SourceDocumentPath);
+        Assert.Equal(10, ident.SourceStartLine);
+        Assert.Equal(
+            [("src/Test.cs", 10, 1, 10, 10), ("src/Test.cs", 20, 1, 20, 10)],
+            ReadSites(store, SnapshotId, "s-ident", "tgt", "MayDispatchTo"));
+
+        var union = bySource["s-union"];
+        Assert.Equal("""[["TA"],["TB"]]""", union.TypeArgumentsJson);
+        Assert.Equal("""[["R1"],["R2"]]""", union.ReceiverTypeConstraintsJson);
+        Assert.Equal(Provenance.CompilerProved, union.Provenance);
+        Assert.Equal(10, union.SourceStartLine);
+        Assert.Equal(
+            [("src/Test.cs", 10, 1, 10, 10)],
+            ReadSites(store, SnapshotId, "s-union", "tgt", "MayDispatchTo"));
+        Assert.Equal(
+            [(Provenance.CompilerProved, "src/Test.cs", 10), (Provenance.Possible, "src/Test.cs", 1)],
+            ReadEvidence("s-union", "tgt", "MayDispatchTo"));
+
+        var nulls = bySource["s-nulls"];
+        Assert.Equal("""[["TA"]]""", nulls.TypeArgumentsJson);
+        Assert.Equal("""[["R1"]]""", nulls.ReceiverTypeConstraintsJson);
+        Assert.Equal(Provenance.CompilerProved, nulls.Provenance);
+        Assert.Equal(10, nulls.SourceStartLine);
+        Assert.Equal(
+            [(Provenance.CompilerProved, "src/Test.cs", 10), (Provenance.NameCandidate, "src/Test.cs", 99)],
+            ReadEvidence("s-nulls", "tgt", "MayDispatchTo"));
+
+        var strong = bySource["s-strong"];
+        Assert.Equal(Provenance.CompilerProved, strong.Provenance);
+        Assert.Equal("2.0.0", strong.ExtractorVersion);
+        Assert.True(strong.IsCrossGenerated);
+        Assert.Null(strong.SourceDocumentPath);
+        Assert.Null(strong.SourceStartLine);
+        Assert.Empty(ReadSites(store, SnapshotId, "s-strong", "tgt", "Calls"));
+        Assert.Equal(
+            [(Provenance.NameCandidate, "src/Test.cs", 10)],
+            ReadEvidence("s-strong", "tgt", "Calls"));
+
+        var weak = bySource["s-weak"];
+        Assert.Equal(Provenance.CompilerProved, weak.Provenance);
+        Assert.Equal("1.0.0", weak.ExtractorVersion);
+        Assert.False(weak.IsCrossGenerated);
+        Assert.Equal("src/Test.cs", weak.SourceDocumentPath);
+        Assert.Equal(10, weak.SourceStartLine);
+        Assert.Equal(
+            [("src/Test.cs", 10, 1, 10, 10)],
+            ReadSites(store, SnapshotId, "s-weak", "tgt", "Calls"));
+
+        var equal = bySource["s-equal"];
+        Assert.Equal(Provenance.CompilerProved, equal.Provenance);
+        Assert.Equal("1.0.0", equal.ExtractorVersion);
+        Assert.False(equal.IsCrossGenerated);
+        Assert.Equal(10, equal.SourceStartLine);
+
+        var strongEv = bySource["s-strong-ev"];
+        Assert.Equal(Provenance.CompilerProved, strongEv.Provenance);
+        Assert.Equal("2.0.0", strongEv.ExtractorVersion);
+        Assert.True(strongEv.IsCrossGenerated);
+        Assert.Null(strongEv.SourceDocumentPath);
+        Assert.Empty(ReadSites(store, SnapshotId, "s-strong-ev", "tgt", "Calls"));
+        Assert.Equal(
+            [(Provenance.NameCandidate, "src/Test.cs", 10), (Provenance.Possible, "src/Test.cs", 5)],
+            ReadEvidence("s-strong-ev", "tgt", "Calls"));
+
+        var updateCounts = new Dictionary<string, int>();
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT source_symbol_id, COUNT(*) FROM payload_update_log GROUP BY source_symbol_id;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                updateCounts[reader.GetString(0)] = reader.GetInt32(1);
+        }
+
+        Assert.Equal(1, updateCounts.GetValueOrDefault("s-union"));
+        Assert.Equal(0, updateCounts.GetValueOrDefault("s-ident"));
+        Assert.Equal(0, updateCounts.GetValueOrDefault("s-nulls"));
+        Assert.Equal(0, updateCounts.GetValueOrDefault("s-strong"));
+        Assert.Equal(0, updateCounts.GetValueOrDefault("s-weak"));
+        Assert.Equal(0, updateCounts.GetValueOrDefault("s-equal"));
+        Assert.Equal(0, updateCounts.GetValueOrDefault("s-strong-ev"));
+    }
+
+    [Fact]
+    public void SaveEdges_FailingPayloadUpdate_RollsBackEarlierMerges()
+    {
+        using var store = OpenStore();
+
+        store.SaveEdges(SnapshotId,
+        [
+            MakeEdge("r1", "tgt", "MayDispatchTo", Provenance.CompilerProved, """[["TA"]]""", """[["R1"]]""", 10, 10),
+            MakeEdge("r2", "tgt", "MayDispatchTo", Provenance.CompilerProved, """[["TA"]]""", """[["R1"]]""", 10, 10)
+        ]);
+
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TRIGGER fail_boom_payload_update
+                BEFORE UPDATE OF type_arguments_json ON edges
+                WHEN NEW.type_arguments_json LIKE '%BOOM%'
+                BEGIN
+                  SELECT RAISE(ABORT, 'boom-payload');
+                END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Throws<SqliteException>(() => store.SaveEdges(SnapshotId,
+        [
+            MakeEdge("r1", "tgt", "MayDispatchTo", Provenance.Possible, """[["TB"]]""", """[["R2"]]""", 1, 1),
+            MakeEdge("r2", "tgt", "MayDispatchTo", Provenance.Possible, """[["BOOM"]]""", """[["R9"]]""", 1, 1)
+        ]));
+
+        var bySource = store.GetEdges(SnapshotId).ToDictionary(edge => edge.SourceSymbolId);
+        Assert.Equal(2, bySource.Count);
+        foreach (var source in new[] { "r1", "r2" })
+        {
+            Assert.Equal("""[["TA"]]""", bySource[source].TypeArgumentsJson);
+            Assert.Equal("""[["R1"]]""", bySource[source].ReceiverTypeConstraintsJson);
+            Assert.Equal(Provenance.CompilerProved, bySource[source].Provenance);
+            Assert.Equal(10, bySource[source].SourceStartLine);
+            Assert.Equal(
+                [("src/Test.cs", 10, 1, 10, 10)],
+                ReadSites(store, SnapshotId, source, "tgt", "MayDispatchTo"));
+        }
+    }
+
+    [Fact]
+    public void SaveEdges_ManyExistingDuplicates_ReusesMergeCommands()
+    {
+        using var store = OpenStore();
+        const int count = 1000;
+
+        static List<EdgeRecord> Seeds(string prefix, int n) => Enumerable.Range(0, n)
+            .Select(i => MakeEdge($"{prefix}{i}", "tgt", "Calls", Provenance.NameCandidate,
+                typeArgs: """[["TA"]]""", sourceStartLine: 10, sourceEndLine: 10))
+            .ToList();
+
+        static List<EdgeRecord> Merges(string prefix, int n) => Enumerable.Range(0, n)
+            .Select(i => new EdgeRecord
+            {
+                SourceSymbolId = $"{prefix}{i}",
+                TargetSymbolId = "tgt",
+                Kind = "Calls",
+                Provenance = Provenance.CompilerProved,
+                TypeArgumentsJson = """[["TB"]]""",
+                ExtractorVersion = "2.0.0",
+                IsCrossGenerated = true
+            })
+            .ToList();
+
+        store.SaveEdges(SnapshotId, Seeds("warm-", 50));
+        store.SaveEdges(SnapshotId, Merges("warm-", 50));
+        store.SaveEdges(SnapshotId, Seeds("warm2-", 50));
+        store.SaveEdges(SnapshotId, Merges("warm2-", 50));
+
+        store.SaveEdges(SnapshotId, Seeds("alloc-", count));
+        var merges = Merges("alloc-", count);
+        var allocated = AllocationProbe.Measure(() => store.SaveEdges(SnapshotId, merges));
+
+        Assert.True(allocated < 8_700_000, $"allocated bytes for 1000 existing merges: {allocated}");
+        Assert.Equal(count, store.GetEdges(SnapshotId).Count(edge =>
+            edge.SourceSymbolId.StartsWith("alloc-", StringComparison.Ordinal)
+            && edge.TypeArgumentsJson == """[["TA"],["TB"]]"""
+            && edge.Provenance == Provenance.CompilerProved
+            && edge.SourceDocumentPath == null));
+    }
 }
