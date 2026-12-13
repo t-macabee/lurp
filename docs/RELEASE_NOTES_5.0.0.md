@@ -250,6 +250,20 @@ the capsule text itself stays surface-neutral). The reason is charged before
 each fit check, including the final anchor cut, so a capsule never stops one
 cut early on a stale estimate or ends over budget on its own hint.
 
+### `pin-snapshot` validates `--output=` when `--json` is given
+
+`--mode=pin-snapshot --clear --json --output=jsonl` used to succeed and remove
+the pin. The `--json` alias skipped the `--output=` check, so an unsupported
+output changed storage instead of failing.
+
+`pin-snapshot` now checks `--output=` first and applies `--json` only after the
+check passes. `--json` with `--output=jsonl` or an unknown value now fails with
+the same error as the same `--output=` value without `--json`, and no pin
+changes. This covers setting a pin, `--clear`, and `--snapshot=latest`.
+Supported combinations keep their meaning: `summary` by default, JSON for
+`--json` or `--output=json`, and JSON when `--json` accompanies
+`--output=summary`.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

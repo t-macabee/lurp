@@ -85,6 +85,91 @@ public sealed class PinSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void PinSnapshot_JsonAliasWithUnsupportedOutput_ThrowsAndLeavesPinUnchanged()
+    {
+        var dir = IndexedDirFixture.Create(2, stalePin: false, out _, out var snapshot);
+        try
+        {
+            PinSnapshotHandler.Run([$"--output-dir={dir}", $"--snapshot={snapshot}"], new CapturingOutputSink());
+            Assert.Equal(snapshot, PinnedSnapshotIdIn(dir));
+
+            var jsonlControl = Assert.Throws<CliExitException>(() => PinSnapshotHandler.Run(
+                [$"--output-dir={dir}", "--clear", "--output=jsonl"], new CapturingOutputSink()));
+            Assert.Equal(1, jsonlControl.ExitCode);
+            Assert.Contains("jsonl is not supported", jsonlControl.Message);
+
+            var bananaControl = Assert.Throws<CliExitException>(() => PinSnapshotHandler.Run(
+                [$"--output-dir={dir}", "--clear", "--output=banana"], new CapturingOutputSink()));
+            Assert.Equal(1, bananaControl.ExitCode);
+            Assert.Contains("--output must be one of: summary, json", bananaControl.Message);
+
+            string[][] rejected =
+            [
+                [$"--output-dir={dir}", "--clear", "--json", "--output=jsonl"],
+                [$"--output-dir={dir}", $"--snapshot={snapshot}", "--json", "--output=jsonl"],
+                [$"--output-dir={dir}", "--snapshot=latest", "--json", "--output=jsonl"],
+                [$"--output-dir={dir}", "--clear", "--json", "--output=banana"],
+            ];
+            foreach (var args in rejected)
+            {
+                var ex = Assert.Throws<CliExitException>(() => PinSnapshotHandler.Run(args, new CapturingOutputSink()));
+                Assert.Equal(1, ex.ExitCode);
+                Assert.Equal(args.Contains("--output=banana") ? bananaControl.Message : jsonlControl.Message, ex.Message);
+                Assert.Equal(snapshot, PinnedSnapshotIdIn(dir));
+            }
+        }
+        finally
+        {
+            TestDatabase.DeleteDirectory(dir);
+        }
+    }
+
+    [Fact]
+    public void PinSnapshot_OutputModes_RenderSummaryOrJsonAsBefore()
+    {
+        var dir = IndexedDirFixture.Create(2, stalePin: false, out _, out var snapshot);
+        try
+        {
+            var summaryPin = new CapturingOutputSink();
+            PinSnapshotHandler.Run([$"--output-dir={dir}", $"--snapshot={snapshot}"], summaryPin);
+            Assert.StartsWith($"Pinned snapshot {snapshot}", summaryPin.Stdout, StringComparison.Ordinal);
+            Assert.Equal(snapshot, PinnedSnapshotIdIn(dir));
+
+            var aliasPin = new CapturingOutputSink();
+            PinSnapshotHandler.Run([$"--output-dir={dir}", $"--snapshot={snapshot}", "--json"], aliasPin);
+            using (var doc = JsonDocument.Parse(aliasPin.Stdout))
+                Assert.Equal(snapshot, doc.RootElement.GetProperty("pinned_snapshot_id").GetString());
+
+            var explicitPin = new CapturingOutputSink();
+            PinSnapshotHandler.Run([$"--output-dir={dir}", $"--snapshot={snapshot}", "--output=json"], explicitPin);
+            using (var doc = JsonDocument.Parse(explicitPin.Stdout))
+                Assert.Equal(snapshot, doc.RootElement.GetProperty("pinned_snapshot_id").GetString());
+
+            var aliasPlusSummary = new CapturingOutputSink();
+            PinSnapshotHandler.Run([$"--output-dir={dir}", $"--snapshot={snapshot}", "--json", "--output=summary"], aliasPlusSummary);
+            using (var doc = JsonDocument.Parse(aliasPlusSummary.Stdout))
+                Assert.Equal(snapshot, doc.RootElement.GetProperty("pinned_snapshot_id").GetString());
+
+            var latestClear = new CapturingOutputSink();
+            PinSnapshotHandler.Run([$"--output-dir={dir}", "--snapshot=latest", "--json"], latestClear);
+            using (var doc = JsonDocument.Parse(latestClear.Stdout))
+            {
+                Assert.Equal("cleared", doc.RootElement.GetProperty("status").GetString());
+                Assert.True(doc.RootElement.GetProperty("cleared").GetBoolean());
+            }
+            Assert.Null(PinnedSnapshotIdIn(dir));
+
+            var summaryClear = new CapturingOutputSink();
+            PinSnapshotHandler.Run([$"--output-dir={dir}", "--clear", "--output=summary"], summaryClear);
+            Assert.Contains("No pin was set. Effective latest remains:", summaryClear.Stdout);
+        }
+        finally
+        {
+            TestDatabase.DeleteDirectory(dir);
+        }
+    }
+
+    [Fact]
     public void PinnedOlderSnapshot_IsEffectiveLatest()
     {
         using var store = CreateStore();

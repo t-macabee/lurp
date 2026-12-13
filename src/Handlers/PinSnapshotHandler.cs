@@ -8,7 +8,8 @@ internal static class PinSnapshotHandler
     public static void Run(string[] args, IOutputSink output)
     {
         // Parsed before the database check, so a bad --output= fails the same way whatever the database state (B70).
-        var asJson = args.Contains("--json") || HandlerBootstrap.ParseOutputMode(args, allowJsonl: false, defaultMode: OutputMode.Summary) == OutputMode.Json;
+        var parsedMode = HandlerBootstrap.ParseOutputMode(args, allowJsonl: false, defaultMode: OutputMode.Summary);
+        var asJson = parsedMode == OutputMode.Json || args.Contains("--json");
 
         var outputDirArg = HandlerBootstrap.ResolveOutputDir(args, output, Environment.GetEnvironmentVariable);
         var dbPath = Path.Combine(Path.GetFullPath(outputDirArg), "index.db");

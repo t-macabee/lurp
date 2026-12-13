@@ -910,6 +910,7 @@ Pin which snapshot reads use by default when `--snapshot=` is omitted. Non-destr
 
 Behavior:
 
+- Output is validated before the database is opened. `--output=` accepts `summary` and `json` only; `jsonl` and unknown values are usage errors and change no pin. `--json` is an alias for `--output=json` and applies only after that validation passes, so `--json --output=jsonl` fails with the same error as `--output=jsonl` alone. With neither flag the output is `summary`; `--json` together with `--output=summary` emits JSON.
 - Pin is per-workspace (stored as one row per `workspace_id` in `snapshot_pins`: `pinned_snapshot_id`, `pinned_at_utc`, `previous_pinned_snapshot_id`). A database can hold more than one workspace (two solutions indexed into one output folder). Reads then use the most recently set pin whose snapshot is complete, and `--clear` removes every pin.
 - When a pin is active, every read mode that defaults to "latest" (`search`, `grep`, `find-symbol`, `get-symbol`, `get-source`, `outline`, `navigate`, `diagnostics`, `get-annotations`, `impact`, `context`, `dead-candidates`, `timings`, `annotate/retract-annotation`) resolves `null`/`latest` to the pinned ID. Explicit `--snapshot=<id>` still bypasses the pin.
 - A read command that finds a pin on a snapshot that is not complete uses the latest snapshot and prints `WARNING: pinned snapshot '<id>' is not complete; …` to stderr.
