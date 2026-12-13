@@ -29,13 +29,12 @@ internal sealed class RefreshTool
         {
             var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
 
-            if (!string.IsNullOrEmpty(snapshot_id))
-                _session.RequirePinnedSnapshot(snapshot_id);
+            var oldSnapshotId = _session.PinnedSnapshotId;
 
             using var store = _session.OpenReadStore(cancellationToken);
             try
             {
-                var oldSnapshotId = _session.PinnedSnapshotId;
+                McpSessionContext.RequirePinnedSnapshot(store, snapshot_id, oldSnapshotId);
                 var latest = store.GetLatestSnapshotId() ?? oldSnapshotId;
                 var changed = !string.Equals(oldSnapshotId, latest, StringComparison.Ordinal);
 

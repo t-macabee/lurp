@@ -145,17 +145,8 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
         if (!string.Equals(status, SnapshotStatusValues.Complete, StringComparison.Ordinal))
             throw new InvalidOperationException($"snapshot '{snapshotId}' has status '{status}' and cannot be pinned. Only snapshots with status 'complete' can be pinned.");
 
-        var stalePinnedSnapshotId = ClearStalePinCore(null, transaction);
+        var stalePinnedSnapshotId = ClearStalePinCore(workspaceId, transaction);
         var previousPinnedSnapshotId = GetPinnedSnapshot(workspaceId, transaction)?.PinnedSnapshotId;
-
-        string? previousPinned;
-        using (var cmd = _connection.CreateCommand())
-        {
-            cmd.Transaction = transaction;
-            cmd.CommandText = "SELECT pinned_snapshot_id FROM snapshot_pins WHERE workspace_id = @workspaceId;";
-            cmd.Parameters.AddWithValue("@workspaceId", workspaceId);
-            previousPinned = cmd.ExecuteScalar() as string;
-        }
 
         using (var upsert = _connection.CreateCommand())
         {
@@ -171,7 +162,7 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
             upsert.Parameters.AddWithValue("@workspaceId", workspaceId);
             upsert.Parameters.AddWithValue("@pinnedSnapshotId", snapshotId);
             upsert.Parameters.AddWithValue("@pinnedAtUtc", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            upsert.Parameters.AddWithValue("@previousPinnedSnapshotId", (object?)previousPinned ?? DBNull.Value);
+            upsert.Parameters.AddWithValue("@previousPinnedSnapshotId", (object?)previousPinnedSnapshotId ?? DBNull.Value);
             upsert.ExecuteNonQuery();
         }
 

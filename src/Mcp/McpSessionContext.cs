@@ -396,10 +396,11 @@ internal sealed class McpSessionContext : IAsyncDisposable
         CancellationToken cancellationToken) =>
         RunTool(() =>
         {
-            var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
+            var snapshotId = PinnedSnapshotId;
             var store = OpenReadStore(cancellationToken);
             try
             {
+                RequirePinnedSnapshot(store, requestedSnapshotId, snapshotId);
                 RequireReadablePin(store, snapshotId);
                 return body(store, snapshotId);
             }
@@ -426,10 +427,11 @@ internal sealed class McpSessionContext : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
+            var snapshotId = PinnedSnapshotId;
             var store = await OpenReadStoreAsync(cancellationToken);
             try
             {
+                RequirePinnedSnapshot(store, requestedSnapshotId, snapshotId);
                 RequireReadablePin(store, snapshotId);
                 return await body(store, snapshotId);
             }
@@ -458,40 +460,14 @@ internal sealed class McpSessionContext : IAsyncDisposable
     internal static bool IsLatestAlias(string? snapshotId) =>
         string.Equals(snapshotId, "latest", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    ///     Validates that <paramref name="requestedSnapshotId"/> matches the pinned snapshot.
-    ///     Returns the pinned snapshot id when valid, otherwise throws <see cref="McpProtocolException"/> with <c>InvalidParams</c>.
-    ///     <c>latest</c> resolves to the session pin. To advance the pin, call <c>lurp_refresh</c> with an ack.
-    /// </summary>
-    public string RequirePinnedSnapshot(string? requestedSnapshotId)
+    internal static void RequirePinnedSnapshot(SqliteIndexStore store, string? requestedSnapshotId, string pinnedSnapshotId)
     {
-        var pinnedSnapshotId = PinnedSnapshotId;
         if (string.IsNullOrEmpty(requestedSnapshotId) || IsLatestAlias(requestedSnapshotId) ||
             string.Equals(requestedSnapshotId, pinnedSnapshotId, StringComparison.Ordinal))
-            return pinnedSnapshotId;
+            return;
 
-        using (var store = OpenReadStore())
-        {
-            bool exists;
-            try
-            {
-                exists = store.LoadSnapshotMetadata(requestedSnapshotId) != null;
-            }
-            catch (SqliteException)
-            {
-                DiscardReadStore(store);
-                RequireCurrentSchemaVersionAndInvalidateFreshness(store);
-                throw;
-            }
-            catch (OperationCanceledException)
-            {
-                DiscardReadStore(store);
-                throw;
-            }
-
-            if (!exists)
-                throw new McpProtocolException($"snapshot '{requestedSnapshotId}' not found.", McpErrorCode.InvalidParams);
-        }
+        if (store.LoadSnapshotMetadata(requestedSnapshotId) == null)
+            throw new McpProtocolException($"snapshot '{requestedSnapshotId}' not found.", McpErrorCode.InvalidParams);
 
         throw new McpProtocolException($"snapshot mismatch: session pinned to {pinnedSnapshotId}; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
     }
@@ -502,14 +478,18 @@ internal sealed class McpSessionContext : IAsyncDisposable
             throw new McpProtocolException($"pinned snapshot '{snapshotId}' no longer exists or is not complete; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
     }
 
-    public FreshnessStamp GetFreshness(SqliteIndexStore store, string snapshotId, CancellationToken cancellationToken = default)
+    private long? CurrentRentalGeneration(SqliteIndexStore store)
     {
-        long generation;
         lock (_poolLock)
-            generation = _readStoreGeneration;
-
-        return _freshnessCache.Get(store, snapshotId, generation, cancellationToken);
+            return store is PooledReadStore rental && rental.Generation == _readStoreGeneration && !_disposed
+                ? rental.Generation
+                : null;
     }
+
+    public FreshnessStamp GetFreshness(SqliteIndexStore store, string snapshotId, CancellationToken cancellationToken = default) =>
+        CurrentRentalGeneration(store) is long generation
+            ? _freshnessCache.Get(store, snapshotId, generation, cancellationToken)
+            : GetFreshnessBypassingCache(store, snapshotId, cancellationToken);
 
     public FreshnessStamp GetFreshnessBypassingCache(SqliteIndexStore store, string snapshotId, CancellationToken cancellationToken = default)
     {
@@ -522,31 +502,29 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
     internal CachedSemanticDiff GetCompleteDiff(SqliteIndexStore store, string fromSnapshotId, string toSnapshotId, CancellationToken cancellationToken)
     {
+        CachedSemanticDiff Compute()
+        {
+            var (changes, skippedComparisons) =
+                new SemanticDiffer(store, store, store).ComputeDiff(fromSnapshotId, toSnapshotId, cancellationToken: cancellationToken);
+            return new CachedSemanticDiff(changes.ToArray(), skippedComparisons);
+        }
+
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-
             var fromStamp = ReadBuildStampOrThrow(store, fromSnapshotId);
             var toStamp = ReadBuildStampOrThrow(store, toSnapshotId);
-            long generation;
-            lock (_poolLock)
-                generation = _readStoreGeneration;
 
-            var key = new DiffCacheKey(fromSnapshotId, toSnapshotId, fromStamp, toStamp, generation);
-            var result = _diffCache.GetOrCompute(key, () =>
-            {
-                var (changes, skippedComparisons) =
-                    new SemanticDiffer(store, store, store).ComputeDiff(fromSnapshotId, toSnapshotId, cancellationToken: cancellationToken);
-                return new CachedSemanticDiff(changes.ToArray(), skippedComparisons);
-            }, cancellationToken);
+            bool PairUnchanged() => store.GetSnapshotBuildStamp(fromSnapshotId) == fromStamp
+                && store.GetSnapshotBuildStamp(toSnapshotId) == toStamp;
+
+            var result = CurrentRentalGeneration(store) is long generation
+                ? _diffCache.GetOrCompute(new DiffCacheKey(fromSnapshotId, toSnapshotId, fromStamp, toStamp, generation),
+                    Compute, () => CurrentRentalGeneration(store) == generation && PairUnchanged(), cancellationToken)
+                : Compute();
 
             cancellationToken.ThrowIfCancellationRequested();
-            long currentGeneration;
-            lock (_poolLock)
-                currentGeneration = _readStoreGeneration;
-            if (currentGeneration == generation
-                && store.GetSnapshotBuildStamp(fromSnapshotId) == fromStamp
-                && store.GetSnapshotBuildStamp(toSnapshotId) == toStamp)
+            if (PairUnchanged())
                 return result;
         }
     }

@@ -78,6 +78,46 @@ public sealed class TextSearchStoreTests : IDisposable
         cmd4.ExecuteNonQuery();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Phase1B_ShortPageDoesNotDecodeUnusedVersionKeys(bool grep)
+    {
+        const int tail = 128;
+        const int width = 4096;
+        using var connection = TestDatabase.Open(_dbPath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys=OFF;";
+        command.ExecuteNonQuery();
+        foreach (var snap in new[] { "short", "long" })
+        {
+            for (var i = 0; i < tail + 2; i++)
+            {
+                var key = snap + i;
+                var suffix = i >= 2 && snap == "long" ? new string('x', width) : "";
+                InsertDoc(connection, $"{i:D4}.cs", "PreOrderItem", key, key + suffix, snapshotId: snap);
+            }
+        }
+
+        void Read(string snap)
+        {
+            if (grep)
+            {
+                var page = _store.SearchTextPage("Order", snap, 1, true, false, null);
+                Assert.Equal(tail + 2, page.TotalCount);
+                Assert.Equal("0000.cs", Assert.Single(page.Items).DocumentPath);
+            }
+            else
+                Assert.Equal("0000.cs", Assert.Single(_store.SearchSource("Order", snap, 1, true)).DocumentPath);
+        }
+
+        Read("short");
+        Read("long");
+        var baseline = AllocationProbe.Measure(() => Read("short"));
+        var actual = AllocationProbe.Measure(() => Read("long"));
+        Assert.True(actual - baseline < tail * width, $"Extra bytes for unused keys: {actual - baseline}");
+    }
+
     [Fact]
     public void Grep_FindsExactStringWithLineNumbers()
     {

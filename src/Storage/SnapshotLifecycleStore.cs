@@ -563,9 +563,10 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
         command.CommandText = """
             SELECT snapshot_id, built_at_utc, selected_at_utc
             FROM snapshots
-            WHERE snapshot_id = @snapshotId;
+            WHERE snapshot_id = @snapshotId AND status = @completeStatus AND built_at_utc IS NOT NULL;
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@completeStatus", SnapshotStatusValues.Complete);
         using var reader = command.ExecuteReader();
         if (!reader.Read())
             return null;

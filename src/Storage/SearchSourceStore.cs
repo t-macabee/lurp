@@ -119,8 +119,6 @@ internal sealed class SearchSourceStore
             var returnedPaths = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (docPath, documentVersionId) in keys)
             {
-                if (results.Count >= limit)
-                    break;
                 if (returnedPaths.Contains(docPath))
                     continue;
 
@@ -134,6 +132,8 @@ internal sealed class SearchSourceStore
 
                 var snippet = SnippetWindowBuilder.BuildWindow(content, matchIndex, query.Length, snippetTokens);
                 results.Add(new SourceSearchResult(docPath, snippet));
+                if (results.Count >= limit)
+                    break;
                 returnedPaths.Add(docPath);
             }
         }
@@ -141,7 +141,7 @@ internal sealed class SearchSourceStore
         return results;
     }
 
-    private List<(string DocumentPath, string DocumentVersionId)> ReadFallbackKeys(
+    private IEnumerable<(string DocumentPath, string DocumentVersionId)> ReadFallbackKeys(
         string snapshotId, bool includeGenerated, IEnumerable<string> excludedPaths, int minContentBytes)
     {
         using var command = _connection.CreateCommand();
@@ -150,11 +150,9 @@ internal sealed class SearchSourceStore
         command.Parameters.AddWithValue("@minContentBytes", minContentBytes);
         SqlIdList.Bind(command, "@excludedPaths", excludedPaths);
 
-        var keys = new List<(string DocumentPath, string DocumentVersionId)>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
-            keys.Add((reader.GetString(0), reader.GetString(1)));
-        return keys;
+            yield return (reader.GetString(0), reader.GetString(1));
     }
 
     private string? ReadFallbackContent(string documentVersionId)

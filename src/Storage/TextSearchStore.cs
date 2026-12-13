@@ -84,9 +84,6 @@ internal sealed class TextSearchStore
         var hasMore = false;
         foreach (var (path, documentVersionId) in keys)
         {
-            if (hasMore)
-                break;
-
             var (bytes, lineStartsJson) = ReadContent(documentVersionId);
             if (bytes is null)
                 continue;
@@ -144,6 +141,8 @@ internal sealed class TextSearchStore
                 var lineText = SourceLineMap.ExtractLineText(bytes, lineStarts, startLineIndex, documentVersionId);
                 results.Add(new TextSearchResult(path, startLine, startColumn, endLine, endColumn, lineText, offset));
             }
+            if (hasMore)
+                break;
         }
 
         string? nextCursor = null;
@@ -166,7 +165,7 @@ internal sealed class TextSearchStore
         return Convert.ToInt32(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private List<(string Path, string DocumentVersionId)> ReadCandidateKeys(
+    private IEnumerable<(string Path, string DocumentVersionId)> ReadCandidateKeys(
         string snapshotId, string query, bool includeGenerated, bool ignoreCase, TextSearchCursor? cursor)
     {
         using var cmd = _connection.CreateCommand();
@@ -176,13 +175,9 @@ internal sealed class TextSearchStore
         if (cursor != null)
             cmd.Parameters.AddWithValue("@cursorPath", cursor.LastDocumentPath);
 
-        var keys = new List<(string Path, string DocumentVersionId)>();
-        using (var reader = cmd.ExecuteReader())
-        {
-            while (reader.Read())
-                keys.Add((reader.GetString(0), reader.GetString(1)));
-        }
-        return keys;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            yield return (reader.GetString(0), reader.GetString(1));
     }
 
     private (byte[]? Bytes, string? LineStartsJson) ReadContent(string documentVersionId)

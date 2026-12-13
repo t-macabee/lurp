@@ -19,3 +19,4 @@ DefaultApplicationModelProvider.IsAction | ASP.NET Core API whose action rule th
 GlobalUsings.g.cs | file name that the SDK GenerateGlobalUsings target writes into a project's intermediate directory
 HttpRequest.ReadFromJsonAsync | ASP.NET Core API (Microsoft.AspNetCore.Http.HttpRequestJsonExtensions) that the Serialization adapter reads as a serializer entry point
 HttpResponse.WriteAsJsonAsync | ASP.NET Core API (Microsoft.AspNetCore.Http.HttpResponseJsonExtensions) that the Serialization adapter reads as a serializer entry point
+EnforceCodeStyleInBuild | MSBuild property of the .NET SDK that a target project can set to run code-style analysis at build time

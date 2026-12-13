@@ -10,6 +10,55 @@ namespace Lurp.Tests.Mcp;
 
 public sealed class McpPinningTests : IntegrationTestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Phase1B_RetiredRentalCannotPopulateCurrentCache(bool diff)
+    {
+        var id = await IndexFullAsync("GenerationProj", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace GenerationProj; public class A {}"
+        });
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], timeProvider: new FakeTimeProvider());
+        using var retired = session.OpenReadStore();
+        File.SetLastWriteTimeUtc(DbPath, File.GetLastWriteTimeUtc(DbPath).AddMinutes(-5));
+        using var current = session.OpenReadStore();
+        if (diff)
+        {
+            var previous = session.GetCompleteDiff(retired, id, id, CancellationToken.None);
+            var active = session.GetCompleteDiff(current, id, id, CancellationToken.None);
+            Assert.NotSame(previous, active);
+            Assert.Same(active, session.GetCompleteDiff(current, id, id, CancellationToken.None));
+            return;
+        }
+
+        Assert.Equal("fresh", session.GetFreshness(retired, id).State);
+        File.SetLastWriteTimeUtc(Path.Combine(Path.GetDirectoryName(SolutionPath)!, "src", "GenerationProj", "A.cs"), DateTime.UtcNow.AddMinutes(5));
+        var stamp = session.GetFreshness(current, id);
+        Assert.Equal("stale", stamp.State);
+        Assert.Equal(1, stamp.ChangedDocumentCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Phase1B_MismatchWaitHonorsCancellation(bool useAsync)
+    {
+        await IndexFullAsync("QueueProj", new Dictionary<string, string> { ["A.cs"] = "public class A {}" });
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"]);
+        using var first = session.OpenReadStore();
+        using var second = session.OpenReadStore();
+        using var cancellation = new CancellationTokenSource();
+        var pending = Task.Run(async () => useAsync
+            ? await session.RunReadToolAsync("other", (_, id) => Task.FromResult(id), cancellation.Token)
+            : session.RunReadTool("other", (_, id) => id, cancellation.Token));
+        var waiting = typeof(McpSessionContext).GetField("_waitingReadStores",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.True(SpinWait.SpinUntil(() => (int)waiting.GetValue(session)! == 1, TimeSpan.FromSeconds(10)));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
     [Fact]
     public async Task LatestAlias_ResolvesToPinnedSnapshot_AcrossReadToolsAndDiff()
     {

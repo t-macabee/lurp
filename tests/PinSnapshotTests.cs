@@ -53,6 +53,25 @@ public sealed class PinSnapshotTests : IDisposable
         store.MarkSnapshotComplete(id);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Phase1B_StalePinHistoryIsWorkspaceLocal(bool targetFirst)
+    {
+        using var store = CreateStore();
+        InsertSnapshot(store, "a", "ws-a", DateTime.UtcNow);
+        InsertSnapshot(store, "b", "ws-b", DateTime.UtcNow);
+        InsertSnapshot(store, "a2", "ws-a", DateTime.UtcNow);
+        store.SetPinnedSnapshot(targetFirst ? "a" : "b");
+        store.SetPinnedSnapshot(targetFirst ? "b" : "a");
+        ExecuteSql("UPDATE snapshots SET status = 'failed' WHERE snapshot_id IN ('a', 'b');");
+        var result = store.SetPinnedSnapshot("a2");
+        Assert.Null(result.PreviousPinnedSnapshotId);
+        Assert.Null(store.GetPinnedSnapshot("ws-a")!.PreviousPinnedSnapshotId);
+        Assert.Equal("a", result.StalePinnedSnapshotId);
+        Assert.Equal("b", store.GetStalePinnedSnapshotId("ws-b"));
+    }
+
     [Fact]
     public void PinSnapshot_SetAndClearJson_EmitTheSameKeySet()
     {

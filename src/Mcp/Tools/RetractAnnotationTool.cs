@@ -37,7 +37,7 @@ internal sealed class RetractAnnotationTool
                 throw new McpProtocolException("annotation_id must be a positive integer.", McpErrorCode.InvalidParams);
 
             var annotationId = annotation_id.Value;
-            var snapshotId = _session.RequirePinnedSnapshot(snapshot_id);
+            var snapshotId = _session.PinnedSnapshotId;
 
             // The session's read connections are read-only; retraction requires a
             // short-lived writable connection against the same DbPath and pin scope.
@@ -46,6 +46,7 @@ internal sealed class RetractAnnotationTool
             try
             {
                 HandlerBootstrap.RequireCurrentSchemaVersion(writable);
+                McpSessionContext.RequirePinnedSnapshot(writable, snapshot_id, snapshotId);
                 McpSessionContext.RequireReadablePin(writable, snapshotId);
                 bool deleted;
                 try

@@ -23,7 +23,14 @@ internal sealed class SessionDiffCache
     internal CachedSemanticDiff GetOrCompute(
         DiffCacheKey key,
         Func<CachedSemanticDiff> compute,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetOrCompute(key, compute, null, cancellationToken);
+
+    internal CachedSemanticDiff GetOrCompute(
+        DiffCacheKey key,
+        Func<CachedSemanticDiff> compute,
+        Func<bool>? canPublish,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(compute);
@@ -100,6 +107,7 @@ internal sealed class SessionDiffCache
                 cancellationToken.ThrowIfCancellationRequested();
                 var result = compute();
                 ArgumentNullException.ThrowIfNull(result);
+                var publish = canPublish?.Invoke() ?? true;
                 cancellationToken.ThrowIfCancellationRequested();
 
                 lock (_lock)
@@ -107,7 +115,7 @@ internal sealed class SessionDiffCache
                     if (ReferenceEquals(_inFlight, mine))
                         _inFlight = null;
 
-                    if (!_closed && epoch == _epoch)
+                    if (publish && !_closed && epoch == _epoch)
                         _entry = new CachedDiffEntry(key, result);
                 }
 
