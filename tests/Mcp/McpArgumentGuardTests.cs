@@ -70,6 +70,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     [InlineData("lurp_grep", """{"limit":1.0}""", "limit", "an integer")]
     [InlineData("lurp_grep", """{"limit":2147483648}""", "limit", "an integer")]
     [InlineData("lurp_retract_annotation", """{"annotation_id":9223372036854775808}""", "annotation_id", "an integer")]
+    [InlineData("lurp_index", """{"operation_id":"op","progress_offset":"5"}""", "progress_offset", "an integer")]
     [InlineData("lurp_grep", """{"ignore_case":1}""", "ignore_case", "a boolean")]
     [InlineData("lurp_diagnostics", """{"include_generated":"false"}""", "include_generated", "a boolean")]
     [InlineData("lurp_status", """{"documents":"a.cs"}""", "documents", "an array")]
@@ -156,6 +157,38 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
 
         Assert.Equal(0, server.Close(5000));
         Assert.DoesNotContain("JsonException", server.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Serve_IndexProgressOffset_AcceptsInt64BeyondInt32()
+    {
+        IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
+
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        using var arguments = JsonDocument.Parse("""{"operation_id":"no-such-op","progress_offset":2147483648}""");
+        var response = await server.Client.SendAsync("tools/call", new { name = "lurp_index", arguments = arguments.RootElement }, timeout);
+
+        Assert.Equal("unknown operation_id 'no-such-op'.", AssertToolError(response));
+        Assert.Equal(0, server.Close(5000));
+    }
+
+    [Fact]
+    public async Task Serve_IndexProgressOffset_OnStart_IsRejected()
+    {
+        IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
+
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        using var arguments = JsonDocument.Parse("""{"strategy":"full","progress_offset":0}""");
+        var response = await server.Client.SendAsync("tools/call", new { name = "lurp_index", arguments = arguments.RootElement }, timeout);
+
+        Assert.Equal("progress_offset requires an operation_id.", AssertToolError(response));
+        Assert.Equal(0, server.Close(5000));
     }
 
     internal static string AssertToolError(JsonElement response)

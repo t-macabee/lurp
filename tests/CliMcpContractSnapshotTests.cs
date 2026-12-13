@@ -130,7 +130,7 @@ public sealed class CliMcpContractSnapshotTests
             "lurp_get_symbol[ro=true,open=false](symbol:string!,view:string,context_lines:int,include_generated:bool,snapshot_id:string)",
             "lurp_grep[ro=true,open=false](query:string!,limit:int,cursor:string,ignore_case:bool,include_generated:bool,snapshot_id:string)",
             "lurp_impact[ro=true,open=false](symbol:string!,direction:string,kinds:string[],provenance:string[],max_depth:int,limit:int,cursor:string,snapshot_id:string)",
-            "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,skip_analyzers:bool)",
+            "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,skip_analyzers:bool,progress_offset:long)",
             "lurp_navigate[ro=true,open=false](file:string!,line:int!,include_generated:bool,snapshot_id:string)",
             "lurp_outline[ro=true,open=false](document:string!,include_generated:bool,limit:int,cursor:string,snapshot_id:string)",
             "lurp_refresh[ro=true,open=false](ack:string,snapshot_id:string)",

@@ -1,3 +1,5 @@
+using ModelContextProtocol;
+
 namespace Lurp.Mcp;
 
 /// <summary>Tracks one in-flight <c>lurp_index</c> run per MCP session.</summary>
@@ -33,17 +35,19 @@ internal sealed class McpIndexSessionState
         }
     }
 
-    public IndexOperationSnapshot? TryCancel(string operationId)
+    public IndexOperationSnapshot? TryCancel(string operationId, long? progressOffset = null)
     {
         lock (_lock)
         {
             if (_current?.OperationId != operationId)
                 return null;
 
+            _current.ValidateProgressOffset(progressOffset);
+
             if (_current.Status == IndexStatus.Running)
                 _current.RequestCancellation();
 
-            return _current.ToSnapshot();
+            return _current.ToSnapshot(progressOffset);
         }
     }
 
@@ -61,13 +65,13 @@ internal sealed class McpIndexSessionState
     }
 
     /// <summary>Snapshot for JSON serialization.</summary>
-    public IndexOperationSnapshot? Snapshot(string? operationId = null)
+    public IndexOperationSnapshot? Snapshot(string? operationId = null, long? progressOffset = null)
     {
         lock (_lock)
         {
             if (_current == null) return null;
             if (operationId != null && _current.OperationId != operationId) return null;
-            return _current.ToSnapshot();
+            return _current.ToSnapshot(progressOffset);
         }
     }
 }
@@ -82,7 +86,10 @@ internal enum IndexStatus
 
 internal sealed class IndexOperation
 {
-    private readonly List<string> _progressLines = new();
+    internal const int ProgressCapacity = 500;
+
+    private readonly string[] _progressBuffer = new string[ProgressCapacity];
+    private long _nextProgressPosition;
     private readonly object _lock;
 
     public string OperationId { get; }
@@ -108,7 +115,22 @@ internal sealed class IndexOperation
 
     public void AppendProgress(string line)
     {
-        lock (_lock) _progressLines.Add(line);
+        lock (_lock)
+        {
+            _progressBuffer[(int)(_nextProgressPosition % ProgressCapacity)] = line;
+            _nextProgressPosition++;
+        }
+    }
+
+    internal void ValidateProgressOffset(long? progressOffset)
+    {
+        lock (_lock)
+        {
+            if (progressOffset < 0)
+                throw new McpProtocolException("progress_offset must be a non-negative integer.", McpErrorCode.InvalidParams);
+            if (progressOffset > _nextProgressPosition)
+                throw new McpProtocolException($"progress_offset {progressOffset} is beyond the next progress position {_nextProgressPosition}.", McpErrorCode.InvalidParams);
+        }
     }
 
     // Called under the session lock so cancellation and the returned status agree.
@@ -149,22 +171,35 @@ internal sealed class IndexOperation
         }
     }
 
-    public IndexOperationSnapshot ToSnapshot()
+    public IndexOperationSnapshot ToSnapshot(long? progressOffset = null)
     {
         lock (_lock)
         {
+            ValidateProgressOffset(progressOffset);
+            var requested = progressOffset ?? 0;
+            var retained = (int)Math.Min(_nextProgressPosition, ProgressCapacity);
+            var oldest = _nextProgressPosition - retained;
+            var first = Math.Max(requested, oldest);
+            var count = (int)(_nextProgressPosition - first);
+            var progress = new string[count];
+            for (var i = 0; i < count; i++)
+                progress[i] = _progressBuffer[(int)((first + i) % ProgressCapacity)];
+
             return new IndexOperationSnapshot(
                 OperationId,
                 Status.ToString().ToLowerInvariant(),
                 StartedAtUtc,
                 FinishedAtUtc,
-                _progressLines.ToArray(),
+                progress,
                 ErrorMessage,
                 ErrorCode,
                 ErrorData,
                 ResultSnapshotId,
                 PreviousSnapshotId,
-                CancelRequested);
+                CancelRequested,
+                first,
+                _nextProgressPosition,
+                first - requested);
         }
     }
 }
@@ -180,4 +215,7 @@ internal sealed record IndexOperationSnapshot(
     object? ErrorData,
     string? ResultSnapshotId,
     string PreviousSnapshotId,
-    bool CancelRequested);
+    bool CancelRequested,
+    long ProgressOffset,
+    long NextProgressOffset,
+    long ProgressOmitted);

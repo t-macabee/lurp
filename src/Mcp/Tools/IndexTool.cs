@@ -22,13 +22,14 @@ internal sealed class IndexTool
 
     [McpServerTool(Name = "lurp_index", Title = "Lurp Index", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(IndexOperationResponse))]
-    [Description("Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full|incremental, `force` to re-extract identical snapshot, `skip_analyzers` to skip Roslyn analyzer diagnostics while keeping compiler diagnostics). Returns at once with {operation_id,status:running}. Progress is buffered; poll lurp_index with {operation_id} to read it. Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it.")]
+    [Description("Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full|incremental, `force` to re-extract identical snapshot, `skip_analyzers` to skip Roslyn analyzer diagnostics while keeping compiler diagnostics). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it.")]
     public string LurpIndex(
         string? strategy = null,
         bool? force = null,
         string? operation_id = null,
         bool? cancel = null,
         bool? skip_analyzers = null,
+        long? progress_offset = null,
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
@@ -36,11 +37,13 @@ internal sealed class IndexTool
                 throw new McpProtocolException("operation_id must not be empty.", McpErrorCode.InvalidParams);
             if (cancel == true && operation_id == null)
                 throw new McpProtocolException("cancel requires an operation_id.", McpErrorCode.InvalidParams);
+            if (progress_offset != null && string.IsNullOrEmpty(operation_id))
+                throw new McpProtocolException("progress_offset requires an operation_id.", McpErrorCode.InvalidParams);
 
             // Poll / cancel path when operation_id is supplied.
             if (!string.IsNullOrEmpty(operation_id))
             {
-                var snapshot = cancel == true ? _indexState.TryCancel(operation_id) : _indexState.Snapshot(operation_id);
+                var snapshot = cancel == true ? _indexState.TryCancel(operation_id, progress_offset) : _indexState.Snapshot(operation_id, progress_offset);
                 if (snapshot == null)
                     throw new McpProtocolException($"unknown operation_id '{operation_id}'.", McpErrorCode.InvalidParams);
 
@@ -173,7 +176,8 @@ internal sealed class IndexTool
         JsonSerializer.Serialize(new IndexOperationResponse(
             snapshot.OperationId, snapshot.Status, snapshot.StartedAtUtc, snapshot.FinishedAtUtc,
             snapshot.Progress, snapshot.ErrorMessage, snapshot.ErrorCode, snapshot.ErrorData,
-            snapshot.ResultSnapshotId, snapshot.PreviousSnapshotId, snapshot.CancelRequested), LurpJsonOptions.Compact);
+            snapshot.ResultSnapshotId, snapshot.PreviousSnapshotId, snapshot.CancelRequested,
+            snapshot.ProgressOffset, snapshot.NextProgressOffset, snapshot.ProgressOmitted), LurpJsonOptions.Compact);
 
     private sealed class McpIndexOutputSink : IOutputSink
     {
@@ -212,4 +216,7 @@ internal sealed record IndexOperationResponse(
     object? error_data,
     string? result_snapshot_id,
     string previous_snapshot_id,
-    bool cancel_requested);
+    bool cancel_requested,
+    long progress_offset,
+    long next_progress_offset,
+    long progress_omitted);

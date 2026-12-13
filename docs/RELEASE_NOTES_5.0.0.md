@@ -468,6 +468,27 @@ example A to C with B in between) computes in full and reports its own
 semantic diff keep their order, deterministic change IDs and skip accounting,
 and no output changes.
 
+### Index progress is bounded and polls by offset
+
+`lurp_index` kept every progress line of a run in memory and returned all of
+them on every poll. A long run grew without bound, and each poll copied the
+whole history again.
+
+Progress now keeps the last 500 lines of the run. Every reply also carries
+`progress_offset` (the position of the first returned line),
+`next_progress_offset` (the position after the last line) and
+`progress_omitted` (how many lines between the requested position and the
+first returned line were already dropped). Poll with `progress_offset` set
+to the previous `next_progress_offset` to read only new lines. Omitting
+`progress_offset` returns the retained lines with the dropped count in
+`progress_omitted`, so a consumer is never silently advanced past lines it
+did not see. `progress_offset` is a poll and cancel input only: it needs an
+`operation_id`, and a negative value or a value beyond
+`next_progress_offset` is rejected before anything changes, so an invalid
+cancel leaves the run running. The start reply reports the three offsets as
+`0`. Sink prefixes, cancel state, errors, the result snapshot ID and the
+single-flight rule do not change.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

@@ -1028,7 +1028,7 @@ The `required` array in `inputSchema` lists the parameters each tool always need
 | `lurp_timings` | read | `snapshot_id` (string) | Show step-by-step timing data and snapshot metrics for the pinned snapshot. |
 | `lurp_refresh` | read | `ack` (string), `snapshot_id` (string) | Check for a newer snapshot and optionally advance the session pin. Without ack, changed and requires_ack indicate whether a newer snapshot is pending. To acknowledge, pass the new_snapshot_id from that response as ack. The server checks the database schema version on each call and keeps the pin in session memory. An accepted ack returns pinned=true, changed=false and requires_ack=false, even when the pin was already current. Compare old_snapshot_id and new_snapshot_id in the acknowledged response to see whether the pin moved. |
 | `lurp_dead_candidates` | read | `limit` (int), `cursor` (string), `snapshot_id` (string), `project` (string), `document` (string), `kind` (string), `include_public` (bool), `include_generated` (bool), `include_tests` (bool) | Dead-code candidates (Type, Method, Property, Field, Event) with no incoming live edge of strong provenance (compiler_proved, framework_derived). status: proved_dead, uncertain_dead, unresolved, uncertain; reason: no_incoming_live_edges/binding_incompleteness/public_surface/ef_convention/serialization_convention/framework_convention/possible_dispatch/name_candidate/runtime_unknown/generated_excluded/test_harness/entry_point_convention/external_interface_implementation. Default excludes public-surface (include_public), generated (include_generated) and projects that reference a test framework (include_tests) symbols. Liveness is one hop. Ladder: --mode=dead-candidates in docs/CLI_REFERENCE.md. Keyset pagination via limit/cursor ordered by symbol_id ASC; limit default 50 max 200. |
-| `lurp_index` | write (needs `--enable-write-tools`) | `strategy` (string), `force` (bool), `operation_id` (string), `cancel` (bool), `skip_analyzers` (bool) | Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full\|incremental, `force` to re-extract identical snapshot, `skip_analyzers` to skip Roslyn analyzer diagnostics while keeping compiler diagnostics). Returns at once with {operation_id,status:running}. Progress is buffered; poll lurp_index with {operation_id} to read it. Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it. |
+| `lurp_index` | write (needs `--enable-write-tools`) | `strategy` (string), `force` (bool), `operation_id` (string), `cancel` (bool), `skip_analyzers` (bool), `progress_offset` (long) | Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full\|incremental, `force` to re-extract identical snapshot, `skip_analyzers` to skip Roslyn analyzer diagnostics while keeping compiler diagnostics). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it. |
 | `lurp_retract_annotation` | write (needs `--enable-write-tools`) | `annotation_id` (long, required), `snapshot_id` (string) | Retract one annotation by annotation_id. A user note is removed from the workspace and all snapshots. An extractor annotation is removed from the pinned snapshot only. |
 <!-- /generated:mcp-tools:table -->
 
@@ -1046,6 +1046,20 @@ It reports the snapshot the run built or reused, even when a database pin is act
 Pass `operation_id` and `cancel: true` to request cancellation while running.
 The reply sets `cancel_requested: true` with `status: "running"`. Poll for
 `cancelled`, or `completed` if the run finished before cancellation took effect.
+
+Progress keeps the last 500 lines of the run. Every reply carries
+`progress_offset` (the position of the first returned line),
+`next_progress_offset` (the position after the last line, for the next poll)
+and `progress_omitted` (lines between the requested position and the first
+returned line that were already dropped). Poll with `progress_offset` set to
+the previous `next_progress_offset` to read only new lines. Omit
+`progress_offset` to read the retained lines from the start of the run; lines
+before the retained 500 are reported in `progress_omitted`, never skipped
+silently. `progress_offset` is accepted only with `operation_id`, on a poll
+or a cancel. A negative value, a value beyond `next_progress_offset`, or a
+value on a start request is rejected, and an invalid cancel does not cancel
+the run. The start reply reports all three offsets as `0`.
+
 A failed run reports `error_code` of `workspace_unreadable`
 or `index_failed`. For `workspace_unreadable`, `error_data` carries
 `reason_code`, `message` and `remediation`.

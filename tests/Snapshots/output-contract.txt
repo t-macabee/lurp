@@ -1931,10 +1931,13 @@ mcp:index $.error_data.message string
 mcp:index $.error_data.reason_code string
 mcp:index $.error_data.remediation string
 mcp:index $.finished_at_utc null|string
+mcp:index $.next_progress_offset number
 mcp:index $.operation_id string
 mcp:index $.previous_snapshot_id string
 mcp:index $.progress array
 mcp:index $.progress[] string
+mcp:index $.progress_offset number
+mcp:index $.progress_omitted number
 mcp:index $.result_snapshot_id null|string
 mcp:index $.started_at_utc string
 mcp:index $.status string

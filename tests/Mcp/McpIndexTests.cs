@@ -50,6 +50,248 @@ public sealed class McpIndexTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Progress_KeepsOnlyTheLast500Lines_WithOffsetMetadata()
+    {
+        await IndexInitialAsync();
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        var state = new McpIndexSessionState();
+        var tool = new IndexTool(session, state);
+        using var cts = new CancellationTokenSource();
+        var op = state.TryStart("progress-op", cts, session.PinnedSnapshotId);
+        Assert.NotNull(op);
+        for (var i = 0; i < 503; i++)
+            op!.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        using var doc = Parse(tool.LurpIndex(operation_id: "progress-op"));
+        var progress = doc.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(500, progress.Length);
+        Assert.Equal("3", progress[0]);
+        Assert.Equal("502", progress[^1]);
+        Assert.True(doc.RootElement.TryGetProperty("progress_offset", out var progressOffset), "poll must report progress_offset");
+        Assert.Equal(3, progressOffset.GetInt64());
+        Assert.True(doc.RootElement.TryGetProperty("next_progress_offset", out var nextOffset), "poll must report next_progress_offset");
+        Assert.Equal(503, nextOffset.GetInt64());
+        Assert.True(doc.RootElement.TryGetProperty("progress_omitted", out var omitted), "poll must report progress_omitted");
+        Assert.Equal(3, omitted.GetInt64());
+        AssertOperationShape(doc.RootElement);
+
+        using (var at501 = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501)))
+        {
+            AssertOperationShape(at501.RootElement);
+            var lines = at501.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Equal(2, lines.Length);
+            Assert.Equal("501", lines[0]);
+            Assert.Equal("502", lines[1]);
+            Assert.Equal(501, at501.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(503, at501.RootElement.GetProperty("next_progress_offset").GetInt64());
+            Assert.Equal(0, at501.RootElement.GetProperty("progress_omitted").GetInt64());
+        }
+
+        using (var atEnd = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 503)))
+        {
+            Assert.Empty(atEnd.RootElement.GetProperty("progress").EnumerateArray());
+            Assert.Equal(503, atEnd.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(503, atEnd.RootElement.GetProperty("next_progress_offset").GetInt64());
+            Assert.Equal(0, atEnd.RootElement.GetProperty("progress_omitted").GetInt64());
+        }
+
+        using (var repeated = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501)))
+        using (var again = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501)))
+            Assert.Equal(repeated.RootElement.GetRawText(), again.RootElement.GetRawText());
+
+        using (var fromZero = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 0)))
+        {
+            Assert.Equal(doc.RootElement.GetProperty("progress").GetRawText(), fromZero.RootElement.GetProperty("progress").GetRawText());
+            Assert.Equal(3, fromZero.RootElement.GetProperty("progress_omitted").GetInt64());
+            Assert.Equal(3, fromZero.RootElement.GetProperty("progress_offset").GetInt64());
+        }
+
+        var negative = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "progress-op", progress_offset: -1));
+        Assert.Equal(McpErrorCode.InvalidParams, negative.ErrorCode);
+        Assert.Equal("progress_offset must be a non-negative integer.", negative.Message);
+
+        var beyond = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "progress-op", progress_offset: 504));
+        Assert.Equal(McpErrorCode.InvalidParams, beyond.ErrorCode);
+        Assert.Equal("progress_offset 504 is beyond the next progress position 503.", beyond.Message);
+
+        var unknown = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "no-such-op"));
+        Assert.Equal("unknown operation_id 'no-such-op'.", unknown.Message);
+        var unknownCancel = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "no-such-op", cancel: true, progress_offset: 0));
+        Assert.Equal("unknown operation_id 'no-such-op'.", unknownCancel.Message);
+
+        var onStart = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(strategy: "full", progress_offset: 0));
+        Assert.Equal(McpErrorCode.InvalidParams, onStart.ErrorCode);
+        Assert.Equal("progress_offset requires an operation_id.", onStart.Message);
+        Assert.Same(op, state.Current);
+
+        var invalidCancel = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "progress-op", cancel: true, progress_offset: 504));
+        Assert.Equal(McpErrorCode.InvalidParams, invalidCancel.ErrorCode);
+        Assert.False(cts.IsCancellationRequested);
+        using (var afterInvalidCancel = Parse(tool.LurpIndex(operation_id: "progress-op")))
+            Assert.False(afterInvalidCancel.RootElement.GetProperty("cancel_requested").GetBoolean());
+
+        using (var cancelling = Parse(tool.LurpIndex(operation_id: "progress-op", cancel: true, progress_offset: 503)))
+        {
+            AssertOperationShape(cancelling.RootElement);
+            Assert.Equal("running", GetString(cancelling.RootElement, "status"));
+            Assert.True(cancelling.RootElement.GetProperty("cancel_requested").GetBoolean());
+            Assert.Empty(cancelling.RootElement.GetProperty("progress").EnumerateArray());
+            Assert.Equal(503, cancelling.RootElement.GetProperty("next_progress_offset").GetInt64());
+        }
+        Assert.True(cts.IsCancellationRequested);
+
+        op!.Cancel();
+        using var terminal = Parse(tool.LurpIndex(operation_id: "progress-op"));
+        AssertOperationShape(terminal.RootElement);
+        Assert.Equal("cancelled", GetString(terminal.RootElement, "status"));
+        Assert.Equal(503, terminal.RootElement.GetProperty("next_progress_offset").GetInt64());
+        Assert.Equal(3, terminal.RootElement.GetProperty("progress_offset").GetInt64());
+        Assert.Equal(3, terminal.RootElement.GetProperty("progress_omitted").GetInt64());
+    }
+
+    [Fact]
+    public async Task Progress_ExactCapacityMultipleWrapsAndTerminalStates()
+    {
+        await IndexInitialAsync();
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        var state = new McpIndexSessionState();
+        var tool = new IndexTool(session, state);
+
+        using var ctsA = new CancellationTokenSource();
+        var opA = state.TryStart("op-a", ctsA, session.PinnedSnapshotId)!;
+        for (var i = 0; i < 500; i++)
+            opA.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        using (var exact = Parse(tool.LurpIndex(operation_id: "op-a")))
+        {
+            var lines = exact.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Equal(500, lines.Length);
+            Assert.Equal("0", lines[0]);
+            Assert.Equal("499", lines[^1]);
+            Assert.Equal(0, exact.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(500, exact.RootElement.GetProperty("next_progress_offset").GetInt64());
+            Assert.Equal(0, exact.RootElement.GetProperty("progress_omitted").GetInt64());
+        }
+
+        opA.AppendProgress("500");
+        using (var overByOne = Parse(tool.LurpIndex(operation_id: "op-a")))
+        {
+            var lines = overByOne.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Equal(500, lines.Length);
+            Assert.Equal("1", lines[0]);
+            Assert.Equal("500", lines[^1]);
+            Assert.Equal(1, overByOne.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(501, overByOne.RootElement.GetProperty("next_progress_offset").GetInt64());
+            Assert.Equal(1, overByOne.RootElement.GetProperty("progress_omitted").GetInt64());
+        }
+
+        for (var i = 501; i < 1203; i++)
+            opA.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        using (var wrapped = Parse(tool.LurpIndex(operation_id: "op-a")))
+        {
+            var lines = wrapped.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Equal(500, lines.Length);
+            Assert.Equal("703", lines[0]);
+            Assert.Equal("1202", lines[^1]);
+            Assert.Equal(703, wrapped.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(1203, wrapped.RootElement.GetProperty("next_progress_offset").GetInt64());
+            Assert.Equal(703, wrapped.RootElement.GetProperty("progress_omitted").GetInt64());
+        }
+
+        using (var atOldest = Parse(tool.LurpIndex(operation_id: "op-a", progress_offset: 703)))
+        {
+            Assert.Equal(703, atOldest.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(0, atOldest.RootElement.GetProperty("progress_omitted").GetInt64());
+            Assert.Equal(500, atOldest.RootElement.GetProperty("progress").GetArrayLength());
+        }
+
+        opA.Complete("snapshot-a");
+        using (var completed = Parse(tool.LurpIndex(operation_id: "op-a", progress_offset: 1203)))
+        {
+            AssertOperationShape(completed.RootElement);
+            Assert.Equal("completed", GetString(completed.RootElement, "status"));
+            Assert.Empty(completed.RootElement.GetProperty("progress").EnumerateArray());
+            Assert.Equal(1203, completed.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(1203, completed.RootElement.GetProperty("next_progress_offset").GetInt64());
+        }
+
+        using var ctsB = new CancellationTokenSource();
+        var opB = state.TryStart("op-b", ctsB, session.PinnedSnapshotId)!;
+        opB.AppendProgress("only line");
+        opB.Fail("boom", "index_failed", new { message = "boom" });
+        using (var failed = Parse(tool.LurpIndex(operation_id: "op-b")))
+        {
+            AssertOperationShape(failed.RootElement);
+            Assert.Equal("failed", GetString(failed.RootElement, "status"));
+            var failedLines = failed.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Single(failedLines);
+            Assert.Equal("only line", failedLines[0]);
+            Assert.Equal(0, failed.RootElement.GetProperty("progress_offset").GetInt64());
+            Assert.Equal(1, failed.RootElement.GetProperty("next_progress_offset").GetInt64());
+            Assert.Equal(0, failed.RootElement.GetProperty("progress_omitted").GetInt64());
+        }
+
+        using var ctsC = new CancellationTokenSource();
+        var opC = state.TryStart("op-c", ctsC, session.PinnedSnapshotId)!;
+        opC.Cancel();
+        using var cancelled = Parse(tool.LurpIndex(operation_id: "op-c", progress_offset: 0));
+        AssertOperationShape(cancelled.RootElement);
+        Assert.Equal("cancelled", GetString(cancelled.RootElement, "status"));
+        Assert.Empty(cancelled.RootElement.GetProperty("progress").EnumerateArray());
+        Assert.Equal(0, cancelled.RootElement.GetProperty("progress_offset").GetInt64());
+        Assert.Equal(0, cancelled.RootElement.GetProperty("next_progress_offset").GetInt64());
+        Assert.Equal(0, cancelled.RootElement.GetProperty("progress_omitted").GetInt64());
+    }
+
+    [Fact]
+    public async Task Progress_ParallelAppendsAndPollsStayCoherent()
+    {
+        await IndexInitialAsync();
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        var state = new McpIndexSessionState();
+        var tool = new IndexTool(session, state);
+        using var cts = new CancellationTokenSource();
+        var op = state.TryStart("progress-parallel", cts, session.PinnedSnapshotId)!;
+        for (var i = 0; i < 10; i++)
+            op.AppendProgress("seed");
+
+        using var pollingDone = new CancellationTokenSource();
+        var poller = Task.Run(() =>
+        {
+            while (!pollingDone.IsCancellationRequested)
+            {
+                using var doc = Parse(tool.LurpIndex(operation_id: "progress-parallel"));
+                var progress = doc.RootElement.GetProperty("progress");
+                var first = doc.RootElement.GetProperty("progress_offset").GetInt64();
+                var next = doc.RootElement.GetProperty("next_progress_offset").GetInt64();
+                Assert.True(progress.GetArrayLength() <= 500);
+                Assert.Equal(next, first + progress.GetArrayLength());
+                Assert.Equal(first, doc.RootElement.GetProperty("progress_omitted").GetInt64());
+            }
+        });
+
+        var appenders = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+        {
+            for (var i = 0; i < 250; i++)
+                op.AppendProgress("line");
+        })).ToArray();
+        await Task.WhenAll(appenders);
+        pollingDone.Cancel();
+        await poller;
+
+        using var final = Parse(tool.LurpIndex(operation_id: "progress-parallel"));
+        Assert.Equal(500, final.RootElement.GetProperty("progress").GetArrayLength());
+        Assert.Equal(510, final.RootElement.GetProperty("progress_offset").GetInt64());
+        Assert.Equal(1010, final.RootElement.GetProperty("next_progress_offset").GetInt64());
+        Assert.Equal(510, final.RootElement.GetProperty("progress_omitted").GetInt64());
+
+        using var tail = Parse(tool.LurpIndex(operation_id: "progress-parallel", progress_offset: 1010));
+        Assert.Empty(tail.RootElement.GetProperty("progress").EnumerateArray());
+        Assert.Equal(1010, tail.RootElement.GetProperty("next_progress_offset").GetInt64());
+    }
+
     private static async Task<JsonDocument> WaitForCompletionAsync(IndexTool tool, string operationId, int timeoutMs = 60000)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -317,7 +559,8 @@ public sealed class McpIndexTests : IntegrationTestBase
     private static readonly string[] OperationKeys =
     [
         "operation_id", "status", "started_at_utc", "finished_at_utc", "progress", "error",
-        "error_code", "error_data", "result_snapshot_id", "previous_snapshot_id", "cancel_requested"
+        "error_code", "error_data", "result_snapshot_id", "previous_snapshot_id", "cancel_requested",
+        "progress_offset", "next_progress_offset", "progress_omitted"
     ];
 
     private static void AssertOperationShape(JsonElement operation) =>
