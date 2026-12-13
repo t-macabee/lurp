@@ -411,6 +411,34 @@ snapshot. Reading status does not move the session pin; `lurp_refresh` with
 `null`, as the other fallback fields are. No new property is added, and
 `latest` still resolves to the session pin.
 
+### An MCP session reuses a cheap freshness check for one second
+
+Every MCP read tool used to re-run the cheap freshness check on each call.
+The check stats every tracked document and walks the tree for new `.cs`
+files, so a burst of summaries from one client repeated the same scan many
+times a second.
+
+An MCP session now keeps the last completed cheap check and reuses it for
+ordinary read tools, including the destination snapshot of `lurp_diff`.
+Reuse lasts at most one second from the start of the scan: calls inside
+that second report the same state, changed-document list and
+`checked_at_utc`, and the first call after it scans again. Concurrent calls
+share one scan. The startup check does not seed the cache, so the first
+read after startup still sees an edit made since startup.
+
+`lurp_status` and `lurp_refresh` never reuse the cached check. Both check
+at call time — `lurp_refresh` on both its report-only and its `ack` paths,
+and `lurp_status` for its cheap check, its full check and the cheap
+fallback behind a failed full check — and each clears the cache, so the
+next ordinary read scans again. Use either tool for an immediate check
+instead of evidence that may be up to one second old; `checked_at_utc`
+shows when the reported check ran. The cache also clears when the session
+pin moves, when the database file is replaced or its schema version
+changes, when an index run in the session ends, and when the session
+closes. A check that comes back `unknown`, fails or is cancelled is not
+kept. CLI reads and the MCP write tools check on every call, as before.
+No tool, parameter or output changes.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

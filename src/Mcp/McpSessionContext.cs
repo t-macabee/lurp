@@ -11,6 +11,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
     private readonly object _pinLock = new();
     private string _pinnedSnapshotId;
+    private readonly SessionFreshnessCache _freshnessCache;
 
     private readonly object _poolLock = new();
     private readonly SemaphoreSlim _readSlots = new(MaxPooledReadStores, MaxPooledReadStores);
@@ -31,14 +32,15 @@ internal sealed class McpSessionContext : IAsyncDisposable
     public string DbPath { get; }
     public string? SolutionPath { get; }
 
-    private McpSessionContext(string pinnedSnapshotId, string dbPath, string? solutionPath)
+    private McpSessionContext(string pinnedSnapshotId, string dbPath, string? solutionPath, TimeProvider? timeProvider = null)
     {
         _pinnedSnapshotId = pinnedSnapshotId;
         DbPath = dbPath;
         SolutionPath = solutionPath;
+        _freshnessCache = new SessionFreshnessCache(timeProvider);
     }
 
-    public static McpSessionContext Create(string[] args, IOutputSink? output = null)
+    public static McpSessionContext Create(string[] args, IOutputSink? output = null, TimeProvider? timeProvider = null)
     {
         output ??= StderrOutputSink.Instance;
         var outputDir = HandlerBootstrap.ResolveOutputDir(args, output, Environment.GetEnvironmentVariable);
@@ -83,7 +85,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             startupNotice += Environment.NewLine + HandlerBootstrap.StalePinWarning(stalePin, snapshotId);
         output.WriteErrorLine(startupNotice);
 
-        return new McpSessionContext(snapshotId, dbPath, solutionPath);
+        return new McpSessionContext(snapshotId, dbPath, solutionPath, timeProvider);
     }
 
     /// <summary>
@@ -279,6 +281,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
     private List<PooledReadStore> RetireGenerationIfStampChanged(DatabaseStamp? stamp)
     {
+        List<PooledReadStore> retired;
         lock (_poolLock)
         {
             ThrowIfDisposedLocked();
@@ -287,10 +290,12 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
             _readStoreGeneration++;
             _generationStamp = stamp;
-            var retired = new List<PooledReadStore>(_idleReadStores);
+            retired = new List<PooledReadStore>(_idleReadStores);
             _idleReadStores.Clear();
-            return retired;
         }
+
+        _freshnessCache.Invalidate();
+        return retired;
     }
 
     private void InvalidateGenerationAfterSchemaFailure(PooledReadStore candidate)
@@ -304,6 +309,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             _idleReadStores.Clear();
         }
 
+        _freshnessCache.Invalidate();
         candidate.DisposeReal();
         DisposeRealStores(retired);
     }
@@ -397,7 +403,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             catch (SqliteException)
             {
                 DiscardReadStore(store);
-                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                RequireCurrentSchemaVersionAndInvalidateFreshness(store);
                 throw;
             }
             catch (OperationCanceledException)
@@ -427,7 +433,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             catch (SqliteException)
             {
                 DiscardReadStore(store);
-                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                RequireCurrentSchemaVersionAndInvalidateFreshness(store);
                 throw;
             }
             catch (OperationCanceledException)
@@ -471,7 +477,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             catch (SqliteException)
             {
                 DiscardReadStore(store);
-                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                RequireCurrentSchemaVersionAndInvalidateFreshness(store);
                 throw;
             }
             catch (OperationCanceledException)
@@ -493,9 +499,33 @@ internal sealed class McpSessionContext : IAsyncDisposable
             throw new McpProtocolException($"pinned snapshot '{snapshotId}' no longer exists or is not complete; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
     }
 
-    public static FreshnessStamp GetFreshness(SqliteIndexStore store, string snapshotId)
+    public FreshnessStamp GetFreshness(SqliteIndexStore store, string snapshotId, CancellationToken cancellationToken = default)
     {
-        return WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Auto);
+        long generation;
+        lock (_poolLock)
+            generation = _readStoreGeneration;
+
+        return _freshnessCache.Get(store, snapshotId, generation, cancellationToken);
+    }
+
+    public FreshnessStamp GetFreshnessBypassingCache(SqliteIndexStore store, string snapshotId, CancellationToken cancellationToken = default)
+    {
+        return _freshnessCache.GetUncached(store, snapshotId, cancellationToken);
+    }
+
+    public void InvalidateFreshnessCache() => _freshnessCache.Invalidate();
+
+    private void RequireCurrentSchemaVersionAndInvalidateFreshness(SqliteIndexStore store)
+    {
+        try
+        {
+            HandlerBootstrap.RequireCurrentSchemaVersion(store);
+        }
+        catch (CliExitException)
+        {
+            InvalidateFreshnessCache();
+            throw;
+        }
     }
 
     public static TCursor? DecodeCursor<TCursor>(string? rawCursor, Func<string, TCursor?> decoder) where TCursor : class
@@ -507,9 +537,14 @@ internal sealed class McpSessionContext : IAsyncDisposable
             ?? throw new McpProtocolException("cursor is not a valid continuation token.", McpErrorCode.InvalidParams);
     }
 
-    public static object GetFreshnessJson(SqliteIndexStore store, string snapshotId, int maxDocuments = 10)
+    public object GetFreshnessJson(SqliteIndexStore store, string snapshotId, int maxDocuments = 10, CancellationToken cancellationToken = default)
     {
-        return FreshnessJson.Cheap(GetFreshness(store, snapshotId), maxDocuments);
+        return FreshnessJson.Cheap(GetFreshness(store, snapshotId, cancellationToken), maxDocuments);
+    }
+
+    public object GetFreshnessJsonBypassingCache(SqliteIndexStore store, string snapshotId, int maxDocuments = 10, CancellationToken cancellationToken = default)
+    {
+        return FreshnessJson.Cheap(GetFreshnessBypassingCache(store, snapshotId, cancellationToken), maxDocuments);
     }
 
     public void AdvancePin(string newSnapshotId)
@@ -530,6 +565,8 @@ internal sealed class McpSessionContext : IAsyncDisposable
         {
             _pinnedSnapshotId = newSnapshotId;
         }
+
+        InvalidateFreshnessCache();
     }
 
     public async ValueTask DisposeAsync()
@@ -563,6 +600,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             return;
         }
 
+        _freshnessCache.Shutdown();
         _admissionClosed.Cancel();
         lock (_poolLock)
             SignalDrainedLocked();

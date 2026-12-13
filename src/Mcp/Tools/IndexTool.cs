@@ -142,6 +142,7 @@ internal sealed class IndexTool
 
                     // Publish the final status only after the store, the locks and the token source
                     // are released: a client that sees it can delete the database or start the next run.
+                    _session.InvalidateFreshnessCache();
                     publish();
                 }, CancellationToken.None);
 

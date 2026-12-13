@@ -60,7 +60,7 @@ internal sealed class RetractAnnotationTool
                 if (!deleted)
                     throw new McpProtocolException($"annotation_id {annotationId} not found in snapshot '{snapshotId}'.", McpErrorCode.InvalidParams);
 
-                var freshness = McpSessionContext.GetFreshnessJson(writable, snapshotId);
+                var freshness = _session.GetFreshnessJsonBypassingCache(writable, snapshotId, cancellationToken: cancellationToken);
                 var envelope = new RetractAnnotationResponse("ok", snapshotId, annotationId,
                     retracted: true, freshness, pinned: true);
                 return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);

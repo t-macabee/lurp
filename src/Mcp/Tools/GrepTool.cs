@@ -48,7 +48,7 @@ internal sealed class GrepTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var results = page.Items.Select(r => new GrepMatch(
                 r.DocumentPath, r.StartLine, r.StartColumn, r.EndLine, r.EndColumn, r.LineText)).ToList();

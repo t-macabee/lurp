@@ -59,7 +59,7 @@ internal sealed class GetSourceTool
             if (slice == null)
                 throw new McpProtocolException(DocumentMessages.NotFound(normalized, snapshotId), McpErrorCode.InvalidParams);
 
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             IReadOnlyList<SurfacePayloads.OutlineDeclarationPayload>? outlinePayload = null;
             string? outlineNextCursor = null;

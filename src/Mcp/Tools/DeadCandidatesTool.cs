@@ -63,7 +63,7 @@ internal sealed class DeadCandidatesTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
             var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests);
             page = DeadCandidatePayload.Fit(page, candidate => PageByteCap.Utf8Bytes(
                 JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)));

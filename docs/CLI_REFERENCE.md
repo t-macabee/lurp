@@ -103,6 +103,8 @@ Freshness is delivered in two tiers, because two payload shapes exist:
 
 The context capsule has no `freshness` block, because the capsule is also written to a file and must be the same bytes for the same snapshot. Its freshness is the stderr line and the `--require-fresh` exit code. `lurp_context` returns the capsule inside an envelope that carries `freshness`.
 
+An MCP serve session reuses one completed cheap check for ordinary read tools instead of scanning the working tree on every call. The reuse lasts at most one second from the start of the scan. Calls inside that second report the same `checked_at_utc`, state and changed-document list; the first call after it runs a new check. `lurp_diff` reuses the check for its destination snapshot the same way. `lurp_status` and `lurp_refresh` never reuse the cached check: both check at call time (a full `lurp_status` check and its cheap fallback included), and each one clears the cached check, so the next ordinary read scans again. The cache also clears when the session pin moves, when the database file is replaced or its schema version changes, when an index run in the session ends, and when the session closes. CLI reads and the MCP write tools check on every call. Use `lurp_status` (or `lurp_refresh`) when you need an immediate check instead of the possibly up-to-one-second-old evidence an ordinary read may carry; its `checked_at_utc` shows when the check that produced the reported state actually ran.
+
 | Key | Read | `lurp_status` | Mismatch row | Meaning |
 |---|---|---|---|---|
 | `state` | 1 | 1 | — | Freshness state: `fresh`, `stale`, or `unknown`. |
@@ -1039,7 +1041,9 @@ A failed run reports `error_code` of `workspace_unreadable`
 or `index_failed`. For `workspace_unreadable`, `error_data` carries
 `reason_code`, `message` and `remediation`.
 
-`lurp_status` defaults to the cheap stat-based freshness check. Pass `full: true`
+`lurp_status` defaults to the cheap stat-based freshness check. It always runs
+that check at call time and clears the session's cached cheap check (see
+[Freshness](#freshness)); the same applies to `lurp_refresh`. Pass `full: true`
 to run the MSBuild workspace check with a solution configured through `--solution=`.
 `freshness.full_check_error` is always present. It is `null` when no full check
 was requested or the check succeeded. If a requested check could not run or

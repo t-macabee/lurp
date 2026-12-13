@@ -43,7 +43,7 @@ internal sealed class GetSymbolTool
 
             var info = HandlerBootstrap.ResolveSymbolInfo(store, symbol, snapshotId, includeGenerated);
 
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
             var locations = store.GetDeclarationLocations(info.SymbolId.Value, snapshotId, includeGenerated: true);
             var annotations = store.GetAnnotations(snapshotId, info.SymbolId.Value);
 

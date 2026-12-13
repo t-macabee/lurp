@@ -25,7 +25,7 @@ internal sealed class TimingsTool
         _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var built = TimingsPayload.Build(store, snapshotId);
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var envelope = new TimingsResponse(snapshotId, freshness, pinned: true, built.TotalMs, built.Steps, built.Metrics);
 

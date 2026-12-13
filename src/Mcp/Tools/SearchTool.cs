@@ -51,7 +51,7 @@ internal sealed class SearchTool
             if (!string.IsNullOrEmpty(cursor) && typeArg != "symbol")
                 throw new McpProtocolException("cursor is only supported with type=symbol.", McpErrorCode.InvalidParams);
 
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var cursorObj = McpSessionContext.DecodeCursor(cursor, SearchCursor.TryDecode);
 

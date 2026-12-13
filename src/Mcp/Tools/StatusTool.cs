@@ -75,6 +75,8 @@ internal sealed class StatusTool
                 }
             }
 
+            _session.InvalidateFreshnessCache();
+
             Dictionary<string, object?> freshness;
             FreshnessStamp? cheapStampForDoc = null;
             WorkspaceFreshness.FreshnessResult? fullResultForDoc = null;
@@ -94,7 +96,7 @@ internal sealed class StatusTool
                 catch (Exception ex)
                 {
                     HandlerBootstrap.RequireCurrentSchemaVersion(store);
-                    var stamp = McpSessionContext.GetFreshness(store, snapshotId);
+                    var stamp = _session.GetFreshnessBypassingCache(store, snapshotId, cancellationToken);
                     cheapStampForDoc = stamp;
                     freshness = FreshnessJson.ForStatus(stamp, maxDocs);
                     FreshnessJson.SetFullCheckError(freshness, FreshnessJson.DescribeFullCheckFailure(ex));
@@ -102,7 +104,7 @@ internal sealed class StatusTool
             }
             else
             {
-                var stamp = McpSessionContext.GetFreshness(store, snapshotId);
+                var stamp = _session.GetFreshnessBypassingCache(store, snapshotId, cancellationToken);
                 cheapStampForDoc = stamp;
                 freshness = FreshnessJson.ForStatus(stamp, maxDocs);
                 if (full == true)
@@ -183,7 +185,7 @@ internal sealed class StatusTool
             return json;
         }, cancellationToken);
 
-    private static List<object> ComputeDocumentFreshness(SqliteIndexStore store, string snapshotId, FreshnessStamp? cheapStamp, WorkspaceFreshness.FreshnessResult? fullResult, List<string> requested)
+    private List<object> ComputeDocumentFreshness(SqliteIndexStore store, string snapshotId, FreshnessStamp? cheapStamp, WorkspaceFreshness.FreshnessResult? fullResult, List<string> requested)
     {
         var snapshotDocs = store.GetDocumentVersionIdsByPath(snapshotId);
         var snapshotSet = new HashSet<string>(snapshotDocs.Keys, StringComparer.Ordinal);
@@ -202,7 +204,7 @@ internal sealed class StatusTool
         }
         else
         {
-            var fallback = McpSessionContext.GetFreshness(store, snapshotId);
+            var fallback = _session.GetFreshnessBypassingCache(store, snapshotId);
             changedSet = new HashSet<string>(fallback.ChangedDocumentsSample, StringComparer.Ordinal);
         }
 

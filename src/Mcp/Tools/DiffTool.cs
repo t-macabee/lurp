@@ -53,7 +53,7 @@ internal sealed class DiffTool
                 var differ = new SemanticDiffer(store, store, store);
                 var (changes, skippedComparisons) = differ.ComputeDiff(fromSnapshotId, toSnapshotId);
 
-                var freshnessStamp = WorkspaceFreshness.CheckFreshnessCheap(store, toSnapshotId, FreshnessMode.Auto);
+                var freshnessStamp = _session.GetFreshness(store, toSnapshotId, cancellationToken);
                 var freshness = FreshnessJson.Cheap(freshnessStamp);
                 var isPinned = string.Equals(toSnapshotId, pinnedSnapshotId, StringComparison.Ordinal);
 

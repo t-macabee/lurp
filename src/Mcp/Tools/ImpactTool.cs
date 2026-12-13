@@ -57,7 +57,7 @@ internal sealed class ImpactTool
 
             var response = ImpactPaging.BuildSymbolsResponse(
                 snapshotId,
-                McpSessionContext.GetFreshnessJson(store, snapshotId),
+                _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken),
                 binding.ResolvedSymbolId,
                 request.Direction,
                 request.MaxDepth,

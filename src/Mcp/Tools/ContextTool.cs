@@ -75,7 +75,7 @@ internal sealed class ContextTool
                     store, store, store, snapshotId, SymbolId.Parse(binding!.ResolvedSymbolId!), request.Tier,
                     request.MaxHops, request.IncludeGenerated, binding.Offset, request.TierLimit, cancellationToken);
 
-                var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+                var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
                 ContextToolResponse Envelope(CapsuleTierPage tierPage) => new(snapshotId, freshness, true, null, new
                 {
@@ -111,7 +111,7 @@ internal sealed class ContextTool
             cancellationToken.ThrowIfCancellationRequested();
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store, cancellationToken);
 
-            return WriteCapsuleEnvelope(snapshotId, McpSessionContext.GetFreshnessJson(store, snapshotId),
+            return WriteCapsuleEnvelope(snapshotId, _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken),
                 ContextCapsuleJson.Serialize(capsule, assemblyOptions.DeliveryFormat));
         }, cancellationToken);
 

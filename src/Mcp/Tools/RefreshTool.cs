@@ -38,7 +38,8 @@ internal sealed class RefreshTool
 
                 if (string.IsNullOrEmpty(ack))
                 {
-                    var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, McpSessionContext.GetFreshnessJson(store, oldSnapshotId));
+                    _session.InvalidateFreshnessCache();
+                    var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, _session.GetFreshnessJsonBypassingCache(store, oldSnapshotId, cancellationToken: cancellationToken));
                     return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
                 }
 
@@ -47,8 +48,10 @@ internal sealed class RefreshTool
 
                 if (changed)
                     _session.AdvancePin(store, latest);
+                else
+                    _session.InvalidateFreshnessCache();
 
-                var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, McpSessionContext.GetFreshnessJson(store, latest));
+                var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, _session.GetFreshnessJsonBypassingCache(store, latest, cancellationToken: cancellationToken));
                 return JsonSerializer.Serialize(acknowledged, LurpJsonOptions.Compact);
             }
             catch (SqliteException)

@@ -50,7 +50,7 @@ internal sealed class OutlineTool
             if (page == null)
                 throw new McpProtocolException(DocumentMessages.NotFound(normalized, snapshotId), McpErrorCode.InvalidParams);
 
-            var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var declarations = page.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
 
