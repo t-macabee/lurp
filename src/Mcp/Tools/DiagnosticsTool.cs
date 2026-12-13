@@ -26,7 +26,7 @@ internal sealed class DiagnosticsTool
         string? id = null,
         int? limit = null,
         string? cursor = null,
-        bool include_generated = false,
+        bool? include_generated = null,
         string? snapshot_id = null,
         CancellationToken cancellationToken = default) =>
         _session.RunReadTool(snapshot_id, (store, snapshotId) =>
@@ -42,6 +42,7 @@ internal sealed class DiagnosticsTool
             var projectFilter = string.IsNullOrEmpty(project) ? null : project;
             var severityFilter = string.IsNullOrEmpty(severity) ? null : severity;
             var idFilter = string.IsNullOrEmpty(id) ? null : id;
+            var includeGenerated = include_generated ?? false;
 
             var limitVal = McpLimits.RequirePositiveAtMost(limit, DiagnosticsHandler.DefaultLimit, McpLimits.MaxLimit, "limit");
 
@@ -53,7 +54,7 @@ internal sealed class DiagnosticsTool
                 page = store.GetDiagnosticsPage(
                     snapshotId, projectFilter, normalizedDocument,
                     severityFilter, excludeHidden: severityFilter == null,
-                    idFilter, limitVal, cursorObj, include_generated);
+                    idFilter, limitVal, cursorObj, includeGenerated);
             }
             catch (ArgumentException ex)
             {
@@ -66,7 +67,7 @@ internal sealed class DiagnosticsTool
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();
 
             var envelope = new DiagnosticsResponse(snapshotId, freshness, pinned: true,
-                normalizedDocument, projectFilter, severityFilter, idFilter, include_generated,
+                normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
                 analyzersSkipped, diagnostics, page.TotalCount, page.NextCursor);
 
             return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);

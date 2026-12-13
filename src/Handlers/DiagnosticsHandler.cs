@@ -8,7 +8,8 @@ internal static class DiagnosticsHandler
 
     public static void Run(string[] args, IOutputSink output)
     {
-        var documentArg = HandlerBootstrap.NormalizeDocumentPath(HandlerBootstrap.GetArgValue(args, "--document="));
+        var rawDocumentArg = HandlerBootstrap.GetArgValue(args, "--document=");
+        var documentArg = string.IsNullOrEmpty(rawDocumentArg) ? null : HandlerBootstrap.NormalizeDocumentPath(rawDocumentArg);
         var projectArg = HandlerBootstrap.GetArgValue(args, "--project=");
         var severityArg = HandlerBootstrap.GetArgValue(args, "--severity=");
         var idArg = HandlerBootstrap.GetArgValue(args, "--id=");

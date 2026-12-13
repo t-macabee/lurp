@@ -281,6 +281,23 @@ row; a pin that wins is protected from that prune. Retention selection and
 incomplete-snapshot cleanup now also read their candidates inside their delete
 transactions. Clear, latest and pinned-retention behavior do not change.
 
+### Absent diagnostic filters are accepted as absent
+
+`lurp_diagnostics` rejected `include_generated: null` with a type error, even
+though every other Boolean filter accepts null as its default. The CLI form of
+the same defect returned zero diagnostics for `--mode=diagnostics
+--document=`: the empty value reached the search and the cursor check as a
+real document path.
+
+MCP `include_generated` now accepts null and resolves it to `false` before
+the search, the cursor validation and the echoed value, so null, `false` and
+omitted pair with the same cursor. A string value such as `"false"` is still
+rejected. The CLI handler now treats an empty `--document=` as omitted: it
+filters nothing, echoes `document` as `null`, and continues a cursor issued
+without `--document=`. A non-empty document path keeps its forward-slash
+normalization on both surfaces. The output does not change:
+`include_generated` stays a Boolean and `document` stays nullable.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

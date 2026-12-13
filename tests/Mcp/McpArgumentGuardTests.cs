@@ -71,7 +71,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     [InlineData("lurp_grep", """{"limit":2147483648}""", "limit", "an integer")]
     [InlineData("lurp_retract_annotation", """{"annotation_id":9223372036854775808}""", "annotation_id", "an integer")]
     [InlineData("lurp_grep", """{"ignore_case":1}""", "ignore_case", "a boolean")]
-    [InlineData("lurp_diagnostics", """{"include_generated":null}""", "include_generated", "a boolean")]
+    [InlineData("lurp_diagnostics", """{"include_generated":"false"}""", "include_generated", "a boolean")]
     [InlineData("lurp_status", """{"documents":"a.cs"}""", "documents", "an array")]
     [InlineData("lurp_status", """{"documents":["a.cs",1]}""", "documents[1]", "a string")]
     [InlineData("lurp_impact", """{"symbol":"Demo.Foo.Bar","kinds":[null]}""", "kinds[0]", "a string")]
@@ -90,6 +90,70 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var response = await server.Client.SendAsync("tools/call", new { name = tool, arguments = arguments.RootElement }, timeout);
 
         Assert.Equal($"parameter '{parameter}' for {tool} must be {expectedType}.", AssertToolError(response));
+        Assert.Equal(0, server.Close(5000));
+        Assert.DoesNotContain("JsonException", server.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Serve_DiagnosticsNullIncludeGenerated_MatchesFalseAndAbsent()
+    {
+        CreateProject("DiagNullProj", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                namespace DiagNullProj {
+                    public class Foo {
+                        public void M1() { int unused1 = 0; }
+                        public void M2() { int unused2 = 0; }
+                        public void M3() { int unused3 = 0; }
+                        public void M4() { int unused4 = 0; }
+                        public void M5() { int unused5 = 0; }
+                    }
+                }
+                """
+        });
+        await RunFullIndexAsync(DbPath);
+
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        async Task<JsonElement> CallDiagnostics(object arguments)
+        {
+            var response = await server.Client.SendAsync("tools/call", new { name = "lurp_diagnostics", arguments }, timeout);
+            var result = response.GetProperty("result");
+            var isError = result.TryGetProperty("isError", out var isErrorElement) && isErrorElement.GetBoolean();
+            Assert.False(isError, response.GetRawText());
+            var text = result.GetProperty("content").EnumerateArray().First().GetProperty("text").GetString()!;
+            using var payloadDoc = JsonDocument.Parse(text);
+            return payloadDoc.RootElement.Clone();
+        }
+
+        var absentFirst = await CallDiagnostics(new { limit = 2 });
+        var nullFirst = await CallDiagnostics(new { limit = 2, include_generated = (bool?)null });
+        var falseFirst = await CallDiagnostics(new { limit = 2, include_generated = false });
+
+        var absentCount = absentFirst.GetProperty("diagnostic_count").GetInt32();
+        Assert.True(absentCount >= 3, $"Fixture needs at least 3 default diagnostics, got {absentCount}.");
+        Assert.Equal(absentCount, nullFirst.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(absentCount, falseFirst.GetProperty("diagnostic_count").GetInt32());
+        Assert.False(nullFirst.GetProperty("include_generated").GetBoolean());
+
+        var absentCursor = absentFirst.GetProperty("next_cursor").GetString();
+        Assert.False(string.IsNullOrEmpty(absentCursor));
+        Assert.Equal(absentCursor, nullFirst.GetProperty("next_cursor").GetString());
+        Assert.Equal(absentCursor, falseFirst.GetProperty("next_cursor").GetString());
+
+        var continuedWithFalse = await CallDiagnostics(new { limit = 2, include_generated = false, cursor = absentCursor });
+        var continuedAbsent = await CallDiagnostics(new { limit = 2, cursor = absentCursor });
+        Assert.Equal(2, continuedAbsent.GetProperty("diagnostics").GetArrayLength());
+        Assert.Equal(
+            continuedWithFalse.GetProperty("diagnostics").GetRawText(),
+            continuedAbsent.GetProperty("diagnostics").GetRawText());
+
+        using var stringArgs = JsonDocument.Parse("""{"include_generated":"false"}""");
+        var rejected = await server.Client.SendAsync("tools/call", new { name = "lurp_diagnostics", arguments = stringArgs.RootElement }, timeout);
+        Assert.Equal("parameter 'include_generated' for lurp_diagnostics must be a boolean.", AssertToolError(rejected));
+
         Assert.Equal(0, server.Close(5000));
         Assert.DoesNotContain("JsonException", server.Stderr, StringComparison.Ordinal);
     }

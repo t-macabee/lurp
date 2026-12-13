@@ -1,6 +1,8 @@
+using Lurp.Handlers;
 using Lurp.Storage;
 using Microsoft.Data.Sqlite;
 using System.Text;
+using System.Text.Json;
 
 namespace Lurp.Tests;
 
@@ -108,6 +110,40 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    private static void InsertDiagnostic(SqliteConnection conn, string fullPath, string id, string message, string severity)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message, start_line, start_column, end_line, end_column)
+            VALUES (@sid, 'App', @path, @severity, @id, @msg, 1, 0, 1, 5);
+            """;
+        cmd.Parameters.AddWithValue("@sid", SnapshotId);
+        cmd.Parameters.AddWithValue("@path", fullPath);
+        cmd.Parameters.AddWithValue("@severity", severity);
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@msg", message);
+        cmd.ExecuteNonQuery();
+    }
+
+    private void SeedExtraVisibleAndHiddenDiagnostics()
+    {
+        using var conn = TestDatabase.Open(_dbPath);
+        var aPath = Path.Combine(_gitRoot, "src", "A.cs");
+        for (var i = 0; i < 10; i++)
+            InsertDiagnostic(conn, aPath, "CS0168", $"extra visible {i}", "Warning");
+        InsertDiagnostic(conn, aPath, "CS0168", "extra hidden", "Hidden");
+    }
+
+    private JsonElement RunDiagnosticsCli(params string[] extraArgs)
+    {
+        var args = new List<string> { $"--output-dir={_gitRoot}", "--output=json" };
+        args.AddRange(extraArgs);
+        var sink = CapturingOutputSink.Capture(output => DiagnosticsHandler.Run(args.ToArray(), output));
+        Assert.True(sink.Failure is null, sink.Failure?.Message + sink.Stdout + sink.Stderr);
+        using var doc = JsonDocument.Parse(sink.Stdout);
+        return doc.RootElement.Clone();
+    }
+
     [Fact]
     public void DefaultView_HidesGeneratedAndBuildOutputDiagnostics()
     {
@@ -126,5 +162,51 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         Assert.Equal(
             ["obj/Debug/net10.0/A.AssemblyInfo.cs", "src/A.cs", "src/Gone.cs", "src/Hdr.cs"],
             allPaths);
+    }
+
+    [Fact]
+    public void CliEmptyDocument_MatchesOmittedDocument()
+    {
+        SeedExtraVisibleAndHiddenDiagnostics();
+
+        var omitted = RunDiagnosticsCli();
+        var empty = RunDiagnosticsCli("--document=");
+
+        Assert.Equal(12, omitted.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(12, empty.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(JsonValueKind.Null, omitted.GetProperty("document").ValueKind);
+        Assert.Equal(JsonValueKind.Null, empty.GetProperty("document").ValueKind);
+        Assert.False(omitted.GetProperty("include_generated").GetBoolean());
+        Assert.False(empty.GetProperty("include_generated").GetBoolean());
+
+        var specified = RunDiagnosticsCli("--document=src\\A.cs");
+        Assert.Equal(11, specified.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal("src/A.cs", specified.GetProperty("document").GetString());
+
+        var allSeverities = RunDiagnosticsCli("--severity=all");
+        Assert.Equal(13, allSeverities.GetProperty("diagnostic_count").GetInt32());
+
+        var withGenerated = RunDiagnosticsCli("--include-generated");
+        Assert.Equal(14, withGenerated.GetProperty("diagnostic_count").GetInt32());
+    }
+
+    [Fact]
+    public void CliEmptyDocument_PairsWithOmittedDocumentCursor()
+    {
+        SeedExtraVisibleAndHiddenDiagnostics();
+
+        var first = RunDiagnosticsCli("--limit=5");
+        var cursor = first.GetProperty("next_cursor").GetString();
+        Assert.False(string.IsNullOrEmpty(cursor));
+
+        var continuedOmitted = RunDiagnosticsCli("--limit=5", $"--cursor={cursor}");
+        var continuedEmpty = RunDiagnosticsCli("--limit=5", "--document=", $"--cursor={cursor}");
+
+        Assert.Equal(12, continuedOmitted.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(12, continuedEmpty.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(5, continuedEmpty.GetProperty("diagnostics").GetArrayLength());
+        Assert.Equal(
+            continuedOmitted.GetProperty("diagnostics").GetRawText(),
+            continuedEmpty.GetProperty("diagnostics").GetRawText());
     }
 }

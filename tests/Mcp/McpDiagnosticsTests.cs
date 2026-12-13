@@ -587,6 +587,38 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Diagnostics_NullIncludeGenerated_MatchesFalseAndAbsent()
+    {
+        await IndexDiagnosticsFixtureAsync();
+        await using var session = CreateSession();
+        var tool = new DiagnosticsTool(session);
+
+        using var absentDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2));
+        using var nullDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: null));
+        using var falseDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: false));
+
+        Assert.Equal(5, absentDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(5, nullDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(5, falseDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.False(nullDoc.RootElement.GetProperty("include_generated").GetBoolean());
+
+        var cursor = absentDoc.RootElement.GetProperty("next_cursor").GetString();
+        Assert.False(string.IsNullOrEmpty(cursor));
+        Assert.Equal(cursor, nullDoc.RootElement.GetProperty("next_cursor").GetString());
+        Assert.Equal(cursor, falseDoc.RootElement.GetProperty("next_cursor").GetString());
+
+        using var continuedAbsentDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor));
+        using var continuedNullDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor, include_generated: null));
+        Assert.Equal(
+            continuedAbsentDoc.RootElement.GetProperty("diagnostics").GetRawText(),
+            continuedNullDoc.RootElement.GetProperty("diagnostics").GetRawText());
+
+        using var emptyDocumentDoc = JsonDocument.Parse(tool.LurpDiagnostics(document: "", id: "CS0219"));
+        Assert.Equal(5, emptyDocumentDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(JsonValueKind.Null, emptyDocumentDoc.RootElement.GetProperty("document").ValueKind);
+    }
+
+    [Fact]
     public void DiagnosticsTool_Registered_ReadOnly()
     {
         var tools = typeof(McpServeHandler).Assembly.GetTypes()
