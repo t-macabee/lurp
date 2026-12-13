@@ -43,18 +43,6 @@ internal static class SnippetWindowBuilder
         return BuildWindow(content, 0, 0, snippetTokens);
     }
 
-    internal static string BuildFromPlainText(string text, string query, int snippetTokens)
-    {
-        if (string.IsNullOrEmpty(text))
-            return "";
-
-        var idx = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0)
-            return BuildWindow(text, 0, 0, snippetTokens);
-
-        return BuildWindow(text, idx, query.Length, snippetTokens);
-    }
-
     internal static string BuildWindow(string text, int matchStart, int matchLength, int snippetTokens)
     {
         if (string.IsNullOrEmpty(text))

@@ -7,6 +7,7 @@ namespace Lurp.Tests;
 ///     The filter must use the covering index idx_document_versions_generated with and
 ///     without planner statistics, so the plan does not depend on the statistics. The SQL texts
 ///     are the stores' own <see cref="Lurp.Storage.SearchSourceStore.FtsMatchSql" />,
+///     <see cref="Lurp.Storage.SearchSourceStore.FtsHighlightSql" />,
 ///     <see cref="Lurp.Storage.SearchSourceStore.FallbackSql" />,
 ///     <see cref="Lurp.Storage.TextSearchStore.CandidateKeysSql" /> and
 ///     <see cref="Lurp.Storage.TextSearchStore.CountMatchesSql" />, so a change to a store query
@@ -17,7 +18,10 @@ public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
     // The matches CTE body of SearchSourceStore.SearchSource.
     private static readonly string FtsMatchQuerySql = Lurp.Storage.SearchSourceStore.FtsMatchSql(includeGenerated: false);
 
-    // The fallback query of SearchSourceStore.SearchSource.
+    // The full ranked highlight statement of SearchSourceStore.SearchSource.
+    private static readonly string FtsHighlightQuerySql = Lurp.Storage.SearchSourceStore.FtsHighlightSql(includeGenerated: false);
+
+    // The fallback key query of SearchSourceStore.SearchSource.
     private static readonly string FallbackQuerySql = Lurp.Storage.SearchSourceStore.FallbackSql(includeGenerated: false);
 
     // The candidate-key and count queries of TextSearchStore.SearchTextPage, case-sensitive.
@@ -37,6 +41,16 @@ public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
         AssertPlansWithAndWithoutStatistics(connection => AssertGeneratedFilterPlans(connection, snapshotId));
     }
 
+    [Fact]
+    public void FtsHighlightSql_OneHighlightOutsideWindowWithLimitedWinners()
+    {
+        var sql = Lurp.Storage.SearchSourceStore.FtsHighlightSql(includeGenerated: false);
+        Assert.Equal(1, sql.Split("highlight(", StringSplitOptions.None).Length - 1);
+        Assert.Contains("LIMIT @limit", sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY winners.rank, winners.rowid", sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY source_fts.rank, source_fts.rowid", sql, StringComparison.Ordinal);
+    }
+
     private static void AssertGeneratedFilterPlans(SqliteConnection connection, string snapshotId)
     {
         Lurp.Storage.TextCaseMatching.Register(connection);
@@ -50,12 +64,19 @@ public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
         });
         Assert.Contains(ftsPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
 
+        var ftsHighlightPlan = QueryPlanFixture.Explain(connection, FtsHighlightQuerySql, new Dictionary<string, object>
+        {
+            ["@query"] = "content : \"Probe\"",
+            ["@snapshotId"] = snapshotId,
+            ["@limit"] = 20L
+        });
+        Assert.Contains(ftsHighlightPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
+
         var fallbackPlan = QueryPlanFixture.Explain(connection, FallbackQuerySql, new Dictionary<string, object>
         {
             ["@snapshotId"] = snapshotId,
-            ["@query"] = "Probe",
             ["@excludedPaths"] = "[]",
-            ["@remaining"] = 20
+            ["@minContentBytes"] = 5L
         });
         Assert.Contains(fallbackPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
 
