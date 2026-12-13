@@ -301,6 +301,45 @@ public sealed class McpContextTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Context_SecondDegreeDepthBoundedAtOneHop()
+    {
+        CreateProject("DepthProj", new Dictionary<string, string>
+        {
+            ["Chain.cs"] = """
+                namespace DepthProj;
+                public class Chain
+                {
+                    public void A() => B();
+                    public void B() => C();
+                    public void C() { }
+                }
+                """
+        });
+        await RunFullIndexAsync(DbPath);
+        var (session, tool) = CreateSessionTool();
+        await using (session)
+        {
+            using var oneHop = JsonDocument.Parse(tool.LurpContext(symbol: "DepthProj.Chain.C", max_hops: 1));
+            var capsuleOne = oneHop.RootElement.GetProperty("capsule");
+            Assert.Equal(1, capsuleOne.GetProperty("direct_callers").GetArrayLength());
+            Assert.Equal(0, capsuleOne.GetProperty("second_degree_context").GetArrayLength());
+            Assert.False(capsuleOne.GetProperty("truncated").GetBoolean());
+            Assert.Contains(capsuleOne.GetProperty("omitted_tiers").EnumerateArray(),
+                entry => entry.GetProperty("category").GetString() == "second_degree_context"
+                         && entry.GetProperty("reason").GetString() == "depth_bounded");
+            Assert.False(capsuleOne.GetProperty("inclusion_reasons").TryGetProperty("omitted_tiers_budget_exhausted", out _));
+
+            using var twoHops = JsonDocument.Parse(tool.LurpContext(symbol: "DepthProj.Chain.C", max_hops: 2));
+            var capsuleTwo = twoHops.RootElement.GetProperty("capsule");
+            var secondDegree = capsuleTwo.GetProperty("second_degree_context");
+            Assert.Equal(1, secondDegree.GetArrayLength());
+            Assert.Equal("global::DepthProj.Chain.A", secondDegree[0].GetProperty("fully_qualified_name").GetString());
+            Assert.DoesNotContain(capsuleTwo.GetProperty("omitted_tiers").EnumerateArray(),
+                entry => entry.GetProperty("category").GetString() == "second_degree_context");
+        }
+    }
+
     // Covers the entry check only: it passes with or without the token forwarded into assembly.
     [Fact]
     public async Task Context_PreCancelledToken_Throws()

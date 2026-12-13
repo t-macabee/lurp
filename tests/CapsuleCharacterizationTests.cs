@@ -369,6 +369,104 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Capsule_SecondDegreeAtOneHop_IsDepthBounded()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Chain.cs"] = """
+                           namespace TestProject;
+                           public class Chain
+                           {
+                               public void A() => B();
+                               public void B() => C();
+                               public void C() { }
+                           }
+                           """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var aId = ResolveSymbolId(snapshot, "global::TestProject.Chain.A");
+        var bId = ResolveSymbolId(snapshot, "global::TestProject.Chain.B");
+        var cId = ResolveSymbolId(snapshot, "global::TestProject.Chain.C");
+        using var store = OpenStore(DbPath);
+        var loss = new BindingIncompletenessRecord("TestProject", "src/TestProject/Chain.cs",
+            BindingIncompletenessReason.CompilerError, 1, "0.0.0");
+
+        var oneHop = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, cId, null, null),
+            DefaultOptions(50_000, 1), store, store);
+        Assert.Equal(bId, Assert.Single(oneHop.DirectCallers).SymbolId);
+        Assert.Empty(oneHop.SecondDegreeContext);
+        Assert.Equal("depth_bounded",
+            Assert.Single(oneHop.OmittedTiers, entry => entry.Category == "second_degree_context").Reason);
+        Assert.False(oneHop.Truncated);
+        Assert.DoesNotContain("second_degree_context", oneHop.TruncatedCategories);
+        Assert.False(oneHop.InclusionReasons.ContainsKey("omitted_tiers_budget_exhausted"));
+
+        var oneHopWithLoss = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, cId, null, null),
+            DefaultOptions(50_000, 1), new CapsuleBindingReader([loss]), store);
+        Assert.Equal("depth_bounded",
+            Assert.Single(oneHopWithLoss.OmittedTiers, entry => entry.Category == "second_degree_context").Reason);
+        Assert.DoesNotContain("second_degree_context", oneHopWithLoss.TruncatedCategories);
+
+        var page = ContextAssembler.BuildTierPage(store, store, store, snapshot, SymbolId.Parse(cId),
+            "second_degree_context", 1, false, 0, 25);
+        Assert.Equal(0, page.TotalItems);
+        Assert.Empty(page.Items);
+
+        var twoHops = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, cId, null, null),
+            DefaultOptions(50_000, 2), store, store);
+        Assert.Equal(aId, Assert.Single(twoHops.SecondDegreeContext).SymbolId);
+        Assert.DoesNotContain(twoHops.OmittedTiers, entry => entry.Category == "second_degree_context");
+
+        var summary = await CliModeRunner.RunAsync("context", [
+            $"--symbol={cId}", "--max-hops=1", "--output=summary", $"--output-dir={TestDir}"]);
+        Assert.Contains("omitted: second_degree_context (depth_bounded)", summary);
+        Assert.DoesNotContain("fetch with --tier=second_degree_context", summary);
+        Assert.Contains("truncated: False", summary);
+
+        using var cliDoc = JsonDocument.Parse(await CliModeRunner.RunAsync("context", [
+            $"--symbol={cId}", "--max-hops=1", "--output=json", $"--output-dir={TestDir}"]));
+        Assert.False(cliDoc.RootElement.GetProperty("truncated").GetBoolean());
+        Assert.Contains(cliDoc.RootElement.GetProperty("omitted_tiers").EnumerateArray(),
+            entry => entry.GetProperty("category").GetString() == "second_degree_context"
+                     && entry.GetProperty("reason").GetString() == "depth_bounded");
+    }
+
+    [Fact]
+    public async Task Capsule_SecondDegreeAtTwoHopsWithoutSecondCaller_IsEmptyOrUnresolved()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Chain.cs"] = """
+                           namespace TestProject;
+                           public class Chain
+                           {
+                               public void B() => C();
+                               public void C() { }
+                           }
+                           """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var bId = ResolveSymbolId(snapshot, "global::TestProject.Chain.B");
+        var cId = ResolveSymbolId(snapshot, "global::TestProject.Chain.C");
+        using var store = OpenStore(DbPath);
+        var loss = new BindingIncompletenessRecord("TestProject", "src/TestProject/Chain.cs",
+            BindingIncompletenessReason.CompilerError, 1, "0.0.0");
+
+        var observable = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, cId, null, null),
+            DefaultOptions(50_000, 2), store, store);
+        Assert.Equal(bId, Assert.Single(observable.DirectCallers).SymbolId);
+        Assert.Empty(observable.SecondDegreeContext);
+        Assert.Equal("empty",
+            Assert.Single(observable.OmittedTiers, entry => entry.Category == "second_degree_context").Reason);
+
+        var withLoss = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, cId, null, null),
+            DefaultOptions(50_000, 2), new CapsuleBindingReader([loss]), store);
+        Assert.Empty(withLoss.SecondDegreeContext);
+        Assert.Equal("unresolved",
+            Assert.Single(withLoss.OmittedTiers, entry => entry.Category == "second_degree_context").Reason);
+    }
+
     // ── D5 ──────────────────────────────────────────────────────────────
 
     [Fact]

@@ -292,10 +292,13 @@ keeps the first three incoming or outgoing paths whole, in witness-path order,
 and drops the rest (`summarized`), never cutting a path; tiers are included in
 priority order (greedy-prefix) until the budget is exhausted; omitted tiers
 are reported with reason (`budget_exhausted`, `empty`, `unresolved`,
-`summarized`, `unmodeled_construct`). A tier cut to a greedy prefix stays
-`budget_exhausted` when the source of a kept item is also truncated at the
-per-item cap. `unmodeled_construct` is used by the
+`depth_bounded`, `summarized`, `unmodeled_construct`). A tier cut to a greedy
+prefix stays `budget_exhausted` when the source of a kept item is also
+truncated at the per-item cap. `unmodeled_construct` is used by the
 registered-implementations tier when an unmodeled registration form exists.
+`depth_bounded` is used by the second-degree tier when the hop limit is below
+two. The tier is not examined then, so the reason is neither a proved absence
+nor a binding loss.
 Individual tiers can be refetched with `--tier=<name>`.
 
 Every capsule records its origin at the top level (`snapshot_id`,

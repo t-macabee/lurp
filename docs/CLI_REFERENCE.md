@@ -593,6 +593,7 @@ the emitted capsule rather than the history of how it settled. Reasons:
 |---|---|
 | `empty` | Proved absence. The relation was observable and there is none. Safe to act on. For `surrounding_source`, the absence is of siblings outside the anchor source (see "Source appears once"). |
 | `unresolved` | Lurp could not observe the relation. A gap capsule marks every tier this way. |
+| `depth_bounded` | Not examined. `second_degree_context` holds callers from depth two, so it needs `--max-hops` of two or more. At `--max-hops=1` the tier is not examined. It is not a proved absence and not a binding loss. |
 | `unmodeled_construct` | The tier is empty because an unmodeled registration form exists (see Declared boundaries). It is not proof that no relation exists. |
 | `summarized` | Present but bounded: only the first paths kept, or item source truncated at the per-item cap. |
 | `budget_exhausted` | Bounded by budget. **With items still present in the section**, the included items are a complete greedy prefix of the tier in its relevance order. The source of a kept item can also be truncated at the per-item cap; the record stays `budget_exhausted` because items are still missing. **With no items**, the tier was fully omitted. |
@@ -610,6 +611,10 @@ Both `budget_exhausted` shapes are recovered the same way: refetch that one tier
 unbudgeted with `--tier=<category>` (see `inclusion_reasons["omitted_tiers_budget_exhausted"]`,
 which is retained in the capsule even when budget pressure clears every other
 inclusion reason).
+
+`depth_bounded` is recovered differently. Re-run with `--max-hops` of two or
+more. Fetching `second_degree_context` at the same hop limit returns the same
+empty page, and a larger `--content-budget` does not examine the tier either.
 
 A missing section is not the same as an empty one. When the enforcer drops
 `topology` or `completeness` they are omitted from the JSON entirely rather than

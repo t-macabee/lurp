@@ -8,5 +8,9 @@ internal sealed class SecondDegreeContextTierBuilder(ContextTierContext context)
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.CallerProjects;
 
-    List<CapsuleItem> IContextTierBuilder.Build() => context.Upstream.BuildCallers(2, context.MaxHops);
+    string? IContextTierBuilder.EmptyReason =>
+        context.MaxHops < 2 ? "depth_bounded" : null;
+
+    List<CapsuleItem> IContextTierBuilder.Build() =>
+        context.MaxHops < 2 ? [] : context.Upstream.BuildCallers(2, context.MaxHops);
 }
