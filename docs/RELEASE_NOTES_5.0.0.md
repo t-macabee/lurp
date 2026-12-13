@@ -394,6 +394,23 @@ a connection that cannot write; writable connections keep it. No tool,
 parameter or output changes. CLI reads, session startup and the writable
 index and retract paths do not change.
 
+### `lurp_status` reports the effective latest snapshot
+
+An MCP session pinned to one snapshot still reported that same snapshot as
+the latest one after a newer index run completed. A caller could not tell
+from `detail.latest_snapshot_id` whether a refresh was pending.
+
+When a manifest section is requested, `detail.latest_snapshot_id` now gives
+the effective latest snapshot in the database at call time. That is the
+snapshot the database pin selects when a pin is active, and otherwise the
+selected latest snapshot. It matches the `new_snapshot_id` a `lurp_refresh`
+call without `ack` reports. The top-level `snapshot_id`, the freshness, the
+manifest and per-document freshness still describe the session-pinned
+snapshot. Reading status does not move the session pin; `lurp_refresh` with
+`ack` still does. When the detail read fails, `detail.latest_snapshot_id` is
+`null`, as the other fallback fields are. No new property is added, and
+`latest` still resolves to the session pin.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

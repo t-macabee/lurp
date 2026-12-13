@@ -1225,7 +1225,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
     [Fact]
     public async Task Status_Detail_HealthyAndStoreFailure_EmitConsistentKeySets()
     {
-        IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
+        IndexedDirFixture.Create(1, stalePin: false, out _, out var latestId, outputDir: TestDir);
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
@@ -1235,6 +1235,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         using var healthy = JsonDocument.Parse(await tool.LurpStatus(sections: "manifest"));
         var healthyDetail = healthy.RootElement.GetProperty("detail");
         Assert.Equal(expectedKeys, healthyDetail.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(latestId, healthyDetail.GetProperty("latest_snapshot_id").GetString());
         foreach (var key in new[] { "error", "error_message", "note" })
             Assert.Equal(JsonValueKind.Null, healthyDetail.GetProperty(key).ValueKind);
 
@@ -1256,6 +1257,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
 
         Assert.Equal(expectedKeys, detail.EnumerateObject().Select(p => p.Name));
         Assert.Equal(DbPath, detail.GetProperty("database_path").GetString());
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("latest_snapshot_id").ValueKind);
         Assert.Equal(JsonValueKind.Null, detail.GetProperty("manifest").ValueKind);
         Assert.Equal(healthyDetail.GetProperty("filters").GetRawText(), detail.GetProperty("filters").GetRawText());
         Assert.True(detail.TryGetProperty("error", out var errorProp));
@@ -1391,5 +1393,108 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         Assert.Equal(0, manifestDetailArray.GetArrayLength());
         Assert.True(completenessDetailArray.GetArrayLength() > 0,
             "sections=completeness must produce detail rows that sections=manifest does not");
+    }
+
+    [Fact]
+    public async Task Status_DetailLatestSnapshotId_ReportsEffectiveLatestThroughPinSequence()
+    {
+        var snapshotA = await IndexAsync();
+        var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
+        await using var session = McpSessionContext.Create(args);
+        var tool = new StatusTool(session);
+
+        async Task<JsonDocument> GetStatusAsync(string sections) =>
+            JsonDocument.Parse(await tool.LurpStatus(sections: sections));
+
+        using (var equalDoc = await GetStatusAsync("manifest"))
+        {
+            var root = equalDoc.RootElement;
+            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("latest_snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+        }
+
+        using (var freshnessDoc = await GetStatusAsync("freshness"))
+        {
+            Assert.Equal(snapshotA, freshnessDoc.RootElement.GetProperty("snapshot_id").GetString());
+            Assert.Equal(JsonValueKind.Null, freshnessDoc.RootElement.GetProperty("detail").ValueKind);
+        }
+
+        CreateProject("StatusProj2", new Dictionary<string, string>
+        {
+            ["Models.cs"] = "namespace StatusProj2 { public class Bar { public void Baz() {} } }"
+        });
+        var snapshotB = await RunFullIndexNoDeleteAsync(DbPath);
+        Assert.NotEqual(snapshotA, snapshotB);
+        Assert.Equal(snapshotA, session.PinnedSnapshotId);
+
+        using (var afterBDoc = await GetStatusAsync("manifest"))
+        {
+            var root = afterBDoc.RootElement;
+            var detail = root.GetProperty("detail");
+            var manifest = detail.GetProperty("manifest");
+            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, detail.GetProperty("latest_snapshot_id").GetString());
+            Assert.Equal(snapshotA, manifest.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+            var projects = manifest.GetProperty("target_frameworks").EnumerateObject().Select(p => p.Name).ToArray();
+            Assert.Equal(["StatusProj"], projects);
+        }
+
+        var unknownProject = await Assert.ThrowsAsync<McpProtocolException>(async () =>
+            await tool.LurpStatus(sections: "manifest", projects: ["StatusProj2"]));
+        Assert.Contains("unknown project", unknownProject.Message);
+
+        CreateProject("StatusProj3", new Dictionary<string, string>
+        {
+            ["Models.cs"] = "namespace StatusProj3 { public class Qux { public void Quux() {} } }"
+        });
+        var snapshotC = await RunFullIndexNoDeleteAsync(DbPath);
+        Assert.NotEqual(snapshotB, snapshotC);
+        Assert.Equal(snapshotA, session.PinnedSnapshotId);
+
+        using (var store = OpenStore(DbPath))
+            store.SetPinnedSnapshot(snapshotB);
+
+        using (var pinnedBDoc = await GetStatusAsync("manifest"))
+        {
+            var root = pinnedBDoc.RootElement;
+            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("detail").GetProperty("latest_snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
+        }
+
+        using (var store = OpenStore(DbPath))
+            Assert.True(store.ClearPinnedSnapshot());
+
+        using (var clearedDoc = await GetStatusAsync("manifest"))
+        {
+            var root = clearedDoc.RootElement;
+            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotC, root.GetProperty("detail").GetProperty("latest_snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
+        }
+
+        using (var refreshDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh(ack: snapshotC)))
+        {
+            Assert.Equal(snapshotA, refreshDoc.RootElement.GetProperty("old_snapshot_id").GetString());
+            Assert.Equal(snapshotC, refreshDoc.RootElement.GetProperty("new_snapshot_id").GetString());
+            Assert.True(refreshDoc.RootElement.GetProperty("pinned").GetBoolean());
+        }
+        Assert.Equal(snapshotC, session.PinnedSnapshotId);
+
+        using (var afterAckDoc = await GetStatusAsync("manifest"))
+        {
+            var root = afterAckDoc.RootElement;
+            var detail = root.GetProperty("detail");
+            var manifest = detail.GetProperty("manifest");
+            Assert.Equal(snapshotC, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotC, detail.GetProperty("latest_snapshot_id").GetString());
+            Assert.Equal(snapshotC, manifest.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotC, root.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+            var projects = manifest.GetProperty("target_frameworks").EnumerateObject().Select(p => p.Name).ToArray();
+            Assert.Contains("StatusProj3", projects);
+        }
     }
 }

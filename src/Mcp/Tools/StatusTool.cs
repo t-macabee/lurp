@@ -139,7 +139,7 @@ internal sealed class StatusTool
                         ? SnapshotManifestJson.Render(SnapshotManifestJson.WithBindingCompleteness(store, latestRow, includeCompleteness, projectFilter), includeDocumentsInManifest, includeReferences, "sections=documents", "sections=references")
                         : null;
                     detailObj = new StatusDetail(dbPath, schemaVersion, VersionConstants.CliMcpContractVersion,
-                        snapshotId, manifestNode, filters, latestRow?.GitRoot, latestRow?.SolutionPath, null, null, null);
+                        store.GetLatestSnapshotId(), manifestNode, filters, latestRow?.GitRoot, latestRow?.SolutionPath, null, null, null);
                 }
                 catch (McpProtocolException)
                 {

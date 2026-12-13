@@ -1060,6 +1060,16 @@ The legacy `detail` parameter accepts `true`, `false`, `1` or `0`; `true` is the
 same as `sections=manifest`, and `sections` wins when both are given. Any other
 value is a tool error (`isError: true`).
 
+When a manifest section is requested, `detail.latest_snapshot_id` is the
+effective latest snapshot in the database at call time: the snapshot the
+database pin selects when a pin is active, otherwise the selected latest
+snapshot. It is the `new_snapshot_id` a `lurp_refresh` call without `ack`
+reports at that moment. The top-level `snapshot_id`, `freshness.snapshot_id`,
+the manifest and per-document freshness still describe the session-pinned
+snapshot, so they can differ until `lurp_refresh` with `ack` advances the
+session pin. When the detail read fails, `detail.latest_snapshot_id` is `null`
+with the other fallback fields.
+
 `lurp_status` uses `max_bytes` as a UTF-8 byte target when fitting manifest
 parts (default 40,000, maximum 400,000). If the response exceeds the target,
 the tool summarizes or omits the largest manifest parts first.
