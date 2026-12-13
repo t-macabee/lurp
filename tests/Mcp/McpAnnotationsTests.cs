@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
@@ -168,6 +169,138 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(document: "NotExist/Fake.cs"));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("not found", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Annotations_DocumentFilter_BackslashAndOtherSnapshotPath()
+    {
+        var snap1 = await IndexInitialAsync();
+        string stableId;
+        using (var store = OpenStore(DbPath))
+        {
+            stableId = HandlerBootstrap.ResolveSymbolArg(store, "AnnoProj.Foo", snap1);
+            store.SaveAnnotations(snap1, new[] { new AnnotationRecord(stableId, "note", "v1", "src/AnnoProj/Models.cs") });
+        }
+        WriteFile("AnnoProj", "Second.cs", "namespace AnnoProj { public class Second { } }");
+        var snap2 = await RunFullIndexNoDeleteAsync(DbPath);
+        Assert.NotEqual(snap1, snap2);
+        using (var store = OpenStore(DbPath))
+        {
+            var snap1Docs = store.GetDocumentVersionIdsByPath(snap1).Keys.ToList();
+            var snap2Docs = store.GetDocumentVersionIdsByPath(snap2).Keys.ToList();
+            Assert.Contains("src/AnnoProj/Models.cs", snap1Docs);
+            Assert.DoesNotContain("src/AnnoProj/Second.cs", snap1Docs);
+            Assert.Contains("src/AnnoProj/Models.cs", snap2Docs);
+            Assert.Contains("src/AnnoProj/Second.cs", snap2Docs);
+            store.SetPinnedSnapshot(snap1);
+        }
+        await using var session = CreateSession();
+        var tool = new AnnotationsTool(session);
+
+        var json = tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs");
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(snap1, doc.RootElement.GetProperty("snapshot_id").GetString());
+        Assert.Equal(1, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal("v1", doc.RootElement.GetProperty("annotations")[0].GetProperty("value").GetString());
+
+        var jsonBackslash = tool.LurpGetAnnotations(document: @"src\AnnoProj\Models.cs");
+        using var docBackslash = JsonDocument.Parse(jsonBackslash);
+        Assert.Equal(snap1, docBackslash.RootElement.GetProperty("snapshot_id").GetString());
+        Assert.Equal("src/AnnoProj/Models.cs", docBackslash.RootElement.GetProperty("document").GetString());
+        Assert.Equal(1, docBackslash.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal("v1", docBackslash.RootElement.GetProperty("annotations")[0].GetProperty("value").GetString());
+
+        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(document: "src/AnnoProj/Second.cs"));
+        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+        Assert.Contains("src/AnnoProj/Second.cs", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(snap1, ex.Message, StringComparison.Ordinal);
+
+        var exBackslash = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(document: @"src\AnnoProj\Second.cs"));
+        Assert.Equal(McpErrorCode.InvalidParams, exBackslash.ErrorCode);
+        Assert.Contains("src/AnnoProj/Second.cs", exBackslash.Message, StringComparison.Ordinal);
+        Assert.Contains(snap1, exBackslash.Message, StringComparison.Ordinal);
+
+        var jsonAll = tool.LurpGetAnnotations();
+        using var docAll = JsonDocument.Parse(jsonAll);
+        Assert.Equal(snap1, docAll.RootElement.GetProperty("snapshot_id").GetString());
+        Assert.Equal(1, docAll.RootElement.GetProperty("annotation_count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Annotations_DocumentFilter_LargeSnapshot_BuildsNoDocumentMap()
+    {
+        var snap = await IndexInitialAsync();
+        const int bulkCount = 4000;
+        using (var connection = OpenDbConnection())
+        using (var transaction = connection.BeginTransaction())
+        {
+            using var docCmd = connection.CreateCommand();
+            docCmd.Transaction = transaction;
+            docCmd.CommandText = "INSERT INTO documents (document_id, relative_path) VALUES (@did, @path);";
+            var docId = docCmd.Parameters.AddWithValue("@did", "");
+            var docPath = docCmd.Parameters.AddWithValue("@path", "");
+
+            using var verCmd = connection.CreateCommand();
+            verCmd.Transaction = transaction;
+            verCmd.CommandText = """
+                INSERT INTO document_versions (document_version_id, document_id, content_hash, content, encoding, byte_count, line_starts, is_generated, origin)
+                VALUES (@vid, @did, @hash, @content, 'utf-8', @bc, NULL, 1, 'generator');
+                """;
+            var verId = verCmd.Parameters.AddWithValue("@vid", "");
+            var verDocId = verCmd.Parameters.AddWithValue("@did", "");
+            var hash = verCmd.Parameters.AddWithValue("@hash", "");
+            verCmd.Parameters.AddWithValue("@content", Array.Empty<byte>());
+            verCmd.Parameters.AddWithValue("@bc", 0);
+
+            using var linkCmd = connection.CreateCommand();
+            linkCmd.Transaction = transaction;
+            linkCmd.CommandText = "INSERT INTO snapshot_documents (snapshot_id, document_version_id) VALUES (@sid, @vid);";
+            linkCmd.Parameters.AddWithValue("@sid", snap);
+            var linkVer = linkCmd.Parameters.AddWithValue("@vid", "");
+
+            for (var i = 0; i < bulkCount; i++)
+            {
+                var suffix = i.ToString("D5", CultureInfo.InvariantCulture);
+                docId.Value = $"bulk-doc-{suffix}";
+                docPath.Value = $"src/AnnoProj/Bulk{suffix}.cs";
+                docCmd.ExecuteNonQuery();
+                verId.Value = $"bulk-ver-{suffix}";
+                verDocId.Value = docId.Value;
+                hash.Value = $"bulkhash{suffix}";
+                verCmd.ExecuteNonQuery();
+                linkVer.Value = verId.Value;
+                linkCmd.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+
+        using (var store = OpenStore(DbPath))
+        {
+            var docs = store.GetDocumentVersionIdsByPath(snap);
+            Assert.True(docs.Count > bulkCount, $"snapshot documents: {docs.Count}");
+            Assert.Contains("src/AnnoProj/Models.cs", docs.Keys);
+            Assert.Contains("src/AnnoProj/Bulk00000.cs", docs.Keys);
+            Assert.Contains("src/AnnoProj/Bulk03999.cs", docs.Keys);
+        }
+
+        await using var session = CreateSession();
+        var tool = new AnnotationsTool(session);
+
+        var warmupFiltered = tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs");
+        using var warmupDoc = JsonDocument.Parse(warmupFiltered);
+        Assert.Equal(0, warmupDoc.RootElement.GetProperty("annotation_count").GetInt32());
+
+        var warmupBulk = tool.LurpGetAnnotations(document: "src/AnnoProj/Bulk03999.cs");
+        using var warmupBulkDoc = JsonDocument.Parse(warmupBulk);
+        Assert.Equal(0, warmupBulkDoc.RootElement.GetProperty("annotation_count").GetInt32());
+
+        _ = tool.LurpGetAnnotations();
+
+        var filteredAllocated = AllocationProbe.Measure(() => tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
+        Assert.True(filteredAllocated < 300_000, $"allocated bytes for a filtered annotations call over {bulkCount} extra documents: {filteredAllocated}");
+
+        var unfilteredAllocated = AllocationProbe.Measure(() => tool.LurpGetAnnotations());
+        Assert.True(unfilteredAllocated < 300_000, $"allocated bytes for an unfiltered annotations call over {bulkCount} extra documents: {unfilteredAllocated}");
     }
 
     [Fact]

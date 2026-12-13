@@ -54,9 +54,7 @@ internal sealed class AnnotationsTool
                 if (string.IsNullOrEmpty(normalizedDocument))
                     throw new McpProtocolException("document is required.", McpErrorCode.InvalidParams);
 
-                // Distinguish "no annotations here" from "no such document"
-                var docs = store.GetDocumentVersionIdsByPath(snapshotId);
-                if (!docs.ContainsKey(normalizedDocument))
+                if (!store.DocumentExists(normalizedDocument, snapshotId))
                     throw new McpProtocolException(DocumentMessages.NotFound(normalizedDocument, snapshotId), McpErrorCode.InvalidParams);
             }
 
