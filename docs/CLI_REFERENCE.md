@@ -303,6 +303,8 @@ for exact punctuation matches in source text.
 
 In JSONL output, `result_count` counts the results on the current page.
 
+With `--type=all`, the response returns at most `--limit` source results and at most `--limit` symbol results, and carries `truncated` in the JSON payload and the JSONL `meta` record (`truncated` over MCP): `true` when either scope has more results than the limit returned, `false` when both scopes fit, including when nothing matched. Summary output ends its count line with `truncated (more results exist)` in the `true` case. A truncated `all` response still has `next_cursor` set to `null`; there is no combined cursor. Raise `--limit`, narrow the query, or re-run with `--type=symbol` to page through symbol results with a cursor. Single-scope (`source` and `symbol`) responses do not carry `truncated`.
+
 A source result holds the first match in the document text. The `snippet` window uses `--snippet-tokens` tokens (runs of letters and digits) around that match. The window always holds the whole match, even if the match uses more tokens. The `<mark>` and `</mark>` tags surround the match. The `…` character marks a cut end.
 
 Also accepts the shared [read-command options](#read-command-options).

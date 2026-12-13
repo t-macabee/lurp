@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Lurp.Handlers;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -52,42 +53,29 @@ internal sealed class SearchTool
 
             var freshness = McpSessionContext.GetFreshnessJson(store, snapshotId);
 
+            var cursorObj = McpSessionContext.DecodeCursor(cursor, SearchCursor.TryDecode);
+
+            SearchHandler.CombinedResult combined;
+            try
+            {
+                combined = SearchHandler.RunCombined(store, snapshotId, query, typeArg, canonicalKind, limitVal, includeGenerated, snippetTokens, cursorObj);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
+            }
+
             var results = new List<object>();
-            string? nextCursor = null;
-
-            if (typeArg is "source" or "all")
+            foreach (var r in combined.Sources)
             {
-                var sourceResults = store.SearchSource(query, snapshotId, limitVal, includeGenerated, snippetTokens);
-                foreach (var r in sourceResults)
-                {
-                    results.Add(new { type = "source", document_path = r.DocumentPath, snippet = r.Snippet });
-                }
+                results.Add(new { type = "source", document_path = r.DocumentPath, snippet = r.Snippet });
+            }
+            foreach (var r in combined.Symbols)
+            {
+                results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
             }
 
-            if (typeArg is "symbol" or "all")
-            {
-                var cursorObj = McpSessionContext.DecodeCursor(cursor, SearchCursor.TryDecode);
-
-                SymbolSearchPage page;
-                try
-                {
-                    page = store.SearchSymbolsPage(query, snapshotId, limitVal, includeGenerated, canonicalKind, cursorObj);
-                }
-                catch (ArgumentException ex)
-                {
-                    throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
-                }
-
-                foreach (var r in page.Items)
-                {
-                    results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
-                }
-
-                if (typeArg == "symbol")
-                    nextCursor = page.NextCursor;
-            }
-
-            var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, nextCursor);
+            var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, combined.NextCursor, combined.Truncated);
 
             return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
         }, cancellationToken);
@@ -95,4 +83,5 @@ internal sealed class SearchTool
 
 internal sealed record SearchResponse(
     string snapshot_id, object freshness, bool pinned, string query, string type,
-    IReadOnlyList<object> results, string? next_cursor);
+    IReadOnlyList<object> results, string? next_cursor,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated);

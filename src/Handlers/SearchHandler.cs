@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Lurp.Storage;
 using Lurp.Workspace;
 
 namespace Lurp.Handlers;
@@ -30,63 +32,130 @@ internal static class SearchHandler
         {
             var cursor = HandlerBootstrap.DecodeCursor(cursorArg, SearchCursor.TryDecode);
 
+            CombinedResult combined;
+            try
+            {
+                combined = RunCombined(store, snapshotId, queryArg, typeArg, canonicalKind, limit, includeGenerated, snippetTokens, cursor);
+            }
+            catch (ArgumentException ex)
+            {
+                HandlerBootstrap.Fail($"ERROR: {ex.Message}");
+                return;
+            }
+
             var results = new List<object>();
             var summaryLines = new List<string>();
-            string? nextCursor = null;
-            if (typeArg is "source" or "all")
+            foreach (var r in combined.Sources)
             {
-                var sourceResults = store.SearchSource(queryArg, snapshotId, limit, includeGenerated, snippetTokens);
-                foreach (var r in sourceResults)
-                {
-                    results.Add(new { type = "source", document_path = r.DocumentPath, snippet = r.Snippet });
-                    summaryLines.Add($"source  {r.DocumentPath}");
-                }
+                results.Add(new { type = "source", document_path = r.DocumentPath, snippet = r.Snippet });
+                summaryLines.Add($"source  {r.DocumentPath}");
+            }
+            foreach (var r in combined.Symbols)
+            {
+                results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
+                summaryLines.Add($"symbol  {r.SymbolId}  {r.FullyQualifiedName}  ({r.Kind})");
             }
 
-            if (typeArg is "symbol" or "all")
-            {
-                SymbolSearchPage page;
-                try
-                {
-                    page = store.SearchSymbolsPage(
-                        queryArg,
-                        snapshotId,
-                        limit,
-                        includeGenerated,
-                        canonicalKind,
-                        typeArg == "symbol" ? cursor : null);
-                }
-                catch (ArgumentException ex)
-                {
-                    HandlerBootstrap.Fail($"ERROR: {ex.Message}");
-                    return;
-                }
-
-                foreach (var r in page.Items)
-                {
-                    results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
-                    summaryLines.Add($"symbol  {r.SymbolId}  {r.FullyQualifiedName}  ({r.Kind})");
-                }
-
-                if (typeArg == "symbol")
-                    nextCursor = page.NextCursor;
-            }
-
+            var nextCursor = combined.NextCursor;
             var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
 
-            var meta = new { snapshot_id = snapshotId, query = queryArg, type = typeArg, result_count = results.Count, next_cursor = nextCursor, freshness = FreshnessJson.Cheap(freshness) };
+            var meta = new SearchMetaPayload(snapshotId, queryArg, typeArg, results.Count, nextCursor, combined.Truncated, FreshnessJson.Cheap(freshness));
 
             CliOutputWriter.Write(outputMode, output, () =>
             {
                 foreach (var line in summaryLines)
                     output.WriteLine(line);
-                output.WriteLine($"-- {results.Count} result(s){(nextCursor != null ? "; more available (--cursor)" : "")}");
+                var suffix = nextCursor != null
+                    ? "; more available (--cursor)"
+                    : combined.Truncated == true ? "; truncated (more results exist)" : "";
+                output.WriteLine($"-- {results.Count} result(s){suffix}");
             },
-            () => new { snapshot_id = snapshotId, query = queryArg, type = typeArg, results, next_cursor = nextCursor, freshness = FreshnessJson.Cheap(freshness) },
+            () => new SearchJsonPayload(snapshotId, queryArg, typeArg, results, nextCursor, combined.Truncated, FreshnessJson.Cheap(freshness)),
             () => meta,
             CliOutputWriter.JsonlItemTypes["search"],
             results);
 
         }, output);
     }
+
+    internal sealed record CombinedResult(
+        IReadOnlyList<SourceSearchResult> Sources,
+        IReadOnlyList<SymbolSearchResult> Symbols,
+        string? NextCursor,
+        bool? Truncated);
+
+    internal static CombinedResult RunCombined(
+        SqliteIndexStore store,
+        string snapshotId,
+        string query,
+        string typeArg,
+        string? canonicalKind,
+        int limit,
+        bool includeGenerated,
+        int snippetTokens,
+        SearchCursor? cursor)
+    {
+        var sources = new List<SourceSearchResult>();
+        var sourceOverflow = false;
+        if (typeArg is "source" or "all")
+        {
+            if (typeArg == "all")
+            {
+                var fetchLimit = limit == int.MaxValue ? limit : limit + 1;
+                var fetched = store.SearchSource(query, snapshotId, fetchLimit, includeGenerated, snippetTokens);
+                if (fetched.Count > limit)
+                {
+                    sourceOverflow = true;
+                    sources = fetched.Take(limit).ToList();
+                }
+                else
+                {
+                    sources = fetched;
+                }
+            }
+            else
+            {
+                sources = store.SearchSource(query, snapshotId, limit, includeGenerated, snippetTokens);
+            }
+        }
+
+        var symbols = new List<SymbolSearchResult>();
+        var symbolOverflow = false;
+        string? nextCursor = null;
+        if (typeArg is "symbol" or "all")
+        {
+            var page = store.SearchSymbolsPage(
+                query,
+                snapshotId,
+                limit,
+                includeGenerated,
+                canonicalKind,
+                typeArg == "symbol" ? cursor : null);
+            symbols = page.Items;
+            symbolOverflow = page.NextCursor != null;
+            if (typeArg == "symbol")
+                nextCursor = page.NextCursor;
+        }
+
+        bool? truncated = typeArg == "all" ? sourceOverflow || symbolOverflow : null;
+        return new CombinedResult(sources, symbols, nextCursor, truncated);
+    }
+
+    private sealed record SearchJsonPayload(
+        string snapshot_id,
+        string query,
+        string type,
+        IReadOnlyList<object> results,
+        string? next_cursor,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated,
+        object freshness);
+
+    private sealed record SearchMetaPayload(
+        string snapshot_id,
+        string query,
+        string type,
+        int result_count,
+        string? next_cursor,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated,
+        object freshness);
 }

@@ -334,6 +334,23 @@ stay where they already were: the generated suppression ladder and the
 diagnostics section of the CLI reference. No tool, parameter or output
 changes.
 
+### Combined search now says when it cut results
+
+`--type=all` (MCP `type="all"`) returns up to `--limit` source results and up
+to `--limit` symbol results, and `next_cursor` is always `null`. When either
+scope had more matches than the limit, the extra results were dropped with no
+signal: a caller could not tell a complete answer from five source and five
+symbol results out of many more.
+
+A `type=all` response now carries `truncated`: in the CLI JSON payload and
+the JSONL `meta` record, with a note on the summary count line, and over MCP.
+It is `true` when either scope has more results than the limit returned, and
+`false` when both scopes fit, including when nothing matched. There is still
+no combined cursor: `next_cursor` stays `null` for `all`, and cursors remain
+a `--type=symbol` feature. Raise `--limit` or narrow the query to see the
+rest. Single-scope responses do not carry `truncated`, and their shapes do
+not change.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

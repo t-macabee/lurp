@@ -877,6 +877,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
                 || IsAtOrUnder(path, "$.capsule") || IsAtOrUnder(path, "$.metadata")
                 || IsAtOrUnder(path, "$.changes[].detail") || IsAtOrUnder(path, "$.error_data")
                 || (surface is "cli:search:json" or "mcp:search" && IsAtOrUnder(path, "$.results[]"))
+                || ((surface is "cli:search:json" or "mcp:search") && path == "$")
+                || (surface == "cli:search:jsonl:meta" && path == "$.meta")
                 || (surface == "cli:search:jsonl:result" && IsAtOrUnder(path, "$.result")))
                 return;
 

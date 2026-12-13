@@ -1096,6 +1096,7 @@ cli:search:json $.results[].snippet string
 cli:search:json $.results[].symbol_id string
 cli:search:json $.results[].type string
 cli:search:json $.snapshot_id string
+cli:search:json $.truncated boolean
 cli:search:json $.type string
 cli:search:jsonl:meta $ object
 cli:search:jsonl:meta $.meta object
@@ -1112,6 +1113,7 @@ cli:search:jsonl:meta $.meta.next_cursor null|string
 cli:search:jsonl:meta $.meta.query string
 cli:search:jsonl:meta $.meta.result_count number
 cli:search:jsonl:meta $.meta.snapshot_id string
+cli:search:jsonl:meta $.meta.truncated boolean
 cli:search:jsonl:meta $.meta.type string
 cli:search:jsonl:meta $.type string
 cli:search:jsonl:result $ object
@@ -2038,6 +2040,7 @@ mcp:search $.results[].snippet string
 mcp:search $.results[].symbol_id string
 mcp:search $.results[].type string
 mcp:search $.snapshot_id string
+mcp:search $.truncated boolean
 mcp:search $.type string
 mcp:status $ object
 mcp:status $.analyzers_skipped boolean
