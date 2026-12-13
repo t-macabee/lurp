@@ -44,16 +44,71 @@ internal sealed class UncertaintyDetector
         // incoming and the outgoing edges of every neighborhood node, so an edge whose
         // two ends are both in the neighborhood is seen twice.
         var relations = new HashSet<(string Kind, string Source, string Target)>();
-        CollectReflectionUncertainties(capsule, neighborhood, relations);
-        CollectDispatchUncertainties(capsule, neighborhood, relations);
-        CollectMissingReceiverConstraintUncertainties(capsule, neighborhood);
-        CollectFrameworkConventionUncertainties(capsule, neighborhood, relations);
-        CollectRuntimeUnknownUncertainties(capsule, neighborhood, relations);
-        CollectBindingIncompletenessUncertainties(capsule);
-        CollectUnmodeledMediatRPatternUncertainties(capsule, mediatRPatterns);
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectReflectionUncertainties(capsule, neighborhood, relations));
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectDispatchUncertainties(capsule, neighborhood, relations));
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectMissingReceiverConstraintUncertainties(capsule, neighborhood));
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectFrameworkConventionUncertainties(capsule, neighborhood, relations));
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectRuntimeUnknownUncertainties(capsule, neighborhood, relations));
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectBindingIncompletenessUncertainties(capsule));
+        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+            () => CollectUnmodeledMediatRPatternUncertainties(capsule, mediatRPatterns));
 
         if (!_includeGenerated)
-            CollectGeneratedExclusionUncertainties(capsule, neighborhood);
+            SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
+                () => CollectGeneratedExclusionUncertainties(capsule, neighborhood));
+    }
+
+    private void SortUncertaintiesFrom(ContextCapsule capsule, int start, Action collect)
+    {
+        collect();
+        _cancellationToken.ThrowIfCancellationRequested();
+        if (capsule.Uncertainties.Count - start < 2)
+            return;
+
+        var slice = capsule.Uncertainties.GetRange(start, capsule.Uncertainties.Count - start);
+        slice.Sort(CompareUncertaintyEntries);
+        capsule.Uncertainties.RemoveRange(start, slice.Count);
+        capsule.Uncertainties.InsertRange(start, slice);
+    }
+
+    private static int CompareUncertaintyEntries(UncertaintyEntry left, UncertaintyEntry right)
+    {
+        var comparison = StringComparer.Ordinal.Compare(left.RelationshipKind, right.RelationshipKind);
+        if (comparison != 0) return comparison;
+        var shared = Math.Min(left.SymbolIds.Count, right.SymbolIds.Count);
+        for (var index = 0; index < shared; index++)
+        {
+            comparison = StringComparer.Ordinal.Compare(left.SymbolIds[index], right.SymbolIds[index]);
+            if (comparison != 0) return comparison;
+        }
+        comparison = left.SymbolIds.Count.CompareTo(right.SymbolIds.Count);
+        return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Description, right.Description);
+    }
+
+    private static int CompareUncertaintyEdges(EdgeRecord left, EdgeRecord right)
+    {
+        var comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
+        if (comparison != 0) return comparison;
+        return ContextTierContext.CompareSites(left, right);
+    }
+
+    private static List<EdgeRecord> SortedEdges(IEnumerable<EdgeRecord> edges)
+    {
+        var list = edges.ToList();
+        list.Sort(CompareUncertaintyEdges);
+        return list;
     }
 
     private HashSet<string> BuildNeighborhood(ContextCapsule capsule)
@@ -119,11 +174,10 @@ internal sealed class UncertaintyDetector
 
     private void CollectReflectionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
     {
-        foreach (var symbolId in neighborhood)
+        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var edges = IncomingEdges(symbolId)
-                .Concat(OutgoingEdges(symbolId));
+            var edges = SortedEdges(IncomingEdges(symbolId).Concat(OutgoingEdges(symbolId)));
 
             foreach (var edge in edges)
                 if (edge.Kind == nameof(EdgeKind.ReflectionNameCandidate))
@@ -135,10 +189,10 @@ internal sealed class UncertaintyDetector
 
     private void CollectDispatchUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
     {
-        foreach (var symbolId in neighborhood)
+        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var outgoing = OutgoingEdges(symbolId);
+            var outgoing = SortedEdges(OutgoingEdges(symbolId));
             foreach (var edge in outgoing)
             {
                 if (edge.Kind != nameof(EdgeKind.MayDispatchTo))
@@ -154,10 +208,10 @@ internal sealed class UncertaintyDetector
     private void CollectMissingReceiverConstraintUncertainties(ContextCapsule capsule, HashSet<string> neighborhood)
     {
         var seen = new HashSet<(string Source, string Target)>();
-        foreach (var symbolId in neighborhood)
+        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            foreach (var call in OutgoingEdges(symbolId))
+            foreach (var call in SortedEdges(OutgoingEdges(symbolId)))
             {
                 if (call.Kind != nameof(EdgeKind.Calls) ||
                     ReceiverTypeConstraints.Deserialize(call.ReceiverTypeConstraintsJson).Count > 0 ||
@@ -190,11 +244,10 @@ internal sealed class UncertaintyDetector
             nameof(EdgeKind.Registers)
         };
 
-        foreach (var symbolId in neighborhood)
+        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var edges = IncomingEdges(symbolId)
-                .Concat(OutgoingEdges(symbolId));
+            var edges = SortedEdges(IncomingEdges(symbolId).Concat(OutgoingEdges(symbolId)));
 
             foreach (var edge in edges)
             {
@@ -210,11 +263,10 @@ internal sealed class UncertaintyDetector
 
     private void CollectRuntimeUnknownUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
     {
-        foreach (var symbolId in neighborhood)
+        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var edges = IncomingEdges(symbolId)
-                .Concat(OutgoingEdges(symbolId));
+            var edges = SortedEdges(IncomingEdges(symbolId).Concat(OutgoingEdges(symbolId)));
 
             foreach (var edge in edges)
             {
@@ -310,7 +362,7 @@ internal sealed class UncertaintyDetector
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var generatedOnly = _declarationStore.GetGeneratedOnlySourceSymbolIds(_snapshotId, neighborhood);
-        foreach (var symbolId in neighborhood)
+        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
             if (generatedOnly.Contains(symbolId))
                 capsule.Uncertainties.Add(new UncertaintyEntry([symbolId], "generated_excluded", UncertaintyDescriptions.GeneratedExcludedFromCapsule(symbolId)));
     }
@@ -348,10 +400,13 @@ internal sealed class UncertaintyDetector
         foreach (var productionId in TestSymbolDiscovery.ExpandProductionSymbolIds(_symbolId.Value))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var outgoingEdges = StoredOutgoingEdges(productionId);
+            var outgoingEdges = StoredOutgoingEdges(productionId)
+                .Where(static edge => edge.Kind == nameof(EdgeKind.TestedBy))
+                .ToList();
+            outgoingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
             foreach (var edge in outgoingEdges)
             {
-                if (edge.Kind != nameof(EdgeKind.TestedBy) || !seen.Add(edge.TargetSymbolId))
+                if (!seen.Add(edge.TargetSymbolId))
                     continue;
 
                 tests.Add((edge.TargetSymbolId, SymbolId.DeriveContainingTypeSymbolId(edge.TargetSymbolId)));
@@ -363,18 +418,27 @@ internal sealed class UncertaintyDetector
             .GroupBy(static test => test.ClassId!, StringComparer.Ordinal)
             .ToDictionary(static group => group.Key, static group => group.Count(), StringComparer.Ordinal);
 
+        string VerificationGroupPath(string id) => ResolveProjectPath(id) ?? ResolveSnapshotSolutionPath() ?? string.Empty;
+
+        var groups = new List<(string Id, bool IsClass, string ProjectPath)>();
         var emittedClasses = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (testId, classId) in tests)
         {
             if (classId == null || testsPerClass[classId] == 1)
             {
-                AddTestSuggestion(capsule, testId);
+                groups.Add((testId, false, VerificationGroupPath(testId)));
                 continue;
             }
 
             if (emittedClasses.Add(classId))
-                AddClassSuggestion(capsule, classId);
+                groups.Add((classId, true, VerificationGroupPath(classId)));
         }
+
+        groups.Sort(static (left, right) =>
+        {
+            var comparison = StringComparer.Ordinal.Compare(left.ProjectPath, right.ProjectPath);
+            return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Id, right.Id);
+        });
 
         var matchedProjects = AllCapsuleItems(capsule)
             .Select(MatchProjectKey)
@@ -391,6 +455,14 @@ internal sealed class UncertaintyDetector
                 "Run the full suite because the change crosses three or more project boundaries.",
                 command,
                 "multi_project_blast_radius"));
+        }
+
+        foreach (var (id, isClass, _) in groups)
+        {
+            if (isClass)
+                AddClassSuggestion(capsule, id);
+            else
+                AddTestSuggestion(capsule, id);
         }
     }
 

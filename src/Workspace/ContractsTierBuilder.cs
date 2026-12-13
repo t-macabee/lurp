@@ -35,10 +35,12 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
         foreach (var symbolId in context.EffectiveSymbolIds)
         {
             context.ThrowIfCancellationRequested();
-            foreach (var edge in context.GetOutgoingEdges(symbolId))
+            var outgoing = context.GetOutgoingEdges(symbolId)
+                .Where(edge => _allowedKinds.Contains(edge.Kind) && edge.TargetSymbolId != symbolId)
+                .ToList();
+            outgoing.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
+            foreach (var edge in outgoing)
             {
-                if (!_allowedKinds.Contains(edge.Kind) || edge.TargetSymbolId == symbolId)
-                    continue;
                 if (!seen.Add(edge.TargetSymbolId))
                     continue;
 
@@ -59,10 +61,14 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
                     results.Add(external);
             }
 
-            foreach (var edge in context.GetDispatchSourceEdges(symbolId))
+            var incoming = context.GetDispatchSourceEdges(symbolId)
+                .Where(edge => context.IsProvedInterfaceDispatch(edge))
+                .ToList();
+            incoming.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: true));
+            foreach (var edge in incoming)
             {
                 context.ThrowIfCancellationRequested();
-                if (!context.IsProvedInterfaceDispatch(edge) || !seen.Add(edge.SourceSymbolId))
+                if (!seen.Add(edge.SourceSymbolId))
                     continue;
 
                 if (context.BuildCapsuleItem(edge.SourceSymbolId, edge.Kind, edge.Provenance,

@@ -274,7 +274,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task DuplicateSiblingEdge_ShowsTheSymbolOnceWithItsFirstEdge()
+    public async Task DuplicateSiblingEdge_ShowsTheSymbolOnceWithItsFirstSortedEdge()
     {
         var snapshot = await IndexNestedTypeAsync();
         var outer = ResolveSymbolId(snapshot, "global::Dup.Outer");
@@ -304,7 +304,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         Assert.Equal(4, page.TotalItems);
         var matches = page.Items.Where(item => item.SymbolId == outerMethod).ToList();
         Assert.Single(matches);
-        Assert.Equal(nameof(EdgeKind.Declares), matches[0].EdgeKind);
+        Assert.Equal(nameof(EdgeKind.Contains), matches[0].EdgeKind);
         Assert.Equal(page.Items.Count, page.Items.Select(item => item.SymbolId).Distinct(StringComparer.Ordinal).Count());
     }
 

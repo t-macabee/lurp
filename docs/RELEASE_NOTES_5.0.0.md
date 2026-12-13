@@ -2,8 +2,9 @@
 
 5.0.0 fixes the `omitted_tiers` record of `second_degree_context`, the
 `surrounding_source` tier of a context capsule, inherited dispatch
-candidates in `direct_callees` and project-wide binding loss warnings in
-capsule uncertainties. The extractor, the database schema, the
+candidates in `direct_callees`, project-wide binding loss warnings in
+capsule uncertainties and the order in which capsule candidates are
+selected. The extractor, the database schema, the
 CLI/MCP contract and the output schema do not change in these corrections.
 No index run is needed.
 
@@ -75,6 +76,30 @@ each owner. A loss row for a retained document still counts, and its
 project name also carries the project's project-wide rows when no document
 list is stored. The warning keeps the existing reason rollup, counts and
 project names.
+
+### Capsule candidate order no longer follows stored edge order
+
+Capsule tiers kept the order of the stored edges they read. Reversing the
+insertion order of otherwise identical facts could change which item a
+budget cut kept first, and which edge kind or provenance a deduplicated
+item carried. `direct_callees` kept call-site order only as far as that
+stored order matched it.
+
+Capsule assembly now sorts candidates inside each existing semantic group
+before deduplication. The anchor scope stays anchor first, with declared
+members, accessors and declaring types in ordinal ID order. Contracts keep
+outgoing edges before proved incoming edges. Registrations keep scope
+order and incoming edges before outgoing edges. Siblings keep the group
+order of the nested-type correction above. Inside a group, edges sort by
+neighbor ID, edge kind, provenance and site, with a missing site last.
+Direct callees sort by call site, then target ID and edge kind, and
+dispatch candidates after them by dispatch site, source and candidate ID.
+Callers and relevant tests keep depth, then ID. Likely change sites finish
+ties with role and symbol ID. Uncertainties keep collector order and sort
+inside a collector by kind, symbol IDs and description.
+Suggested verification entries sort by normalized project path, then full
+ID, with a full-suite entry first when present. No stored edge order
+changes, and tier pages return the same order as the capsule.
 
 ## Versions
 

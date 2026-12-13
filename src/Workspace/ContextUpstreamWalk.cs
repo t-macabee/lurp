@@ -77,11 +77,14 @@ internal sealed class ContextUpstreamWalk
         var tests = new Dictionary<string, (int Depth, EdgeRecord Edge)>(StringComparer.Ordinal);
         foreach (var (id, depth) in covered.OrderBy(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal))
         {
-            foreach (var edge in _context.GetOutgoingEdges(id))
+            var outgoing = _context.GetOutgoingEdges(id)
+                .Where(edge => edge.Kind == nameof(EdgeKind.TestedBy))
+                .ToList();
+            outgoing.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
+            foreach (var edge in outgoing)
             {
                 _context.ThrowIfCancellationRequested();
-                if (edge.Kind == nameof(EdgeKind.TestedBy))
-                    tests.TryAdd(edge.TargetSymbolId, (depth, edge));
+                tests.TryAdd(edge.TargetSymbolId, (depth, edge));
             }
         }
 
@@ -102,7 +105,9 @@ internal sealed class ContextUpstreamWalk
         var excluded = CallerExclusions(seeds);
         // A dispatch source needs a separate visit so an ordinary route can still reach it.
         var visited = seeds.Select(id => new Visit(id)).ToHashSet();
-        IEnumerable<(Visit, Witness?)> level = visited.Select(static visit => (visit, (Witness?)null));
+        IEnumerable<(Visit, Witness?)> level = seeds
+            .Order(StringComparer.Ordinal)
+            .Select(static id => (new Visit(id), (Witness?)null));
         var seenCallers = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var seed in seeds)
@@ -157,7 +162,10 @@ internal sealed class ContextUpstreamWalk
                 break;
 
             visited.UnionWith(next.Keys);
-            level = next.Select(static pair => (pair.Key, (Witness?)pair.Value));
+            level = next
+                .OrderBy(static pair => pair.Key.SymbolId, StringComparer.Ordinal)
+                .ThenBy(static pair => pair.Key.IsDispatchSource)
+                .Select(static pair => (pair.Key, (Witness?)pair.Value));
         }
     }
 
@@ -268,6 +276,25 @@ internal sealed class ContextUpstreamWalk
         if (order != 0) return order;
         order = StringComparer.Ordinal.Compare(left.Edge.TargetSymbolId, right.Edge.TargetSymbolId);
         if (order != 0) return order;
-        return StringComparer.Ordinal.Compare(left.Dispatch?.TargetSymbolId, right.Dispatch?.TargetSymbolId);
+        order = StringComparer.Ordinal.Compare(left.Dispatch?.TargetSymbolId, right.Dispatch?.TargetSymbolId);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.Edge.Provenance, right.Edge.Provenance);
+        if (order != 0) return order;
+        order = ContextTierContext.CompareSites(left.Edge, right.Edge);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.Edge.SourceSymbolId, right.Edge.SourceSymbolId);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.Dispatch?.Kind, right.Dispatch?.Kind);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.Dispatch?.Provenance, right.Dispatch?.Provenance);
+        if (order != 0) return order;
+        if (left.Dispatch != null && right.Dispatch != null)
+        {
+            order = ContextTierContext.CompareSites(left.Dispatch, right.Dispatch);
+            if (order != 0) return order;
+        }
+        order = left.HasFrameworkEdge.CompareTo(right.HasFrameworkEdge);
+        if (order != 0) return order;
+        return StringComparer.Ordinal.Compare(left.Dispatch?.SourceSymbolId, right.Dispatch?.SourceSymbolId);
     }
 }

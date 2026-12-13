@@ -588,4 +588,445 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
             new ContextLookup(snapshot, ResolveSymbolId(snapshot, $"global::App.DemoController.{name}"), null, null),
             new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, maxHops), store, store);
     }
+
+    private static string Id(string docCommentId, string assembly = "Asm") =>
+        SymbolId.Compose(docCommentId, assembly);
+
+    private static EdgeRecord Edge(string source, string target, string kind, string provenance,
+        string? document = null, int? startLine = null, int? startColumn = null, int? endLine = null, int? endColumn = null,
+        string? constraints = null) => new()
+    {
+        SourceSymbolId = source,
+        TargetSymbolId = target,
+        Kind = kind,
+        Provenance = provenance,
+        SnapshotId = "snap",
+        ExtractorVersion = VersionConstants.ExtractorVersion,
+        SourceDocumentPath = document,
+        SourceStartLine = startLine,
+        SourceStartColumn = startColumn,
+        SourceEndLine = endLine,
+        SourceEndColumn = endColumn,
+        ReceiverTypeConstraintsJson = constraints
+    };
+
+    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Build();
+
+    private static ContextTierContext TierContext(IEdgeStore edges, IDeclarationStore declarations, string anchorId, int maxHops = 3) =>
+        new(edges, declarations, "snap", SymbolId.Parse(anchorId), maxHops, false);
+
+    private static FakeCapsuleDeclarationStore ContractsDeclarations(string longSource = "")
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("T:Ns.Anchor"), "Ns.Anchor", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.Anchor.Alpha"), "Ns.Anchor.Alpha");
+        declarations.Add(Id("M:Ns.Anchor.Zed"), "Ns.Anchor.Zed");
+        declarations.Add(Id("T:Ns.AFace"), "Ns.AFace", IndexedSymbolKind.Type, longSource, """{"type_kind":"Interface"}""");
+        declarations.Add(Id("T:Ns.ZBase"), "Ns.ZBase", IndexedSymbolKind.Type, longSource);
+        declarations.Add(Id("M:Ns.AFace.Run"), "Ns.AFace.Run", IndexedSymbolKind.Method, longSource);
+        declarations.Add(Id("M:Ns.ZBase.Run"), "Ns.ZBase.Run", IndexedSymbolKind.Method, longSource);
+        declarations.Add(Id("T:Ns.ZFace"), "Ns.ZFace", IndexedSymbolKind.Type, longSource, """{"type_kind":"Interface"}""");
+        declarations.Add(Id("M:Ns.ZFace.Run"), "Ns.ZFace.Run", IndexedSymbolKind.Method, longSource);
+        return declarations;
+    }
+
+    private static List<EdgeRecord> ContractsEdges()
+    {
+        var anchor = Id("T:Ns.Anchor");
+        var alpha = Id("M:Ns.Anchor.Alpha");
+        var zed = Id("M:Ns.Anchor.Zed");
+        return
+        [
+            Edge(anchor, Id("T:Ns.ZBase"), nameof(EdgeKind.Inherits), Provenance.Possible, "b.cs", 9, 0, 9, 1),
+            Edge(Id("T:Ns.ZFace"), Id("M:Ns.ZFace.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(zed, Id("M:Ns.ZBase.Run"), nameof(EdgeKind.Overrides), Provenance.CompilerProved, "a.cs", 2, 0, 2, 1),
+            Edge(Id("M:Ns.ZFace.Run"), zed, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
+            Edge(anchor, zed, nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(alpha, Id("M:Ns.ZBase.Run"), nameof(EdgeKind.Overrides), Provenance.Possible, "a.cs", 3, 0, 3, 1),
+            Edge(Id("M:Ns.AFace.Run"), alpha, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
+            Edge(anchor, Id("T:Ns.AFace"), nameof(EdgeKind.Implements), Provenance.CompilerProved, "a.cs", 5, 0, 5, 1),
+            Edge(anchor, alpha, nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.AFace"), Id("M:Ns.AFace.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(anchor, Id("T:Ns.ZBase"), nameof(EdgeKind.Inherits), Provenance.CompilerProved, "b.cs", 1, 0, 1, 1),
+            Edge(Id("M:Ns.AFace.Run"), anchor, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
+            Edge(Id("M:Ns.AFace.Run"), zed, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved)
+        ];
+    }
+
+    private static readonly (string SymbolId, string EdgeKind, string Provenance)[] ExpectedContracts =
+    [
+        ("T:Ns.AFace|Asm", nameof(EdgeKind.Implements), Provenance.CompilerProved),
+        ("T:Ns.ZBase|Asm", nameof(EdgeKind.Inherits), Provenance.CompilerProved),
+        ("M:Ns.AFace.Run|Asm", nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
+        ("M:Ns.ZBase.Run|Asm", nameof(EdgeKind.Overrides), Provenance.Possible),
+        ("M:Ns.ZFace.Run|Asm", nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved)
+    ];
+
+    [Fact]
+    public void Contracts_ScopeThenNeighborOrder_WinningGradeIsStableUnderReversedEdges()
+    {
+        var declarations = ContractsDeclarations();
+        var forward = Build(new ContractsTierBuilder(TierContext(new FakeCapsuleEdgeStore(ContractsEdges()), declarations, Id("T:Ns.Anchor"))));
+        var reversedEdges = ContractsEdges();
+        reversedEdges.Reverse();
+        var reversed = Build(new ContractsTierBuilder(TierContext(new FakeCapsuleEdgeStore(reversedEdges), declarations, Id("T:Ns.Anchor"))));
+
+        (string, string, string)[] Project(List<CapsuleItem> items) =>
+            [.. items.Select(item => (item.SymbolId, item.EdgeKind, item.Provenance))];
+        Assert.Equal(ExpectedContracts, Project(forward));
+        Assert.Equal(ExpectedContracts, Project(reversed));
+    }
+
+    [Fact]
+    public void EffectiveSymbolIds_AnchorFirstThenOrdinalDistinct_AndDeclaringTypesOrdinal()
+    {
+        var declarations = ContractsDeclarations();
+        var typeContext = TierContext(new FakeCapsuleEdgeStore(ContractsEdges()), declarations, Id("T:Ns.Anchor"));
+        Assert.Equal([Id("T:Ns.Anchor"), Id("M:Ns.Anchor.Alpha"), Id("M:Ns.Anchor.Zed")], typeContext.EffectiveSymbolIds);
+
+        var propertyDeclarations = new FakeCapsuleDeclarationStore();
+        propertyDeclarations.Add(Id("P:Ns.Holder.Value"), "Ns.Holder.Value", IndexedSymbolKind.Property);
+        propertyDeclarations.SetAccessors(Id("P:Ns.Holder.Value"),
+            [(Id("M:Ns.Holder.Value.set"), "set"), (Id("M:Ns.Holder.Value.get"), "get"), (Id("M:Ns.Holder.Value.get"), "get")]);
+        var propertyContext = TierContext(new FakeCapsuleEdgeStore([]), propertyDeclarations, Id("P:Ns.Holder.Value"));
+        Assert.Equal(
+            [Id("P:Ns.Holder.Value"), Id("M:Ns.Holder.Value.get"), Id("M:Ns.Holder.Value.set")],
+            propertyContext.EffectiveSymbolIds);
+
+        var memberDeclarations = new FakeCapsuleDeclarationStore();
+        memberDeclarations.Add(Id("M:Ns.Holder.Run"), "Ns.Holder.Run");
+        var edges = new FakeCapsuleEdgeStore([
+            Edge(Id("T:Ns.ZType"), Id("M:Ns.Holder.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.AType"), Id("M:Ns.Holder.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.ZType"), Id("M:Ns.Holder.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved)
+        ]);
+        var memberContext = TierContext(edges, memberDeclarations, Id("M:Ns.Holder.Run"));
+        Assert.Equal([Id("T:Ns.AType"), Id("T:Ns.ZType")], memberContext.GetDeclaringTypeIds(Id("M:Ns.Holder.Run")));
+    }
+
+    [Fact]
+    public void DirectCallees_SiteOrderBeforeTargetId_MissingSiteLast_DispatchAfterDirect()
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run");
+        declarations.Add(Id("M:Ns.Zed.Target"), "Ns.Zed.Target");
+        declarations.Add(Id("M:Ns.Alpha.Target"), "Ns.Alpha.Target");
+        declarations.Add(Id("M:Ns.Mid.Target"), "Ns.Mid.Target");
+        declarations.Add(Id("M:Ns.Iface.Run"), "Ns.Iface.Run");
+        declarations.Add(Id("M:Ns.AImpl.Run"), "Ns.AImpl.Run");
+        declarations.Add(Id("M:Ns.ZImpl.Run"), "Ns.ZImpl.Run");
+        declarations.Add(Id("T:Ns.AImpl"), "Ns.AImpl", IndexedSymbolKind.Type);
+        declarations.Add(Id("T:Ns.ZImpl"), "Ns.ZImpl", IndexedSymbolKind.Type);
+        declarations.Add(Id("T:Ns.Iface"), "Ns.Iface", IndexedSymbolKind.Type);
+
+        var anchor = Id("M:Ns.Anchor.Run");
+        var ifaceRun = Id("M:Ns.Iface.Run");
+        var constraints = "[[\"" + Id("T:Ns.Iface") + "\"]]";
+        List<EdgeRecord> Edges() =>
+        [
+            Edge(anchor, Id("M:Ns.Mid.Target"), nameof(EdgeKind.Calls), Provenance.CompilerProved),
+            Edge(ifaceRun, Id("M:Ns.ZImpl.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            Edge(Id("T:Ns.AImpl"), Id("T:Ns.Iface"), nameof(EdgeKind.Implements), Provenance.CompilerProved),
+            Edge(anchor, Id("M:Ns.Alpha.Target"), nameof(EdgeKind.Calls), Provenance.CompilerProved, "a.cs", 10, 0, 10, 10),
+            Edge(Id("T:Ns.ZImpl"), Id("M:Ns.ZImpl.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(anchor, ifaceRun, nameof(EdgeKind.Calls), Provenance.CompilerProved, "a.cs", 2, 0, 2, 10, constraints),
+            Edge(Id("T:Ns.AImpl"), Id("M:Ns.AImpl.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.ZImpl"), Id("T:Ns.Iface"), nameof(EdgeKind.Implements), Provenance.CompilerProved),
+            Edge(ifaceRun, Id("M:Ns.AImpl.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            Edge(anchor, Id("M:Ns.Zed.Target"), nameof(EdgeKind.Constructs), Provenance.Possible, "a.cs", 20, 0, 20, 5),
+            Edge(anchor, Id("M:Ns.Zed.Target"), nameof(EdgeKind.Calls), Provenance.CompilerProved, "a.cs", 1, 0, 1, 10)
+        ];
+
+        var expected = new[]
+        {
+            Id("M:Ns.Zed.Target"), Id("M:Ns.Iface.Run"), Id("M:Ns.Alpha.Target"),
+            Id("M:Ns.Mid.Target"), Id("M:Ns.AImpl.Run"), Id("M:Ns.ZImpl.Run")
+        };
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var items = Build(new DirectCalleesTierBuilder(TierContext(new FakeCapsuleEdgeStore(edges), declarations, anchor)));
+            Assert.Equal(expected, items.Select(item => item.SymbolId).ToArray());
+            Assert.Equal(nameof(EdgeKind.Calls), items[0].EdgeKind);
+            Assert.Equal(Provenance.CompilerProved, items[0].Provenance);
+            Assert.Equal("receiver_filtered_dispatch_candidate", items[4].Provenance);
+            Assert.Equal("receiver_filtered_dispatch_candidate", items[5].Provenance);
+        }
+    }
+
+    [Fact]
+    public void RegisteredImplementations_ScopeIncomingBeforeOutgoing_EachGroupSorted()
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run");
+        declarations.Add(Id("T:Ns.Anchor"), "Ns.Anchor", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.ZReg.Source"), "Ns.ZReg.Source");
+        declarations.Add(Id("M:Ns.ADisp.Source"), "Ns.ADisp.Source");
+        declarations.Add(Id("M:Ns.AHandle"), "Ns.AHandle");
+        declarations.Add(Id("T:Ns.ZHandle"), "Ns.ZHandle", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.BReg.Source"), "Ns.BReg.Source");
+        declarations.Add(Id("M:Ns.CHandle"), "Ns.CHandle");
+
+        var anchor = Id("M:Ns.Anchor.Run");
+        var anchorType = Id("T:Ns.Anchor");
+        List<EdgeRecord> Edges() =>
+        [
+            Edge(Id("M:Ns.ZReg.Source"), anchor, nameof(EdgeKind.Registers), Provenance.RuntimeUnknown, "a.cs", 9, 0, 9, 1),
+            Edge(anchorType, Id("M:Ns.CHandle"), nameof(EdgeKind.Handles), Provenance.CompilerProved),
+            Edge(anchor, Id("T:Ns.ZHandle"), nameof(EdgeKind.Handles), Provenance.CompilerProved),
+            Edge(Id("M:Ns.BReg.Source"), anchorType, nameof(EdgeKind.Registers), Provenance.Convention),
+            Edge(anchor, anchor, nameof(EdgeKind.Registers), Provenance.Convention),
+            Edge(anchor, Id("M:Ns.AHandle"), nameof(EdgeKind.Registers), Provenance.Convention),
+            Edge(Id("M:Ns.ZReg.Source"), anchor, nameof(EdgeKind.Registers), Provenance.Convention, "a.cs", 1, 0, 1, 1),
+            Edge(anchorType, anchor, nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("M:Ns.ADisp.Source"), anchor, nameof(EdgeKind.MayDispatchTo), Provenance.Possible)
+        ];
+
+        var expected = new (string SymbolId, string EdgeKind, string Provenance)[]
+        {
+            (Id("M:Ns.ADisp.Source"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            (Id("M:Ns.ZReg.Source"), nameof(EdgeKind.Registers), Provenance.Convention),
+            (Id("M:Ns.AHandle"), nameof(EdgeKind.Registers), Provenance.Convention),
+            (Id("T:Ns.ZHandle"), nameof(EdgeKind.Handles), Provenance.CompilerProved),
+            (Id("M:Ns.BReg.Source"), nameof(EdgeKind.Registers), Provenance.Convention),
+            (Id("M:Ns.CHandle"), nameof(EdgeKind.Handles), Provenance.CompilerProved)
+        };
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var items = Build(new RegisteredImplementationsTierBuilder(TierContext(new FakeCapsuleEdgeStore(edges), declarations, anchor)));
+            Assert.Equal(expected, items.Select(item => (item.SymbolId, item.EdgeKind, item.Provenance)).ToArray());
+        }
+    }
+
+    [Fact]
+    public void SurroundingSiblings_OwnGroupBeforeOuterNestedGroup_EachGroupSorted()
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("T:Ns.Outer.Inner"), "Ns.Outer.Inner", IndexedSymbolKind.Type);
+        declarations.Add(Id("T:Ns.Outer"), "Ns.Outer", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.Outer.Inner.Zed"), "Ns.Outer.Inner.Zed");
+        declarations.Add(Id("M:Ns.Outer.Inner.Alpha"), "Ns.Outer.Inner.Alpha");
+        declarations.Add(Id("T:Ns.Outer.Inner.Deep"), "Ns.Outer.Inner.Deep", IndexedSymbolKind.Type);
+        declarations.Add(Id("T:Ns.Outer.OtherNested"), "Ns.Outer.OtherNested", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.Outer.SomeMember"), "Ns.Outer.SomeMember");
+
+        var inner = Id("T:Ns.Outer.Inner");
+        var outer = Id("T:Ns.Outer");
+        List<EdgeRecord> Edges() =>
+        [
+            Edge(inner, Id("M:Ns.Outer.Inner.Zed"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(outer, Id("M:Ns.Outer.SomeMember"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(inner, Id("T:Ns.Outer.Inner.Deep"), nameof(EdgeKind.Declares), Provenance.Possible, "a.cs", 1, 0, 1, 1),
+            Edge(outer, Id("T:Ns.Outer.OtherNested"), nameof(EdgeKind.Contains), Provenance.CompilerProved),
+            Edge(inner, Id("M:Ns.Outer.Inner.Alpha"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(outer, inner, nameof(EdgeKind.Contains), Provenance.CompilerProved),
+            Edge(inner, Id("T:Ns.Outer.Inner.Deep"), nameof(EdgeKind.Contains), Provenance.CompilerProved, "a.cs", 5, 0, 5, 1)
+        ];
+
+        var expected = new (string SymbolId, string EdgeKind)[]
+        {
+            (Id("M:Ns.Outer.Inner.Alpha"), nameof(EdgeKind.Declares)),
+            (Id("M:Ns.Outer.Inner.Zed"), nameof(EdgeKind.Declares)),
+            (Id("T:Ns.Outer.Inner.Deep"), nameof(EdgeKind.Contains)),
+            (Id("T:Ns.Outer.OtherNested"), nameof(EdgeKind.Contains))
+        };
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var items = Build(new SurroundingSiblingsTierBuilder(TierContext(new FakeCapsuleEdgeStore(edges), declarations, inner)));
+            Assert.Equal(expected, items.Select(item => (item.SymbolId, item.EdgeKind)).ToArray());
+        }
+    }
+
+    [Fact]
+    public void CallersAndTests_DepthThenId_WinningProvenanceIsStableUnderReversedEdges()
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        foreach (var name in new[] { "Target.Run", "ACaller.Run", "ZCaller.Run", "BCaller.Run", "MCaller.Run" })
+            declarations.Add(Id($"M:Ns.{name}"), $"Ns.{name}");
+        declarations.Add(Id("M:Ns.ATests.ATest"), "Ns.ATests.ATest");
+        declarations.Add(Id("M:Ns.ZTests.ZTest"), "Ns.ZTests.ZTest");
+        declarations.Add(Id("M:Ns.BTests.BTest"), "Ns.BTests.BTest");
+
+        var anchor = Id("M:Ns.Target.Run");
+        List<EdgeRecord> Edges() =>
+        [
+            Edge(Id("M:Ns.ZCaller.Run"), anchor, nameof(EdgeKind.Calls), Provenance.Possible, "a.cs", 2, 0, 2, 1),
+            Edge(anchor, Id("M:Ns.ZTests.ZTest"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            Edge(Id("M:Ns.MCaller.Run"), Id("M:Ns.ZCaller.Run"), nameof(EdgeKind.Calls), Provenance.CompilerProved),
+            Edge(Id("M:Ns.ZCaller.Run"), anchor, nameof(EdgeKind.Calls), Provenance.Convention, "a.cs", 9, 0, 9, 1),
+            Edge(Id("M:Ns.ACaller.Run"), anchor, nameof(EdgeKind.Calls), Provenance.CompilerProved, "a.cs", 1, 0, 1, 1),
+            Edge(anchor, Id("M:Ns.ATests.ATest"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            Edge(Id("M:Ns.BCaller.Run"), Id("M:Ns.ACaller.Run"), nameof(EdgeKind.Calls), Provenance.CompilerProved),
+            Edge(Id("M:Ns.ACaller.Run"), Id("M:Ns.BTests.BTest"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
+        ];
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var context = TierContext(new FakeCapsuleEdgeStore(edges), declarations, anchor);
+            var direct = Build(new DirectCallersTierBuilder(context));
+            Assert.Equal([Id("M:Ns.ACaller.Run"), Id("M:Ns.ZCaller.Run")], direct.Select(item => item.SymbolId).ToArray());
+            Assert.Equal(Provenance.Convention, direct.Single(item => item.SymbolId == Id("M:Ns.ZCaller.Run")).Provenance);
+
+            var second = Build(new SecondDegreeContextTierBuilder(context));
+            Assert.Equal([Id("M:Ns.BCaller.Run"), Id("M:Ns.MCaller.Run")], second.Select(item => item.SymbolId).ToArray());
+
+            var tests = Build(new RelevantTestsTierBuilder(context));
+            Assert.Equal(
+                [Id("M:Ns.ATests.ATest"), Id("M:Ns.ZTests.ZTest"), Id("M:Ns.BTests.BTest")],
+                tests.Select(item => item.SymbolId).ToArray());
+        }
+    }
+
+    [Fact]
+    public void LikelyChangeSites_TiedRankAndPath_FinishWithRoleAndSymbolId()
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run", IndexedSymbolKind.Method, "anchor", null, "same.cs", 1);
+        declarations.Add(Id("M:Ns.ACaller.Run"), "Ns.ACaller.Run", IndexedSymbolKind.Method, "a", null, "same.cs", 5);
+        declarations.Add(Id("M:Ns.ZCaller.Run"), "Ns.ZCaller.Run", IndexedSymbolKind.Method, "z", null, "same.cs", 6);
+        declarations.Add(Id("M:Ns.BReg.Source"), "Ns.BReg.Source", IndexedSymbolKind.Method, "b", null, "same.cs", 7);
+        declarations.Add(Id("M:Ns.YReg.Source"), "Ns.YReg.Source", IndexedSymbolKind.Method, "y", null, "same.cs", 8);
+
+        var anchor = Id("M:Ns.Anchor.Run");
+        var edges = new FakeCapsuleEdgeStore(
+        [
+            Edge(Id("M:Ns.YReg.Source"), anchor, nameof(EdgeKind.Registers), Provenance.Convention),
+            Edge(Id("M:Ns.ZCaller.Run"), anchor, nameof(EdgeKind.Calls), Provenance.CompilerProved),
+            Edge(Id("M:Ns.BReg.Source"), anchor, nameof(EdgeKind.Registers), Provenance.Convention),
+            Edge(Id("M:Ns.ACaller.Run"), anchor, nameof(EdgeKind.Calls), Provenance.CompilerProved)
+        ]);
+
+        var capsule = ContextAssembler.ResolveAndAssemble(edges, declarations,
+            new ContextLookup("snap", anchor, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 2));
+
+        (string Path, int Rank, string Role, string SymbolId)[] expected =
+        [
+            ("same.cs", 0, "anchor", Id("M:Ns.Anchor.Run")),
+            ("same.cs", 1, "direct caller", Id("M:Ns.ACaller.Run")),
+            ("same.cs", 1, "direct caller", Id("M:Ns.ZCaller.Run")),
+            ("same.cs", 2, "composition point", Id("M:Ns.BReg.Source")),
+            ("same.cs", 2, "composition point", Id("M:Ns.YReg.Source"))
+        ];
+        Assert.Equal(expected, capsule.LikelyChangeSites.Select(site => (site.Path, site.Rank, site.Role, site.SymbolId)).ToArray());
+    }
+
+    [Fact]
+    public void BudgetCut_KeepsHandSortedFirstItemUnderReversedEdges()
+    {
+        var declarations = ContractsDeclarations(new string('x', 300));
+        var edges = ContractsEdges();
+        edges.Reverse();
+        var context = TierContext(new FakeCapsuleEdgeStore(edges), declarations, Id("T:Ns.Anchor"));
+        var capsule = new ContextCapsule(new CapsuleAnchor(Id("T:Ns.Anchor"), "Ns.Anchor", "Type", ""));
+
+        ContextBudgeter.Apply(capsule, [new ContractsTierBuilder(context)], 100, 0,
+            new BindingObservation(true, false, false, false));
+
+        var kept = Assert.Single(capsule.Contracts);
+        Assert.Equal(Id("T:Ns.AFace"), kept.SymbolId);
+        Assert.Contains(capsule.OmittedTiers, entry => entry is { Category: "contracts", Reason: "budget_exhausted" });
+    }
+}
+
+internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<AnnotationRecord>? annotations = null) : IEdgeStore
+{
+    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null)
+    {
+        var filtered = edges.Where(edge => edge.SnapshotId == snapshotId);
+        if (symbolId != null)
+            filtered = filtered.Where(edge => edge.SourceSymbolId == symbolId || edge.TargetSymbolId == symbolId);
+        return [.. filtered];
+    }
+
+    public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId) =>
+        [.. edges.Where(edge => edge.SnapshotId == snapshotId && edge.TargetSymbolId == symbolId)];
+
+    public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId) =>
+        [.. edges.Where(edge => edge.SnapshotId == snapshotId && edge.SourceSymbolId == symbolId)];
+
+    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
+        string snapshotId, IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples)
+    {
+        var wanted = edgeTriples.ToHashSet();
+        return edges
+            .Where(edge => edge.SnapshotId == snapshotId && wanted.Contains((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)))
+            .GroupBy(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind))
+            .ToDictionary(group => group.Key, group => group.SelectMany(edge => edge.Sites).ToList());
+    }
+
+    public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) => annotations ?? [];
+
+    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds)
+    {
+        var wanted = symbolIds.ToHashSet(StringComparer.Ordinal);
+        return [.. edges.Where(edge => edge.SnapshotId == snapshotId &&
+            (wanted.Contains(edge.SourceSymbolId) || wanted.Contains(edge.TargetSymbolId)))];
+    }
+}
+
+internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
+{
+    private readonly Dictionary<string, IndexedSymbolInfo> _symbols = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _sources = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<DeclarationLocation>> _locations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<DeclarationSourceSpan>> _spans = new(StringComparer.Ordinal);
+
+    internal HashSet<string> GeneratedOnly { get; } = new(StringComparer.Ordinal);
+
+    internal void Add(string symbolId, string fullyQualifiedName, IndexedSymbolKind kind = IndexedSymbolKind.Method,
+        string? source = null, string? metadataJson = null, string? document = null, int line = 1)
+    {
+        _symbols[symbolId] = new IndexedSymbolInfo(SymbolId.Parse(symbolId), kind, fullyQualifiedName, metadataJson, 1, false);
+        _sources[symbolId] = source;
+        _locations[symbolId] = document == null ? [] : [new DeclarationLocation(document, line, 0, line, 10, false)];
+    }
+
+    internal void SetAccessors(string symbolId, List<(string SymbolId, string AccessorKind)> accessors) =>
+        _accessors[symbolId] = accessors;
+
+    public void SaveDeclarations(string snapshotId, IEnumerable<SymbolDeclaration> declarations) =>
+        throw new NotSupportedException();
+
+    public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId) =>
+        _symbols.GetValueOrDefault(symbolId);
+
+    public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
+        _accessors.GetValueOrDefault(associatedSymbolId) ?? [];
+
+    public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false) =>
+        _sources.GetValueOrDefault(symbolId);
+
+    public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
+        symbolIds.Where(GeneratedOnly.Contains).ToHashSet(StringComparer.Ordinal);
+
+    public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(
+        string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated) =>
+        symbolIds.Where(_spans.ContainsKey).ToDictionary(id => id, id => _spans[id], StringComparer.Ordinal);
+
+    public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated) => null;
+
+    public string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated) => null;
+
+    public List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false) =>
+        _locations.GetValueOrDefault(symbolId) ?? [];
+
+    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId) => [];
+
+    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds) => [];
+
+    public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId) => [];
+
+    public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) => throw new NotSupportedException();
+
+    public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
+        throw new NotSupportedException();
+
+    public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
+        throw new NotSupportedException();
+
+    public NavigationTarget? NavigateToLocation(string relativePath, int line, string snapshotId, bool includeGenerated = false) => null;
 }

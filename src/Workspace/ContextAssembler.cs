@@ -208,8 +208,13 @@ internal sealed class ContextAssembler
         AddItemChangeSites(capsule, capsule.RegisteredImplementations, "composition point", 2);
         capsule.LikelyChangeSites.Sort(static (left, right) =>
         {
-            var rankComparison = left.Rank.CompareTo(right.Rank);
-            return rankComparison != 0 ? rankComparison : string.Compare(left.Path, right.Path, StringComparison.Ordinal);
+            var comparison = left.Rank.CompareTo(right.Rank);
+            if (comparison != 0) return comparison;
+            comparison = string.Compare(left.Path, right.Path, StringComparison.Ordinal);
+            if (comparison != 0) return comparison;
+            comparison = string.Compare(left.Role, right.Role, StringComparison.Ordinal);
+            if (comparison != 0) return comparison;
+            return string.Compare(left.SymbolId, right.SymbolId, StringComparison.Ordinal);
         });
 
         // A surface is a reference to the anchor or to an item of another tier. Its source is

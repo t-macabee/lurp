@@ -497,24 +497,40 @@ to a covered symbol. A type capsule omits callers inside the type and its
 nested types. `direct_callers`, `second_degree_context` and `relevant_tests` sort by
 depth, then by symbol ID.
 
-The other four tiers do not sort. They keep the order of the stored edges that they
-read (`edge_id` order). Their anchor scope is the anchor, then the members that a type
-anchor declares (in `edge_id` order) or the accessors of a property or event anchor (in
-symbol-ID order). A symbol appears once, at its first position.
+The other four tiers sort before a symbol is deduplicated, so their order does not
+depend on the stored edge order (`edge_id` order) or on insertion order. All ID and
+path comparisons are ordinal. Their anchor scope is the anchor first, then the
+distinct members that a type anchor declares, or the distinct accessors of a
+property or event anchor, in symbol-ID order. A symbol appears once, at its first
+position in this order, so the edge kind and provenance it carries come from the
+first edge to it in this order. Within each group below, edges sort by neighbor ID
+(the target for an outgoing edge, the source for an incoming edge), then edge kind,
+then provenance, then site. A site sorts by document path, then numeric start line,
+start column, end line and end column. An edge with no site sorts after an edge
+with a site. Remaining ties sort ordinally by source and target ID.
 
 - `contracts`: the anchor scope in order. For each symbol, the targets of outgoing
   `Inherits`, `Implements` and `Overrides` edges come first. The sources of incoming
-  proved interface `MayDispatchTo` edges come next. Each group is in `edge_id` order.
-- `direct_callees`: the direct targets across the anchor scope come first, in
-  `edge_id` order (call-site order). The `MayDispatchTo` candidates come next, in
-  dispatch-site order, then in `edge_id` order.
+  proved interface `MayDispatchTo` edges come next.
+- `direct_callees`: the direct targets across the anchor scope come first. They sort
+  by call site (document path, then numeric start and end), with a missing site
+  last, then by target ID, edge kind, provenance and source ID. The `MayDispatchTo` candidates
+  come next. They sort by dispatch call site in that same site order, then by
+  dispatch source ID, then by candidate ID.
 - `registered_implementations`: each symbol of the anchor scope, followed by its
-  declaring types. For each symbol, the sources of incoming `MayDispatchTo` and
-  `Registers` edges come first. The targets of outgoing `MayDispatchTo`, `Handles` and
-  `Registers` edges come next. Each group is in `edge_id` order.
+  declaring types in symbol-ID order. For each symbol, the sources of incoming
+  `MayDispatchTo` and `Registers` edges come first. The targets of outgoing
+  `MayDispatchTo`, `Handles` and `Registers` edges come next.
 - `surrounding_source`: the `Declares` and `Contains` edges of the containing
-  declaration, in `edge_id` order. For a nested type anchor, its own members and nested
-  types come first. The nested types that its containing type contains come next.
+  declaration. For a nested type anchor, its own members and nested types come
+  first. The nested types that its containing type contains come next.
+
+`likely_change_sites` sorts by rank, then path, then role, then symbol ID.
+`suggested_verification` sorts its entries by the normalized project path of the
+test or test class, then by that full ID. A full-suite entry, when present, comes
+first. `uncertainties` keeps its collector order. Within one collector, entries
+sort by relationship kind, then by their symbol ID list in order, then by
+description. The source and target order inside an entry does not change.
 
 #### Source appears once
 

@@ -95,7 +95,65 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         return [.. GetIncomingEdges(memberSymbolId)
             .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
             .Select(edge => edge.SourceSymbolId)
-            .Distinct(StringComparer.Ordinal)];
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+    }
+
+    internal static EdgeSite? BestSite(EdgeRecord edge)
+    {
+        EdgeSite? best = null;
+        foreach (var site in edge.Sites)
+            if (best == null || EdgeMerge.CompareSites(site, best) < 0)
+                best = site;
+        if (best != null)
+            return best;
+        if (edge.SourceDocumentPath != null && edge.SourceStartLine is { } startLine &&
+            edge.SourceStartColumn is { } startColumn && edge.SourceEndLine is { } endLine &&
+            edge.SourceEndColumn is { } endColumn)
+            return new EdgeSite(edge.SourceDocumentPath, startLine, startColumn, endLine, endColumn);
+        return null;
+    }
+
+    internal static int CompareSites(EdgeRecord left, EdgeRecord right)
+    {
+        var leftSite = BestSite(left);
+        var rightSite = BestSite(right);
+        if (leftSite == null)
+            return rightSite == null ? 0 : 1;
+        if (rightSite == null)
+            return -1;
+        return EdgeMerge.CompareSites(leftSite, rightSite);
+    }
+
+    internal static int CompareEdgesByNeighbor(EdgeRecord left, EdgeRecord right, bool neighborIsSource)
+    {
+        var comparison = StringComparer.Ordinal.Compare(
+            neighborIsSource ? left.SourceSymbolId : left.TargetSymbolId,
+            neighborIsSource ? right.SourceSymbolId : right.TargetSymbolId);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
+        if (comparison != 0) return comparison;
+        comparison = CompareSites(left, right);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
+        if (comparison != 0) return comparison;
+        return StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
+    }
+
+    internal static int CompareEdgesBySite(EdgeRecord left, EdgeRecord right)
+    {
+        var comparison = CompareSites(left, right);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
+        return comparison;
     }
 
     internal bool IsReceiverCompatible(string candidateTypeId, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives)
@@ -119,7 +177,12 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     private (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibilityUncached(
         IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
     {
-        foreach (var declaringTypeId in declaringTypeIds)
+        var orderedDeclaringTypeIds = declaringTypeIds
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var declaringTypeId in orderedDeclaringTypeIds)
         {
             if (IsReceiverCompatible(declaringTypeId, receiverAlternatives))
                 return (true, null, declaringTypeId);
@@ -128,19 +191,21 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         if (!allowSubtypeWitness)
             return (false, null, null);
 
-        var visited = new HashSet<string>(declaringTypeIds, StringComparer.Ordinal);
+        var visited = new HashSet<string>(orderedDeclaringTypeIds, StringComparer.Ordinal);
         var queue = new Queue<(string TypeId, string DeclaringTypeId)>();
-        foreach (var declaringTypeId in declaringTypeIds)
+        foreach (var declaringTypeId in orderedDeclaringTypeIds)
             queue.Enqueue((declaringTypeId, declaringTypeId));
 
         while (queue.Count > 0)
         {
             ThrowIfCancellationRequested();
             var (currentTypeId, declaringTypeId) = queue.Dequeue();
-            foreach (var edge in GetIncomingEdges(currentTypeId))
+            var incoming = GetIncomingEdges(currentTypeId)
+                .Where(edge => edge.Kind == nameof(EdgeKind.Inherits))
+                .ToList();
+            incoming.Sort(static (left, right) => CompareEdgesByNeighbor(left, right, neighborIsSource: true));
+            foreach (var edge in incoming)
             {
-                if (edge.Kind != nameof(EdgeKind.Inherits))
-                    continue;
                 var subtypeId = edge.SourceSymbolId;
                 if (!visited.Add(subtypeId))
                     continue;
@@ -266,12 +331,20 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     private List<string> ComputeEffectiveSymbolIds()
     {
         var ids = new List<string> { SymbolId.Value };
+        IEnumerable<string> members;
         if (SymbolId.IsType)
-            ids.AddRange(GetOutgoingEdges(SymbolId.Value)
+            members = GetOutgoingEdges(SymbolId.Value)
                 .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
-                .Select(edge => edge.TargetSymbolId));
+                .Select(edge => edge.TargetSymbolId);
         else if (SymbolId.DocCommentId is [('P' or 'E'), ':', ..])
-            ids.AddRange(GetAccessors(SymbolId.Value).Select(accessor => accessor.SymbolId));
+            members = GetAccessors(SymbolId.Value).Select(accessor => accessor.SymbolId);
+        else
+            return ids;
+
+        ids.AddRange(members
+            .Where(id => id != SymbolId.Value)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal));
         return ids;
     }
 

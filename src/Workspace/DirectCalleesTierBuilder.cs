@@ -16,6 +16,7 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var family = AnchorMemberFamily();
         var dispatchSites = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess)>();
+        var directEdges = new List<(EdgeRecord Edge, bool IsMemberAccess, List<string> DispatchSources)>();
 
         foreach (var symbolId in context.EffectiveSymbolIds)
         {
@@ -34,7 +35,9 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 {
                     var accessors = context.GetAccessors(edge.TargetSymbolId)
                         .Where(accessor => AccessorEdges.Inherits(accessor.AccessorKind, edge.Kind))
-                        .Select(accessor => accessor.SymbolId).ToList();
+                        .Select(accessor => accessor.SymbolId)
+                        .Order(StringComparer.Ordinal)
+                        .ToList();
                     var dispatchSources = dispatchTargets.Contains(edge.TargetSymbolId)
                         ? accessors.Where(id => context.GetMayDispatchEdges(id).Count != 0).ToList()
                         : [];
@@ -45,19 +48,31 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                         !accessors.Any(id => context.GetOutgoingEdges(id).Any(IsAccessorBodyEdge)))
                         continue;
 
-                    foreach (var source in dispatchSources)
-                        dispatchSites.Add((edge, source, true));
+                    directEdges.Add((edge, true, dispatchSources));
                 }
                 else if (edge.Kind is not (nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or nameof(EdgeKind.MethodGroupRef)))
                     continue;
-                else if (edge.Kind == nameof(EdgeKind.Calls))
-                    dispatchSites.Add((edge, edge.TargetSymbolId, false));
-
-                AddItem(edge.TargetSymbolId, edge.Kind, edge.Provenance,
-                    memberAccess ? "Direct access to a member with executable accessor code."
-                        : "Direct call or construction target of the anchor.",
-                    CapsuleRelationship.DirectCallee, true);
+                else
+                    directEdges.Add((edge, false, []));
             }
+        }
+
+        directEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesBySite(left.Edge, right.Edge));
+        foreach (var (edge, isMemberAccess, dispatchSources) in directEdges)
+        {
+            context.ThrowIfCancellationRequested();
+            if (isMemberAccess)
+            {
+                foreach (var source in dispatchSources)
+                    dispatchSites.Add((edge, source, true));
+            }
+            else if (edge.Kind == nameof(EdgeKind.Calls))
+                dispatchSites.Add((edge, edge.TargetSymbolId, false));
+
+            AddItem(edge.TargetSymbolId, edge.Kind, edge.Provenance,
+                isMemberAccess ? "Direct access to a member with executable accessor code."
+                    : "Direct call or construction target of the anchor.",
+                CapsuleRelationship.DirectCallee, true);
         }
 
         // Give direct callees priority when a dispatch projection reaches the same target.
@@ -88,7 +103,33 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             if (receiverAlternatives.Count == 0 && !isMemberAccess)
                 return;
 
-            foreach (var edge in context.GetMayDispatchEdges(dispatchSource))
+            string DispatchTargetId(EdgeRecord candidate)
+            {
+                if (!isMemberAccess)
+                    return candidate.TargetSymbolId;
+                var associated = SymbolMetadata.GetString(context.GetSymbolMetadata(candidate.TargetSymbolId), SymbolMetadataKeys.AssociatedSymbol);
+                return associated is null
+                    ? candidate.TargetSymbolId
+                    : SymbolId.Compose(associated, SymbolId.Parse(candidate.TargetSymbolId).AssemblyIdentity);
+            }
+
+            var candidates = context.GetMayDispatchEdges(dispatchSource).ToList();
+            candidates.Sort((left, right) =>
+            {
+                var comparison = StringComparer.Ordinal.Compare(DispatchTargetId(left), DispatchTargetId(right));
+                if (comparison != 0) return comparison;
+                comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
+                if (comparison != 0) return comparison;
+                comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
+                if (comparison != 0) return comparison;
+                comparison = ContextTierContext.CompareSites(left, right);
+                if (comparison != 0) return comparison;
+                comparison = StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
+                if (comparison != 0) return comparison;
+                return StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
+            });
+
+            foreach (var edge in candidates)
             {
                 context.ThrowIfCancellationRequested();
                 var target = SymbolId.Parse(edge.TargetSymbolId);
@@ -119,10 +160,7 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                     : edge.Provenance == Provenance.CompilerProved
                         ? CapsuleProvenance.GlobalImplementationRelation
                         : Provenance.Possible;
-                var associated = isMemberAccess
-                    ? SymbolMetadata.GetString(context.GetSymbolMetadata(edge.TargetSymbolId), SymbolMetadataKeys.AssociatedSymbol)
-                    : null;
-                var targetId = associated is null ? edge.TargetSymbolId : SymbolId.Compose(associated, target.AssemblyIdentity);
+                var targetId = DispatchTargetId(edge);
                 AddItem(targetId, edge.Kind, provenance,
                     $"The anchor reaches the interface or virtual member via {callEdge.Kind} ({callEdge.Provenance}). " +
                     $"A MayDispatchTo edge ({edge.Provenance}) identifies this candidate implementation." + receiverEvidence,

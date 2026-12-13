@@ -90,38 +90,40 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
     private string? FindContainingParentId()
     {
         context.ThrowIfCancellationRequested();
-        return context.GetIncomingEdges(context.SymbolId.Value)
+        var candidates = context.GetIncomingEdges(context.SymbolId.Value)
             .Where(edge => edge.Kind == nameof(EdgeKind.Declares) || edge.Kind == nameof(EdgeKind.Contains))
-            .Select(edge => edge.SourceSymbolId)
-            .FirstOrDefault();
+            .ToList();
+        candidates.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: true));
+        return candidates.Select(edge => edge.SourceSymbolId).FirstOrDefault();
     }
 
     private string? FindOuterParentId()
     {
         context.ThrowIfCancellationRequested();
-        foreach (var edge in context.GetIncomingEdges(context.SymbolId.Value))
-        {
-            if (edge.Kind != nameof(EdgeKind.Contains))
-                continue;
-            if (SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..])
-                return edge.SourceSymbolId;
-        }
-
-        return null;
+        var candidates = context.GetIncomingEdges(context.SymbolId.Value)
+            .Where(edge => edge.Kind == nameof(EdgeKind.Contains) &&
+                           SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..])
+            .ToList();
+        candidates.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: true));
+        return candidates.Select(edge => edge.SourceSymbolId).FirstOrDefault();
     }
 
     private void AddSiblings(List<(string SymbolId, string EdgeKind, string Provenance)> siblings,
         HashSet<string> seen, string parentId, bool includeDeclares, bool includeContains)
     {
         context.ThrowIfCancellationRequested();
-        foreach (var edge in context.GetOutgoingEdges(parentId))
+        var candidates = context.GetOutgoingEdges(parentId)
+            .Where(edge =>
+            {
+                var isDeclares = edge.Kind == nameof(EdgeKind.Declares);
+                var isContains = edge.Kind == nameof(EdgeKind.Contains);
+                return (isDeclares && includeDeclares) || (isContains && includeContains);
+            })
+            .Where(edge => edge.TargetSymbolId != context.SymbolId.Value)
+            .ToList();
+        candidates.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
+        foreach (var edge in candidates)
         {
-            var isDeclares = edge.Kind == nameof(EdgeKind.Declares);
-            var isContains = edge.Kind == nameof(EdgeKind.Contains);
-            if (!((isDeclares && includeDeclares) || (isContains && includeContains)))
-                continue;
-            if (edge.TargetSymbolId == context.SymbolId.Value)
-                continue;
             if (!seen.Add(edge.TargetSymbolId))
                 continue;
 

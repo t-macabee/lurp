@@ -1661,6 +1661,103 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task CandidateOrder_SiteAndOrdinal_StableAcrossFullIncrementalCulturesAndTierPages()
+    {
+        CreateProject("Ord", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                namespace Ord;
+                public static class Targets
+                {
+                    public static void Zed() { }
+                    public static void Alpha() { }
+                }
+                """,
+            ["Caller.cs"] = """
+                namespace Ord;
+                public static class Caller
+                {
+                    public static void Run()
+                    {
+                        Targets.Zed();
+                        Targets.Alpha();
+                    }
+                    public static void ZebraCaller() => AnchorMark();
+                    public static void appleCaller() => AnchorMark();
+                    public static void AnchorMark() { }
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+
+        using var store = OpenStore(DbPath);
+        var runId = ResolveSymbolId(snapshot, "global::Ord.Caller.Run");
+        var zedId = ResolveSymbolId(snapshot, "global::Ord.Targets.Zed");
+        var alphaId = ResolveSymbolId(snapshot, "global::Ord.Targets.Alpha");
+        var zebraId = ResolveSymbolId(snapshot, "global::Ord.Caller.ZebraCaller");
+        var appleId = ResolveSymbolId(snapshot, "global::Ord.Caller.appleCaller");
+        var markId = ResolveSymbolId(snapshot, "global::Ord.Caller.AnchorMark");
+
+        ContextCapsule Assemble(string anchor, string forSnapshot) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(forSnapshot, anchor, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 2), store, store);
+
+        Assert.Equal([zedId, alphaId], Assemble(runId, snapshot).DirectCallees.Select(item => item.SymbolId).ToArray());
+
+        var page0 = ContextAssembler.BuildTierPage(store, store, store, snapshot, SymbolId.Parse(runId), "direct_callees", 2, false, 0, 1);
+        var page1 = ContextAssembler.BuildTierPage(store, store, store, snapshot, SymbolId.Parse(runId), "direct_callees", 2, false, 1, 1);
+        Assert.True(page0.HasMore);
+        Assert.False(page1.HasMore);
+        Assert.Equal([zedId, alphaId],
+            page0.Items.Concat(page1.Items).Select(item => item.SymbolId).ToArray());
+
+        var originalCulture = System.Threading.Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            foreach (var cultureName in new[] { "en-US", "tr-TR" })
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new CultureInfo(cultureName);
+                Assert.Equal([zedId, alphaId], Assemble(runId, snapshot).DirectCallees.Select(item => item.SymbolId).ToArray());
+                Assert.Equal([zebraId, appleId], Assemble(markId, snapshot).DirectCallers.Select(item => item.SymbolId).ToArray());
+            }
+        }
+        finally
+        {
+            System.Threading.Thread.CurrentThread.CurrentCulture = originalCulture;
+        }
+
+        store.Close();
+
+        WriteFile("Ord", "Caller.cs", """
+
+            namespace Ord;
+            public static class Caller
+            {
+                public static void Run()
+                {
+                    Targets.Zed();
+                    Targets.Alpha();
+                }
+                public static void ZebraCaller() => AnchorMark();
+                public static void appleCaller() => AnchorMark();
+                public static void AnchorMark() { }
+            }
+            """);
+        Touch(Path.Combine(TestDir, "src", "Ord", "Caller.cs"));
+        var incrementalSnapshot = await RunIncrementalIndexAsync();
+
+        using var incrementalStore = OpenStore(DbPath);
+        var incrementalRunId = ResolveSymbolId(incrementalSnapshot, "global::Ord.Caller.Run");
+        var incrementalZedId = ResolveSymbolId(incrementalSnapshot, "global::Ord.Targets.Zed");
+        var incrementalAlphaId = ResolveSymbolId(incrementalSnapshot, "global::Ord.Targets.Alpha");
+        var incrementalCapsule = ContextAssembler.ResolveAndAssemble(incrementalStore, incrementalStore,
+            new ContextLookup(incrementalSnapshot, incrementalRunId, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 2), incrementalStore, incrementalStore);
+        Assert.Equal([incrementalZedId, incrementalAlphaId],
+            incrementalCapsule.DirectCallees.Select(item => item.SymbolId).ToArray());
+    }
+
     // ── T7 ──────────────────────────────────────────────────────────────
 
     /// <summary>

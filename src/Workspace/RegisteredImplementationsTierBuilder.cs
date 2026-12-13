@@ -16,7 +16,7 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
     List<CapsuleItem> IContextTierBuilder.Build()
     {
         var results = new List<CapsuleItem>();
-        var seen = new HashSet<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
         var incomingKinds = new HashSet<string>
         {
@@ -40,14 +40,14 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
         foreach (var symbolId in RegistrationScopeIds())
         {
             context.ThrowIfCancellationRequested();
-            var incomingEdges = context.GetIncomingEdges(symbolId);
+            // D134: a self edge (a type registered as its own implementation) is no neighbour.
+            var incomingEdges = context.GetIncomingEdges(symbolId)
+                .Where(edge => incomingKinds.Contains(edge.Kind) && edge.SourceSymbolId != symbolId &&
+                               !context.IsProvedInterfaceDispatch(edge))
+                .ToList();
+            incomingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: true));
             foreach (var edge in incomingEdges)
             {
-                // D134: a self edge (a type registered as its own implementation) is no neighbour.
-                if (!incomingKinds.Contains(edge.Kind) || edge.SourceSymbolId == symbolId ||
-                    context.IsProvedInterfaceDispatch(edge))
-                    continue;
-
                 var sourceId = edge.SourceSymbolId;
                 if (!seen.Add(sourceId))
                     continue;
@@ -57,12 +57,12 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
                 if (item != null) results.Add(item);
             }
 
-            var outgoingEdges = context.GetOutgoingEdges(symbolId);
+            var outgoingEdges = context.GetOutgoingEdges(symbolId)
+                .Where(edge => outgoingKinds.Contains(edge.Kind) && edge.TargetSymbolId != symbolId)
+                .ToList();
+            outgoingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
             foreach (var edge in outgoingEdges)
             {
-                if (!outgoingKinds.Contains(edge.Kind) || edge.TargetSymbolId == symbolId)
-                    continue;
-
                 var targetId = edge.TargetSymbolId;
                 if (!seen.Add(targetId))
                     continue;

@@ -281,4 +281,154 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
         Assert.Contains(included.DirectCallees, item => item.SymbolId == generatedCalleeId);
         Assert.Equal(BindingDescription(included, 6, "P, R"), Assert.Single(BindingEntries(included)).Description);
     }
+
+    private static string UId(string docCommentId, string assembly = "Asm") =>
+        SymbolId.Compose(docCommentId, assembly);
+
+    private static EdgeRecord UEdge(string source, string target, string kind, string provenance) => new()
+    {
+        SourceSymbolId = source,
+        TargetSymbolId = target,
+        Kind = kind,
+        Provenance = provenance,
+        SnapshotId = "snap",
+        ExtractorVersion = VersionConstants.ExtractorVersion
+    };
+
+    [Fact]
+    public void Uncertainties_CollectorPriorityThenKindIdsDescription_StableUnderReversedEdges()
+    {
+        var anchor = UId("M:Ns.Anchor.Run");
+        var alpha = UId("T:Ns.Alpha");
+        var zed = UId("T:Ns.Zed");
+        var aImpl = UId("M:Ns.AImpl.Run");
+        var zImpl = UId("M:Ns.ZImpl.Run");
+        var aHandle = UId("M:Ns.AHandle");
+        var zReg = UId("M:Ns.ZReg.Source");
+        var aRuntime = UId("M:Ns.ARuntime");
+        var zRuntime = UId("M:Ns.ZRuntime");
+
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(anchor, "Ns.Anchor.Run", IndexedSymbolKind.Method, null, null, "src/Anchor.cs", 1);
+        declarations.GeneratedOnly.Add(alpha);
+        declarations.GeneratedOnly.Add(zed);
+
+        List<EdgeRecord> Edges() =>
+        [
+            UEdge(anchor, zed, nameof(EdgeKind.ReflectionTargetUnknown), Provenance.Possible),
+            UEdge(anchor, zImpl, nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            UEdge(zReg, anchor, nameof(EdgeKind.Registers), Provenance.Convention),
+            UEdge(anchor, zRuntime, nameof(EdgeKind.Registers), Provenance.RuntimeUnknown),
+            UEdge(zed, UId("T:Ns.Mid"), nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
+            UEdge(anchor, aImpl, nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            UEdge(anchor, alpha, nameof(EdgeKind.ReflectionTargetUnknown), Provenance.Possible),
+            UEdge(anchor, aHandle, nameof(EdgeKind.Handles), Provenance.Convention),
+            UEdge(alpha, UId("T:Ns.Aaa"), nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
+            UEdge(anchor, aRuntime, nameof(EdgeKind.Registers), Provenance.RuntimeUnknown)
+        ];
+
+        var bindingRecords = new[]
+        {
+            new BindingIncompletenessRecord("P", "src/Anchor.cs", BindingIncompletenessReason.AnalyzerLoadFailed, 9, "0.0.0"),
+            new BindingIncompletenessRecord("P", "src/Anchor.cs", BindingIncompletenessReason.CompilerError, 2, "0.0.0")
+        };
+
+        (string Kind, string Ids)[] expected =
+        [
+            (nameof(EdgeKind.ReflectionNameCandidate), $"{alpha},{UId("T:Ns.Aaa")}"),
+            (nameof(EdgeKind.ReflectionNameCandidate), $"{zed},{UId("T:Ns.Mid")}"),
+            (nameof(EdgeKind.ReflectionTargetUnknown), $"{anchor},{alpha}"),
+            (nameof(EdgeKind.ReflectionTargetUnknown), $"{anchor},{zed}"),
+            (nameof(EdgeKind.MayDispatchTo), $"{anchor},{aImpl}"),
+            (nameof(EdgeKind.MayDispatchTo), $"{anchor},{zImpl}"),
+            (nameof(EdgeKind.Handles), $"{anchor},{aHandle}"),
+            (nameof(EdgeKind.Registers), $"{zReg},{anchor}"),
+            (nameof(EdgeKind.Registers), $"{anchor},{aRuntime}"),
+            (nameof(EdgeKind.Registers), $"{anchor},{zRuntime}"),
+            ("binding_incompleteness", anchor),
+            ("binding_incompleteness", anchor),
+            ("generated_excluded", alpha),
+            ("generated_excluded", zed)
+        ];
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+                SymbolId.Parse(anchor), false, null, bindingRecords);
+            var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", ""));
+
+            detector.PopulateUncertainties(capsule, []);
+
+            Assert.Equal(expected,
+                capsule.Uncertainties.Select(entry => (entry.RelationshipKind, string.Join(",", entry.SymbolIds))).ToArray());
+            Assert.Equal(
+                [
+                    BindingIncompletenessReason.Describe(BindingIncompletenessReason.CompilerError, 2, "P"),
+                    BindingIncompletenessReason.Describe(BindingIncompletenessReason.AnalyzerLoadFailed, 9, "P")
+                ],
+                BindingEntries(capsule).Select(entry => entry.Description).ToArray());
+        }
+    }
+
+    [Fact]
+    public void SuggestedVerification_GroupsSortedByProjectPathThenId_SuiteFirst()
+    {
+        var anchor = UId("M:NsProd.Anchor.Run", "ProdAsm");
+        var snapshot = new SnapshotRow
+        {
+            SnapshotId = "snap",
+            Projects =
+            [
+                new ProjectRow { Name = "Prod", AssemblyName = "ProdAsm", ProjectPath = "src/Prod/Prod.csproj" },
+                new ProjectRow { Name = "Alpha.Tests", AssemblyName = "TestsAAsm", ProjectPath = "src/Alpha/Alpha.csproj" },
+                new ProjectRow { Name = "Zeta.Tests", AssemblyName = "TestsZAsm", ProjectPath = "src\\Zeta\\Zeta.csproj" }
+            ]
+        };
+
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(UId("M:NsTests2.ACase.ATest", "TestsAAsm"), "NsTests2.ACase.ATest");
+        declarations.Add(UId("M:NsTests2.BCase.BTest", "TestsAAsm"), "NsTests2.BCase.BTest");
+        declarations.Add(UId("M:NsTests.ZTests.ZTest", "TestsZAsm"), "NsTests.ZTests.ZTest");
+        declarations.Add(UId("M:NsTests.ATests.ATest1", "TestsZAsm"), "NsTests.ATests.ATest1");
+        declarations.Add(UId("M:NsTests.ATests.ATest2", "TestsZAsm"), "NsTests.ATests.ATest2");
+        declarations.Add(UId("T:NsTests.ATests", "TestsZAsm"), "NsTests.ATests", IndexedSymbolKind.Type);
+
+        List<EdgeRecord> Edges() =>
+        [
+            UEdge(anchor, UId("M:NsTests.ZTests.ZTest", "TestsZAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests2.BCase.BTest", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.ATests.ATest1", "TestsZAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests2.ACase.ATest", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.ATests.ATest2", "TestsZAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
+        ];
+
+        var expected = new[]
+        {
+            "full-suite",
+            UId("M:NsTests2.ACase.ATest", "TestsAAsm"),
+            UId("M:NsTests2.BCase.BTest", "TestsAAsm"),
+            UId("M:NsTests.ZTests.ZTest", "TestsZAsm"),
+            UId("T:NsTests.ATests", "TestsZAsm")
+        };
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+                SymbolId.Parse(anchor), false, snapshot);
+            var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
+            capsule.Contracts.Add(new CapsuleItem(UId("T:NsProd.Anchor", "ProdAsm"), "Type", "NsProd.Anchor", Provenance.CompilerProved, nameof(EdgeKind.Declares)));
+            capsule.Contracts.Add(new CapsuleItem(UId("M:NsTests2.ACase.ATest", "TestsAAsm"), "Method", "NsTests2.ACase.ATest", Provenance.CompilerProved, nameof(EdgeKind.TestedBy)));
+            capsule.Contracts.Add(new CapsuleItem(UId("M:NsTests.ZTests.ZTest", "TestsZAsm"), "Method", "NsTests.ZTests.ZTest", Provenance.CompilerProved, nameof(EdgeKind.TestedBy)));
+
+            detector.PopulateSuggestedVerification(capsule);
+
+            Assert.Equal(expected, capsule.SuggestedVerification.Select(suggestion => suggestion.TestId).ToArray());
+            var alphaTest = capsule.SuggestedVerification.Single(suggestion => suggestion.TestId == expected[1]);
+            Assert.Contains("\"src/Alpha/Alpha.csproj\"", alphaTest.Command);
+            Assert.Contains("FullyQualifiedName=NsTests2.ACase.ATest", alphaTest.Command);
+            var zetaClass = capsule.SuggestedVerification.Single(suggestion => suggestion.TestId == expected[4]);
+            Assert.Contains("\"src/Zeta/Zeta.csproj\"", zetaClass.Command);
+            Assert.Contains("FullyQualifiedName~NsTests.ATests", zetaClass.Command);
+        }
+    }
 }
