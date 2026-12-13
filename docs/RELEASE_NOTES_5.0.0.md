@@ -351,6 +351,26 @@ a `--type=symbol` feature. Raise `--limit` or narrow the query to see the
 rest. Single-scope responses do not carry `truncated`, and their shapes do
 not change.
 
+### Every MCP read checks the schema version on its own connection
+
+An MCP session checked the database schema version at startup, on
+`lurp_refresh` and before `lurp_retract_annotation`, but ordinary read tools
+did not check it again. If the database was replaced under a running session
+with a newer schema that renamed a column, the next read failed with a raw
+database error such as `no such column: ss.fqn` instead of the schema-version
+message the startup check gives.
+
+Every MCP read connection now checks the schema version on that same
+connection before it reads any snapshot metadata, including a call that names
+a different snapshot, an explicit `lurp_diff` pair and `lurp_refresh` after
+its pinned snapshot was pruned. CLI read modes check on the connection they
+open the same way, with no second schema-only connection. When a database
+error follows a schema change during a call, the call rechecks the version on
+its handle and reports the schema message when the version changed.
+`lurp_status` no longer turns that failure into a fallback detail payload.
+Startup, the `--mode=status` mismatch report and the write-side checks do
+not change.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

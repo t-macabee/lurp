@@ -3,6 +3,7 @@ using System.Text.Json;
 using Lurp.Workspace;
 using Lurp.Storage;
 using Lurp.Handlers;
+using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -30,37 +31,45 @@ internal sealed class DiffTool
         McpSessionContext.RunTool(() =>
         {
             using var store = _session.OpenReadStore();
-            if (string.IsNullOrEmpty(from_snapshot))
-                throw new McpProtocolException("from_snapshot is required.", McpErrorCode.InvalidParams);
-            if (string.IsNullOrEmpty(to_snapshot))
-                throw new McpProtocolException("to_snapshot is required.", McpErrorCode.InvalidParams);
+            try
+            {
+                if (string.IsNullOrEmpty(from_snapshot))
+                    throw new McpProtocolException("from_snapshot is required.", McpErrorCode.InvalidParams);
+                if (string.IsNullOrEmpty(to_snapshot))
+                    throw new McpProtocolException("to_snapshot is required.", McpErrorCode.InvalidParams);
 
-            var pinnedSnapshotId = _session.PinnedSnapshotId;
-            var fromSnapshotId = McpSessionContext.IsLatestAlias(from_snapshot) ? pinnedSnapshotId : from_snapshot;
-            var toSnapshotId = McpSessionContext.IsLatestAlias(to_snapshot) ? pinnedSnapshotId : to_snapshot;
+                var pinnedSnapshotId = _session.PinnedSnapshotId;
+                var fromSnapshotId = McpSessionContext.IsLatestAlias(from_snapshot) ? pinnedSnapshotId : from_snapshot;
+                var toSnapshotId = McpSessionContext.IsLatestAlias(to_snapshot) ? pinnedSnapshotId : to_snapshot;
 
-            ValidateSnapshotExists(store, fromSnapshotId);
-            ValidateSnapshotExists(store, toSnapshotId);
+                ValidateSnapshotExists(store, fromSnapshotId);
+                ValidateSnapshotExists(store, toSnapshotId);
 
-            var pageSize = McpLimits.RequirePositiveAtMost(limit, 100, McpLimits.MaxLimit, "limit");
-            var fingerprint = SequenceCursor.ComputeFingerprint(fromSnapshotId, toSnapshotId);
-            if (!RequestError.TryDecodeAndValidateCursor(cursor, toSnapshotId, fingerprint, "diff", out var offset, out var error))
-                throw new McpProtocolException(error!.FormatMcp(), McpErrorCode.InvalidParams);
+                var pageSize = McpLimits.RequirePositiveAtMost(limit, 100, McpLimits.MaxLimit, "limit");
+                var fingerprint = SequenceCursor.ComputeFingerprint(fromSnapshotId, toSnapshotId);
+                if (!RequestError.TryDecodeAndValidateCursor(cursor, toSnapshotId, fingerprint, "diff", out var offset, out var error))
+                    throw new McpProtocolException(error!.FormatMcp(), McpErrorCode.InvalidParams);
 
-            var differ = new SemanticDiffer(store, store, store);
-            var (changes, skippedComparisons) = differ.ComputeDiff(fromSnapshotId, toSnapshotId);
+                var differ = new SemanticDiffer(store, store, store);
+                var (changes, skippedComparisons) = differ.ComputeDiff(fromSnapshotId, toSnapshotId);
 
-            var freshnessStamp = WorkspaceFreshness.CheckFreshnessCheap(store, toSnapshotId, FreshnessMode.Auto);
-            var freshness = FreshnessJson.Cheap(freshnessStamp);
-            var isPinned = string.Equals(toSnapshotId, pinnedSnapshotId, StringComparison.Ordinal);
+                var freshnessStamp = WorkspaceFreshness.CheckFreshnessCheap(store, toSnapshotId, FreshnessMode.Auto);
+                var freshness = FreshnessJson.Cheap(freshnessStamp);
+                var isPinned = string.Equals(toSnapshotId, pinnedSnapshotId, StringComparison.Ordinal);
 
-            var rows = changes.Skip(offset).Take(pageSize).Select(static c => new DiffChange(c.ChangeId, c.ChangeType, c.SymbolId,
-                c.DetailJson != null ? JsonSerializer.Deserialize<JsonElement>(c.DetailJson) : null,
-                c.CreatedAtUtc)).ToList();
-            var envelope = new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
-                changes.Count, skippedComparisons, offset + rows.Count < changes.Count ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode() : null, rows);
+                var rows = changes.Skip(offset).Take(pageSize).Select(static c => new DiffChange(c.ChangeId, c.ChangeType, c.SymbolId,
+                    c.DetailJson != null ? JsonSerializer.Deserialize<JsonElement>(c.DetailJson) : null,
+                    c.CreatedAtUtc)).ToList();
+                var envelope = new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
+                    changes.Count, skippedComparisons, offset + rows.Count < changes.Count ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode() : null, rows);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            }
+            catch (SqliteException)
+            {
+                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
         }, cancellationToken);
 
     private static void ValidateSnapshotExists(SqliteIndexStore store, string snapshotId)

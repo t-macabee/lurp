@@ -284,17 +284,17 @@ internal static class HandlerBootstrap
         return dbPath;
     }
 
-    public static void RequireCurrentSchemaVersion(string dbPath)
+    public static void RequireCurrentSchemaVersion(SqliteIndexStore store)
     {
-        var actual = new SqliteIndexStore(dbPath).GetCurrentSchemaVersion();
+        var actual = store.GetCurrentSchemaVersion();
         var expected = MigrationRunner.LatestVersion;
         if (actual == expected)
             return;
 
         if (actual < expected)
-            Fail("ERROR: " + SchemaVersionMessages.Older(dbPath, actual, expected));
+            Fail("ERROR: " + SchemaVersionMessages.Older(store.DbPath, actual, expected));
 
-        Fail("ERROR: " + SchemaVersionMessages.Newer(dbPath, actual, expected));
+        Fail("ERROR: " + SchemaVersionMessages.Newer(store.DbPath, actual, expected));
     }
 
     /// <summary>
@@ -303,9 +303,18 @@ internal static class HandlerBootstrap
     /// </summary>
     public static SqliteIndexStore OpenStore(string dbPath)
     {
-        RequireCurrentSchemaVersion(dbPath);
         var store = new SqliteIndexStore(dbPath);
         store.OpenReadOnly();
+        try
+        {
+            RequireCurrentSchemaVersion(store);
+        }
+        catch
+        {
+            store.Close();
+            throw;
+        }
+
         return store;
     }
 
@@ -314,9 +323,18 @@ internal static class HandlerBootstrap
     /// </summary>
     public static SqliteIndexStore OpenWritableStore(string dbPath)
     {
-        RequireCurrentSchemaVersion(dbPath);
         var store = new SqliteIndexStore(dbPath);
         store.Open();
+        try
+        {
+            RequireCurrentSchemaVersion(store);
+        }
+        catch
+        {
+            store.Close();
+            throw;
+        }
+
         return store;
     }
 

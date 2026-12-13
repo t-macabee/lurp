@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
+using Lurp.Handlers;
+using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -24,29 +26,36 @@ internal sealed class RefreshTool
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
-            // Validate snapshot_id param against pin if provided (hardened pin validation)
             if (!string.IsNullOrEmpty(snapshot_id))
                 _session.RequirePinnedSnapshot(snapshot_id);
 
             using var store = _session.OpenReadStore();
-            var oldSnapshotId = _session.PinnedSnapshotId;
-            var latest = _session.GetLatestSnapshotId() ?? oldSnapshotId;
-            var changed = !string.Equals(oldSnapshotId, latest, StringComparison.Ordinal);
-
-            if (string.IsNullOrEmpty(ack))
+            try
             {
-                var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, McpSessionContext.GetFreshnessJson(store, oldSnapshotId));
-                return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
+                var oldSnapshotId = _session.PinnedSnapshotId;
+                var latest = store.GetLatestSnapshotId() ?? oldSnapshotId;
+                var changed = !string.Equals(oldSnapshotId, latest, StringComparison.Ordinal);
+
+                if (string.IsNullOrEmpty(ack))
+                {
+                    var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, McpSessionContext.GetFreshnessJson(store, oldSnapshotId));
+                    return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
+                }
+
+                if (!string.Equals(ack, latest, StringComparison.Ordinal))
+                    throw new McpProtocolException($"ack must equal the new_snapshot_id of a lurp_refresh call without ack ({latest}).", McpErrorCode.InvalidParams);
+
+                if (changed)
+                    _session.AdvancePin(store, latest);
+
+                var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, McpSessionContext.GetFreshnessJson(store, latest));
+                return JsonSerializer.Serialize(acknowledged, LurpJsonOptions.Compact);
             }
-
-            if (!string.Equals(ack, latest, StringComparison.Ordinal))
-                throw new McpProtocolException($"ack must equal the new_snapshot_id of a lurp_refresh call without ack ({latest}).", McpErrorCode.InvalidParams);
-
-            if (changed)
-                _session.AdvancePin(latest);
-
-            var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, McpSessionContext.GetFreshnessJson(store, latest));
-            return JsonSerializer.Serialize(acknowledged, LurpJsonOptions.Compact);
+            catch (SqliteException)
+            {
+                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
         }, cancellationToken);
 }
 

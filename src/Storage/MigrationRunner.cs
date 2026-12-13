@@ -102,7 +102,7 @@ public class MigrationRunner
         return GetCurrentSchemaVersion(connection);
     }
 
-    private static int GetCurrentSchemaVersion(SqliteConnection connection)
+    internal static int GetCurrentSchemaVersion(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
 

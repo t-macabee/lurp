@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using Lurp.Handlers;
+using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -40,11 +41,11 @@ internal sealed class RetractAnnotationTool
 
             // The session's read connections are read-only; retraction requires a
             // short-lived writable connection against the same DbPath and pin scope.
-            HandlerBootstrap.RequireCurrentSchemaVersion(_session.DbPath);
             var writable = new SqliteIndexStore(_session.DbPath);
             writable.Open();
             try
             {
+                HandlerBootstrap.RequireCurrentSchemaVersion(writable);
                 McpSessionContext.RequireReadablePin(writable, snapshotId);
                 bool deleted;
                 try
@@ -63,6 +64,11 @@ internal sealed class RetractAnnotationTool
                 var envelope = new RetractAnnotationResponse("ok", snapshotId, annotationId,
                     retracted: true, freshness, pinned: true);
                 return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            }
+            catch (SqliteException)
+            {
+                HandlerBootstrap.RequireCurrentSchemaVersion(writable);
+                throw;
             }
             finally
             {

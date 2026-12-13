@@ -93,6 +93,7 @@ internal sealed class StatusTool
                 }
                 catch (Exception ex)
                 {
+                    HandlerBootstrap.RequireCurrentSchemaVersion(store);
                     var stamp = McpSessionContext.GetFreshness(store, snapshotId);
                     cheapStampForDoc = stamp;
                     freshness = FreshnessJson.ForStatus(stamp, maxDocs);
@@ -146,6 +147,7 @@ internal sealed class StatusTool
                 }
                 catch (Exception ex)
                 {
+                    HandlerBootstrap.RequireCurrentSchemaVersion(store);
                     detailObj = new StatusDetail(_session.DbPath, null, VersionConstants.CliMcpContractVersion,
                         null, null, filters, null, null, ex.GetType().Name, ex.Message,
                         "detail unavailable due to a store error");

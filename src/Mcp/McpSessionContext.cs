@@ -1,5 +1,6 @@
 using Lurp.Handlers;
 using Lurp.Workspace;
+using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
 
 namespace Lurp.Mcp;
@@ -40,14 +41,13 @@ internal sealed class McpSessionContext : IAsyncDisposable
             solutionPath = null;
         }
 
-        HandlerBootstrap.RequireCurrentSchemaVersion(dbPath);
-
         string snapshotId;
         string? stalePin;
         FreshnessStamp stamp;
         using (var store = new SqliteIndexStore(dbPath))
         {
             store.OpenReadOnly();
+            HandlerBootstrap.RequireCurrentSchemaVersion(store);
             try
             {
                 var latest = store.GetLatestSnapshotId();
@@ -81,8 +81,17 @@ internal sealed class McpSessionContext : IAsyncDisposable
     public SqliteIndexStore OpenReadStore()
     {
         var store = new SqliteIndexStore(DbPath);
-        store.OpenReadOnly();
-        return store;
+        try
+        {
+            store.OpenReadOnly();
+            HandlerBootstrap.RequireCurrentSchemaVersion(store);
+            return store;
+        }
+        catch
+        {
+            store.Dispose();
+            throw;
+        }
     }
 
     public static string RunTool(Func<string> body, CancellationToken cancellationToken)
@@ -104,8 +113,16 @@ internal sealed class McpSessionContext : IAsyncDisposable
         {
             var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
             using var store = OpenReadStore();
-            RequireReadablePin(store, snapshotId);
-            return body(store, snapshotId);
+            try
+            {
+                RequireReadablePin(store, snapshotId);
+                return body(store, snapshotId);
+            }
+            catch (SqliteException)
+            {
+                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
         }, cancellationToken);
 
     public async Task<string> RunReadToolAsync(string? requestedSnapshotId, Func<SqliteIndexStore, string, Task<string>> body,
@@ -116,8 +133,16 @@ internal sealed class McpSessionContext : IAsyncDisposable
         {
             var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
             using var store = OpenReadStore();
-            RequireReadablePin(store, snapshotId);
-            return await body(store, snapshotId);
+            try
+            {
+                RequireReadablePin(store, snapshotId);
+                return await body(store, snapshotId);
+            }
+            catch (SqliteException)
+            {
+                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
         }
         catch (Exception ex) when (ex is not (McpProtocolException or OperationCanceledException))
         {
@@ -174,31 +199,19 @@ internal sealed class McpSessionContext : IAsyncDisposable
         return FreshnessJson.Cheap(GetFreshness(store, snapshotId), maxDocuments);
     }
 
-    public string? GetLatestSnapshotId()
-    {
-        // Read the newest committed snapshot through a fresh connection: the session
-        // owns no store, and a WAL reader observes the latest committed state.
-        try
-        {
-            HandlerBootstrap.RequireCurrentSchemaVersion(DbPath);
-            using var store = OpenReadStore();
-            return store.GetLatestSnapshotId();
-        }
-        catch (CliExitException ex)
-        {
-            throw McpErrorMapper.Map(ex);
-        }
-    }
-
     public void AdvancePin(string newSnapshotId)
     {
         if (string.Equals(newSnapshotId, PinnedSnapshotId, StringComparison.Ordinal))
             return;
 
-        // Guard against advancing into a database whose schema was swapped out
-        // under this session: the pinned id must never point into a store this
-        // build cannot read.
-        HandlerBootstrap.RequireCurrentSchemaVersion(DbPath);
+        using var store = OpenReadStore();
+        AdvancePin(store, newSnapshotId);
+    }
+
+    public void AdvancePin(SqliteIndexStore store, string newSnapshotId)
+    {
+        if (string.Equals(newSnapshotId, PinnedSnapshotId, StringComparison.Ordinal))
+            return;
 
         lock (_pinLock)
         {

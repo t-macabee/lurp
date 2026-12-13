@@ -35,6 +35,8 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _dbPath = dbPath ?? throw new ArgumentNullException(nameof(dbPath));
     }
 
+    public string DbPath => _dbPath;
+
     public void Dispose()
     {
         Dispose(true);
@@ -190,6 +192,9 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
 
     public int GetCurrentSchemaVersion()
     {
+        if (_connection != null)
+            return MigrationRunner.GetCurrentSchemaVersion(_connection);
+
         return new MigrationRunner(_dbPath).GetCurrentSchemaVersion();
     }
 
