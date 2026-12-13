@@ -50,14 +50,14 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
     ///     removes the binding reader.
     /// </param>
     private JsonElement Assemble(string snapshot, string symbolId, int budget, bool missingReader = false,
-        params BindingIncompletenessRecord[] losses)
+        bool includeGenerated = false, params BindingIncompletenessRecord[] losses)
     {
         using var store = OpenStore(DbPath);
         IBindingIncompletenessStore? bindings = missingReader ? null
             : losses.Length == 0 ? store
             : new CapsuleCharacterizationTests.CapsuleBindingReader([.. losses]);
         var capsule = ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshot, symbolId, null, null),
-            new ContextAssemblyOptions(ContextIntent.Inspect, budget, ContextRequest.DefaultMaxHops), bindings, store);
+            new ContextAssemblyOptions(ContextIntent.Inspect, budget, ContextRequest.DefaultMaxHops, includeGenerated), bindings, store);
         var json = ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Indented);
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
@@ -127,6 +127,27 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         return (snapshot, ResolveSymbolId(snapshot, "global::Dup.Part"), members);
     }
 
+    private async Task<string> IndexNestedTypeAsync()
+    {
+        return await IndexFullAsync("Dup", new Dictionary<string, string>
+        {
+            ["Outer.cs"] = """
+                namespace Dup;
+                public class Outer
+                {
+                    public class A
+                    {
+                        public int InsideA() { return 1; }
+                        public class Inner { public int InsideInner() { return 11; } }
+                    }
+                    public class B { public int InsideB() { return 2; } }
+                    public int OuterMethod() { return 3; }
+                    public int OuterField = 4;
+                }
+                """
+        });
+    }
+
     [Fact]
     public async Task PartialTypeAnchor_HoldsEveryMember_SoSurroundingSourceRepeatsNone()
     {
@@ -172,7 +193,123 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task NestedTypeAnchor_KeepsItsSiblingsOutsideTheAnchor()
+    public async Task NestedTypeAnchor_ShowsItsNestedSiblingsOnceAndNoOuterMembers()
+    {
+        var snapshot = await IndexNestedTypeAsync();
+        var a = ResolveSymbolId(snapshot, "global::Dup.Outer.A");
+        var b = ResolveSymbolId(snapshot, "global::Dup.Outer.B");
+        var outerMethod = ResolveSymbolId(snapshot, "global::Dup.Outer.OuterMethod");
+        var outerField = ResolveSymbolId(snapshot, "global::Dup.Outer.OuterField");
+        var insideA = ResolveSymbolId(snapshot, "global::Dup.Outer.A.InsideA");
+        var inner = ResolveSymbolId(snapshot, "global::Dup.Outer.A.Inner");
+
+        var capsule = Assemble(snapshot, a, 50_000);
+        var items = capsule.GetProperty("surrounding_source").EnumerateArray().ToList();
+        var ids = items.Select(item => item.GetProperty("symbol_id").GetString()).ToList();
+
+        Assert.Equal([b], ids);
+        Assert.Equal(nameof(EdgeKind.Contains),
+            items.Single(item => item.GetProperty("symbol_id").GetString() == b).GetProperty("edge_kind").GetString());
+        Assert.DoesNotContain(outerMethod, ids);
+        Assert.DoesNotContain(outerField, ids);
+        Assert.DoesNotContain(insideA, ids);
+        Assert.DoesNotContain(inner, ids);
+        Assert.DoesNotContain(a, ids);
+    }
+
+    [Fact]
+    public async Task MemberAnchor_SeesEveryPeerOfItsContainingType()
+    {
+        var snapshot = await IndexNestedTypeAsync();
+        var a = ResolveSymbolId(snapshot, "global::Dup.Outer.A");
+        var b = ResolveSymbolId(snapshot, "global::Dup.Outer.B");
+        var outerMethod = ResolveSymbolId(snapshot, "global::Dup.Outer.OuterMethod");
+        var outerField = ResolveSymbolId(snapshot, "global::Dup.Outer.OuterField");
+        var insideA = ResolveSymbolId(snapshot, "global::Dup.Outer.A.InsideA");
+        var inner = ResolveSymbolId(snapshot, "global::Dup.Outer.A.Inner");
+
+        var capsule = Assemble(snapshot, outerMethod, 50_000);
+        var ids = capsule.GetProperty("surrounding_source").EnumerateArray()
+            .Select(item => item.GetProperty("symbol_id").GetString()!).ToList();
+
+        var expected = new[] { a, b, outerField }.Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(expected, ids.Order(StringComparer.Ordinal).ToList());
+        Assert.DoesNotContain(outerMethod, ids);
+
+        var nestedCapsule = Assemble(snapshot, insideA, 50_000);
+        var nestedIds = nestedCapsule.GetProperty("surrounding_source").EnumerateArray()
+            .Select(item => item.GetProperty("symbol_id").GetString()!).ToList();
+        Assert.Equal([inner], nestedIds);
+    }
+
+    [Fact]
+    public async Task NestedTypeTierPage_ListsOwnChildrenAndNestedSiblingsAcrossAllPages()
+    {
+        var snapshot = await IndexNestedTypeAsync();
+        var a = ResolveSymbolId(snapshot, "global::Dup.Outer.A");
+        var b = ResolveSymbolId(snapshot, "global::Dup.Outer.B");
+        var insideA = ResolveSymbolId(snapshot, "global::Dup.Outer.A.InsideA");
+        var inner = ResolveSymbolId(snapshot, "global::Dup.Outer.A.Inner");
+
+        using var store = OpenStore(DbPath);
+        var items = new List<CapsuleItem>();
+        for (var offset = 0; ;)
+        {
+            var page = ContextAssembler.BuildTierPage(store, store, store, snapshot, SymbolId.Parse(a),
+                "surrounding_source", ContextRequest.DefaultMaxHops, false, offset, 1);
+            Assert.Equal(3, page.TotalItems);
+            items.AddRange(page.Items);
+            offset += page.Items.Count;
+            if (!page.HasMore)
+                break;
+            Assert.True(offset < 20, "the tier page does not advance");
+        }
+
+        var expected = new[] { b, insideA, inner }.Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(expected, items.Select(item => item.SymbolId).Order(StringComparer.Ordinal).ToList());
+        Assert.Equal(items.Count, items.Select(item => item.SymbolId).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(nameof(EdgeKind.Declares), items.Single(item => item.SymbolId == insideA).EdgeKind);
+        Assert.Equal(nameof(EdgeKind.Contains), items.Single(item => item.SymbolId == inner).EdgeKind);
+        Assert.Equal(nameof(EdgeKind.Contains), items.Single(item => item.SymbolId == b).EdgeKind);
+    }
+
+    [Fact]
+    public async Task DuplicateSiblingEdge_ShowsTheSymbolOnceWithItsFirstEdge()
+    {
+        var snapshot = await IndexNestedTypeAsync();
+        var outer = ResolveSymbolId(snapshot, "global::Dup.Outer");
+        var b = ResolveSymbolId(snapshot, "global::Dup.Outer.B");
+        var outerMethod = ResolveSymbolId(snapshot, "global::Dup.Outer.OuterMethod");
+
+        using (var connection = OpenDbConnection())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO edges (snapshot_id, source_symbol_id, target_symbol_id, kind, provenance, extractor_version, source_document_path, source_start_line, source_start_column, source_end_line, source_end_column, is_cross_generated, type_arguments_json, receiver_type_constraints_json)
+                SELECT snapshot_id, source_symbol_id, @target, 'Contains', provenance, extractor_version, source_document_path, source_start_line, source_start_column, source_end_line, source_end_column, is_cross_generated, type_arguments_json, receiver_type_constraints_json
+                FROM edges
+                WHERE snapshot_id = @snapshot AND source_symbol_id = @source AND target_symbol_id = @containsTarget AND kind = 'Contains';
+                """;
+            command.Parameters.AddWithValue("@snapshot", snapshot);
+            command.Parameters.AddWithValue("@source", outer);
+            command.Parameters.AddWithValue("@containsTarget", b);
+            command.Parameters.AddWithValue("@target", outerMethod);
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        using var store = OpenStore(DbPath);
+        var page = ContextAssembler.BuildTierPage(store, store, store, snapshot, SymbolId.Parse(outer),
+            "surrounding_source", ContextRequest.DefaultMaxHops, false, 0, 100);
+
+        Assert.Equal(4, page.TotalItems);
+        var matches = page.Items.Where(item => item.SymbolId == outerMethod).ToList();
+        Assert.Single(matches);
+        Assert.Equal(nameof(EdgeKind.Declares), matches[0].EdgeKind);
+        Assert.Equal(page.Items.Count, page.Items.Select(item => item.SymbolId).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public async Task NestedTypeAnchor_GeneratedSibling_FollowsIncludeGenerated()
     {
         var snapshot = await IndexFullAsync("Dup", new Dictionary<string, string>
         {
@@ -180,23 +317,34 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
                 namespace Dup;
                 public class Outer
                 {
-                    public class First { public int InsideFirst() { return 1; } }
+                    public class A { public int InsideA() { return 1; } }
+                    public class B { public int InsideB() { return 2; } }
                     public int OuterMethod() { return 3; }
+                }
+                """,
+            ["Gen.g.cs"] = """
+                // <auto-generated/>
+                namespace Dup;
+                public partial class Outer
+                {
+                    public class Gen { public int InsideGen() { return 5; } }
                 }
                 """
         });
-        var first = ResolveSymbolId(snapshot, "global::Dup.Outer.First");
-        var outerMethod = ResolveSymbolId(snapshot, "global::Dup.Outer.OuterMethod");
-        var insideFirst = ResolveSymbolId(snapshot, "global::Dup.Outer.First.InsideFirst");
+        var a = ResolveSymbolId(snapshot, "global::Dup.Outer.A");
+        var b = ResolveSymbolId(snapshot, "global::Dup.Outer.B");
+        var gen = ResolveSymbolId(snapshot, "global::Dup.Outer.Gen");
 
-        var capsule = Assemble(snapshot, first, 50_000);
+        var capsule = Assemble(snapshot, a, 50_000);
         var ids = capsule.GetProperty("surrounding_source").EnumerateArray()
-            .Select(item => item.GetProperty("symbol_id").GetString()).ToList();
+            .Select(item => item.GetProperty("symbol_id").GetString()!).ToList();
+        Assert.Equal([b], ids);
 
-        // OuterMethod is a member that Outer declares beside First and lies outside First's
-        // span: it stays. InsideFirst lies inside the anchor: it leaves.
-        Assert.Contains(outerMethod, ids);
-        Assert.DoesNotContain(insideFirst, ids);
+        var generatedCapsule = Assemble(snapshot, a, 50_000, includeGenerated: true);
+        var generatedIds = generatedCapsule.GetProperty("surrounding_source").EnumerateArray()
+            .Select(item => item.GetProperty("symbol_id").GetString()!).ToList();
+        var expected = new[] { b, gen }.Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(expected, generatedIds.Order(StringComparer.Ordinal).ToList());
     }
 
     [Fact]
@@ -262,7 +410,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             ? []
             : [new BindingIncompletenessRecord("Dup", null, BindingIncompletenessReason.CompilerError, 1, "0.0.0")];
 
-        var capsule = Assemble(snapshot, part, 300, missingReader, losses);
+        var capsule = Assemble(snapshot, part, 300, missingReader, losses: losses);
 
         Assert.DoesNotContain("BetaMethod", capsule.GetProperty("anchor").GetProperty("source").GetString(),
             StringComparison.Ordinal);
@@ -307,7 +455,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         // crosses the budgets where the anchor fits only without the unresolved explanation.
         for (var budget = 100; budget <= 1_500; budget += 10)
         {
-            var capsule = Assemble(snapshot, part, budget, false, loss);
+            var capsule = Assemble(snapshot, part, budget, false, losses: [loss]);
             var cut = capsule.GetProperty("anchor").GetProperty("source").GetString() != fullSource;
             var reasons = capsule.GetProperty("inclusion_reasons");
             var expected = cut ? "budget_exhausted" : "unresolved";

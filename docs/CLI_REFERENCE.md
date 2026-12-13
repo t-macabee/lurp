@@ -514,7 +514,7 @@ symbol-ID order). A symbol appears once, at its first position.
   `Registers` edges come next. Each group is in `edge_id` order.
 - `surrounding_source`: the `Declares` and `Contains` edges of the containing
   declaration, in `edge_id` order. For a nested type anchor, its own members and nested
-  types come first. The members that its containing type declares come next.
+  types come first. The nested types that its containing type contains come next.
 
 #### Source appears once
 
@@ -531,7 +531,7 @@ A capsule delivers each piece of source once.
   span of the anchor in the same document version. Examples are the members
   of a type anchor (in every declaration part) and the accessors of a
   property or event anchor. A sibling outside the anchor stays, for example
-  a member that the containing type of a nested type anchor declares.
+  a nested type that the containing type of a nested type anchor also contains.
 - If the budget then cuts the anchor source, the anchor no longer delivers
   the siblings that were left out. The `surrounding_source` record (`empty` or
   `unresolved`) then becomes `budget_exhausted`, and

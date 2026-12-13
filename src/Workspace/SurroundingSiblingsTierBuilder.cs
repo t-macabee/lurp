@@ -23,19 +23,20 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
     List<CapsuleItem> IContextTierBuilder.Build()
     {
         var siblings = new List<(string SymbolId, string EdgeKind, string Provenance)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
         if (context.SymbolId.IsType)
         {
             // A type anchor's surrounding/local source is its own declared
             // members (and the nested types it contains). Namespaces are not
             // graph nodes, so no namespace sibling relationship is invented.
-            AddSiblings(siblings, context.SymbolId.Value, true);
+            AddSiblings(siblings, seen, context.SymbolId.Value, includeDeclares: true, includeContains: true);
 
             // Nested types retain distinct Contains semantics: a nested type's
             // siblings are the other nested types of its containing type.
-            var containingParent = FindContainingParentId();
+            var containingParent = FindOuterParentId();
             if (containingParent != null)
-                AddSiblings(siblings, containingParent, false);
+                AddSiblings(siblings, seen, containingParent, includeDeclares: false, includeContains: true);
         }
         else
         {
@@ -44,7 +45,7 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
             // distinct nested-type containment semantics.
             var parentId = FindContainingParentId();
             if (parentId != null)
-                AddSiblings(siblings, parentId, true);
+                AddSiblings(siblings, seen, parentId, includeDeclares: true, includeContains: true);
         }
 
         var covered = FindAnchorCovered(siblings);
@@ -95,17 +96,36 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
             .FirstOrDefault();
     }
 
-    private void AddSiblings(List<(string SymbolId, string EdgeKind, string Provenance)> siblings, string parentId, bool includeNestedTypes)
+    private string? FindOuterParentId()
+    {
+        context.ThrowIfCancellationRequested();
+        foreach (var edge in context.GetIncomingEdges(context.SymbolId.Value))
+        {
+            if (edge.Kind != nameof(EdgeKind.Contains))
+                continue;
+            if (SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..])
+                return edge.SourceSymbolId;
+        }
+
+        return null;
+    }
+
+    private void AddSiblings(List<(string SymbolId, string EdgeKind, string Provenance)> siblings,
+        HashSet<string> seen, string parentId, bool includeDeclares, bool includeContains)
     {
         context.ThrowIfCancellationRequested();
         foreach (var edge in context.GetOutgoingEdges(parentId))
-            if (edge.Kind == nameof(EdgeKind.Declares)
-                || (includeNestedTypes && edge.Kind == nameof(EdgeKind.Contains)))
-            {
-                if (edge.TargetSymbolId == context.SymbolId.Value)
-                    continue;
+        {
+            var isDeclares = edge.Kind == nameof(EdgeKind.Declares);
+            var isContains = edge.Kind == nameof(EdgeKind.Contains);
+            if (!((isDeclares && includeDeclares) || (isContains && includeContains)))
+                continue;
+            if (edge.TargetSymbolId == context.SymbolId.Value)
+                continue;
+            if (!seen.Add(edge.TargetSymbolId))
+                continue;
 
-                siblings.Add((edge.TargetSymbolId, edge.Kind, edge.Provenance));
-            }
+            siblings.Add((edge.TargetSymbolId, edge.Kind, edge.Provenance));
+        }
     }
 }
