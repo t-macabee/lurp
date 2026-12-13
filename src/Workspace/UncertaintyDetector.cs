@@ -228,34 +228,40 @@ internal sealed class UncertaintyDetector
         }
     }
 
-    // Translates persisted binding-incompleteness rows that fall inside the
-    // capsule's document scope (anchor documents, tier items, and traversed
-    // path hops) into bounded uncertainty entries. Rows are aggregated by
-    // reason so the section stays small, and the wording distinguishes
-    // compiler_error, unresolved_metadata, and filtered_external without
-    // implying that a missing relation means the reference is absent from
-    // source.
     private void CollectBindingIncompletenessUncertainties(ContextCapsule capsule)
     {
         if (_bindingIncompleteness.Count == 0)
             return;
 
+        _cancellationToken.ThrowIfCancellationRequested();
         var documentScope = BuildIncompletenessDocumentScope(capsule);
         if (documentScope.Count == 0)
             return;
 
         var byDocument = _bindingIncompleteness
-            .Where(record => record.DocumentPath != null && documentScope.Contains(record.DocumentPath))
+            .Where(record => !string.IsNullOrEmpty(record.DocumentPath) && documentScope.Contains(record.DocumentPath))
             .ToList();
-        if (byDocument.Count == 0)
-            return;
 
-        // Project-level rows (no document path, e.g. extractor_failure) are
-        // relevant when the owning project contributes an in-scope document.
         var relevantProjects = new HashSet<string>(
             byDocument.Select(static record => record.ProjectName), StringComparer.Ordinal);
+        if (_snapshotMetadata != null)
+        {
+            foreach (var project in _snapshotMetadata.Projects)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrEmpty(project.Name) || project.DocumentPaths == null)
+                    continue;
+                if (project.DocumentPaths.Any(document =>
+                        !string.IsNullOrEmpty(document) && documentScope.Contains(PathNormalizer.ToForwardSlash(document))))
+                    relevantProjects.Add(project.Name);
+            }
+        }
+
+        if (relevantProjects.Count == 0)
+            return;
+
         var projectLevel = _bindingIncompleteness
-            .Where(record => record.DocumentPath == null && relevantProjects.Contains(record.ProjectName))
+            .Where(record => string.IsNullOrEmpty(record.DocumentPath) && relevantProjects.Contains(record.ProjectName))
             .ToList();
 
         foreach (var group in byDocument.Concat(projectLevel)

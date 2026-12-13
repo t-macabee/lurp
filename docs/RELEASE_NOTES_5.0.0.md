@@ -1,8 +1,9 @@
 # Lurp 5.0.0 (draft)
 
 5.0.0 fixes the `omitted_tiers` record of `second_degree_context`, the
-`surrounding_source` tier of a context capsule and inherited dispatch
-candidates in `direct_callees`. The extractor, the database schema, the
+`surrounding_source` tier of a context capsule, inherited dispatch
+candidates in `direct_callees` and project-wide binding loss warnings in
+capsule uncertainties. The extractor, the database schema, the
 CLI/MCP contract and the output schema do not change in these corrections.
 No index run is needed.
 
@@ -59,6 +60,21 @@ underlying grade stays in the inclusion reason. Both capsule grades remain
 outside the stored evidence ladder, so impact filters refuse them as
 `--provenance` (CLI) or `provenance` (MCP) values, as before for
 `global_implementation_relation`.
+
+### Capsule warnings include project-wide binding losses
+
+A project can lose bindings for the whole project, with no document row.
+An analyzer that does not load is one case (`analyzer_load_failed`). A
+capsule for a clean file in that project recorded no warning for it. It
+only warned when a document in the capsule also had a loss row.
+
+A capsule now warns about a project-wide loss when the project owns a
+document retained in the capsule. Ownership comes from the project's
+stored document list, so a file linked into several projects warns for
+each owner. A loss row for a retained document still counts, and its
+project name also carries the project's project-wide rows when no document
+list is stored. The warning keeps the existing reason rollup, counts and
+project names.
 
 ## Versions
 

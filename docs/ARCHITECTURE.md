@@ -308,7 +308,13 @@ partial write. `UncertaintyDetector` fills `suggested_verification` before the
 budget pass, so it is measured and droppable; `uncertainties` is appended
 after it and is never trimmed; the artifact estimate is stamped last over the
 capsule in the delivery format of the surface (the indented CLI file or the
-compact MCP text).
+compact MCP text). Binding-incompleteness warnings cover document rows
+inside the retained capsule scope and project-wide rows (no document) for
+each project whose stored document list contains a retained document. A
+file linked into several projects warns for each owner. Names from matched
+document rows also carry a project's project-wide rows when no stored
+document list exists. A project with no retained document contributes no
+warning.
 
 ### 6.1 Declared boundaries
 
