@@ -8,7 +8,8 @@ selected. Capsule content also has one shared character cost, source cuts
 keep text intact, and the budget recovery reason is surface-neutral.
 Verification suggestions now group by test project, and capsule warnings are
 bounded inside the budget reserve. A public-surface section cut by the budget
-is now recorded as `budget_exhausted`, not as empty. The extractor, the
+is now recorded as `budget_exhausted`, not as empty. The final budget pass now
+stops at the first cut that fits instead of bounding every section. The extractor, the
 database schema, the CLI/MCP contract and the output schema do not change in
 these corrections.
 No index run is needed.
@@ -177,6 +178,31 @@ when the budget drops the section itself. Bounding retained item source alone
 does not change the record, because every retained ID is still present. With
 no budget cut, an empty section is `unresolved` when friend or binding facts
 are missing and `empty` otherwise.
+
+### Enforcement stops at the first cut that fits
+
+An over-budget capsule bounded every path section and capped every tier item
+at 800 characters before checking the budget again, then cleared whole
+sections one at a time. A capsule pushed over budget by its path sections
+lost source from every tier even when bounding the incoming paths alone was
+enough, and `surrounding_source` was always the first section cleared, even
+for a type anchor whose tier priority places it higher.
+
+Enforcement now checks the fit after each step and stops at the first fit.
+Incoming paths are bounded to three whole paths, then outgoing paths, then
+semantic causes to ten. Tier-item source is then capped one item at a time
+from the lowest-priority tier up, tail item first. The non-tier sections then
+clear in their existing order, with `suggested_verification` and discretionary
+`uncertainties` trimming from their ends at the last position (a leading
+`location_gap` warning is never trimmed). Remaining tier items drop one tail
+item at a time in reverse priority, and the anchor source is bounded last;
+`surrounding_source` drops at its reverse-priority position like every other
+tier. When a cut changes which items or paths survive, constraints, warnings
+and verification suggestions are recomputed for the surviving scope without
+restoring entries already removed, and public-surface references and the
+recovery reason are restamped before each fit check. At the irreducible
+floor — mandatory framing, the recovery reason, an unresolved explanation
+and required gap evidence — `estimated_tokens` reports the actual measure.
 
 ## Versions
 

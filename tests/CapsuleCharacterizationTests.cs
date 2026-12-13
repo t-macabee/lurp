@@ -1581,7 +1581,6 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
 
         Assert.Equal(
             [
-                "surrounding_source",
                 "inclusion_reasons",
                 "affected_public_surfaces",
                 "likely_change_sites",
@@ -1592,6 +1591,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
                 "outgoing_paths",
                 "incoming_paths",
                 "suggested_verification",
+                "surrounding_source",
                 "second_degree_context",
                 "relevant_tests",
                 "registered_implementations",
@@ -1602,6 +1602,301 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             ],
             capsule.OmittedTiers.Select(e => e.Category));
         Assert.Single(capsule.Uncertainties);
+    }
+
+    [Fact]
+    public void Enforce_IncomingPathBoundAloneFits_LeavesOutgoingPathsAndCausesUntouched()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        for (var i = 0; i < 5; i++)
+        {
+            capsule.IncomingPaths.Add(new ImpactPath([new ImpactHop($"M:TestProject.IncomingCallerNumber{i}.CallAnchor", "T:A", "Calls", Provenance.CompilerProved)]));
+            capsule.OutgoingPaths.Add(new ImpactPath([new ImpactHop("T:A", $"M:TestProject.OutgoingCalleeNumber{i}.Run", "Calls", Provenance.CompilerProved)]));
+        }
+
+        for (var i = 0; i < 15; i++)
+            capsule.SemanticCauses.Add(new SemanticCauseJson("from-snapshot", "to-snapshot", "signature_changed", "T:A", null));
+
+        capsule.Constraints.Add(new CapsuleConstraint("anchor constraint", "annotation", "constraint", "T:A"));
+        capsule.Constraints.Add(new CapsuleConstraint("path only constraint", "annotation", "constraint", "M:TestProject.IncomingCallerNumber4.CallAnchor"));
+        var annotations = new CapsuleAnnotationScope([], false,
+            [new AnnotationRecord("M:TestProject.IncomingCallerNumber4.CallAnchor", "constraint", "path only constraint")]);
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 80;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, ContextAssembler.TierNames, annotations);
+
+        Assert.Equal(3, capsule.IncomingPaths.Count);
+        Assert.Equal(5, capsule.OutgoingPaths.Count);
+        Assert.Equal(15, capsule.SemanticCauses.Count);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "incoming_paths", Reason: "summarized" });
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "outgoing_paths");
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "semantic_causes");
+        Assert.Contains(capsule.Constraints, constraint => constraint.SymbolId == "T:A");
+        Assert.DoesNotContain(capsule.Constraints, constraint => constraint.SymbolId == "M:TestProject.IncomingCallerNumber4.CallAnchor");
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_OneTailSourceCapFits_LeavesEarlierItemsAndHigherPriorityTiersUntouched()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        capsule.Contracts.Add(BudgeterItem("M:Contract", new string('c', 2000)));
+        capsule.DirectCallers.Add(BudgeterItem("M:Head", new string('a', 1500)));
+        capsule.DirectCallers.Add(BudgeterItem("M:Tail", new string('b', 2000)));
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 100;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, ContextAssembler.TierNames);
+
+        Assert.Equal(2000, capsule.Contracts[0].Source!.Length);
+        Assert.Equal(1500, capsule.DirectCallers[0].Source!.Length);
+        Assert.Equal(800, capsule.DirectCallers[1].Source!.Length);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "direct_callers", Reason: "summarized" });
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "contracts");
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_VerificationTrimsFromTheEnd_WhenOneTailEntrySuffices()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        capsule.InclusionReasons["contracts"] = "reason";
+        for (var i = 0; i < 3; i++)
+        {
+            capsule.SuggestedVerification.Add(new VerificationSuggestion($"T:V{i}", $"T:V{i}", new string('v', 200), "c"));
+            capsule.Uncertainties.Add(WarningEntry(new string('w', 200), $"W{i}"));
+        }
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 20;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, ContextAssembler.TierNames);
+
+        Assert.Equal(["T:V0", "T:V1"], capsule.SuggestedVerification.Select(entry => entry.TestId));
+        Assert.Equal(3, capsule.Uncertainties.Count);
+        Assert.Equal(0, capsule.UncertaintiesOmitted);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "suggested_verification", Reason: "budget_exhausted" });
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_DiscretionaryWarningsTrimFromTheEnd_MandatoryLocationGapStays()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        capsule.InclusionReasons["contracts"] = "reason";
+        capsule.Uncertainties.Add(new UncertaintyEntry(["T:A"], "location_gap", "missing anchor"));
+        capsule.Uncertainties.Add(WarningEntry(new string('w', 200), "W1"));
+        capsule.Uncertainties.Add(WarningEntry(new string('w', 200), "W2"));
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 20;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, ContextAssembler.TierNames);
+
+        Assert.Equal(["location_gap", "k"], capsule.Uncertainties.Select(entry => entry.RelationshipKind));
+        Assert.Equal(["W1"], capsule.Uncertainties.Skip(1).SelectMany(entry => entry.SymbolIds));
+        Assert.Equal(1, capsule.UncertaintiesOmitted);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "uncertainties", Reason: "budget_exhausted" });
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_SurroundingSourceDropsAtReversePriority_NotFirstForTypeAnchor()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Type), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        string[] tierPriority =
+        [
+            "contracts", "direct_callees", "direct_callers", "registered_implementations",
+            "surrounding_source", "second_degree_context", "relevant_tests"
+        ];
+        foreach (var tierName in tierPriority)
+            ContextAssembler.AddTierToCapsule(capsule, tierName,
+                [BudgeterItem($"M:{tierName}", new string('x', 300))]);
+        capsule.InclusionReasons["contracts"] = "reason";
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 10;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, tierPriority);
+
+        Assert.Empty(capsule.RelevantTests);
+        Assert.Single(capsule.SecondDegreeContext);
+        Assert.Single(capsule.SurroundingSource);
+        Assert.Single(capsule.Contracts);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "relevant_tests", Reason: "budget_exhausted" });
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "surrounding_source");
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_TierItemsDropOneTailAtATime_KeepingThePrefix()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        for (var i = 0; i < 4; i++)
+            capsule.DirectCallers.Add(BudgeterItem($"M:C{i}", new string('x', 300)));
+        capsule.InclusionReasons["contracts"] = "reason";
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 10;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, ContextAssembler.TierNames);
+
+        Assert.Equal(["M:C0", "M:C1", "M:C2"], capsule.DirectCallers.Select(item => item.SymbolId));
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "direct_callers", Reason: "budget_exhausted" });
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_SourceCapAfterPrefixCut_KeepsBudgetExhaustedRecord()
+    {
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), "public class A {}"))
+        {
+            Topology = null,
+            Completeness = null
+        };
+        capsule.DirectCallers.Add(BudgeterItem("M:Long", new string('x', 2000)));
+        capsule.OmittedTiers.Add(new TruncationEntry("direct_callers", "budget_exhausted"));
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add("direct_callers");
+
+        var budget = CapsuleBudgetEnforcer.Measure(capsule) - 50;
+        CapsuleBudgetEnforcer.Enforce(capsule, budget, ContextAssembler.TierNames);
+
+        Assert.Equal(800, capsule.DirectCallers[0].Source!.Length);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "direct_callers", Reason: "budget_exhausted" });
+        Assert.True(capsule.EstimatedTokens <= budget, $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded budget ({budget}).");
+    }
+
+    [Fact]
+    public void Enforce_AtTheFloor_ReportsTheActualEstimateAndKeepsOnlyMandatoryContent()
+    {
+        static CapsuleItem MakeItem(string id) => new(id, nameof(IndexedSymbolKind.Method), id, Provenance.CompilerProved, "Calls", "public void M() {}");
+
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Type), new string('a', 500)))
+        {
+            Completeness = new SnapshotCompleteness().WithBindingIncompleteness(
+                [new BindingIncompletenessRecord("Proj", "a.cs", "compiler_error", 1, "1.12.0")],
+                includeDetail: true),
+            Topology = new CapsuleTopology(new CapsuleTopologyReference("see incoming", "see outgoing", 1, 1, 1, 1, 2))
+        };
+        foreach (var tierName in ContextAssembler.TierNames)
+            ContextAssembler.AddTierToCapsule(capsule, tierName, [MakeItem($"M:{tierName}")]);
+
+        capsule.InclusionReasons["contracts"] = "r1";
+        capsule.InclusionReasons["omitted_tiers_unresolved"] = "unresolved explanation";
+        capsule.OmittedTiers.Add(new TruncationEntry("affected_public_surfaces", "unresolved"));
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(MakeItem("M:Surface"), "contracts"));
+        capsule.LikelyChangeSites.Add(new LikelyChangeSite("a.cs", 0, "anchor", "T:A"));
+        capsule.Constraints.Add(new CapsuleConstraint("c", "annotation"));
+        capsule.SemanticCauses.Add(new SemanticCauseJson("s1", "s2", "signature_changed", "T:A", null));
+        capsule.IncomingPaths.Add(new ImpactPath([new ImpactHop("B", "T:A", "Calls", Provenance.CompilerProved)]));
+        capsule.OutgoingPaths.Add(new ImpactPath([new ImpactHop("T:A", "C", "Calls", Provenance.CompilerProved)]));
+        capsule.SuggestedVerification.Add(new VerificationSuggestion("T:Test", "Test", new string('v', 200), "dotnet test"));
+        capsule.Uncertainties.Add(new UncertaintyEntry(["T:A"], "location_gap", "missing anchor"));
+        capsule.Uncertainties.Add(WarningEntry(new string('w', 200), "W9"));
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 10, ContextAssembler.TierNames);
+
+        Assert.Equal("T:A", capsule.Anchor.SymbolId);
+        Assert.Equal(string.Empty, capsule.Anchor.Source);
+        Assert.Empty(ContextAssembler.EnumerateTierItems(capsule));
+        Assert.Empty(capsule.IncomingPaths);
+        Assert.Empty(capsule.OutgoingPaths);
+        Assert.Empty(capsule.SuggestedVerification);
+        Assert.Empty(capsule.AffectedPublicSurfaces);
+        Assert.Null(capsule.Topology);
+        Assert.Null(capsule.Completeness);
+        var warning = Assert.Single(capsule.Uncertainties);
+        Assert.Equal("location_gap", warning.RelationshipKind);
+        Assert.Equal(1, capsule.UncertaintiesOmitted);
+        Assert.Equal(capsule.OmittedTiers.Count,
+            capsule.OmittedTiers.Select(entry => entry.Category).Distinct(StringComparer.Ordinal).Count());
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "anchor", Reason: "budget_exhausted" });
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "affected_public_surfaces", Reason: "budget_exhausted" });
+        Assert.DoesNotContain("omitted_tiers_unresolved", capsule.InclusionReasons.Keys);
+        Assert.Equal(CapsuleBudgetEnforcer.Measure(capsule), capsule.EstimatedTokens);
+        Assert.True(capsule.EstimatedTokens > 10,
+            $"EstimatedTokens ({capsule.EstimatedTokens}) must honestly report the floor above the budget.");
+    }
+
+    [Fact]
+    public async Task Capsule_TightBudget_ClearedOutgoingPath_RemovesPathTriggeredWarnings()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = """
+                            namespace TestProject;
+                            public static class AnchorHost
+                            {
+                                public static void Anchor() => EntryHost.Entry();
+                            }
+                            public static class EntryHost
+                            {
+                                public static void Entry() => MiddleHost.Middle();
+                            }
+                            public static class TailHost
+                            {
+                                public static void End() { }
+                            }
+                            """,
+            ["Middle.cs"] = """
+                            namespace TestProject;
+                            public static class MiddleHost
+                            {
+                                public static void Middle() => TailHost.End();
+                            }
+                            """
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var anchorId = ResolveSymbolId(snapshotId, "global::TestProject.AnchorHost.Anchor");
+        var middleId = ResolveSymbolId(snapshotId, "global::TestProject.MiddleHost.Middle");
+        store.SaveAnnotations(snapshotId,
+            [new AnnotationRecord(middleId, "unmodeled_mediatr_pattern", "IStreamRequestHandler")]);
+
+        ContextCapsule Assemble(int budget, IBindingIncompletenessStore? bindingStore) =>
+            ContextAssembler.ResolveAndAssemble(store, store, new ContextLookup(snapshotId, anchorId, null, null),
+                new ContextAssemblyOptions(ContextIntent.Inspect, budget, 3), bindingStore, store);
+
+        var unbound = Assemble(50_000, null);
+        var middleDocument = unbound.OutgoingPaths.SelectMany(path => path.Hops)
+            .First(hop => hop.SourceSymbolId == middleId).SourceDocument;
+        Assert.False(string.IsNullOrEmpty(middleDocument));
+        Assert.DoesNotContain(ContextAssembler.EnumerateTierItems(unbound),
+            item => item.SymbolId == middleId);
+
+        var bindingStore = new CapsuleBindingReader(
+            [new BindingIncompletenessRecord("TestProject", middleDocument, "compiler_error", 2, "1.16.0")]);
+        var generous = Assemble(50_000, bindingStore);
+        Assert.Contains(generous.OutgoingPaths.SelectMany(path => path.Hops), hop => hop.TargetSymbolId == middleId);
+        Assert.Contains(generous.Uncertainties, entry => entry.RelationshipKind == "binding_incompleteness");
+        var mediatRWarning = Assert.Single(generous.Uncertainties,
+            entry => entry.RelationshipKind == "unmodeled_mediatr_pattern");
+        Assert.Equal([middleId], mediatRWarning.SymbolIds);
+
+        var tightBudget = generous.EstimatedTokens - 1800;
+        var tight = Assemble(tightBudget, bindingStore);
+
+        Assert.Empty(tight.OutgoingPaths);
+        Assert.DoesNotContain(tight.Uncertainties, entry => entry.RelationshipKind == "binding_incompleteness");
+        Assert.DoesNotContain(tight.Uncertainties, entry => entry.RelationshipKind == "unmodeled_mediatr_pattern");
+        Assert.True(tight.EstimatedTokens <= tightBudget,
+            $"EstimatedTokens ({tight.EstimatedTokens}) exceeded budget ({tightBudget}).");
     }
 
     private static CapsuleItem MakeSurfaceItem(string id, string? source = "public void M() { }", string? path = null) =>
@@ -2127,7 +2422,11 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             var full = ContextAssembler.ResolveAndAssemble(store, store, lookup, DefaultOptions(1_000_000, 1), store, store, store);
             Assert.True(full.IncomingPaths.Count > 3, "The fixture needs more than three incoming paths.");
 
-            var bounded = ContextAssembler.ResolveAndAssemble(store, store, lookup, DefaultOptions(full.EstimatedTokens - 1, 1), store, store, store);
+            long SectionChars<T>(T value) => JsonSerializer.Serialize(value, Shared.LurpJsonOptions.CompactIgnoreNull).Length;
+            var pathSaving = (SectionChars(full.IncomingPaths) - SectionChars(full.IncomingPaths.Take(3).ToList()))
+                             + (SectionChars(full.OutgoingPaths) - SectionChars(full.OutgoingPaths.Take(3).ToList()));
+            var bounded = ContextAssembler.ResolveAndAssemble(store, store, lookup,
+                DefaultOptions(full.EstimatedTokens - (int)(pathSaving / 3) - 20, 1), store, store, store);
             using var document = JsonDocument.Parse(ContextCapsuleJson.Serialize(bounded, CapsuleDeliveryFormat.Indented));
             var root = document.RootElement;
 

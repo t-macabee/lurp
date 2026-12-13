@@ -64,6 +64,34 @@ internal sealed class UncertaintyDetector
                 () => CollectGeneratedExclusionUncertainties(capsule, neighborhood));
     }
 
+    internal List<UncertaintyEntry> ComputeUncertainties(ContextCapsule capsule,
+        IEnumerable<AnnotationRecord> mediatRPatterns)
+    {
+        var view = ScopeView(capsule);
+        PopulateUncertainties(view, mediatRPatterns);
+        return view.Uncertainties;
+    }
+
+    internal List<VerificationSuggestion> ComputeSuggestedVerification(ContextCapsule capsule)
+    {
+        var view = ScopeView(capsule);
+        PopulateSuggestedVerification(view);
+        return view.SuggestedVerification;
+    }
+
+    private static ContextCapsule ScopeView(ContextCapsule capsule) => new(capsule.Anchor)
+    {
+        Contracts = capsule.Contracts,
+        DirectCallees = capsule.DirectCallees,
+        DirectCallers = capsule.DirectCallers,
+        RegisteredImplementations = capsule.RegisteredImplementations,
+        RelevantTests = capsule.RelevantTests,
+        SecondDegreeContext = capsule.SecondDegreeContext,
+        SurroundingSource = capsule.SurroundingSource,
+        IncomingPaths = capsule.IncomingPaths,
+        OutgoingPaths = capsule.OutgoingPaths
+    };
+
     private void SortUncertaintiesFrom(ContextCapsule capsule, int start, Action collect)
     {
         collect();

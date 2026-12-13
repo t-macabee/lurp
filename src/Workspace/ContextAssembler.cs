@@ -140,7 +140,7 @@ internal sealed class ContextAssembler
         CapsuleBudgetEnforcer.BoundReserveLists(capsule, nonTierReserve);
 
         var anchorCoversSiblings = tiers.OfType<SurroundingSiblingsTierBuilder>().Any(static tier => tier.AnchorCoveredCount > 0);
-        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings);
+        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings, uncertaintyDetector);
 
         CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, DeliveryFormat);
 

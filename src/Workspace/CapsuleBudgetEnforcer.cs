@@ -14,16 +14,6 @@ namespace Lurp.Workspace;
 // content. `uncertainties` and `suggested_verification` are bounded inside
 // the reserve before this pass and are counted here.
 //
-// Over-budget capsules first keep only the first whole paths and bound
-// semantic causes (a "summarized" entry), then bound tier-item source text to
-// a per-item cap, then clear the lowest-priority sections greedily; every
-// omitted/summarized category is recorded in omitted_tiers and
-// truncated_categories. surrounding_source is low-value bulk (sibling
-// declarations that heavily overlap the anchor) and is cleared first, before
-// small high-signal sections such as inclusion_reasons and
-// affected_public_surfaces. The anchor is never dropped; as a last resort its
-// source is bounded to fit the remaining budget (a "summarized" entry), so
-// --content-budget always bounds the content basis it is documented to bound.
 // Only when the residual non-anchor content alone still exceeds the budget is
 // the overflow declared with budget_exhausted. estimated_tokens is set to the
 // settled CONTENT measure of the capsule: the serialized artifact is larger,
@@ -55,85 +45,147 @@ internal static class CapsuleBudgetEnforcer
     ///     a tier fetch.
     /// </param>
     internal static void Enforce(ContextCapsule capsule, int budget, IReadOnlyList<string> tierPriority,
-        CapsuleAnnotationScope? annotations = null, bool anchorCoversSiblings = false)
+        CapsuleAnnotationScope? annotations = null, bool anchorCoversSiblings = false,
+        UncertaintyDetector? detector = null)
     {
-        var trimmer = new SectionTrimmer(capsule, tierPriority);
+        var trimmer = new SectionTrimmer(capsule);
 
-        if (Measure(capsule) > budget)
+        bool Finalize(bool membershipChanged)
         {
-            // The serialized path sections dominate a capsule and are the most
-            // compressible content. Bound them first so that lower-priority
-            // sections are not dropped merely to preserve an unbounded path blob.
-            // Causes are one capsule-level list; they are bounded the same way (B60).
-            foreach (var category in (string[])["incoming_paths", "outgoing_paths", "semantic_causes"])
-                if (trimmer.BoundSection(category) is { } bounded)
-                    RecordTruncation(capsule, bounded);
-
-            // Then bound tier-item source text. Keeping every required section
-            // present (with bounded source) is preferred over dropping a whole
-            // section; the greedy loop below clears sections only when bounding
-            // no longer suffices.
-            foreach (var name in tierPriority)
-                if (trimmer.BoundTierSources(name, MaxItemSourceChars) is { } bounded)
-                    RecordTruncation(capsule, bounded);
-
-            annotations?.RetainConstraints(capsule);
-        }
-
-        while (true)
-        {
-            SettlePublicSurfaces(capsule);
-
-            // The recovery instruction is (re)stamped here, from the CURRENT
-            // omitted_tiers, in surface-neutral terms, and its own cost stays
-            // inside every measured estimate. Budget-governed sections outside
-            // the tier list (likely_change_sites, affected_public_surfaces,
-            // paths, topology, ...) are dropped for budget, not fetchable: the
-            // instruction states a larger content budget as their recovery.
-            ComposeRecoveryInstruction(capsule, tierPriority);
-
-            var estimate = Measure(capsule);
-            capsule.EstimatedTokens = estimate;
-            if (estimate <= budget)
-                return;
-
-            var entry = trimmer.TrimNextLowestPriority();
-            if (entry == null)
+            if (membershipChanged)
             {
-                // Every trimmable section has been cleared and the capsule is
-                // still over budget. The anchor is priority 1 and is never
-                // dropped; bound its source to fit the remaining budget so
-                // the delivered estimate honors the basis --content-budget is
-                // documented to bound. Only when the residual non-anchor
-                // content alone still exceeds the budget (a pathologically
-                // small budget) is the overflow declared, honestly, with
-                // budget_exhausted.
-                //
-                // surrounding_source is cleared before this point, so a retained sibling
-                // and a cut anchor never meet. Siblings left out because the anchor held
-                // them are lost with the cut: mark the tier first, so the inclusion
-                // reasons are final and measured before the anchor is bounded.
-                var allowed = AllowedAnchorChars(capsule, budget);
-                if (anchorCoversSiblings && capsule.Anchor.Source.Length > allowed)
-                {
-                    MarkSiblingsCut(capsule);
-                    ComposeRecoveryInstruction(capsule, tierPriority);
-                    // A removed unresolved explanation can free more characters than the
-                    // recovery instruction adds. The record says the siblings are lost, so
-                    // the anchor stays cut.
-                    allowed = Math.Min(AllowedAnchorChars(capsule, budget), capsule.Anchor.Source.Length - 1);
-                }
-
-                if (BoundAnchorSourceToFit(capsule, allowed))
-                    RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
-                capsule.EstimatedTokens = Measure(capsule);
-                if (capsule.EstimatedTokens > budget)
-                    RecordTruncation(capsule, new TruncationEntry("anchor", "budget_exhausted"));
-                return;
+                annotations?.RetainConstraints(capsule);
+                if (detector != null)
+                    RefreshReserveLists(capsule, annotations, detector);
             }
 
-            RecordTruncation(capsule, entry);
-            annotations?.RetainConstraints(capsule);
+            SettlePublicSurfaces(capsule);
+            ComposeRecoveryInstruction(capsule, tierPriority);
+            var estimate = Measure(capsule);
+            capsule.EstimatedTokens = estimate;
+            return estimate <= budget;
+        }
+
+        if (Finalize(membershipChanged: false))
+            return;
+
+        if (PathBoundStep(capsule.IncomingPaths)(capsule))
+        {
+            RecordTruncation(capsule, new TruncationEntry("incoming_paths", "summarized"));
+            if (Finalize(membershipChanged: true))
+                return;
+        }
+
+        if (PathBoundStep(capsule.OutgoingPaths)(capsule))
+        {
+            RecordTruncation(capsule, new TruncationEntry("outgoing_paths", "summarized"));
+            if (Finalize(membershipChanged: true))
+                return;
+        }
+
+        if (CauseBoundStep(capsule.SemanticCauses)(capsule))
+        {
+            RecordTruncation(capsule, new TruncationEntry("semantic_causes", "summarized"));
+            if (Finalize(membershipChanged: false))
+                return;
+        }
+
+        foreach (var name in tierPriority.Reverse())
+        {
+            var items = ContextAssembler.GetTierItems(capsule, name);
+            if (items == null)
+                continue;
+            for (var i = items.Count - 1; i >= 0; i--)
+            {
+                var item = items[i];
+                if (item.Source == null || item.Source.Length <= MaxItemSourceChars)
+                    continue;
+                items[i] = BoundItemSource(item, MaxItemSourceChars);
+                RecordTruncation(capsule, new TruncationEntry(name, "summarized"));
+                if (Finalize(membershipChanged: false))
+                    return;
+            }
+        }
+
+        while (trimmer.TrimNext() is { } trimmed)
+        {
+            RecordTruncation(capsule, trimmed.Entry);
+            if (Finalize(trimmed.MembershipChanged))
+                return;
+        }
+
+        foreach (var name in tierPriority.Reverse())
+        {
+            var items = ContextAssembler.GetTierItems(capsule, name);
+            if (items == null)
+                continue;
+            while (items.Count > 0)
+            {
+                items.RemoveAt(items.Count - 1);
+                RecordTruncation(capsule, new TruncationEntry(name, "budget_exhausted"));
+                if (Finalize(membershipChanged: true))
+                    return;
+            }
+        }
+
+        var allowed = AllowedAnchorChars(capsule, budget);
+        if (anchorCoversSiblings && capsule.Anchor.Source.Length > allowed)
+        {
+            MarkSiblingsCut(capsule);
+            ComposeRecoveryInstruction(capsule, tierPriority);
+            allowed = Math.Min(AllowedAnchorChars(capsule, budget), capsule.Anchor.Source.Length - 1);
+        }
+
+        if (BoundAnchorSourceToFit(capsule, allowed))
+            RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
+        capsule.EstimatedTokens = Measure(capsule);
+        if (capsule.EstimatedTokens > budget)
+            RecordTruncation(capsule, new TruncationEntry("anchor", "budget_exhausted"));
+        ComposeRecoveryInstruction(capsule, tierPriority);
+        capsule.EstimatedTokens = Measure(capsule);
+    }
+
+    private static void RefreshReserveLists(ContextCapsule capsule, CapsuleAnnotationScope? annotations,
+        UncertaintyDetector detector)
+    {
+        var eligibleUncertainties = detector.ComputeUncertainties(capsule,
+            annotations?.MediatRPatterns(capsule) ?? []);
+        var eligibleUncertaintyKeys = new HashSet<string>(
+            eligibleUncertainties.Select(UncertaintyKey), StringComparer.Ordinal);
+        capsule.Uncertainties.RemoveAll(entry => !eligibleUncertaintyKeys.Contains(UncertaintyKey(entry)));
+        capsule.UncertaintiesOmitted = Math.Max(0, eligibleUncertainties.Count - capsule.Uncertainties.Count);
+        SyncReserveRecord(capsule, "uncertainties", capsule.UncertaintiesOmitted > 0);
+
+        var eligibleVerification = detector.ComputeSuggestedVerification(capsule);
+        var eligibleVerificationIds = new HashSet<string>(
+            eligibleVerification.Select(static entry => entry.TestId), StringComparer.Ordinal);
+        capsule.SuggestedVerification.RemoveAll(entry => !eligibleVerificationIds.Contains(entry.TestId));
+        SyncReserveRecord(capsule, "suggested_verification",
+            capsule.SuggestedVerification.Count < eligibleVerification.Count);
+    }
+
+    private static string UncertaintyKey(UncertaintyEntry entry) =>
+        string.Concat(entry.RelationshipKind, "\u0001", string.Join("\u0001", entry.SymbolIds), "\u0001", entry.Description);
+
+    private static void SyncReserveRecord(ContextCapsule capsule, string category, bool cut)
+    {
+        var index = capsule.OmittedTiers.FindIndex(record =>
+            string.Equals(record.Category, category, StringComparison.Ordinal));
+        if (cut)
+        {
+            if (index < 0 || capsule.OmittedTiers[index].Reason != "budget_exhausted")
+                RecordTruncation(capsule, new TruncationEntry(category, "budget_exhausted"));
+            return;
+        }
+
+        if (index >= 0 && capsule.OmittedTiers[index].Reason == "budget_exhausted")
+        {
+            capsule.OmittedTiers.RemoveAt(index);
+            capsule.TruncatedCategories.RemoveAll(record =>
+                string.Equals(record, category, StringComparison.Ordinal));
+            if (capsule.TruncatedCategories.Count == 0
+                && !capsule.OmittedTiers.Any(record => record.Reason is "budget_exhausted" or "summarized"))
+                capsule.Truncated = false;
         }
     }
 
@@ -227,7 +279,10 @@ internal static class CapsuleBudgetEnforcer
             }
 
         if (!fetchableOmitted && !nonFetchableOmitted)
+        {
+            capsule.InclusionReasons.Remove("omitted_tiers_budget_exhausted");
             return;
+        }
 
         var parts = new List<string>();
         if (fetchableOmitted)
@@ -377,10 +432,9 @@ internal static class CapsuleBudgetEnforcer
 
         var existing = capsule.OmittedTiers.FindIndex(record =>
             string.Equals(record.Category, "affected_public_surfaces", StringComparison.Ordinal));
-        if (existing >= 0 && capsule.OmittedTiers[existing].Reason == "budget_exhausted")
-            return;
+        if (existing < 0 || capsule.OmittedTiers[existing].Reason != "budget_exhausted")
+            RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
 
-        RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
         if (!capsule.OmittedTiers.Any(static entry => entry.Reason == "unresolved"))
             capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
@@ -513,23 +567,30 @@ internal static class CapsuleBudgetEnforcer
         };
     }
 
-    private static Func<ContextCapsule, bool> BoundSourceStep(List<CapsuleItem> items, int maxChars)
+    private static Func<ContextCapsule, bool> VerificationTailStep(ContextCapsule capsule)
     {
         return _ =>
         {
-            if (items.Count == 0)
+            if (capsule.SuggestedVerification.Count == 0)
                 return false;
-            var changed = false;
-            for (var i = 0; i < items.Count; i++)
-            {
-                var item = items[i];
-                if (item.Source == null || item.Source.Length <= maxChars)
-                    continue;
-                items[i] = BoundItemSource(item, maxChars);
-                changed = true;
-            }
+            capsule.SuggestedVerification.RemoveAt(capsule.SuggestedVerification.Count - 1);
+            return true;
+        };
+    }
 
-            return changed;
+    private static Func<ContextCapsule, bool> UncertaintiesTailStep(ContextCapsule capsule)
+    {
+        return _ =>
+        {
+            var floor = capsule.Uncertainties.Count > 0
+                && string.Equals(capsule.Uncertainties[0].RelationshipKind, "location_gap", StringComparison.Ordinal)
+                ? 1
+                : 0;
+            if (capsule.Uncertainties.Count <= floor)
+                return false;
+            capsule.Uncertainties.RemoveAt(capsule.Uncertainties.Count - 1);
+            capsule.UncertaintiesOmitted++;
+            return true;
         };
     }
 
@@ -546,65 +607,47 @@ internal static class CapsuleBudgetEnforcer
         return item.WithSource(bounded);
     }
 
-    private sealed class SectionTrimmer
+    private sealed class SectionTrimmer(ContextCapsule capsule)
     {
-        private readonly ContextCapsule _capsule;
-        private readonly List<TrimmableSection> _sections;
+        private readonly List<TrimmableSection> _sections =
+        [
+            TrimmableSection.ClearDictionary("inclusion_reasons", capsule.InclusionReasons),
+            TrimmableSection.Clear("affected_public_surfaces", capsule.AffectedPublicSurfaces),
+            TrimmableSection.Clear("likely_change_sites", capsule.LikelyChangeSites),
+            TrimmableSection.WithSteps("completeness",
+                new TrimStep("summarized", CompletenessDropDetailStep(capsule), MembershipChanged: false, Repeatable: false),
+                new TrimStep("budget_exhausted", CompletenessDropStep(capsule), MembershipChanged: false, Repeatable: false)),
+            TrimmableSection.Clear("constraints", capsule.Constraints),
+            TrimmableSection.WithSteps("topology",
+                new TrimStep("budget_exhausted", TopologyResetStep(capsule), MembershipChanged: false, Repeatable: false)),
+            TrimmableSection.Clear("semantic_causes", capsule.SemanticCauses),
+            TrimmableSection.Clear("outgoing_paths", capsule.OutgoingPaths, membershipChanged: true),
+            TrimmableSection.Clear("incoming_paths", capsule.IncomingPaths, membershipChanged: true),
+            TrimmableSection.WithSteps("suggested_verification",
+                new TrimStep("budget_exhausted", VerificationTailStep(capsule), MembershipChanged: false, Repeatable: true)),
+            TrimmableSection.WithSteps("uncertainties",
+                new TrimStep("budget_exhausted", UncertaintiesTailStep(capsule), MembershipChanged: false, Repeatable: true))
+        ];
+
         private int _nextIndex;
 
-        public SectionTrimmer(ContextCapsule capsule, IReadOnlyList<string> tierPriority)
-        {
-            _capsule = capsule;
-
-            // Trim order (D64, first entry trimmed first):
-            // surrounding_source, inclusion_reasons (except omitted_tiers_*),
-            // affected_public_surfaces, likely_change_sites, completeness
-            // (detail, then all), constraints, topology, semantic_causes,
-            // outgoing_paths, incoming_paths, suggested_verification, then the
-            // remaining tiers from the lowest priority up.
-            List<TrimmableSection> sections = [];
-            if (tierPriority.Contains("surrounding_source", StringComparer.Ordinal)
-                && ContextAssembler.GetTierItems(capsule, "surrounding_source") is { } surrounding)
-                sections.Add(TrimmableSection.Clear("surrounding_source", surrounding));
-
-            sections.AddRange(
-            [
-                TrimmableSection.ClearDictionary("inclusion_reasons", capsule.InclusionReasons),
-                TrimmableSection.Clear("affected_public_surfaces", capsule.AffectedPublicSurfaces),
-                TrimmableSection.Clear("likely_change_sites", capsule.LikelyChangeSites),
-                TrimmableSection.WithSteps("completeness",
-                    new TrimStep("summarized", CompletenessDropDetailStep(capsule)),
-                    new TrimStep("budget_exhausted", CompletenessDropStep(capsule))),
-                TrimmableSection.Clear("constraints", capsule.Constraints),
-                TrimmableSection.WithSteps("topology",
-                    new TrimStep("budget_exhausted", TopologyResetStep(capsule))),
-                TrimmableSection.Clear("semantic_causes", capsule.SemanticCauses),
-                TrimmableSection.Clear("outgoing_paths", capsule.OutgoingPaths),
-                TrimmableSection.Clear("incoming_paths", capsule.IncomingPaths),
-                TrimmableSection.Clear("suggested_verification", capsule.SuggestedVerification)
-            ]);
-
-            foreach (var name in tierPriority.Reverse())
-            {
-                if (string.Equals(name, "surrounding_source", StringComparison.Ordinal))
-                    continue;
-                if (ContextAssembler.GetTierItems(capsule, name) is { } items)
-                    sections.Add(TrimmableSection.Clear(name, items));
-            }
-
-            _sections = sections;
-        }
-
-        public TruncationEntry? TrimNextLowestPriority()
+        public TrimResult? TrimNext()
         {
             while (_nextIndex < _sections.Count)
             {
                 var section = _sections[_nextIndex];
                 while (section.Steps.Count > 0)
                 {
-                    var step = section.Steps.Dequeue();
-                    if (step.Apply(_capsule))
-                        return new TruncationEntry(section.Name, step.Reason);
+                    var step = section.Steps.Peek();
+                    if (!step.Apply(capsule))
+                    {
+                        section.Steps.Dequeue();
+                        continue;
+                    }
+
+                    if (!step.Repeatable)
+                        section.Steps.Dequeue();
+                    return new TrimResult(new TruncationEntry(section.Name, step.Reason), step.MembershipChanged);
                 }
 
                 _nextIndex++;
@@ -612,47 +655,6 @@ internal static class CapsuleBudgetEnforcer
 
             return null;
         }
-
-        public TruncationEntry? BoundSection(string category)
-        {
-            foreach (var section in _sections)
-            {
-                if (!string.Equals(section.Name, category, StringComparison.Ordinal))
-                    continue;
-                var bound = BoundStepFor(_capsule, category);
-                if (bound != null && bound(_capsule))
-                    return new TruncationEntry(section.Name, "summarized");
-                return null;
-            }
-
-            return null;
-        }
-
-        public TruncationEntry? BoundTierSources(string name, int maxChars)
-        {
-            foreach (var section in _sections)
-            {
-                if (!string.Equals(section.Name, name, StringComparison.Ordinal))
-                    continue;
-                if (BoundSourceStep(ContextAssembler.GetTierItems(_capsule, name)!, maxChars)(_capsule))
-                    return new TruncationEntry(section.Name, "summarized");
-                return null;
-            }
-
-            return null;
-        }
-
-        private static Func<ContextCapsule, bool>? BoundStepFor(ContextCapsule capsule, string category)
-        {
-            return category switch
-            {
-                "incoming_paths" => PathBoundStep(capsule.IncomingPaths),
-                "outgoing_paths" => PathBoundStep(capsule.OutgoingPaths),
-                "semantic_causes" => CauseBoundStep(capsule.SemanticCauses),
-                _ => null
-            };
-        }
-
     }
 
     private sealed class TrimmableSection(string name, Queue<TrimStep> steps)
@@ -660,14 +662,16 @@ internal static class CapsuleBudgetEnforcer
         public string Name { get; } = name;
         public Queue<TrimStep> Steps { get; } = steps;
 
-        public static TrimmableSection Clear<T>(string name, List<T> items)
+        public static TrimmableSection Clear<T>(string name, List<T> items, bool membershipChanged = false)
         {
-            return new TrimmableSection(name, new Queue<TrimStep>([new TrimStep("budget_exhausted", ClearStep(items))]));
+            return new TrimmableSection(name, new Queue<TrimStep>(
+                [new TrimStep("budget_exhausted", ClearStep(items), membershipChanged, Repeatable: false)]));
         }
 
         public static TrimmableSection ClearDictionary(string name, Dictionary<string, string> items)
         {
-            return new TrimmableSection(name, new Queue<TrimStep>([new TrimStep("budget_exhausted", ClearDictionaryStep(items))]));
+            return new TrimmableSection(name, new Queue<TrimStep>(
+                [new TrimStep("budget_exhausted", ClearDictionaryStep(items), MembershipChanged: false, Repeatable: false)]));
         }
 
         public static TrimmableSection WithSteps(string name, params TrimStep[] steps)
@@ -676,5 +680,7 @@ internal static class CapsuleBudgetEnforcer
         }
     }
 
-    private sealed record TrimStep(string Reason, Func<ContextCapsule, bool> Apply);
+    private sealed record TrimStep(string Reason, Func<ContextCapsule, bool> Apply, bool MembershipChanged, bool Repeatable);
+
+    private sealed record TrimResult(TruncationEntry Entry, bool MembershipChanged);
 }
