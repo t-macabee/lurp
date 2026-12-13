@@ -37,7 +37,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         {
             var error = Assert.Throws<McpProtocolException>(() =>
             {
-                using var result = Parse(tool.LurpIndex(operation_id: operationId, cancel: cancel));
+                using var result = Parse(McpToolText.Of(tool.LurpIndex(operation_id: operationId, cancel: cancel)));
                 startedId = GetString(result.RootElement, "operation_id");
             });
             Assert.Equal(McpErrorCode.InvalidParams, error.ErrorCode);
@@ -63,7 +63,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         for (var i = 0; i < 503; i++)
             op!.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-        using var doc = Parse(tool.LurpIndex(operation_id: "progress-op"));
+        using var doc = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op")));
         var progress = doc.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
         Assert.Equal(500, progress.Length);
         Assert.Equal("3", progress[0]);
@@ -76,7 +76,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.Equal(3, omitted.GetInt64());
         AssertOperationShape(doc.RootElement);
 
-        using (var at501 = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501)))
+        using (var at501 = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501))))
         {
             AssertOperationShape(at501.RootElement);
             var lines = at501.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
@@ -88,7 +88,7 @@ public sealed class McpIndexTests : IntegrationTestBase
             Assert.Equal(0, at501.RootElement.GetProperty("progress_omitted").GetInt64());
         }
 
-        using (var atEnd = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 503)))
+        using (var atEnd = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: 503))))
         {
             Assert.Empty(atEnd.RootElement.GetProperty("progress").EnumerateArray());
             Assert.Equal(503, atEnd.RootElement.GetProperty("progress_offset").GetInt64());
@@ -96,42 +96,42 @@ public sealed class McpIndexTests : IntegrationTestBase
             Assert.Equal(0, atEnd.RootElement.GetProperty("progress_omitted").GetInt64());
         }
 
-        using (var repeated = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501)))
-        using (var again = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501)))
+        using (var repeated = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501))))
+        using (var again = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: 501))))
             Assert.Equal(repeated.RootElement.GetRawText(), again.RootElement.GetRawText());
 
-        using (var fromZero = Parse(tool.LurpIndex(operation_id: "progress-op", progress_offset: 0)))
+        using (var fromZero = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: 0))))
         {
             Assert.Equal(doc.RootElement.GetProperty("progress").GetRawText(), fromZero.RootElement.GetProperty("progress").GetRawText());
             Assert.Equal(3, fromZero.RootElement.GetProperty("progress_omitted").GetInt64());
             Assert.Equal(3, fromZero.RootElement.GetProperty("progress_offset").GetInt64());
         }
 
-        var negative = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "progress-op", progress_offset: -1));
+        var negative = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: -1)));
         Assert.Equal(McpErrorCode.InvalidParams, negative.ErrorCode);
         Assert.Equal("progress_offset must be a non-negative integer.", negative.Message);
 
-        var beyond = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "progress-op", progress_offset: 504));
+        var beyond = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", progress_offset: 504)));
         Assert.Equal(McpErrorCode.InvalidParams, beyond.ErrorCode);
         Assert.Equal("progress_offset 504 is beyond the next progress position 503.", beyond.Message);
 
-        var unknown = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "no-such-op"));
+        var unknown = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(operation_id: "no-such-op")));
         Assert.Equal("unknown operation_id 'no-such-op'.", unknown.Message);
-        var unknownCancel = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "no-such-op", cancel: true, progress_offset: 0));
+        var unknownCancel = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(operation_id: "no-such-op", cancel: true, progress_offset: 0)));
         Assert.Equal("unknown operation_id 'no-such-op'.", unknownCancel.Message);
 
-        var onStart = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(strategy: "full", progress_offset: 0));
+        var onStart = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(strategy: "full", progress_offset: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, onStart.ErrorCode);
         Assert.Equal("progress_offset requires an operation_id.", onStart.Message);
         Assert.Same(op, state.Current);
 
-        var invalidCancel = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(operation_id: "progress-op", cancel: true, progress_offset: 504));
+        var invalidCancel = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", cancel: true, progress_offset: 504)));
         Assert.Equal(McpErrorCode.InvalidParams, invalidCancel.ErrorCode);
         Assert.False(cts.IsCancellationRequested);
-        using (var afterInvalidCancel = Parse(tool.LurpIndex(operation_id: "progress-op")))
+        using (var afterInvalidCancel = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op"))))
             Assert.False(afterInvalidCancel.RootElement.GetProperty("cancel_requested").GetBoolean());
 
-        using (var cancelling = Parse(tool.LurpIndex(operation_id: "progress-op", cancel: true, progress_offset: 503)))
+        using (var cancelling = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op", cancel: true, progress_offset: 503))))
         {
             AssertOperationShape(cancelling.RootElement);
             Assert.Equal("running", GetString(cancelling.RootElement, "status"));
@@ -142,7 +142,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.True(cts.IsCancellationRequested);
 
         op!.Cancel();
-        using var terminal = Parse(tool.LurpIndex(operation_id: "progress-op"));
+        using var terminal = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-op")));
         AssertOperationShape(terminal.RootElement);
         Assert.Equal("cancelled", GetString(terminal.RootElement, "status"));
         Assert.Equal(503, terminal.RootElement.GetProperty("next_progress_offset").GetInt64());
@@ -163,7 +163,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         for (var i = 0; i < 500; i++)
             opA.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-        using (var exact = Parse(tool.LurpIndex(operation_id: "op-a")))
+        using (var exact = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-a"))))
         {
             var lines = exact.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
             Assert.Equal(500, lines.Length);
@@ -175,7 +175,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         }
 
         opA.AppendProgress("500");
-        using (var overByOne = Parse(tool.LurpIndex(operation_id: "op-a")))
+        using (var overByOne = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-a"))))
         {
             var lines = overByOne.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
             Assert.Equal(500, lines.Length);
@@ -189,7 +189,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         for (var i = 501; i < 1203; i++)
             opA.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-        using (var wrapped = Parse(tool.LurpIndex(operation_id: "op-a")))
+        using (var wrapped = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-a"))))
         {
             var lines = wrapped.RootElement.GetProperty("progress").EnumerateArray().Select(e => e.GetString()).ToArray();
             Assert.Equal(500, lines.Length);
@@ -200,7 +200,7 @@ public sealed class McpIndexTests : IntegrationTestBase
             Assert.Equal(703, wrapped.RootElement.GetProperty("progress_omitted").GetInt64());
         }
 
-        using (var atOldest = Parse(tool.LurpIndex(operation_id: "op-a", progress_offset: 703)))
+        using (var atOldest = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-a", progress_offset: 703))))
         {
             Assert.Equal(703, atOldest.RootElement.GetProperty("progress_offset").GetInt64());
             Assert.Equal(0, atOldest.RootElement.GetProperty("progress_omitted").GetInt64());
@@ -208,7 +208,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         }
 
         opA.Complete("snapshot-a");
-        using (var completed = Parse(tool.LurpIndex(operation_id: "op-a", progress_offset: 1203)))
+        using (var completed = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-a", progress_offset: 1203))))
         {
             AssertOperationShape(completed.RootElement);
             Assert.Equal("completed", GetString(completed.RootElement, "status"));
@@ -221,7 +221,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         var opB = state.TryStart("op-b", ctsB, session.PinnedSnapshotId)!;
         opB.AppendProgress("only line");
         opB.Fail("boom", "index_failed", new { message = "boom" });
-        using (var failed = Parse(tool.LurpIndex(operation_id: "op-b")))
+        using (var failed = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-b"))))
         {
             AssertOperationShape(failed.RootElement);
             Assert.Equal("failed", GetString(failed.RootElement, "status"));
@@ -236,7 +236,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         using var ctsC = new CancellationTokenSource();
         var opC = state.TryStart("op-c", ctsC, session.PinnedSnapshotId)!;
         opC.Cancel();
-        using var cancelled = Parse(tool.LurpIndex(operation_id: "op-c", progress_offset: 0));
+        using var cancelled = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-c", progress_offset: 0)));
         AssertOperationShape(cancelled.RootElement);
         Assert.Equal("cancelled", GetString(cancelled.RootElement, "status"));
         Assert.Empty(cancelled.RootElement.GetProperty("progress").EnumerateArray());
@@ -262,7 +262,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         {
             while (!pollingDone.IsCancellationRequested)
             {
-                using var doc = Parse(tool.LurpIndex(operation_id: "progress-parallel"));
+                using var doc = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-parallel")));
                 var progress = doc.RootElement.GetProperty("progress");
                 var first = doc.RootElement.GetProperty("progress_offset").GetInt64();
                 var next = doc.RootElement.GetProperty("next_progress_offset").GetInt64();
@@ -281,13 +281,13 @@ public sealed class McpIndexTests : IntegrationTestBase
         pollingDone.Cancel();
         await poller;
 
-        using var final = Parse(tool.LurpIndex(operation_id: "progress-parallel"));
+        using var final = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-parallel")));
         Assert.Equal(500, final.RootElement.GetProperty("progress").GetArrayLength());
         Assert.Equal(510, final.RootElement.GetProperty("progress_offset").GetInt64());
         Assert.Equal(1010, final.RootElement.GetProperty("next_progress_offset").GetInt64());
         Assert.Equal(510, final.RootElement.GetProperty("progress_omitted").GetInt64());
 
-        using var tail = Parse(tool.LurpIndex(operation_id: "progress-parallel", progress_offset: 1010));
+        using var tail = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-parallel", progress_offset: 1010)));
         Assert.Empty(tail.RootElement.GetProperty("progress").EnumerateArray());
         Assert.Equal(1010, tail.RootElement.GetProperty("next_progress_offset").GetInt64());
     }
@@ -297,7 +297,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            var json = tool.LurpIndex(operation_id: operationId);
+            var json = McpToolText.Of(tool.LurpIndex(operation_id: operationId));
             var doc = Parse(json);
             var status = GetString(doc.RootElement, "status");
             if (status != "running")
@@ -323,7 +323,7 @@ public sealed class McpIndexTests : IntegrationTestBase
             ["B.cs"] = "namespace IndexProj2 { public class B { public void Bar() {} } }"
         });
 
-        var jsonStart = tool.LurpIndex(strategy: "incremental");
+        var jsonStart = McpToolText.Of(tool.LurpIndex(strategy: "incremental"));
         using var startDoc = Parse(jsonStart);
         Assert.Equal("running", GetString(startDoc.RootElement, "status"));
         var opId = GetString(startDoc.RootElement, "operation_id");
@@ -361,12 +361,12 @@ public sealed class McpIndexTests : IntegrationTestBase
             ["B.cs"] = "namespace IndexProj2 { public class B { public void Bar() {} } }"
         });
 
-        var json1 = tool.LurpIndex(strategy: "incremental");
+        var json1 = McpToolText.Of(tool.LurpIndex(strategy: "incremental"));
         using var doc1 = Parse(json1);
         var opId1 = GetString(doc1.RootElement, "operation_id");
 
         // Second call while first is running must be rejected with -32602 (InvalidParams).
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(strategy: "full"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(strategy: "full")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("already running", ex.Message);
 
@@ -387,7 +387,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         using var gatedStore = new GatedStoreFactory();
         var tool = new IndexTool(session, state, gatedStore.Create);
 
-        var jsonStart = tool.LurpIndex(strategy: "full");
+        var jsonStart = McpToolText.Of(tool.LurpIndex(strategy: "full"));
         using var startDoc = Parse(jsonStart);
         AssertOperationShape(startDoc.RootElement);
         var opId = GetString(startDoc.RootElement, "operation_id");
@@ -398,7 +398,7 @@ public sealed class McpIndexTests : IntegrationTestBase
             "the background index never reached the store factory, so the run was not in flight");
 
         // Request cancellation via operation_id.
-        using (var cancelDoc = Parse(tool.LurpIndex(operation_id: opId, cancel: true)))
+        using (var cancelDoc = Parse(McpToolText.Of(tool.LurpIndex(operation_id: opId, cancel: true))))
         {
             AssertOperationShape(cancelDoc.RootElement);
             Assert.Equal("running", GetString(cancelDoc.RootElement, "status"));
@@ -413,7 +413,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.Equal("cancelled", GetString(finalDoc.RootElement, "status"));
         Assert.True(finalDoc.RootElement.GetProperty("cancel_requested").GetBoolean());
         Assert.Equal(JsonValueKind.String, finalDoc.RootElement.GetProperty("finished_at_utc").ValueKind);
-        using var terminalCancel = Parse(tool.LurpIndex(operation_id: opId, cancel: true));
+        using var terminalCancel = Parse(McpToolText.Of(tool.LurpIndex(operation_id: opId, cancel: true)));
         Assert.Equal(finalDoc.RootElement.GetRawText(), terminalCancel.RootElement.GetRawText());
 
         // Snapshot-immutability: the cancelled run wrote no new snapshot and advanced no pin.
@@ -440,7 +440,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         CreateProject("IndexProj3", new Dictionary<string, string> { ["C.cs"] = "namespace IndexProj3; public class C {}" });
         var tool = new IndexTool(session, new McpIndexSessionState());
-        using var start = Parse(tool.LurpIndex(strategy: "full"));
+        using var start = Parse(McpToolText.Of(tool.LurpIndex(strategy: "full")));
         Assert.Equal(snapshotA, GetString(start.RootElement, "previous_snapshot_id"));
         Assert.Empty(start.RootElement.GetProperty("progress").EnumerateArray());
         using var final = await WaitForCompletionAsync(tool, GetString(start.RootElement, "operation_id"));
@@ -522,7 +522,7 @@ public sealed class McpIndexTests : IntegrationTestBase
             // Serve needs a complete snapshot at startup. Seed the store with the readable fixture above.
             await using var session = McpSessionContext.Create([$"--solution={solution}", $"--output-dir={TestDir}"]);
             var tool = new IndexTool(session, new McpIndexSessionState());
-            using var start = Parse(tool.LurpIndex(strategy: "full"));
+            using var start = Parse(McpToolText.Of(tool.LurpIndex(strategy: "full")));
             using var final = await WaitForCompletionAsync(tool, GetString(start.RootElement, "operation_id"));
             Assert.Equal("failed", GetString(final.RootElement, "status"));
             Assert.Equal("workspace_unreadable", GetString(final.RootElement, "error_code"));
@@ -547,7 +547,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new IndexTool(session, new McpIndexSessionState());
 
-        using var start = Parse(tool.LurpIndex(strategy: "full"));
+        using var start = Parse(McpToolText.Of(tool.LurpIndex(strategy: "full")));
         using var final = await WaitForCompletionAsync(tool, GetString(start.RootElement, "operation_id"));
 
         Assert.Equal("failed", GetString(final.RootElement, "status"));
@@ -580,7 +580,7 @@ public sealed class McpIndexTests : IntegrationTestBase
             ["B.cs"] = "namespace IndexProj2 { public class B { public void Bar() {} } }"
         });
 
-        var jsonStart = indexTool.LurpIndex(strategy: "incremental");
+        var jsonStart = McpToolText.Of(indexTool.LurpIndex(strategy: "incremental"));
         using var startDoc = Parse(jsonStart);
         var opId = GetString(startDoc.RootElement, "operation_id");
 
@@ -592,14 +592,14 @@ public sealed class McpIndexTests : IntegrationTestBase
 
         // lurp_refresh without ack reports changed.
         var refreshTool = new RefreshTool(session);
-        var jsonRefreshNoAck = refreshTool.LurpRefresh();
+        var jsonRefreshNoAck = McpToolText.Of(refreshTool.LurpRefresh());
         using var noAckDoc = Parse(jsonRefreshNoAck);
         Assert.True(noAckDoc.RootElement.GetProperty("changed").GetBoolean());
         Assert.Equal(newId, GetString(noAckDoc.RootElement, "new_snapshot_id"));
         Assert.Equal(snapshot1, session.PinnedSnapshotId);
 
         // Ack advances.
-        var jsonRefreshAck = refreshTool.LurpRefresh(ack: newId);
+        var jsonRefreshAck = McpToolText.Of(refreshTool.LurpRefresh(ack: newId));
         using var ackDoc = Parse(jsonRefreshAck);
         Assert.Equal(newId, GetString(ackDoc.RootElement, "new_snapshot_id"));
         Assert.Equal(newId, session.PinnedSnapshotId);
@@ -640,7 +640,7 @@ public sealed class McpIndexTests : IntegrationTestBase
 
         using var gatedStore = new GatedStoreFactory();
         var indexTool = new IndexTool(session, state, gatedStore.Create);
-        var jsonStart = indexTool.LurpIndex(strategy: "full");
+        var jsonStart = McpToolText.Of(indexTool.LurpIndex(strategy: "full"));
         using var startDoc = Parse(jsonStart);
         var opId = GetString(startDoc.RootElement, "operation_id");
 
@@ -649,7 +649,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.True(gatedStore.WaitForEntered(TimeSpan.FromSeconds(30)),
             "the background index never reached the store factory, so the run was not in flight");
 
-        using (var pollDoc = Parse(indexTool.LurpIndex(operation_id: opId)))
+        using (var pollDoc = Parse(McpToolText.Of(indexTool.LurpIndex(operation_id: opId))))
             Assert.Equal("running", GetString(pollDoc.RootElement, "status"));
 
         // While running, other tools must still answer from old pin.
@@ -657,15 +657,15 @@ public sealed class McpIndexTests : IntegrationTestBase
         var contextTool = new ContextTool(session);
         var getSourceTool = new GetSourceTool(session);
 
-        var searchJson = searchTool.LurpSearch(query: "A");
+        var searchJson = McpToolText.Of(searchTool.LurpSearch(query: "A"));
         using var searchDoc = Parse(searchJson);
         Assert.Equal(snapshot1, GetString(searchDoc.RootElement, "snapshot_id"));
 
-        var ctxJson = contextTool.LurpContext(symbol: symbolId);
+        var ctxJson = McpToolText.Of(contextTool.LurpContext(symbol: symbolId));
         using var ctxDoc = Parse(ctxJson);
         Assert.Equal(snapshot1, GetString(ctxDoc.RootElement, "snapshot_id"));
 
-        var srcJson = getSourceTool.LurpGetSource(document: docPath);
+        var srcJson = McpToolText.Of(getSourceTool.LurpGetSource(document: docPath));
         using var srcDoc = Parse(srcJson);
         Assert.Equal(snapshot1, GetString(srcDoc.RootElement, "snapshot_id"));
 
@@ -718,14 +718,14 @@ public sealed class McpIndexTests : IntegrationTestBase
         var tool = new IndexTool(session, new McpIndexSessionState(), holdingStore.Create);
         CreateProject("IndexProj2", new Dictionary<string, string> { ["B.cs"] = "namespace IndexProj2; public class B {}" });
 
-        using var start = Parse(tool.LurpIndex(strategy: "full"));
+        using var start = Parse(McpToolText.Of(tool.LurpIndex(strategy: "full")));
         var opId = GetString(start.RootElement, "operation_id");
 
         // A client that sees a final status can delete the database or start the next run at once,
         // so the run must not report one while it still holds its writer store.
         Assert.True(holdingStore.WaitForDisposeEntered(TimeSpan.FromSeconds(60)),
             "the background run never disposed its writer store");
-        using (var held = Parse(tool.LurpIndex(operation_id: opId)))
+        using (var held = Parse(McpToolText.Of(tool.LurpIndex(operation_id: opId))))
             Assert.Equal("running", GetString(held.RootElement, "status"));
 
         holdingStore.Release();

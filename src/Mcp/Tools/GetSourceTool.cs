@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -19,7 +19,7 @@ internal sealed class GetSourceTool
     [McpServerTool(Name = "lurp_get_source", Title = "Lurp Get Source", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(GetSourceResponse))]
     [Description("Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically. When no window is given the whole file is returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed.")]
-    public string LurpGetSource(
+    public CallToolResult LurpGetSource(
         [McpRequired] string? document = null,
         int? start_line = null,
         int? end_line = null,
@@ -86,7 +86,7 @@ internal sealed class GetSourceTool
                 slice.Source, normalized, slice.StartLine, slice.EndLine, slice.TotalLines, slice.Truncated,
                 outlinePayload, outlineNextCursor, outlineCount);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }
 

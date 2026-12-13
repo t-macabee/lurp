@@ -43,8 +43,8 @@ public sealed class McpContextTests : IntegrationTestBase
         await using (session)
         {
             const string symbol = "CtxProj.Foo.Bar";
-            using var capsule = JsonDocument.Parse(tool.LurpContext(symbol: symbol));
-            using var tier = JsonDocument.Parse(tool.LurpContext(symbol: symbol, tier: "direct_callers"));
+            using var capsule = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: symbol)));
+            using var tier = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: symbol, tier: "direct_callers")));
             string[] expectedKeys = ["snapshot_id", "freshness", "pinned", "capsule", "tier_page"];
             Assert.Equal(expectedKeys, capsule.RootElement.EnumerateObject().Select(p => p.Name));
             Assert.Equal(expectedKeys, tier.RootElement.EnumerateObject().Select(p => p.Name));
@@ -88,9 +88,9 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            var jsonPipe = tool.LurpContext(symbol: symbolId);
-            var jsonDocId = tool.LurpContext(symbol: docCommentId);
-            var jsonFqn = tool.LurpContext(symbol: fqn);
+            var jsonPipe = McpToolText.Of(tool.LurpContext(symbol: symbolId));
+            var jsonDocId = McpToolText.Of(tool.LurpContext(symbol: docCommentId));
+            var jsonFqn = McpToolText.Of(tool.LurpContext(symbol: fqn));
 
             // All three return successfully and contain same snapshot_id / pinned
             using var docPipe = JsonDocument.Parse(jsonPipe);
@@ -144,11 +144,11 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            var jsonMethod = tool.LurpContext(symbol: methodSymbolId);
-            var jsonType = tool.LurpContext(symbol: typeSymbolId);
-            var jsonTypeFqn = tool.LurpContext(symbol: "CtxProj.Foo");
-            var jsonTypeDoc = tool.LurpContext(symbol: "T:CtxProj.Foo");
-            var jsonTypeLocation = tool.LurpContext(file: "src/CtxProj/Models.cs", line: 2);
+            var jsonMethod = McpToolText.Of(tool.LurpContext(symbol: methodSymbolId));
+            var jsonType = McpToolText.Of(tool.LurpContext(symbol: typeSymbolId));
+            var jsonTypeFqn = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo"));
+            var jsonTypeDoc = McpToolText.Of(tool.LurpContext(symbol: "T:CtxProj.Foo"));
+            var jsonTypeLocation = McpToolText.Of(tool.LurpContext(file: "src/CtxProj/Models.cs", line: 2));
 
             using var docMethod = JsonDocument.Parse(jsonMethod);
             using var docType = JsonDocument.Parse(jsonType);
@@ -177,7 +177,7 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            var json = tool.LurpContext(file: "src/CtxProj/Models.cs", line: 9999);
+            var json = McpToolText.Of(tool.LurpContext(file: "src/CtxProj/Models.cs", line: 9999));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
             Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
@@ -198,7 +198,7 @@ public sealed class McpContextTests : IntegrationTestBase
         await using (session)
         {
             var ex = Assert.Throws<McpProtocolException>(() =>
-                tool.LurpContext(symbol: "CtxProj.Foo.Bar", snapshot_id: "mismatch-snapshot-id"));
+                McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", snapshot_id: "mismatch-snapshot-id")));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("snapshot 'mismatch-snapshot-id' not found.", ex.Message);
         }
@@ -212,7 +212,7 @@ public sealed class McpContextTests : IntegrationTestBase
         await using (session)
         {
             // Foo.Bar is called by Foo.Caller and Tests.TestBar, so a one-item page always has a successor.
-            var jsonFirst = tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1);
+            var jsonFirst = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1));
             using var docFirst = JsonDocument.Parse(jsonFirst);
             Assert.Equal(snapshotId, docFirst.RootElement.GetProperty("snapshot_id").GetString());
             var tierPage = docFirst.RootElement.GetProperty("tier_page");
@@ -221,7 +221,7 @@ public sealed class McpContextTests : IntegrationTestBase
             var nextCursor = tierPage.GetProperty("next_cursor").GetString();
 
             Assert.False(string.IsNullOrEmpty(nextCursor));
-            var jsonSecond = tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1, cursor: nextCursor);
+            var jsonSecond = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1, cursor: nextCursor));
             using var docSecond = JsonDocument.Parse(jsonSecond);
             Assert.Equal(1, docSecond.RootElement.GetProperty("tier_page").GetProperty("offset").GetInt32());
         }
@@ -234,7 +234,7 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            var jsonFirst = tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1);
+            var jsonFirst = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1));
             using var docFirst = JsonDocument.Parse(jsonFirst);
             var tierPage = docFirst.RootElement.GetProperty("tier_page");
             var symbolId = tierPage.GetProperty("symbol_id").GetString()!;
@@ -245,7 +245,7 @@ public sealed class McpContextTests : IntegrationTestBase
             Assert.NotEqual(current.Fingerprint, stale.Fingerprint);
 
             var ex = Assert.Throws<McpProtocolException>(() =>
-                tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1, cursor: stale.Encode()));
+                McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1, cursor: stale.Encode())));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Contains("request a fresh page", ex.Message);
         }
@@ -259,7 +259,7 @@ public sealed class McpContextTests : IntegrationTestBase
         await using (session)
         {
             var ex = Assert.Throws<McpProtocolException>(() =>
-                tool.LurpContext(symbol: "CtxProj.Foo", tier: "unknown_tier"));
+                McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo", tier: "unknown_tier")));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Contains("unknown tier", ex.Message);
         }
@@ -273,7 +273,7 @@ public sealed class McpContextTests : IntegrationTestBase
         await using (session)
         {
             var ex = Assert.Throws<McpProtocolException>(() =>
-                tool.LurpContext(symbol: "CtxProj.Foo", tier: "direct_callers", cursor: "not-a-valid-cursor"));
+                McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo", tier: "direct_callers", cursor: "not-a-valid-cursor")));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         }
     }
@@ -287,9 +287,9 @@ public sealed class McpContextTests : IntegrationTestBase
         {
             var cases = new[]
             {
-                () => tool.LurpContext(symbol: "CtxProj.Foo", file: "src/CtxProj/Models.cs"),
-                () => tool.LurpContext(file: "src/CtxProj/Models.cs"),
-                () => tool.LurpContext(line: 2)
+                () => McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo", file: "src/CtxProj/Models.cs")),
+                () => McpToolText.Of(tool.LurpContext(file: "src/CtxProj/Models.cs")),
+                () => McpToolText.Of(tool.LurpContext(line: 2))
             };
 
             foreach (var call in cases)
@@ -320,7 +320,7 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var oneHop = JsonDocument.Parse(tool.LurpContext(symbol: "DepthProj.Chain.C", max_hops: 1));
+            using var oneHop = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "DepthProj.Chain.C", max_hops: 1)));
             var capsuleOne = oneHop.RootElement.GetProperty("capsule");
             Assert.Equal(1, capsuleOne.GetProperty("direct_callers").GetArrayLength());
             Assert.Equal(0, capsuleOne.GetProperty("second_degree_context").GetArrayLength());
@@ -330,7 +330,7 @@ public sealed class McpContextTests : IntegrationTestBase
                          && entry.GetProperty("reason").GetString() == "depth_bounded");
             Assert.False(capsuleOne.GetProperty("inclusion_reasons").TryGetProperty("omitted_tiers_budget_exhausted", out _));
 
-            using var twoHops = JsonDocument.Parse(tool.LurpContext(symbol: "DepthProj.Chain.C", max_hops: 2));
+            using var twoHops = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "DepthProj.Chain.C", max_hops: 2)));
             var capsuleTwo = twoHops.RootElement.GetProperty("capsule");
             var secondDegree = capsuleTwo.GetProperty("second_degree_context");
             Assert.Equal(1, secondDegree.GetArrayLength());
@@ -347,7 +347,7 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var budgeted = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", content_budget: 1));
+            using var budgeted = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", content_budget: 1)));
             var capsule = budgeted.RootElement.GetProperty("capsule");
             Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
                 entry => entry.GetProperty("category").GetString() == "direct_callers"
@@ -361,7 +361,7 @@ public sealed class McpContextTests : IntegrationTestBase
             Assert.DoesNotContain("--content-budget", recovery, StringComparison.Ordinal);
             Assert.DoesNotContain("--mode=", recovery, StringComparison.Ordinal);
 
-            using var tierPage = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers"));
+            using var tierPage = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers")));
             var page = tierPage.RootElement.GetProperty("tier_page");
             Assert.Equal("direct_callers", page.GetProperty("tier").GetString());
             Assert.Contains(page.GetProperty("items").EnumerateArray(),
@@ -376,7 +376,7 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var doc = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar"));
+            using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar")));
             var capsule = doc.RootElement.GetProperty("capsule");
             Assert.True(capsule.TryGetProperty("uncertainties_omitted", out var omitted), "uncertainties_omitted is missing.");
             Assert.Equal(0, omitted.GetInt32());
@@ -390,16 +390,16 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var omitted = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", intent: null, content_budget: null, affected_project: null, cursor: null));
+            using var omitted = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", intent: null, content_budget: null, affected_project: null, cursor: null)));
             Assert.Equal("direct_callers", omitted.RootElement.GetProperty("tier_page").GetProperty("tier").GetString());
 
-            using var emptyArray = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", affected_project: []));
+            using var emptyArray = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", affected_project: [])));
             Assert.Equal("direct_callers", emptyArray.RootElement.GetProperty("tier_page").GetProperty("tier").GetString());
 
-            using var emptyItems = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", affected_project: [""], cursor: ""));
+            using var emptyItems = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", affected_project: [""], cursor: "")));
             Assert.Equal("direct_callers", emptyItems.RootElement.GetProperty("tier_page").GetProperty("tier").GetString());
 
-            using var emptyCursor = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", cursor: ""));
+            using var emptyCursor = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", cursor: "")));
             Assert.Equal(JsonValueKind.Object, emptyCursor.RootElement.GetProperty("capsule").ValueKind);
         }
     }
@@ -412,7 +412,7 @@ public sealed class McpContextTests : IntegrationTestBase
         await using (session)
         {
             var ex = Assert.Throws<McpProtocolException>(() =>
-                tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", snapshot_id: "mismatch-snapshot-id"));
+                McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", snapshot_id: "mismatch-snapshot-id")));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("snapshot 'mismatch-snapshot-id' not found.", ex.Message);
         }
@@ -429,7 +429,7 @@ public sealed class McpContextTests : IntegrationTestBase
             using var cts = new CancellationTokenSource();
             cts.Cancel();
             Assert.ThrowsAny<OperationCanceledException>(() =>
-                tool.LurpContext(symbol: "CtxProj.Foo", cancellationToken: cts.Token));
+                McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo", cancellationToken: cts.Token)));
         }
     }
 }

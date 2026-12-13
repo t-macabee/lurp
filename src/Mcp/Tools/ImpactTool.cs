@@ -4,6 +4,7 @@ using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Workspace;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -21,7 +22,7 @@ internal sealed class ImpactTool
     [McpServerTool(Name = "lurp_impact", Title = "Lurp Impact", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ImpactResponse))]
     [Description("Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table, plus up to 50 first-hop groups on the first page. group_count_total and groups_truncated describe the full group set. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; truncated.reason is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set.")]
-    public string LurpImpact(
+    public CallToolResult LurpImpact(
         [McpRequired] string? symbol = null,
         string? direction = null,
         string[]? kinds = null,
@@ -72,6 +73,6 @@ internal sealed class ImpactTool
                 pinned: true,
                 includeLimitEcho: true);
 
-            return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
+            return McpToolResult.Success(response);
         }, cancellationToken);
 }

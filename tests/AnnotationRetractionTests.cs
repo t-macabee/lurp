@@ -143,7 +143,7 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
         var retractTool = new RetractAnnotationTool(session);
 
         // id via get
-        var json = tool.LurpGetAnnotations(symbol: stableId);
+        var json = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
         using var doc = JsonDocument.Parse(json);
         var anns = doc.RootElement.GetProperty("annotations");
         Assert.Equal(2, anns.GetArrayLength());
@@ -151,11 +151,11 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
         var idToRetract = anns[0].GetProperty("annotation_id").GetInt64();
         var otherId = anns[1].GetProperty("annotation_id").GetInt64();
 
-        var retractJson = retractTool.LurpRetractAnnotation(annotation_id: idToRetract);
+        var retractJson = McpToolText.Of(retractTool.LurpRetractAnnotation(annotation_id: idToRetract));
         using var rdoc = JsonDocument.Parse(retractJson);
         Assert.Equal("ok", rdoc.RootElement.GetProperty("status").GetString());
 
-        var jsonAfter = tool.LurpGetAnnotations(symbol: stableId);
+        var jsonAfter = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
         using var docAfter = JsonDocument.Parse(jsonAfter);
         Assert.Equal(1, docAfter.RootElement.GetProperty("annotations").GetArrayLength());
         Assert.Equal(1, docAfter.RootElement.GetProperty("annotation_count").GetInt32());
@@ -163,11 +163,11 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
         Assert.Contains(docAfter.RootElement.GetProperty("annotations").EnumerateArray(), e => e.GetProperty("annotation_id").GetInt64() == otherId);
 
         // second retract of same id must be InvalidParams
-        var ex = Assert.Throws<McpProtocolException>(() => retractTool.LurpRetractAnnotation(annotation_id: idToRetract));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(retractTool.LurpRetractAnnotation(annotation_id: idToRetract)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
 
         // cross-snapshot mismatch
-        var ex2 = Assert.Throws<McpProtocolException>(() => retractTool.LurpRetractAnnotation(annotation_id: otherId, snapshot_id: "mismatch"));
+        var ex2 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(retractTool.LurpRetractAnnotation(annotation_id: otherId, snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex2.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex2.Message);
     }
@@ -179,7 +179,7 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
         await using var session = CreateSession();
         var retractTool = new RetractAnnotationTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => retractTool.LurpRetractAnnotation());
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(retractTool.LurpRetractAnnotation()));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("annotation_id is required.", ex.Message);
     }

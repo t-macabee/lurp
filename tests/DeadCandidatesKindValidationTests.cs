@@ -37,7 +37,7 @@ public sealed class DeadCandidatesKindValidationTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpDeadCandidates(kind: "Bogus"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDeadCandidates(kind: "Bogus")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -65,7 +65,7 @@ public sealed class DeadCandidatesKindValidationTests : IntegrationTestBase
 
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
-        var json = tool.LurpDeadCandidates(kind: "method");
+        var json = McpToolText.Of(tool.LurpDeadCandidates(kind: "method"));
         using var document = JsonDocument.Parse(json);
         Assert.Equal(JsonValueKind.Object, document.RootElement.ValueKind);
         var mcpCandidates = document.RootElement.GetProperty("candidates");
@@ -94,7 +94,7 @@ public sealed class DeadCandidatesKindValidationTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpDeadCandidates(limit: 201));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDeadCandidates(limit: 201)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("limit must be <= 200.", ex.Message);
     }
@@ -106,7 +106,7 @@ public sealed class DeadCandidatesKindValidationTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpDeadCandidates(limit: 0));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDeadCandidates(limit: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("limit must be a positive integer.", ex.Message);
     }

@@ -63,7 +63,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
             Assert.Equal("value1", store.GetAnnotations(snap2, stableId)[0].Value);
         }
 
-        var json = tool.LurpGetAnnotations(symbol: stableId);
+        var json = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snap2, doc.RootElement.GetProperty("snapshot_id").GetString());
         Assert.Equal(1, doc.RootElement.GetProperty("annotations").GetArrayLength());
@@ -77,7 +77,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session2 = CreateSession();
         var tool2 = new AnnotationsTool(session2);
-        var json2 = tool2.LurpGetAnnotations(symbol: stableId);
+        var json2 = McpToolText.Of(tool2.LurpGetAnnotations(symbol: stableId));
         using var doc2 = JsonDocument.Parse(json2);
         Assert.Equal(2, doc2.RootElement.GetProperty("annotations").GetArrayLength());
     }
@@ -100,16 +100,16 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var jsonPipe = tool.LurpGetAnnotations(symbol: stableId);
-        var jsonDoc = tool.LurpGetAnnotations(symbol: stableDocId);
-        var jsonFqn = tool.LurpGetAnnotations(symbol: stableFqn);
+        var jsonPipe = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
+        var jsonDoc = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableDocId));
+        var jsonFqn = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableFqn));
         using var dPipe = JsonDocument.Parse(jsonPipe);
         using var dDoc = JsonDocument.Parse(jsonDoc);
         using var dFqn = JsonDocument.Parse(jsonFqn);
         Assert.Equal(dPipe.RootElement.GetProperty("annotations").GetArrayLength(), dDoc.RootElement.GetProperty("annotations").GetArrayLength());
         Assert.Equal(dPipe.RootElement.GetProperty("annotations").GetArrayLength(), dFqn.RootElement.GetProperty("annotations").GetArrayLength());
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(symbol: stableId, snapshot_id: "mismatch"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId, snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -137,7 +137,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var json = tool.LurpGetAnnotations(document: docPath);
+        var json = McpToolText.Of(tool.LurpGetAnnotations(document: docPath));
         using var doc = JsonDocument.Parse(json);
         var arr = doc.RootElement.GetProperty("annotations");
         Assert.Equal(1, arr.GetArrayLength());
@@ -153,7 +153,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         await RunFullIndexNoDeleteAsync(DbPath);
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var json = tool.LurpGetAnnotations(document: "src/AnnoProj/Empty.cs");
+        var json = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Empty.cs"));
         using var doc = JsonDocument.Parse(json);
         var arr = doc.RootElement.GetProperty("annotations");
         Assert.Equal(0, arr.GetArrayLength());
@@ -166,7 +166,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         await IndexInitialAsync();
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(document: "NotExist/Fake.cs"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(document: "NotExist/Fake.cs")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("not found", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
@@ -197,30 +197,30 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
 
-        var json = tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs");
+        var json = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snap1, doc.RootElement.GetProperty("snapshot_id").GetString());
         Assert.Equal(1, doc.RootElement.GetProperty("annotation_count").GetInt32());
         Assert.Equal("v1", doc.RootElement.GetProperty("annotations")[0].GetProperty("value").GetString());
 
-        var jsonBackslash = tool.LurpGetAnnotations(document: @"src\AnnoProj\Models.cs");
+        var jsonBackslash = McpToolText.Of(tool.LurpGetAnnotations(document: @"src\AnnoProj\Models.cs"));
         using var docBackslash = JsonDocument.Parse(jsonBackslash);
         Assert.Equal(snap1, docBackslash.RootElement.GetProperty("snapshot_id").GetString());
         Assert.Equal("src/AnnoProj/Models.cs", docBackslash.RootElement.GetProperty("document").GetString());
         Assert.Equal(1, docBackslash.RootElement.GetProperty("annotation_count").GetInt32());
         Assert.Equal("v1", docBackslash.RootElement.GetProperty("annotations")[0].GetProperty("value").GetString());
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(document: "src/AnnoProj/Second.cs"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Second.cs")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("src/AnnoProj/Second.cs", ex.Message, StringComparison.Ordinal);
         Assert.Contains(snap1, ex.Message, StringComparison.Ordinal);
 
-        var exBackslash = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(document: @"src\AnnoProj\Second.cs"));
+        var exBackslash = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(document: @"src\AnnoProj\Second.cs")));
         Assert.Equal(McpErrorCode.InvalidParams, exBackslash.ErrorCode);
         Assert.Contains("src/AnnoProj/Second.cs", exBackslash.Message, StringComparison.Ordinal);
         Assert.Contains(snap1, exBackslash.Message, StringComparison.Ordinal);
 
-        var jsonAll = tool.LurpGetAnnotations();
+        var jsonAll = McpToolText.Of(tool.LurpGetAnnotations());
         using var docAll = JsonDocument.Parse(jsonAll);
         Assert.Equal(snap1, docAll.RootElement.GetProperty("snapshot_id").GetString());
         Assert.Equal(1, docAll.RootElement.GetProperty("annotation_count").GetInt32());
@@ -286,20 +286,20 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
 
-        var warmupFiltered = tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs");
+        var warmupFiltered = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
         using var warmupDoc = JsonDocument.Parse(warmupFiltered);
         Assert.Equal(0, warmupDoc.RootElement.GetProperty("annotation_count").GetInt32());
 
-        var warmupBulk = tool.LurpGetAnnotations(document: "src/AnnoProj/Bulk03999.cs");
+        var warmupBulk = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Bulk03999.cs"));
         using var warmupBulkDoc = JsonDocument.Parse(warmupBulk);
         Assert.Equal(0, warmupBulkDoc.RootElement.GetProperty("annotation_count").GetInt32());
 
         _ = tool.LurpGetAnnotations();
 
-        var filteredAllocated = AllocationProbe.Measure(() => tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
+        var filteredAllocated = AllocationProbe.Measure(() => McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs")));
         Assert.True(filteredAllocated < 300_000, $"allocated bytes for a filtered annotations call over {bulkCount} extra documents: {filteredAllocated}");
 
-        var unfilteredAllocated = AllocationProbe.Measure(() => tool.LurpGetAnnotations());
+        var unfilteredAllocated = AllocationProbe.Measure(() => McpToolText.Of(tool.LurpGetAnnotations()));
         Assert.True(unfilteredAllocated < 300_000, $"allocated bytes for an unfiltered annotations call over {bulkCount} extra documents: {unfilteredAllocated}");
     }
 
@@ -314,7 +314,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(symbol: stableId, document: "AnnoProj/Models.cs"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId, document: "AnnoProj/Models.cs")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("mutually exclusive", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
@@ -335,14 +335,14 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var json = tool.LurpGetAnnotations(kind: "note");
+        var json = McpToolText.Of(tool.LurpGetAnnotations(kind: "note"));
         using var doc = JsonDocument.Parse(json);
         var arr = doc.RootElement.GetProperty("annotations");
         Assert.Equal(2, arr.GetArrayLength());
         foreach (var el in arr.EnumerateArray())
             Assert.Equal("note", el.GetProperty("kind").GetString());
         // Without the kind filter the todo comes back as well.
-        var jsonAll = tool.LurpGetAnnotations();
+        var jsonAll = McpToolText.Of(tool.LurpGetAnnotations());
         using var docAll = JsonDocument.Parse(jsonAll);
         Assert.Equal(3, docAll.RootElement.GetProperty("annotation_count").GetInt32());
         Assert.Equal(3, docAll.RootElement.GetProperty("annotations").GetArrayLength());
@@ -361,7 +361,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var json = tool.LurpGetAnnotations(limit: 10);
+        var json = McpToolText.Of(tool.LurpGetAnnotations(limit: 10));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(5, doc.RootElement.GetProperty("annotations").GetArrayLength());
         Assert.Equal(5, doc.RootElement.GetProperty("annotation_count").GetInt32());
@@ -381,7 +381,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
 
-        var fullJson = tool.LurpGetAnnotations(limit: 10);
+        var fullJson = McpToolText.Of(tool.LurpGetAnnotations(limit: 10));
         using var fullDoc = JsonDocument.Parse(fullJson);
         var fullValues = fullDoc.RootElement.GetProperty("annotations").EnumerateArray().Select(e => e.GetProperty("value").GetString()!).ToList();
         var total = fullDoc.RootElement.GetProperty("annotation_count").GetInt32();
@@ -391,7 +391,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         int pages = 0;
         do
         {
-            var json = tool.LurpGetAnnotations(limit: 2, cursor: cursor);
+            var json = McpToolText.Of(tool.LurpGetAnnotations(limit: 2, cursor: cursor));
             using var doc = JsonDocument.Parse(json);
             foreach (var el in doc.RootElement.GetProperty("annotations").EnumerateArray())
                 collected.Add(el.GetProperty("value").GetString()!);
@@ -420,24 +420,24 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new AnnotationsTool(session);
-        var json = tool.LurpGetAnnotations(limit: 1, kind: "note");
+        var json = McpToolText.Of(tool.LurpGetAnnotations(limit: 1, kind: "note"));
         using var doc = JsonDocument.Parse(json);
         var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
         if (!string.IsNullOrEmpty(cursor))
         {
-            var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(limit: 1, kind: "todo", cursor: cursor));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(limit: 1, kind: "todo", cursor: cursor)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Contains("Cursor does not match", ex.Message);
         }
         else
         {
             // If no cursor (not enough data), test symbol mismatch instead
-            var json2 = tool.LurpGetAnnotations(symbol: stableId, limit: 1);
+            var json2 = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId, limit: 1));
             using var doc2 = JsonDocument.Parse(json2);
             var cursor2 = doc2.RootElement.GetProperty("next_cursor").GetString();
             if (!string.IsNullOrEmpty(cursor2))
             {
-                var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetAnnotations(limit: 1, cursor: cursor2));
+                var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(limit: 1, cursor: cursor2)));
                 Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             }
         }
@@ -476,7 +476,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var tool = new AnnotationsTool(session);
 
         // Document filter sees NULL-path annotations for symbols declared in Models.cs and excludes Other.cs
-        var jsonDoc = tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs");
+        var jsonDoc = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
         using var docDoc = JsonDocument.Parse(jsonDoc);
         var docValues = docDoc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
@@ -484,7 +484,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         Assert.Equal(["in-models"], docValues);
 
         // Whole snapshot sees both
-        var jsonAll = tool.LurpGetAnnotations();
+        var jsonAll = McpToolText.Of(tool.LurpGetAnnotations());
         using var docAll = JsonDocument.Parse(jsonAll);
         var allValues = docAll.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
@@ -493,7 +493,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         Assert.Contains("in-other", allValues);
 
         // Symbol filter sees the symbol's NULL-path annotation
-        var jsonSym = tool.LurpGetAnnotations(symbol: fooId);
+        var jsonSym = McpToolText.Of(tool.LurpGetAnnotations(symbol: fooId));
         using var docSym = JsonDocument.Parse(jsonSym);
         Assert.Contains(docSym.RootElement.GetProperty("annotations").EnumerateArray(), e => e.GetProperty("value").GetString() == "in-models");
     }

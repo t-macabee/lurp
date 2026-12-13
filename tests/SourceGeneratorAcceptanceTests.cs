@@ -201,7 +201,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     {
         var index = fixture.Index;
         await using var session = McpSessionContext.Create([$"--output-dir={index.OutputDir}"]);
-        using var status = JsonDocument.Parse(await new StatusTool(session).LurpStatus());
+        using var status = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus()));
         var cheap = status.RootElement.GetProperty("freshness");
         Assert.Equal("documents_only", cheap.GetProperty("scope").GetString());
         Assert.Equal("fresh", cheap.GetProperty("state").GetString());

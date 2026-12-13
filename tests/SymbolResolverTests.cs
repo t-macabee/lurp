@@ -267,7 +267,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new FindSymbolTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpFindSymbol(symbol: "Ns.Foo.Do"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpFindSymbol(symbol: "Ns.Foo.Do")));
 
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("ERROR: " + ex.Message, cliResult.Failure!.Message);

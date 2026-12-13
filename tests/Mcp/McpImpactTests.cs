@@ -32,12 +32,12 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var target = ResolveSymbolId(snapshot, "global::Groups.C.Target");
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
-        using var first = JsonDocument.Parse(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1));
+        using var first = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1)));
         Assert.Equal(count, first.RootElement.GetProperty("group_count_total").GetInt32());
         Assert.Equal(count > 50, first.RootElement.GetProperty("groups_truncated").GetBoolean());
         Assert.Equal(50, first.RootElement.GetProperty("groups").GetArrayLength());
         var cursor = first.RootElement.GetProperty("truncated").GetProperty("cursor").GetString();
-        using var second = JsonDocument.Parse(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, cursor: cursor));
+        using var second = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, cursor: cursor)));
         Assert.Empty(second.RootElement.GetProperty("groups").EnumerateArray());
 
         var cli = CapturingOutputSink.Capture(sink => ImpactHandler.Run(["--mode=impact", $"--symbol={target}", "--direction=upstream", "--kinds=Calls", "--limit=1", $"--output-dir={TestDir}", "--output=json"], sink));
@@ -67,7 +67,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var anotherId = ResolveSymbolId(snap2, "global::ImpactProj.Another.AnotherMethod");
 
         // downstream from Caller reaches Bar
-        var jsonDown = impact.LurpImpact(symbol: callerId, direction: "downstream", max_depth: 3, limit: 50);
+        var jsonDown = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", max_depth: 3, limit: 50));
         using var docDown = JsonDocument.Parse(jsonDown);
         Assert.Equal(snap2, docDown.RootElement.GetProperty("snapshot_id").GetString());
         Assert.True(docDown.RootElement.GetProperty("pinned").GetBoolean());
@@ -80,31 +80,31 @@ public sealed class McpImpactTests : ImpactIndexFixture
         Assert.True(docDown.RootElement.TryGetProperty("frontier_count", out _));
 
         // kinds filtering: Calls keeps Bar, Inherits filters to 0
-        var jsonCalls = impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind);
+        var jsonCalls = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind));
         using var docCalls = JsonDocument.Parse(jsonCalls);
         Assert.Equal([barId], McpSymbolIds(docCalls));
-        var jsonInherits = impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: InheritsKind);
+        var jsonInherits = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: InheritsKind));
         using var docInherits = JsonDocument.Parse(jsonInherits);
         Assert.Empty(McpSymbolIds(docInherits));
 
         // provenance filtering: compiler_proved keeps Bar; framework_derived yields 0
-        var jsonProv = impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: CompilerProvedProvenance);
+        var jsonProv = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: CompilerProvedProvenance));
         using var docProv = JsonDocument.Parse(jsonProv);
         Assert.Equal([barId], McpSymbolIds(docProv));
-        var jsonFramework = impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["framework_derived"]);
+        var jsonFramework = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["framework_derived"]));
         using var docFramework = JsonDocument.Parse(jsonFramework);
         Assert.Empty(McpSymbolIds(docFramework));
 
         // max_depth bounds the reached set
-        var jsonD1 = impact.LurpImpact(symbol: barId, direction: "upstream", max_depth: 1, limit: 50);
-        var jsonD10 = impact.LurpImpact(symbol: barId, direction: "upstream", max_depth: 10, limit: 50);
+        var jsonD1 = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", max_depth: 1, limit: 50));
+        var jsonD10 = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", max_depth: 10, limit: 50));
         using var d1 = JsonDocument.Parse(jsonD1);
         using var d10 = JsonDocument.Parse(jsonD10);
         Assert.Equal([extraId, callerId], McpSymbolIds(d1));
         Assert.Equal([extraId, callerId, anotherId, upstreamCallerId], McpSymbolIds(d10));
 
         // limit + cursor pagination: concatenating pages equals the full ordered symbol list
-        var jsonFull = impact.LurpImpact(symbol: barId, direction: "upstream", limit: 50);
+        var jsonFull = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", limit: 50));
         using var docFull = JsonDocument.Parse(jsonFull);
         var fullSymbols = McpSymbolIds(docFull);
         Assert.Equal([extraId, callerId, anotherId, upstreamCallerId], fullSymbols);
@@ -113,7 +113,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         string? cursor = null;
         while (true)
         {
-            var jsonPage = impact.LurpImpact(symbol: barId, direction: "upstream", limit: 1, cursor: cursor);
+            var jsonPage = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", limit: 1, cursor: cursor));
             using var docPage = JsonDocument.Parse(jsonPage);
             var pageRoot = docPage.RootElement;
             Assert.True(pageRoot.GetProperty("group_count_total").GetInt32() > 0);
@@ -152,7 +152,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         }
 
         // semantic_causes is top level (Bar has a signature change against the previous snapshot)
-        var jsonUpBar = impact.LurpImpact(symbol: barId, direction: "upstream", max_depth: 3, limit: 50);
+        var jsonUpBar = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", max_depth: 3, limit: 50));
         using var docUpBar = JsonDocument.Parse(jsonUpBar);
         var upBarCauses = docUpBar.RootElement.GetProperty("semantic_causes");
         Assert.True(upBarCauses.GetArrayLength() >= 1);
@@ -181,24 +181,24 @@ public sealed class McpImpactTests : ImpactIndexFixture
 
         // (a) Nothing reached only over Declares (Target -> Hit) or TestedBy (Target ->
         // CallHit) appears in the default upstream answer.
-        using (var upstream = JsonDocument.Parse(impact.LurpImpact(symbol: hitId, direction: "upstream", limit: 200)))
+        using (var upstream = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: hitId, direction: "upstream", limit: 200))))
             Assert.Equal(
                 new[] { callId, callHitId }.OrderBy(id => id, StringComparer.Ordinal),
                 McpSymbolIds(upstream).OrderBy(id => id, StringComparer.Ordinal));
 
-        using (var upstreamOfTest = JsonDocument.Parse(impact.LurpImpact(symbol: callHitId, direction: "upstream", limit: 200)))
+        using (var upstreamOfTest = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callHitId, direction: "upstream", limit: 200))))
             Assert.DoesNotContain(targetId, McpSymbolIds(upstreamOfTest));
 
         // (b) An explicit kinds array replaces the default: Declares is followed again.
-        using (var declaresOnly = JsonDocument.Parse(impact.LurpImpact(symbol: hitId, direction: "upstream", kinds: ["Declares"], limit: 200)))
+        using (var declaresOnly = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: hitId, direction: "upstream", kinds: ["Declares"], limit: 200))))
             Assert.Equal([targetId], McpSymbolIds(declaresOnly));
 
-        using var downstream = JsonDocument.Parse(impact.LurpImpact(symbol: targetId, direction: "downstream", max_depth: 1, limit: 200));
+        using var downstream = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: targetId, direction: "downstream", max_depth: 1, limit: 200)));
         Assert.DoesNotContain(downstream.RootElement.GetProperty("groups").EnumerateArray(),
             group => StructuralKinds.Contains(group.GetProperty("edge_kind").GetString()));
 
-        using var structural = JsonDocument.Parse(impact.LurpImpact(symbol: targetId, direction: "downstream",
-            kinds: StructuralKinds, max_depth: 1, limit: 200));
+        using var structural = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: targetId, direction: "downstream",
+            kinds: StructuralKinds, max_depth: 1, limit: 200)));
         Assert.Equal(StructuralKinds, structural.RootElement.GetProperty("groups").EnumerateArray()
             .Select(group => group.GetProperty("edge_kind").GetString()).Order(StringComparer.Ordinal));
     }
@@ -217,7 +217,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         string anyId;
         using (var store = OpenStore(DbPath))
             anyId = store.GetSymbolIdsInSnapshot(session.PinnedSnapshotId).First();
-        var ex = Assert.Throws<McpProtocolException>(() => impact.LurpImpact(symbol: anyId, snapshot_id: "mismatch"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(impact.LurpImpact(symbol: anyId, snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex.Message);
     }
@@ -231,7 +231,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         string anyId;
         using (var store = OpenStore(DbPath))
             anyId = store.GetSymbolIdsInSnapshot(session.PinnedSnapshotId).First();
-        var ex = Assert.Throws<McpProtocolException>(() => impact.LurpImpact(symbol: anyId, max_depth: 0));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(impact.LurpImpact(symbol: anyId, max_depth: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("max_depth must be a positive integer.", ex.Message);
     }
@@ -246,7 +246,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         using (var store = OpenStore(DbPath))
             callerId = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("ImpactProj.Foo.Caller") == true);
 
-        var mcpJson = impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind, max_depth: 3, limit: 50);
+        var mcpJson = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind, max_depth: 3, limit: 50));
         using var mcpDoc = JsonDocument.Parse(mcpJson);
 
         // Contract/acceptance: the CLI and MCP documents come from the same
@@ -301,7 +301,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", direction: ""));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", direction: "")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -312,7 +312,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: ["Bogus"]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: ["Bogus"])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -324,7 +324,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: []));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: [])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.StartsWith("kinds must name at least one edge kind. Use one of: ", ex.Message, StringComparison.Ordinal);
     }
@@ -336,7 +336,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: [""]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: [""])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.StartsWith("kinds must name at least one edge kind. Use one of: ", ex.Message, StringComparison.Ordinal);
     }
@@ -348,7 +348,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: ["Calls", ""]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", kinds: ["Calls", ""])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("kinds contains an empty item.", ex.Message);
     }
@@ -360,7 +360,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: []));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: [])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.StartsWith("provenance must name at least one provenance. Use one of: ", ex.Message, StringComparison.Ordinal);
     }
@@ -372,7 +372,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: [""]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: [""])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.StartsWith("provenance must name at least one provenance. Use one of: ", ex.Message, StringComparison.Ordinal);
     }
@@ -384,7 +384,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["compiler_proved", ""]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["compiler_proved", ""])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("provenance contains an empty item.", ex.Message);
     }
@@ -396,7 +396,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["bogus"]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["bogus"])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -407,7 +407,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["global_implementation_relation"]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["global_implementation_relation"])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("Unknown provenance 'global_implementation_relation' in provenance.", ex.Message);
         Assert.Contains("compiler_proved, framework_derived, possible, convention, name_candidate, runtime_unknown", ex.Message);
@@ -420,7 +420,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["receiver_filtered_dispatch_candidate"]));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["receiver_filtered_dispatch_candidate"])));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("Unknown provenance 'receiver_filtered_dispatch_candidate' in provenance.", ex.Message);
     }
@@ -436,14 +436,14 @@ public sealed class McpImpactTests : ImpactIndexFixture
         using (var store = OpenStore(DbPath))
             callerId = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("ImpactProj.Foo.Caller") == true);
 
-        using var lower = JsonDocument.Parse(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: ["calls"]));
-        using var upper = JsonDocument.Parse(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: ["Calls"]));
+        using var lower = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: ["calls"])));
+        using var upper = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: ["Calls"])));
         var lowerTotal = lower.RootElement.GetProperty("symbol_count_total").GetInt32();
         Assert.Equal(lowerTotal, upper.RootElement.GetProperty("symbol_count_total").GetInt32());
         Assert.True(lowerTotal > 0);
 
-        using var provLower = JsonDocument.Parse(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["compiler_proved"]));
-        using var provUpper = JsonDocument.Parse(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["COMPILER_PROVED"]));
+        using var provLower = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["compiler_proved"])));
+        using var provUpper = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["COMPILER_PROVED"])));
         var provLowerTotal = provLower.RootElement.GetProperty("symbol_count_total").GetInt32();
         Assert.Equal(provLowerTotal, provUpper.RootElement.GetProperty("symbol_count_total").GetInt32());
         Assert.True(provLowerTotal > 0);

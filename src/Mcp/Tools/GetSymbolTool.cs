@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -19,7 +19,7 @@ internal sealed class GetSymbolTool
     [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpGetSymbolResponse))]
     [Description("Get symbol metadata and optional source. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|all controls payload.")]
-    public string LurpGetSymbol(
+    public CallToolResult LurpGetSymbol(
         [McpRequired] string? symbol = null,
         string? view = null,
         int? context_lines = null,
@@ -66,6 +66,6 @@ internal sealed class GetSymbolTool
             var envelope = new McpGetSymbolResponse(symbolResponse, source,
                 annotations.Select(SurfacePayloads.AnnotationRow).ToList());
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }

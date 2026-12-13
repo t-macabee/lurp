@@ -64,7 +64,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         string? cursor = null;
         do
         {
-            using var page = JsonDocument.Parse(tool.LurpDiff(from, to, limit: limit, cursor: cursor));
+            using var page = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: limit, cursor: cursor)));
             var root = page.RootElement;
             var count = root.GetProperty("change_count").GetInt32();
             var skip = root.GetProperty("skipped_comparisons").GetInt32();
@@ -109,7 +109,7 @@ public sealed class McpDiffTests : IntegrationTestBase
             string? cursor = null;
             do
             {
-                using var page = JsonDocument.Parse(tool.LurpDiff(from, to, limit: 2, cursor: cursor));
+                using var page = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2, cursor: cursor)));
                 var root = page.RootElement;
                 ids.AddRange(root.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("change_id").GetString()!));
                 Assert.True(root.GetProperty("changes").GetArrayLength() <= 2);
@@ -121,9 +121,9 @@ public sealed class McpDiffTests : IntegrationTestBase
         var first = ReadPages();
         Assert.Equal(first, ReadPages());
         Assert.Equal(first.Count, first.Distinct().Count());
-        using var firstPage = JsonDocument.Parse(tool.LurpDiff(from, to, limit: 2));
+        using var firstPage = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
         var token = firstPage.RootElement.GetProperty("next_cursor").GetString();
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpDiff(from, from, limit: 2, cursor: token));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(from, from, limit: 2, cursor: token)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -138,7 +138,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         var all = ReadAllPages(tool, from, to, limit: 2, out var changeCount, out _);
         Assert.Equal(changeCount, all.Count);
 
-        using var reread = JsonDocument.Parse(tool.LurpDiff(from, to, limit: 2));
+        using var reread = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
         var rereadRows = reread.RootElement.GetProperty("changes").EnumerateArray()
             .Select(row => (Id: row.GetProperty("change_id").GetString()!, Created: row.GetProperty("created_at_utc").GetString()!))
             .ToList();
@@ -149,7 +149,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.NotEmpty(reverse);
         Assert.NotEqual(all.Select(row => row.ChangeId), reverse.Select(row => row.ChangeId));
 
-        using var forwardAgain = JsonDocument.Parse(tool.LurpDiff(from, to, limit: 2));
+        using var forwardAgain = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
         var forwardAgainRows = forwardAgain.RootElement.GetProperty("changes").EnumerateArray()
             .Select(row => (Id: row.GetProperty("change_id").GetString()!, Created: row.GetProperty("created_at_utc").GetString()!))
             .ToList();
@@ -214,7 +214,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         await using var session = CreateSession();
         var diff = new DiffTool(session);
 
-        var json = diff.LurpDiff(from_snapshot: snap1, to_snapshot: snap2);
+        var json = McpToolText.Of(diff.LurpDiff(from_snapshot: snap1, to_snapshot: snap2));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snap1, doc.RootElement.GetProperty("from_snapshot").GetString());
         Assert.Equal(snap2, doc.RootElement.GetProperty("to_snapshot").GetString());
@@ -491,10 +491,10 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.Equal(pinnedAB.Select(row => row.ChangeId), stillPinnedAB.Select(row => row.ChangeId));
 
         var refresh = new RefreshTool(session);
-        using var noAck = JsonDocument.Parse(refresh.LurpRefresh());
+        using var noAck = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh()));
         var latest = noAck.RootElement.GetProperty("new_snapshot_id").GetString()!;
         Assert.Equal(c, latest);
-        using var ack = JsonDocument.Parse(refresh.LurpRefresh(ack: latest));
+        using var ack = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh(ack: latest)));
         Assert.True(ack.RootElement.GetProperty("pinned").GetBoolean());
 
         var movedAC = ReadAllPages(tool, a, "latest", limit: 100, out _, out _);
@@ -523,12 +523,12 @@ public sealed class McpDiffTests : IntegrationTestBase
         var all = ReadAllPages(tool, from, to, limit: 2, out _, out _);
         Assert.True(all.Count > 2);
 
-        var badCursor = Assert.Throws<McpProtocolException>(() => tool.LurpDiff(from, to, limit: 2, cursor: "bad"));
+        var badCursor = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(from, to, limit: 2, cursor: "bad")));
         Assert.Equal(McpErrorCode.InvalidParams, badCursor.ErrorCode);
 
-        using var firstPage = JsonDocument.Parse(tool.LurpDiff(from, to, limit: 2));
+        using var firstPage = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
         var token = firstPage.RootElement.GetProperty("next_cursor").GetString();
-        var wrongPair = Assert.Throws<McpProtocolException>(() => tool.LurpDiff(to, from, limit: 2, cursor: token));
+        var wrongPair = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(to, from, limit: 2, cursor: token)));
         Assert.Equal(McpErrorCode.InvalidParams, wrongPair.ErrorCode);
 
         var again = ReadAllPages(tool, from, to, limit: 2, out _, out _);
@@ -593,7 +593,7 @@ public sealed class McpDiffTests : IntegrationTestBase
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        Assert.ThrowsAny<OperationCanceledException>(() => tool.LurpDiff(from, to, cancellationToken: cancelled.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => McpToolText.Of(tool.LurpDiff(from, to, cancellationToken: cancelled.Token)));
 
         var rows = ReadAllPages(tool, from, to, limit: 100, out var changeCount, out _);
         Assert.Equal(changeCount, rows.Count);
@@ -608,16 +608,16 @@ public sealed class McpDiffTests : IntegrationTestBase
         await using var session = CreateSession();
         var diff = new DiffTool(session);
 
-        var ex1 = Assert.Throws<McpProtocolException>(() => diff.LurpDiff(from_snapshot: "nonexistent", to_snapshot: snap2));
+        var ex1 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(diff.LurpDiff(from_snapshot: "nonexistent", to_snapshot: snap2)));
         Assert.Equal(McpErrorCode.InvalidParams, ex1.ErrorCode);
         Assert.Equal("snapshot 'nonexistent' not found.", ex1.Message);
-        var ex2 = Assert.Throws<McpProtocolException>(() => diff.LurpDiff(from_snapshot: snap1, to_snapshot: "nonexistent"));
+        var ex2 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(diff.LurpDiff(from_snapshot: snap1, to_snapshot: "nonexistent")));
         Assert.Equal(McpErrorCode.InvalidParams, ex2.ErrorCode);
         Assert.Equal("snapshot 'nonexistent' not found.", ex2.Message);
-        var ex3 = Assert.Throws<McpProtocolException>(() => diff.LurpDiff(from_snapshot: null, to_snapshot: snap2));
+        var ex3 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(diff.LurpDiff(from_snapshot: null, to_snapshot: snap2)));
         Assert.Equal(McpErrorCode.InvalidParams, ex3.ErrorCode);
         Assert.Equal("from_snapshot is required.", ex3.Message);
-        var ex4 = Assert.Throws<McpProtocolException>(() => diff.LurpDiff(from_snapshot: snap1, to_snapshot: null));
+        var ex4 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(diff.LurpDiff(from_snapshot: snap1, to_snapshot: null)));
         Assert.Equal(McpErrorCode.InvalidParams, ex4.ErrorCode);
         Assert.Equal("to_snapshot is required.", ex4.Message);
     }

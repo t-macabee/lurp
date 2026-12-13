@@ -30,14 +30,14 @@ public sealed class McpRefreshTests : IntegrationTestBase
 
         var tool = new RefreshTool(session);
         string[] expectedKeys = ["old_snapshot_id", "new_snapshot_id", "changed", "requires_ack", "pinned", "freshness"];
-        using var noAck = JsonDocument.Parse(tool.LurpRefresh(snapshot_id: "LATEST"));
+        using var noAck = JsonDocument.Parse(McpToolText.Of(tool.LurpRefresh(snapshot_id: "LATEST")));
         Assert.Equal(expectedKeys, noAck.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.False(noAck.RootElement.GetProperty("pinned").GetBoolean());
         Assert.True(noAck.RootElement.GetProperty("requires_ack").GetBoolean());
 
         for (int i = 0; i < 2; i++)
         {
-            using var ack = JsonDocument.Parse(tool.LurpRefresh(ack: latest));
+            using var ack = JsonDocument.Parse(McpToolText.Of(tool.LurpRefresh(ack: latest)));
             Assert.Equal(expectedKeys, ack.RootElement.EnumerateObject().Select(p => p.Name));
             Assert.Equal(i == 0 ? oldSnapshot : latest, ack.RootElement.GetProperty("old_snapshot_id").GetString());
             Assert.False(ack.RootElement.GetProperty("requires_ack").GetBoolean());
@@ -64,7 +64,7 @@ public sealed class McpRefreshTests : IntegrationTestBase
         Assert.Equal(snapshot1, session.PinnedSnapshotId);
 
         var refreshTool = new RefreshTool(session);
-        var json = refreshTool.LurpRefresh();
+        var json = McpToolText.Of(refreshTool.LurpRefresh());
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshot1, doc.RootElement.GetProperty("old_snapshot_id").GetString());
         Assert.Equal(snapshot2, doc.RootElement.GetProperty("new_snapshot_id").GetString());
@@ -89,11 +89,11 @@ public sealed class McpRefreshTests : IntegrationTestBase
 
         var refreshTool = new RefreshTool(session);
         // First check without ack to get latest
-        var jsonNoAck = refreshTool.LurpRefresh();
+        var jsonNoAck = McpToolText.Of(refreshTool.LurpRefresh());
         using var docNoAck = JsonDocument.Parse(jsonNoAck);
         var latest = docNoAck.RootElement.GetProperty("new_snapshot_id").GetString()!;
 
-        var jsonAck = refreshTool.LurpRefresh(ack: latest);
+        var jsonAck = McpToolText.Of(refreshTool.LurpRefresh(ack: latest));
         using var docAck = JsonDocument.Parse(jsonAck);
         Assert.Equal(snapshot1, docAck.RootElement.GetProperty("old_snapshot_id").GetString());
         Assert.Equal(latest, docAck.RootElement.GetProperty("new_snapshot_id").GetString());
@@ -122,7 +122,7 @@ public sealed class McpRefreshTests : IntegrationTestBase
         });
         var latest = await RunFullIndexNoDeleteAsync(DbPath);
         var tool = new RefreshTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpRefresh(ack: "bogus-snapshot-id"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh(ack: "bogus-snapshot-id")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal($"ack must equal the new_snapshot_id of a lurp_refresh call without ack ({latest}).", ex.Message);
     }
@@ -134,14 +134,14 @@ public sealed class McpRefreshTests : IntegrationTestBase
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new RefreshTool(session);
-        var json = tool.LurpRefresh();
+        var json = McpToolText.Of(tool.LurpRefresh());
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshot1, doc.RootElement.GetProperty("old_snapshot_id").GetString());
         Assert.Equal(snapshot1, doc.RootElement.GetProperty("new_snapshot_id").GetString());
         Assert.False(doc.RootElement.GetProperty("changed").GetBoolean());
         Assert.False(doc.RootElement.GetProperty("requires_ack").GetBoolean());
         // Ack with same should also return not changed
-        var json2 = tool.LurpRefresh(ack: snapshot1);
+        var json2 = McpToolText.Of(tool.LurpRefresh(ack: snapshot1));
         using var doc2 = JsonDocument.Parse(json2);
         Assert.False(doc2.RootElement.GetProperty("changed").GetBoolean());
         Assert.False(doc2.RootElement.GetProperty("requires_ack").GetBoolean());
@@ -177,7 +177,7 @@ public sealed class McpRefreshTests : IntegrationTestBase
         {
             symbolId = store.GetSymbolIdsInSnapshot(snapshot1).First();
         }
-        var json = contextTool.LurpContext(symbol: symbolId);
+        var json = McpToolText.Of(contextTool.LurpContext(symbol: symbolId));
         using var doc = JsonDocument.Parse(json);
         var freshnessState = doc.RootElement.GetProperty("freshness").GetProperty("state").GetString();
         Assert.Equal("stale", freshnessState);
@@ -208,7 +208,7 @@ public sealed class McpRefreshTests : IntegrationTestBase
         string docPath;
         using (var store = OpenStore(DbPath))
             docPath = store.GetDocumentVersionIdsByPath(snapshot1).Keys.First();
-        var json = tool.LurpGetSource(document: docPath);
+        var json = McpToolText.Of(tool.LurpGetSource(document: docPath));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshot1, doc.RootElement.GetProperty("snapshot_id").GetString());
         // Freshness may be fresh or stale depending on file mtimes, but pin is old

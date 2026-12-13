@@ -46,7 +46,7 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        using var mcp = JsonDocument.Parse(new GetSourceTool(session).LurpGetSource(document: Document));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new GetSourceTool(session).LurpGetSource(document: Document)));
 
         var source = mcp.RootElement.GetProperty("source").GetString();
         Assert.Equal(Source, source);
@@ -61,7 +61,7 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        using var mcp = JsonDocument.Parse(new NavigateTool(session).LurpNavigate(file: Document, line: line));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new NavigateTool(session).LurpNavigate(file: Document, line: line)));
         using var cli = RunCliJson(NavigateHandler.Run, [$"--file={Document}", $"--line={line}", $"--snapshot={snapshotId}"]);
 
         var target = mcp.RootElement.GetProperty("target");
@@ -79,7 +79,7 @@ public sealed class McpParityTests : IntegrationTestBase
         // Line 1 of the fixture holds only the namespace header, and no type or member spans it.
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        using var mcp = JsonDocument.Parse(new NavigateTool(session).LurpNavigate(file: Document, line: 1));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new NavigateTool(session).LurpNavigate(file: Document, line: 1)));
         Assert.Equal(JsonValueKind.Null, mcp.RootElement.GetProperty("target").ValueKind);
 
         using var cli = RunCliJson(NavigateHandler.Run, [$"--file={Document}", "--line=1", $"--snapshot={snapshotId}"]);
@@ -98,8 +98,8 @@ public sealed class McpParityTests : IntegrationTestBase
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
         var json = getSymbol
-            ? new GetSymbolTool(session).LurpGetSymbol(symbol: BarFqn, view: "summary")
-            : new FindSymbolTool(session).LurpFindSymbol(symbol: BarFqn);
+            ? McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: BarFqn, view: "summary"))
+            : McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: BarFqn));
         using var mcp = JsonDocument.Parse(json);
         using var cli = getSymbol
             ? RunCliJson(GetSymbolHandler.Run, [$"--symbol={BarFqn}", "--view=metadata", $"--snapshot={snapshotId}"])
@@ -118,7 +118,7 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        using var mcp = JsonDocument.Parse(new SearchTool(session).LurpSearch(query: "Foo", type: "symbol"));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new SearchTool(session).LurpSearch(query: "Foo", type: "symbol")));
         using var cli = RunCliJson(SearchHandler.Run, ["--query=Foo", "--type=symbol", "--output=json", $"--snapshot={snapshotId}"]);
 
         var names = mcp.RootElement.GetProperty("results").EnumerateArray()
@@ -134,7 +134,7 @@ public sealed class McpParityTests : IntegrationTestBase
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
         const string caller = "global::ParityProj.Foo.Caller";
-        using var mcp = JsonDocument.Parse(new ImpactTool(session).LurpImpact(symbol: caller, direction: "downstream", max_depth: 1));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: caller, direction: "downstream", max_depth: 1)));
         using var cli = RunCliJson(ImpactHandler.Run, [$"--symbol={caller}", "--direction=downstream", "--max-depth=1", "--output=json", $"--snapshot={snapshotId}"]);
 
         var target = Assert.Single(mcp.RootElement.GetProperty("symbols").EnumerateArray(),
@@ -156,7 +156,7 @@ public sealed class McpParityTests : IntegrationTestBase
         WriteFile(project, "Models.cs", "namespace ParityDiffProj { public class Foo { public void Bar(int x) {} public int New() => 1; } }");
         var snap2 = await RunIncrementalIndexAsync();
         await using var session = CreateSession();
-        using var mcp = JsonDocument.Parse(new DiffTool(session).LurpDiff(from_snapshot: snap1, to_snapshot: snap2));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snap1, to_snapshot: snap2)));
         using var cli = RunCliJson(DiffHandler.Run, [$"--from-snapshot={snap1}", $"--to-snapshot={snap2}"]);
 
         foreach (var key in new[] { "from_snapshot", "to_snapshot", "change_count", "skipped_comparisons" })
@@ -193,7 +193,7 @@ public sealed class McpParityTests : IntegrationTestBase
         var annotationId = created.RootElement.GetProperty("annotation_id").GetInt64();
 
         await using var session = CreateSession();
-        using var mcp = JsonDocument.Parse(new AnnotationsTool(session).LurpGetAnnotations(symbol: BarFqn, kind: "note"));
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new AnnotationsTool(session).LurpGetAnnotations(symbol: BarFqn, kind: "note")));
         using var cli = RunCliJson(AnnotationHandler.RunGetAnnotations, [$"--symbol={BarFqn}", "--kind=note", "--output=json", $"--snapshot={snapshotId}"]);
 
         var row = Assert.Single(mcp.RootElement.GetProperty("annotations").EnumerateArray());
@@ -213,7 +213,7 @@ public sealed class McpParityTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new TimingsTool(session);
 
-        var json = tool.LurpTimings(snapshot_id: snapshotId);
+        var json = McpToolText.Of(tool.LurpTimings(snapshot_id: snapshotId));
         using var doc = JsonDocument.Parse(json);
 
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());

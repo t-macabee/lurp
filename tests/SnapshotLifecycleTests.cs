@@ -192,7 +192,7 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(
             [$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)}"]);
         var impact = new ImpactTool(session);
-        using var before = JsonDocument.Parse(impact.LurpImpact("P.RBase"));
+        using var before = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact("P.RBase")));
         var causes = before.RootElement.GetProperty("semantic_causes");
         Assert.Contains(causes.EnumerateArray(), cause =>
             cause.GetProperty("from_snapshot_id").GetString() == idA &&
@@ -202,7 +202,7 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         WriteFile("P", "Svc.cs", StateA);
         var (rebuilt, _) = await RunIndexAsync("full");
         Assert.Equal(idA, rebuilt);
-        using var after = JsonDocument.Parse(impact.LurpImpact("P.RBase"));
+        using var after = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact("P.RBase")));
         Assert.Equal(causes.GetRawText(), after.RootElement.GetProperty("semantic_causes").GetRawText());
     }
 
@@ -380,8 +380,8 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         var impact = new ImpactTool(session);
         string[] ReadSnapshotQueries() =>
         [
-            WithoutFreshnessTimestamp(symbol.LurpGetSymbol("P.Svc")),
-            WithoutFreshnessTimestamp(impact.LurpImpact("P.Svc"))
+            WithoutFreshnessTimestamp(McpToolText.Of(symbol.LurpGetSymbol("P.Svc"))),
+            WithoutFreshnessTimestamp(McpToolText.Of(impact.LurpImpact("P.Svc")))
         ];
         var before = ReadSnapshotQueries();
         string[]? during = null;

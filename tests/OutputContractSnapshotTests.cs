@@ -8,6 +8,7 @@ using Lurp.Parity.Shared;
 using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Tests;
@@ -451,7 +452,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         var refreshTool = new RefreshTool(session);
         var refreshNoAck = refreshTool.LurpRefresh();
         string refreshTarget;
-        using (var noAckDoc = JsonDocument.Parse(refreshNoAck))
+        using (var noAckDoc = JsonDocument.Parse(McpToolText.Of(refreshNoAck)))
         {
             Assert.True(noAckDoc.RootElement.GetProperty("requires_ack").GetBoolean(),
                 "lurp_refresh without ack must require an ack after a completed lurp_index.");
@@ -626,12 +627,12 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             foreach (var tier in ContextAssembler.TierNames)
             {
                 var first = contextTool.LurpContext(symbol: symbol, tier: tier, tier_limit: 1);
-                var cursor = ReadTierPageStringProperty(first, "next_cursor");
-                if (cursor is null || !McpTierItemHasRelationship(first))
+                var cursor = ReadTierPageStringProperty(McpToolText.Of(first), "next_cursor");
+                if (cursor is null || !McpTierItemHasRelationship(McpToolText.Of(first)))
                     continue;
 
                 var second = contextTool.LurpContext(symbol: symbol, tier: tier, tier_limit: 1, cursor: cursor);
-                if (ReadTierPageStringProperty(second, "next_cursor") is not null)
+                if (ReadTierPageStringProperty(McpToolText.Of(second), "next_cursor") is not null)
                     return (symbol, tier, cursor);
             }
 
@@ -809,16 +810,16 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         Accumulate(surface, new Dictionary<string, HashSet<string>> { ["$"] = new HashSet<string> { "text" } });
     }
 
-    private void ExtractToolShape(string name, Func<string> call)
+    private void ExtractToolShape(string name, Func<CallToolResult> call)
     {
         coveredTools.Add(name);
-        ExtractJsonShape(McpSurface(name), call());
+        ExtractJsonShape(McpSurface(name), McpToolText.Of(call()));
     }
 
-    private async Task ExtractToolShapeAsync(string name, Func<Task<string>> call)
+    private async Task ExtractToolShapeAsync(string name, Func<Task<CallToolResult>> call)
     {
         coveredTools.Add(name);
-        ExtractJsonShape(McpSurface(name), await call());
+        ExtractJsonShape(McpSurface(name), McpToolText.Of(await call()));
     }
 
     private static string McpSurface(string toolName) => $"mcp:{toolName["lurp_".Length..]}";
@@ -828,26 +829,26 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         const string name = "lurp_index";
         coveredTools.Add(name);
 
-        var startJson = tool.LurpIndex(strategy: "full");
-        ExtractJsonShape(McpSurface(name), startJson);
+        var startResult = tool.LurpIndex(strategy: "full");
+        ExtractJsonShape(McpSurface(name), McpToolText.Of(startResult));
 
         string operationId;
-        using (var startDoc = JsonDocument.Parse(startJson))
+        using (var startDoc = JsonDocument.Parse(McpToolText.Of(startResult)))
             operationId = startDoc.RootElement.GetProperty("operation_id").GetString()!;
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < 120000)
         {
-            var json = tool.LurpIndex(operation_id: operationId);
+            var result = tool.LurpIndex(operation_id: operationId);
 
-            using (var doc = JsonDocument.Parse(json))
+            using (var doc = JsonDocument.Parse(McpToolText.Of(result)))
             {
                 var status = doc.RootElement.GetProperty("status").GetString();
                 if (status != "running")
                 {
                     Assert.Equal(expectedStatus, status);
-                    ExtractJsonShape(McpSurface(name), json);
-                    ExtractJsonShape(McpSurface(name), tool.LurpIndex(operation_id: operationId, cancel: true));
+                    ExtractJsonShape(McpSurface(name), McpToolText.Of(result));
+                    ExtractJsonShape(McpSurface(name), McpToolText.Of(tool.LurpIndex(operation_id: operationId, cancel: true)));
                     return;
                 }
             }

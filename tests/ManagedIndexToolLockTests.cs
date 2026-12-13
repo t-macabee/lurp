@@ -112,9 +112,9 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         var sessionContext = CreateSessionContext();
         var tool = new IndexTool(sessionContext, indexState);
 
-        var response = tool.LurpIndex(
+        var response = McpToolText.Of(tool.LurpIndex(
             strategy: "incremental",
-            cancellationToken: CancellationToken.None);
+            cancellationToken: CancellationToken.None));
 
         var json = JsonDocument.Parse(response);
         var operationId = json.RootElement.GetProperty("operation_id").GetString()!;
@@ -170,9 +170,9 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         var tool = new IndexTool(sessionContext, indexState,
             _ => throw new InvalidOperationException("store factory probe"));
 
-        var response = tool.LurpIndex(
+        var response = McpToolText.Of(tool.LurpIndex(
             strategy: "incremental",
-            cancellationToken: CancellationToken.None);
+            cancellationToken: CancellationToken.None));
 
         var json = JsonDocument.Parse(response);
         var operationId = json.RootElement.GetProperty("operation_id").GetString()!;

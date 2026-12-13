@@ -489,6 +489,21 @@ cancel leaves the run running. The start reply reports the three offsets as
 `0`. Sink prefixes, cancel state, errors, the result snapshot ID and the
 single-flight rule do not change.
 
+### Both MCP success fields now come from one serialized value
+
+Every MCP tool returned its payload as compact JSON text. A filter then read
+that whole text back and built the `structuredContent` object from it, so a
+large result was serialized and parsed again before it left the server.
+
+Each tool now serializes its typed payload once to a compact JSON value and
+returns that value as both `structuredContent` and the `content[0].text`
+string. The two wire copies are byte for byte the same payload as before,
+including the capsule's omitted null fields, the explicit envelope nulls and
+the nested `detail` and diff `detail` objects. Error results, `isError`,
+output schemas and all tool parameters do not change. The database schema,
+the CLI/MCP contract and the output schema stay at v59, v11 and v9. No index
+run is needed.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

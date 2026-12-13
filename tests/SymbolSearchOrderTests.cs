@@ -388,7 +388,7 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
         var sessionArgs = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(sessionArgs);
         var search = new SearchTool(session);
-        using var mcpDoc = JsonDocument.Parse(search.LurpSearch(query: "Alpha", type: "symbol", limit: 100));
+        using var mcpDoc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Alpha", type: "symbol", limit: 100)));
         Assert.Equal(expected, SymbolFqns(mcpDoc));
     }
 }

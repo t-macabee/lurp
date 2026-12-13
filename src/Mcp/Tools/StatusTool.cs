@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Lurp.Handlers;
 using Lurp.Workspace;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -24,7 +25,7 @@ internal sealed class StatusTool
     [McpServerTool(Name = "lurp_status", Title = "Lurp Status", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(StatusResponse))]
     [Description("Show pinned snapshot status and freshness. Cheap stat check by default; pass full=true to run the MSBuild workspace freshness check (requires serve --solution=). max_bytes (default 40000) bounds the manifest parts only. Over the target, the largest manifest parts are summarized or left out, truncated is true, and detail.manifest.omitted_fields names them. Freshness and document_freshness are returned in full. The payload appears twice on the wire (content[0].text and structuredContent), and client size limits apply to both copies. Pass projects to narrow the manifest to named projects.")]
-    public Task<string> LurpStatus(
+    public Task<CallToolResult> LurpStatus(
         string? snapshot_id = null,
         [Description("Legacy; use sections. true selects sections=manifest; false or omitted selects none. Accepts true, false, 1 or 0; any other value is an error.")] object? detail = null,
         [Description("Sections to include, comma-separated: freshness, manifest, documents, references, completeness or all. Values combine as a union; documents returns the per-document version map and the per-project document paths. Unknown values are an error.")] string? sections = null,
@@ -165,24 +166,20 @@ internal sealed class StatusTool
                 documentFreshness = ComputeDocumentFreshness(store, snapshotId, cheapStampForDoc, fullResultForDoc, normalizedRequested);
             }
 
-            string Serialize(bool truncated)
-            {
-                var envelope = new StatusResponse(snapshotId, VersionConstants.CliMcpContractVersion,
-                    freshness, true, resolvedAnalyzersSkipped, detailObj, documentFreshness, truncated);
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
-            }
+            StatusResponse BuildEnvelope(bool truncated) => new(snapshotId, VersionConstants.CliMcpContractVersion,
+                freshness, true, resolvedAnalyzersSkipped, detailObj, documentFreshness, truncated);
 
-            bool Fits() => Encoding.UTF8.GetByteCount(Serialize(true)) <= maxBytes;
+            bool Fits() => Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(BuildEnvelope(true), LurpJsonOptions.Compact)) <= maxBytes;
 
             var omittedNote = $"Parts listed in omitted_fields were summarized or left out to keep this response under {maxBytes} bytes. Pass projects=[...] (keys of target_frameworks) to narrow the manifest, or a larger max_bytes (at most {McpLimits.MaxStatusBytes}). CLI 'status --json --detail=all' has no size cap.";
 
-            var json = Serialize(false);
-            if (Encoding.UTF8.GetByteCount(json) > maxBytes
+            var envelope = BuildEnvelope(false);
+            if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact)) > maxBytes
                 && manifestNode is JsonObject manifestObject
                 && SnapshotManifestJson.FitToSize(manifestObject, Fits, omittedNote).Count > 0)
-                json = Serialize(true);
+                envelope = BuildEnvelope(true);
 
-            return json;
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 
     private List<object> ComputeDocumentFreshness(SqliteIndexStore store, string snapshotId, FreshnessStamp? cheapStamp, WorkspaceFreshness.FreshnessResult? fullResult, List<string> requested)

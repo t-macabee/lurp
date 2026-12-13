@@ -23,12 +23,12 @@ public sealed class McpGetSourceTests : IntegrationTestBase
         var getSource = new GetSourceTool(session);
 
         var rangeEx = Assert.Throws<McpProtocolException>(() =>
-            getSource.LurpGetSource(document: Document, start_line: 99));
+            McpToolText.Of(getSource.LurpGetSource(document: Document, start_line: 99)));
         Assert.Equal(McpErrorCode.InvalidParams, rangeEx.ErrorCode);
         Assert.Equal($"start_line 99 is beyond the last line (6) of '{Document}'.", rangeEx.Message);
 
         var missingEx = Assert.Throws<McpProtocolException>(() =>
-            getSource.LurpGetSource(document: MissingDocument));
+            McpToolText.Of(getSource.LurpGetSource(document: MissingDocument)));
         Assert.Equal(McpErrorCode.InvalidParams, missingEx.ErrorCode);
         Assert.Equal($"Document '{MissingDocument}' not found in snapshot '{snapshotId}'.", missingEx.Message);
     }

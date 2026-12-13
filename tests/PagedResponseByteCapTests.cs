@@ -150,7 +150,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
     private Page FetchImpact(Surface surface, ImpactTool tool, string anchor, string? cursor, int limit)
     {
         if (surface == Surface.Mcp)
-            return ParseMcp(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: limit, cursor: cursor), "symbols");
+            return ParseMcp(McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: limit, cursor: cursor)), "symbols");
 
         var args = new List<string>
         {
@@ -314,7 +314,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
     private Page FetchDead(Surface surface, DeadCandidatesTool tool, string? cursor, int limit)
     {
         if (surface == Surface.Mcp)
-            return ParseMcp(tool.LurpDeadCandidates(limit: limit, cursor: cursor), "candidates");
+            return ParseMcp(McpToolText.Of(tool.LurpDeadCandidates(limit: limit, cursor: cursor)), "candidates");
 
         var args = new List<string>
         {
@@ -367,7 +367,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
     private Page FetchTier(Surface surface, ContextTool tool, string anchor, string? cursor)
     {
         if (surface == Surface.Mcp)
-            return ParseMcp(tool.LurpContext(symbol: anchor, tier: "direct_callers", cursor: cursor), "items", "tier_page");
+            return ParseMcp(McpToolText.Of(tool.LurpContext(symbol: anchor, tier: "direct_callers", cursor: cursor)), "items", "tier_page");
 
         var args = new List<string>
         {

@@ -21,7 +21,7 @@ public sealed class McpSearchTests : IntegrationTestBase
         var search = new SearchTool(session);
 
         var ex = Assert.Throws<McpProtocolException>(() =>
-            search.LurpSearch(query: "Add", type: "symbol", kind: "Bogus"));
+            McpToolText.Of(search.LurpSearch(query: "Add", type: "symbol", kind: "Bogus")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("kind must be one of: Type, Method, Property, Field, Event. Got 'Bogus'.", ex.Message);
     }
@@ -75,7 +75,7 @@ public sealed class McpSearchTests : IntegrationTestBase
         await using var session = fixture.Session;
         var search = fixture.Search;
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Bothflow", type: "all", limit: 5)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Bothflow", type: "all", limit: 5))))
         {
             var root = doc.RootElement;
             Assert.Equal(10, root.GetProperty("results").GetArrayLength());
@@ -84,35 +84,35 @@ public sealed class McpSearchTests : IntegrationTestBase
             AssertTruncated(root, true);
         }
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Fullflow", type: "all", limit: 5)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Fullflow", type: "all", limit: 5))))
         {
             var root = doc.RootElement;
             Assert.Equal(10, root.GetProperty("results").GetArrayLength());
             AssertTruncated(root, false);
         }
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Absentneedle", type: "all", limit: 5)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Absentneedle", type: "all", limit: 5))))
         {
             var root = doc.RootElement;
             Assert.Equal(0, root.GetProperty("results").GetArrayLength());
             AssertTruncated(root, false);
         }
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Srconly", type: "all", limit: 5, snippet_tokens: 1)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Srconly", type: "all", limit: 5, snippet_tokens: 1))))
         {
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
             AssertTruncated(root, true);
         }
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Symonly", type: "all", limit: 5, kind: "Method")))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Symonly", type: "all", limit: 5, kind: "Method"))))
         {
             var root = doc.RootElement;
             Assert.Equal(1, root.GetProperty("results").GetArrayLength());
             AssertTruncated(root, false);
         }
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Srconly", type: "source", limit: 5)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Srconly", type: "source", limit: 5))))
         {
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
@@ -122,7 +122,7 @@ public sealed class McpSearchTests : IntegrationTestBase
 
         string cursor;
         var fqns = new List<string>();
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Symonly", type: "symbol", limit: 5)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Symonly", type: "symbol", limit: 5))))
         {
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
@@ -133,7 +133,7 @@ public sealed class McpSearchTests : IntegrationTestBase
                 .Select(r => r.GetProperty("fully_qualified_name").GetString()!));
         }
 
-        using (var doc = JsonDocument.Parse(search.LurpSearch(query: "Symonly", type: "symbol", limit: 5, cursor: cursor)))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Symonly", type: "symbol", limit: 5, cursor: cursor))))
         {
             var root = doc.RootElement;
             Assert.Equal(2, root.GetProperty("results").GetArrayLength());

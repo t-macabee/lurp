@@ -99,7 +99,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var json = tool.LurpOutline(document: docPath);
+        var json = McpToolText.Of(tool.LurpOutline(document: docPath));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
         Assert.Equal(docPath, doc.RootElement.GetProperty("document").GetString());
@@ -133,14 +133,14 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var json = tool.LurpOutline(document: docPath, include_generated: false);
+        var json = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: false));
         using var doc = JsonDocument.Parse(json);
         var decls = doc.RootElement.GetProperty("declarations");
         foreach (var el in decls.EnumerateArray())
         {
             Assert.False(el.GetProperty("is_generated").GetBoolean(), "include_generated=false should not return generated");
         }
-        var json2 = tool.LurpOutline(document: docPath);
+        var json2 = McpToolText.Of(tool.LurpOutline(document: docPath));
         using var doc2 = JsonDocument.Parse(json2);
         // omitted should behave same as false
         Assert.Equal(decls.GetArrayLength(), doc2.RootElement.GetProperty("declarations").GetArrayLength());
@@ -153,11 +153,11 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var jsonFalse = tool.LurpOutline(document: docPath, include_generated: false);
+        var jsonFalse = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: false));
         using var docFalse = JsonDocument.Parse(jsonFalse);
         var countFalse = docFalse.RootElement.GetProperty("declaration_count").GetInt32();
 
-        var jsonTrue = tool.LurpOutline(document: docPath, include_generated: true);
+        var jsonTrue = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: true));
         using var docTrue = JsonDocument.Parse(jsonTrue);
         var countTrue = docTrue.RootElement.GetProperty("declaration_count").GetInt32();
         // True should be >= false (if no generated, equal; if generated, greater)
@@ -171,7 +171,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var fullJson = tool.LurpOutline(document: docPath, limit: 100);
+        var fullJson = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 100));
         using var fullDoc = JsonDocument.Parse(fullJson);
         var fullDecls = fullDoc.RootElement.GetProperty("declarations").EnumerateArray().Select(e => e.GetProperty("symbol_id").GetString()!).ToList();
         var total = fullDoc.RootElement.GetProperty("declaration_count").GetInt32();
@@ -182,7 +182,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         int pages = 0;
         do
         {
-            var json = tool.LurpOutline(document: docPath, limit: 1, cursor: cursor);
+            var json = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1, cursor: cursor));
             using var doc = JsonDocument.Parse(json);
             foreach (var el in doc.RootElement.GetProperty("declarations").EnumerateArray())
                 collected.Add(el.GetProperty("symbol_id").GetString()!);
@@ -217,24 +217,24 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var json = tool.LurpOutline(document: docPath, limit: 1);
+        var json = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1));
         using var doc = JsonDocument.Parse(json);
         var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
         if (!string.IsNullOrEmpty(cursor))
         {
-            var ex = Assert.Throws<McpProtocolException>(() => tool.LurpOutline(document: otherPath, limit: 1, cursor: cursor));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: otherPath, limit: 1, cursor: cursor)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Contains("Cursor does not match", ex.Message);
         }
         else
         {
             // If only one declaration, test the include_generated mismatch instead
-            var json2 = tool.LurpOutline(document: docPath, include_generated: false, limit: 1);
+            var json2 = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: false, limit: 1));
             using var doc2 = JsonDocument.Parse(json2);
             var cursor2 = doc2.RootElement.GetProperty("next_cursor").GetString();
             if (!string.IsNullOrEmpty(cursor2))
             {
-                var ex = Assert.Throws<McpProtocolException>(() => tool.LurpOutline(document: docPath, include_generated: true, limit: 1, cursor: cursor2));
+                var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: true, limit: 1, cursor: cursor2)));
                 Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             }
         }
@@ -247,7 +247,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpOutline(document: "NotExist/Fake.cs"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: "NotExist/Fake.cs")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("not found", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
@@ -277,7 +277,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         }
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
-        var json = tool.LurpOutline(document: sigPath);
+        var json = McpToolText.Of(tool.LurpOutline(document: sigPath));
         using var doc = JsonDocument.Parse(json);
         var decls = doc.RootElement.GetProperty("declarations").EnumerateArray().ToList();
         // Find DocMethod
@@ -299,7 +299,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var json = tool.LurpOutline(document: partialDocPath);
+        var json = McpToolText.Of(tool.LurpOutline(document: partialDocPath));
         using var doc = JsonDocument.Parse(json);
         var decls = doc.RootElement.GetProperty("declarations").EnumerateArray().ToList();
         // PartialClass should be is_partial true
@@ -319,7 +319,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var json = tool.LurpOutline(document: docPath);
+        var json = McpToolText.Of(tool.LurpOutline(document: docPath));
         using var doc = JsonDocument.Parse(json);
         var actualDocCommentIds = doc.RootElement.GetProperty("declarations").EnumerateArray()
             .Select(e => e.GetProperty("symbol_id").GetString()!)
@@ -348,19 +348,19 @@ public sealed class McpOutlineTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var json1 = tool.LurpOutline(document: docPath, limit: 1);
+        var json1 = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1));
         using var doc1 = JsonDocument.Parse(json1);
         var total1 = doc1.RootElement.GetProperty("declaration_count").GetInt32();
         var cursor = doc1.RootElement.GetProperty("next_cursor").GetString();
         if (!string.IsNullOrEmpty(cursor))
         {
-            var json2 = tool.LurpOutline(document: docPath, limit: 1, cursor: cursor);
+            var json2 = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1, cursor: cursor));
             using var doc2 = JsonDocument.Parse(json2);
             var total2 = doc2.RootElement.GetProperty("declaration_count").GetInt32();
             Assert.Equal(total1, total2);
         }
         // Also check that total equals full count
-        var fullJson = tool.LurpOutline(document: docPath);
+        var fullJson = McpToolText.Of(tool.LurpOutline(document: docPath));
         using var fullDoc = JsonDocument.Parse(fullJson);
         Assert.Equal(total1, fullDoc.RootElement.GetProperty("declaration_count").GetInt32());
         Assert.Equal(total1, fullDoc.RootElement.GetProperty("declarations").GetArrayLength());

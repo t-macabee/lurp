@@ -41,9 +41,9 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new GetSymbolTool(session);
 
-        var jsonPipe = tool.LurpGetSymbol(symbol: barId, view: "summary");
-        var jsonDoc = tool.LurpGetSymbol(symbol: barDocId, view: "summary");
-        var jsonFqn = tool.LurpGetSymbol(symbol: barFqn, view: "summary");
+        var jsonPipe = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "summary"));
+        var jsonDoc = McpToolText.Of(tool.LurpGetSymbol(symbol: barDocId, view: "summary"));
+        var jsonFqn = McpToolText.Of(tool.LurpGetSymbol(symbol: barFqn, view: "summary"));
         using var dPipe = JsonDocument.Parse(jsonPipe);
         using var dDoc = JsonDocument.Parse(jsonDoc);
         using var dFqn = JsonDocument.Parse(jsonFqn);
@@ -63,22 +63,22 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new GetSymbolTool(session);
 
-        var jsonSummary = tool.LurpGetSymbol(symbol: barId, view: "summary");
+        var jsonSummary = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "summary"));
         using var dSummary = JsonDocument.Parse(jsonSummary);
         Assert.True(dSummary.RootElement.TryGetProperty("metadata", out var metadataSummary) && metadataSummary.ValueKind == JsonValueKind.Object);
         Assert.True(dSummary.RootElement.TryGetProperty("locations", out _));
         Assert.True(dSummary.RootElement.GetProperty("source").ValueKind == JsonValueKind.Null);
 
-        var jsonSource = tool.LurpGetSymbol(symbol: barId, view: "source");
+        var jsonSource = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source"));
         using var dSource = JsonDocument.Parse(jsonSource);
         Assert.True(dSource.RootElement.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(src.GetString()));
 
-        var jsonAll = tool.LurpGetSymbol(symbol: barId, view: "all", context_lines: 2);
+        var jsonAll = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "all", context_lines: 2));
         using var dAll = JsonDocument.Parse(jsonAll);
         Assert.True(dAll.RootElement.TryGetProperty("source", out var srcAll) && srcAll.ValueKind == JsonValueKind.String);
         Assert.True(dAll.RootElement.TryGetProperty("metadata", out var metadataAll) && metadataAll.ValueKind == JsonValueKind.Object);
 
-        var jsonCtx = tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: 5);
+        var jsonCtx = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: 5));
         using var dCtx = JsonDocument.Parse(jsonCtx);
         Assert.True(dCtx.RootElement.TryGetProperty("source", out _));
     }
@@ -93,13 +93,13 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new GetSymbolTool(session);
 
-        var ex1 = Assert.Throws<McpProtocolException>(() => tool.LurpGetSymbol(symbol: barId, snapshot_id: "bad"));
+        var ex1 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, snapshot_id: "bad")));
         Assert.Equal(McpErrorCode.InvalidParams, ex1.ErrorCode);
         Assert.Equal("snapshot 'bad' not found.", ex1.Message);
-        var ex2 = Assert.Throws<McpProtocolException>(() => tool.LurpGetSymbol(symbol: "NonExistent.Symbol"));
+        var ex2 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: "NonExistent.Symbol")));
         Assert.Equal(McpErrorCode.InvalidParams, ex2.ErrorCode);
         Assert.Equal($"Symbol 'NonExistent.Symbol' not found in snapshot '{snap}'. {HandlerBootstrap.AcceptedSymbolFormsText}", ex2.Message);
-        var ex3 = Assert.Throws<McpProtocolException>(() => tool.LurpGetSymbol(symbol: barId, view: "invalid"));
+        var ex3 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "invalid")));
         Assert.Equal(McpErrorCode.InvalidParams, ex3.ErrorCode);
     }
 
@@ -113,7 +113,7 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new GetSymbolTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpGetSymbol(symbol: barId, context_lines: -1));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, context_lines: -1)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("context_lines must be a non-negative integer.", ex.Message);
     }

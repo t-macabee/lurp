@@ -91,7 +91,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var state = new McpIndexSessionState();
         var tool = new IndexTool(session, state);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpIndex(strategy: "full"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpIndex(strategy: "full")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("no solution configured", ex.Message);
         Assert.Null(state.Current);
@@ -107,8 +107,8 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var tool = new SearchTool(session);
 
         var ex = parameter == "limit"
-            ? Assert.Throws<McpProtocolException>(() => tool.LurpSearch(query: "Foo", limit: 501))
-            : Assert.Throws<McpProtocolException>(() => tool.LurpSearch(query: "Foo", snippet_tokens: 2001));
+            ? Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpSearch(query: "Foo", limit: 501)))
+            : Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpSearch(query: "Foo", snippet_tokens: 2001)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("<= ", ex.Message);
     }
@@ -122,7 +122,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new SearchTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpSearch(query: "Foo", snippet_tokens: snippetTokens));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpSearch(query: "Foo", snippet_tokens: snippetTokens)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("snippet_tokens must be a positive integer.", ex.Message);
     }
@@ -134,10 +134,10 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new ContextTool(session);
 
-        var budget = Assert.Throws<McpProtocolException>(() => tool.LurpContext(symbol: symbolId, content_budget: 200_001));
+        var budget = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpContext(symbol: symbolId, content_budget: 200_001)));
         Assert.Equal(McpErrorCode.InvalidParams, budget.ErrorCode);
 
-        var hops = Assert.Throws<McpProtocolException>(() => tool.LurpContext(symbol: symbolId, max_hops: 21));
+        var hops = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpContext(symbol: symbolId, max_hops: 21)));
         Assert.Equal(McpErrorCode.InvalidParams, hops.ErrorCode);
     }
 
@@ -148,10 +148,10 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
 
-        var depth = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: symbolId, max_depth: 21));
+        var depth = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: symbolId, max_depth: 21)));
         Assert.Equal(McpErrorCode.InvalidParams, depth.ErrorCode);
 
-        var limit = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: symbolId, limit: 501));
+        var limit = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpImpact(symbol: symbolId, limit: 501)));
         Assert.Equal(McpErrorCode.InvalidParams, limit.ErrorCode);
     }
 
@@ -162,7 +162,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new OutlineTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpOutline(document: documentPath, limit: 501));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: documentPath, limit: 501)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -181,7 +181,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         // Sequential baseline for the search shape (per-call freshness timestamps
         // differ, so compare the stable payload slice).
-        var baseline = JsonDocument.Parse(search.LurpSearch(query: "Foo", type: "symbol"))
+        var baseline = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")))
             .RootElement.GetProperty("results").GetRawText();
 
         const int callCount = 200;
@@ -198,12 +198,12 @@ public sealed class McpBoundaryTests : IntegrationTestBase
                 {
                     string json = kind switch
                     {
-                        0 => search.LurpSearch(query: "Foo", type: "symbol"),
-                        1 => grep.LurpGrep(query: "Bar"),
-                        2 => getSource.LurpGetSource(document: documentPath),
-                        3 => outline.LurpOutline(document: documentPath),
-                        4 => impact.LurpImpact(symbol: symbolId, direction: "downstream"),
-                        _ => dead.LurpDeadCandidates()
+                        0 => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")),
+                        1 => McpToolText.Of(grep.LurpGrep(query: "Bar")),
+                        2 => McpToolText.Of(getSource.LurpGetSource(document: documentPath)),
+                        3 => McpToolText.Of(outline.LurpOutline(document: documentPath)),
+                        4 => McpToolText.Of(impact.LurpImpact(symbol: symbolId, direction: "downstream")),
+                        _ => McpToolText.Of(dead.LurpDeadCandidates())
                     };
 
                     using var doc = JsonDocument.Parse(json);
@@ -257,7 +257,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         // Advance the pin while the reads are in flight: per-call connections make
         // this safe, and every call must still return a pinned snapshot id.
-        var refreshJson = refresh.LurpRefresh(ack: snapshot2);
+        var refreshJson = McpToolText.Of(refresh.LurpRefresh(ack: snapshot2));
         using var refreshDoc = JsonDocument.Parse(refreshJson);
         Assert.True(refreshDoc.RootElement.GetProperty("pinned").GetBoolean());
 
@@ -283,7 +283,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var search = new SearchTool(session);
         var grep = new GrepTool(session);
 
-        var jsonStart = indexTool.LurpIndex(strategy: "full");
+        var jsonStart = McpToolText.Of(indexTool.LurpIndex(strategy: "full"));
         using var startDoc = JsonDocument.Parse(jsonStart);
         Assert.Equal("running", startDoc.RootElement.GetProperty("status").GetString());
 
@@ -296,7 +296,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             {
                 try
                 {
-                    _ = kind == 0 ? search.LurpSearch(query: "Foo", type: "symbol") : grep.LurpGrep(query: "Foo");
+                    _ = kind == 0 ? McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")) : McpToolText.Of(grep.LurpGrep(query: "Foo"));
                 }
                 catch (Exception ex)
                 {
@@ -452,7 +452,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         var before = CaptureSync(session);
 
-        Assert.ThrowsAny<OperationCanceledException>(() => session.RunReadTool(null, (_, _) =>
+        Assert.ThrowsAny<OperationCanceledException>(() => session.RunReadTool<string>(null, (_, _) =>
             throw new OperationCanceledException(), CancellationToken.None));
 
         Assert.NotSame(before, CaptureSync(session));
@@ -531,7 +531,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             command.ExecuteNonQuery();
         }
 
-        var ex = Assert.Throws<McpProtocolException>(() => search.LurpSearch(query: "Foo", type: "symbol"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal($"Index database at {DbPath} uses schema v{MigrationRunner.LatestVersion + 1}, newer than this Lurp (v{MigrationRunner.LatestVersion}). Update Lurp.", ex.Message);
 
@@ -576,7 +576,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         File.Copy(replacementPath, DbPath, overwrite: true);
         File.SetLastWriteTimeUtc(DbPath, DateTime.UtcNow.AddMinutes(5));
 
-        using var refreshDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh());
+        using var refreshDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh()));
         Assert.Equal(replacementSnapshotId, refreshDoc.RootElement.GetProperty("new_snapshot_id").GetString());
         Assert.NotSame(before, CaptureSync(session));
     }
@@ -595,7 +595,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         File.Delete(DbPath + "-wal");
         File.Delete(DbPath + "-shm");
 
-        var ex = Assert.Throws<McpProtocolException>(() => search.LurpSearch(query: "Foo", type: "symbol"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")));
         Assert.Equal(McpErrorCode.InternalError, ex.ErrorCode);
         Assert.Contains("unable to open", ex.Message, StringComparison.OrdinalIgnoreCase);
 

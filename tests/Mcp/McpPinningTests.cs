@@ -27,29 +27,29 @@ public sealed class McpPinningTests : IntegrationTestBase
             Assert.Contains(docPath, store.GetDocumentVersionIdsByPath(snapshot1).Keys);
         var timings = new TimingsTool(session);
         var source = new GetSourceTool(session);
-        foreach (var json in new[] { timings.LurpTimings(snapshot_id: "latest"),
-            timings.LurpTimings(snapshot_id: "LATEST"), source.LurpGetSource(document: docPath, snapshot_id: "latest") })
+        foreach (var json in new[] { McpToolText.Of(timings.LurpTimings(snapshot_id: "latest")),
+            McpToolText.Of(timings.LurpTimings(snapshot_id: "LATEST")), McpToolText.Of(source.LurpGetSource(document: docPath, snapshot_id: "latest")) })
         {
             using var read = JsonDocument.Parse(json);
             Assert.Equal(snapshot1, read.RootElement.GetProperty("snapshot_id").GetString());
         }
 
-        using var refresh = JsonDocument.Parse(new RefreshTool(session).LurpRefresh(snapshot_id: "latest"));
+        using var refresh = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh(snapshot_id: "latest")));
         Assert.Equal(snapshot1, refresh.RootElement.GetProperty("old_snapshot_id").GetString());
         Assert.Equal(snapshot2, refresh.RootElement.GetProperty("new_snapshot_id").GetString());
         Assert.Equal(snapshot1, session.PinnedSnapshotId);
 
         var diff = new DiffTool(session);
-        using var from = JsonDocument.Parse(diff.LurpDiff(from_snapshot: "latest", to_snapshot: snapshot2));
+        using var from = JsonDocument.Parse(McpToolText.Of(diff.LurpDiff(from_snapshot: "latest", to_snapshot: snapshot2)));
         Assert.Equal(snapshot1, from.RootElement.GetProperty("from_snapshot").GetString());
         Assert.Equal(snapshot2, from.RootElement.GetProperty("snapshot_id").GetString());
         Assert.False(from.RootElement.GetProperty("pinned").GetBoolean());
-        using var to = JsonDocument.Parse(diff.LurpDiff(from_snapshot: snapshot1, to_snapshot: "latest"));
+        using var to = JsonDocument.Parse(McpToolText.Of(diff.LurpDiff(from_snapshot: snapshot1, to_snapshot: "latest")));
         Assert.Equal(snapshot1, to.RootElement.GetProperty("to_snapshot").GetString());
         Assert.Equal(snapshot1, to.RootElement.GetProperty("snapshot_id").GetString());
         Assert.True(to.RootElement.GetProperty("pinned").GetBoolean());
 
-        var mismatch = Assert.Throws<McpProtocolException>(() => timings.LurpTimings(snapshot_id: snapshot2));
+        var mismatch = Assert.Throws<McpProtocolException>(() => McpToolText.Of(timings.LurpTimings(snapshot_id: snapshot2)));
         Assert.Equal($"snapshot mismatch: session pinned to {snapshot1}; call lurp_refresh to advance.", mismatch.Message);
     }
 
@@ -66,13 +66,13 @@ public sealed class McpPinningTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
             store.DeleteSnapshotData(first);
 
-        var ex = Assert.Throws<McpProtocolException>(() => new GrepTool(session).LurpGrep(query: "A"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new GrepTool(session).LurpGrep(query: "A")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("lurp_refresh", ex.Message);
         var refresh = new RefreshTool(session);
-        using var pending = JsonDocument.Parse(refresh.LurpRefresh());
+        using var pending = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh()));
         Assert.Equal(second, pending.RootElement.GetProperty("new_snapshot_id").GetString());
-        using var advanced = JsonDocument.Parse(refresh.LurpRefresh(ack: second));
+        using var advanced = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh(ack: second)));
         Assert.Equal(second, session.PinnedSnapshotId);
         Assert.True(advanced.RootElement.GetProperty("pinned").GetBoolean());
     }
@@ -88,7 +88,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
             store.MarkSnapshotFailed(first, "test", "test");
 
-        var ex = Assert.Throws<McpProtocolException>(() => new DiffTool(session).LurpDiff(first, first));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new DiffTool(session).LurpDiff(first, first)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("failed", ex.Message);
         var output = new CapturingOutputSink();
@@ -149,7 +149,7 @@ public sealed class McpPinningTests : IntegrationTestBase
             var refresh = new RefreshTool(session);
             for (var i = 0; i < 400; i++)
             {
-                using var document = JsonDocument.Parse(refresh.LurpRefresh());
+                using var document = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh()));
                 Assert.Equal(
                     document.RootElement.GetProperty("old_snapshot_id").GetString(),
                     document.RootElement.GetProperty("freshness").GetProperty("snapshot_id").GetString());
@@ -217,7 +217,7 @@ public sealed class McpPinningTests : IntegrationTestBase
 
         // Every tool that accepts snapshot_id must reject an id that is not in the database with -32602
         var contextTool = new Lurp.Mcp.Tools.ContextTool(session);
-        var ex1 = Assert.Throws<McpProtocolException>(() => contextTool.LurpContext(symbol: "PinnedMismatchProj.A", snapshot_id: "mismatch"));
+        var ex1 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(contextTool.LurpContext(symbol: "PinnedMismatchProj.A", snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex1.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex1.Message);
 
@@ -225,12 +225,12 @@ public sealed class McpPinningTests : IntegrationTestBase
         string docPath;
         using (var store = OpenStore(DbPath))
             docPath = store.GetDocumentVersionIdsByPath(snapshot1).Keys.First();
-        var ex2 = Assert.Throws<McpProtocolException>(() => sourceTool.LurpGetSource(document: docPath, snapshot_id: "mismatch"));
+        var ex2 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(sourceTool.LurpGetSource(document: docPath, snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex2.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex2.Message);
 
         var statusTool = new Lurp.Mcp.Tools.StatusTool(session);
-        var ex3 = await Assert.ThrowsAsync<McpProtocolException>(async () => await statusTool.LurpStatus(snapshot_id: "mismatch"));
+        var ex3 = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await statusTool.LurpStatus(snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex3.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex3.Message);
     }
@@ -258,7 +258,7 @@ public sealed class McpPinningTests : IntegrationTestBase
 
         // The id exists but is not the pinned one: the caller is told how to advance.
         var contextTool = new Lurp.Mcp.Tools.ContextTool(session);
-        var ex1 = Assert.Throws<McpProtocolException>(() => contextTool.LurpContext(symbol: "PinnedOlderProj.A", snapshot_id: snapshot1));
+        var ex1 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(contextTool.LurpContext(symbol: "PinnedOlderProj.A", snapshot_id: snapshot1)));
         Assert.Equal(McpErrorCode.InvalidParams, ex1.ErrorCode);
         Assert.Equal(expected, ex1.Message);
 
@@ -266,12 +266,12 @@ public sealed class McpPinningTests : IntegrationTestBase
         string docPath;
         using (var store = OpenStore(DbPath))
             docPath = store.GetDocumentVersionIdsByPath(snapshot1).Keys.First();
-        var ex2 = Assert.Throws<McpProtocolException>(() => sourceTool.LurpGetSource(document: docPath, snapshot_id: snapshot1));
+        var ex2 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(sourceTool.LurpGetSource(document: docPath, snapshot_id: snapshot1)));
         Assert.Equal(McpErrorCode.InvalidParams, ex2.ErrorCode);
         Assert.Equal(expected, ex2.Message);
 
         var statusTool = new Lurp.Mcp.Tools.StatusTool(session);
-        var ex3 = await Assert.ThrowsAsync<McpProtocolException>(async () => await statusTool.LurpStatus(snapshot_id: snapshot1));
+        var ex3 = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await statusTool.LurpStatus(snapshot_id: snapshot1)));
         Assert.Equal(McpErrorCode.InvalidParams, ex3.ErrorCode);
         Assert.Equal(expected, ex3.Message);
     }
@@ -296,7 +296,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         string docPath;
         using (var store = OpenStore(DbPath))
             docPath = store.GetDocumentVersionIdsByPath(snapshot1).Keys.First();
-        var json = tool.LurpGetSource(document: docPath);
+        var json = McpToolText.Of(tool.LurpGetSource(document: docPath));
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         var state = doc.RootElement.GetProperty("freshness").GetProperty("state").GetString();
         Assert.Equal("stale", state);
@@ -334,7 +334,7 @@ public sealed class McpPinningTests : IntegrationTestBase
             Assert.True(freshness.ChangedDocumentsSample.Count <= 10);
         }
         var tool = new Lurp.Mcp.Tools.SearchTool(session);
-        var json = tool.LurpSearch(query: "A", type: "symbol");
+        var json = McpToolText.Of(tool.LurpSearch(query: "A", type: "symbol"));
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         var sample = doc.RootElement.GetProperty("freshness").GetProperty("changed_documents_sample");
         Assert.True(sample.GetArrayLength() <= 10);
@@ -356,7 +356,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         File.SetLastWriteTimeUtc(projFile, DateTime.UtcNow.AddMinutes(5));
 
         var tool = new TimingsTool(session);
-        using var first = JsonDocument.Parse(tool.LurpTimings());
+        using var first = JsonDocument.Parse(McpToolText.Of(tool.LurpTimings()));
         var firstFreshness = first.RootElement.GetProperty("freshness");
         Assert.Equal(snapshot, firstFreshness.GetProperty("snapshot_id").GetString());
         Assert.Equal("stale", firstFreshness.GetProperty("state").GetString());
@@ -371,7 +371,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         File.WriteAllText(newFile, "namespace FreshReuseProj; public class NewFile {}");
         File.SetLastWriteTimeUtc(newFile, DateTime.UtcNow.AddMinutes(5));
 
-        using var second = JsonDocument.Parse(tool.LurpTimings());
+        using var second = JsonDocument.Parse(McpToolText.Of(tool.LurpTimings()));
         var secondFreshness = second.RootElement.GetProperty("freshness");
         Assert.Equal("stale", secondFreshness.GetProperty("state").GetString());
         Assert.Equal(1, secondFreshness.GetProperty("changed_document_count").GetInt32());
@@ -405,7 +405,7 @@ public sealed class McpPinningTests : IntegrationTestBase
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(5));
         }
 
-        var first = FreshnessOf(timings.LurpTimings());
+        var first = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal(snapshot, first.GetProperty("snapshot_id").GetString());
         Assert.Equal("fresh", first.GetProperty("state").GetString());
         Assert.Equal(0, first.GetProperty("changed_document_count").GetInt32());
@@ -415,30 +415,30 @@ public sealed class McpPinningTests : IntegrationTestBase
         File.SetLastWriteTimeUtc(projFile, DateTime.UtcNow.AddMinutes(5));
         TouchNewFile("New1.cs");
 
-        var burst = FreshnessOf(timings.LurpTimings());
+        var burst = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal("fresh", burst.GetProperty("state").GetString());
         Assert.Equal(0, burst.GetProperty("changed_document_count").GetInt32());
         Assert.Equal(firstCheckedAt, burst.GetProperty("checked_at_utc").GetDateTime());
 
         var parallel = await Task.WhenAll(
-            Task.Run(() => FreshnessOf(timings.LurpTimings())),
-            Task.Run(() => FreshnessOf(timings.LurpTimings())));
+            Task.Run(() => FreshnessOf(McpToolText.Of(timings.LurpTimings()))),
+            Task.Run(() => FreshnessOf(McpToolText.Of(timings.LurpTimings()))));
         foreach (var stamp in parallel)
             Assert.Equal(firstCheckedAt, stamp.GetProperty("checked_at_utc").GetDateTime());
 
         clock.Advance(TimeSpan.FromMilliseconds(999));
-        var beforeExpiry = FreshnessOf(timings.LurpTimings());
+        var beforeExpiry = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal(0, beforeExpiry.GetProperty("changed_document_count").GetInt32());
         Assert.Equal(firstCheckedAt, beforeExpiry.GetProperty("checked_at_utc").GetDateTime());
 
         clock.Advance(TimeSpan.FromMilliseconds(1));
-        var atExpiry = FreshnessOf(timings.LurpTimings());
+        var atExpiry = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal("stale", atExpiry.GetProperty("state").GetString());
         Assert.Equal(2, atExpiry.GetProperty("changed_document_count").GetInt32());
         Assert.NotEqual(firstCheckedAt, atExpiry.GetProperty("checked_at_utc").GetDateTime());
 
         TouchNewFile("New2.cs");
-        using (var statusDoc = JsonDocument.Parse(await new StatusTool(session).LurpStatus()))
+        using (var statusDoc = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus())))
         {
             var statusFreshness = statusDoc.RootElement.GetProperty("freshness");
             Assert.Equal("stale", statusFreshness.GetProperty("state").GetString());
@@ -446,12 +446,12 @@ public sealed class McpPinningTests : IntegrationTestBase
         }
 
         TouchNewFile("New3.cs");
-        var afterStatus = FreshnessOf(timings.LurpTimings());
+        var afterStatus = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal(4, afterStatus.GetProperty("changed_document_count").GetInt32());
 
         TouchNewFile("New4.cs");
         clock.Advance(TimeSpan.FromMilliseconds(500));
-        using (var refreshDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh()))
+        using (var refreshDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh())))
         {
             var refreshFreshness = refreshDoc.RootElement.GetProperty("freshness");
             Assert.Equal(snapshot, refreshFreshness.GetProperty("snapshot_id").GetString());
@@ -459,17 +459,17 @@ public sealed class McpPinningTests : IntegrationTestBase
         }
 
         TouchNewFile("New5.cs");
-        var afterRefresh = FreshnessOf(timings.LurpTimings());
+        var afterRefresh = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal(6, afterRefresh.GetProperty("changed_document_count").GetInt32());
 
         TouchNewFile("New6.cs");
-        using (var ackDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh(ack: snapshot)))
+        using (var ackDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh(ack: snapshot))))
         {
             Assert.Equal(7, ackDoc.RootElement.GetProperty("freshness").GetProperty("changed_document_count").GetInt32());
         }
 
         TouchNewFile("New7.cs");
-        var afterAck = FreshnessOf(timings.LurpTimings());
+        var afterAck = FreshnessOf(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal(8, afterAck.GetProperty("changed_document_count").GetInt32());
     }
 
@@ -492,7 +492,7 @@ public sealed class McpPinningTests : IntegrationTestBase
 
         JsonElement DiffFreshness()
         {
-            using var doc = JsonDocument.Parse(diff.LurpDiff(snapshot1, snapshot2));
+            using var doc = JsonDocument.Parse(McpToolText.Of(diff.LurpDiff(snapshot1, snapshot2)));
             return doc.RootElement.GetProperty("freshness").Clone();
         }
 
@@ -515,7 +515,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         Assert.Equal(1, expired.GetProperty("changed_document_count").GetInt32());
 
         var timings = new TimingsTool(session);
-        using (var doc = JsonDocument.Parse(timings.LurpTimings()))
+        using (var doc = JsonDocument.Parse(McpToolText.Of(timings.LurpTimings())))
         {
             var pinnedFreshness = doc.RootElement.GetProperty("freshness");
             Assert.Equal(snapshot1, pinnedFreshness.GetProperty("snapshot_id").GetString());
@@ -530,7 +530,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         session.AdvancePin(snapshot2);
         session.AdvancePin(snapshot1);
 
-        using var afterDoc = JsonDocument.Parse(timings.LurpTimings());
+        using var afterDoc = JsonDocument.Parse(McpToolText.Of(timings.LurpTimings()));
         var afterPinFreshness = afterDoc.RootElement.GetProperty("freshness");
         Assert.Equal(snapshot1, afterPinFreshness.GetProperty("snapshot_id").GetString());
         Assert.NotEqual(pinnedCheckedAt, afterPinFreshness.GetProperty("checked_at_utc").GetDateTime());
@@ -539,7 +539,7 @@ public sealed class McpPinningTests : IntegrationTestBase
 
     private static DateTime FreshnessOfTimings(TimingsTool timings)
     {
-        using var doc = JsonDocument.Parse(timings.LurpTimings());
+        using var doc = JsonDocument.Parse(McpToolText.Of(timings.LurpTimings()));
         return doc.RootElement.GetProperty("freshness").GetProperty("checked_at_utc").GetDateTime();
     }
 
@@ -552,7 +552,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         });
         await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"]);
         var timings = new TimingsTool(session);
-        using (JsonDocument.Parse(timings.LurpTimings()))
+        using (JsonDocument.Parse(McpToolText.Of(timings.LurpTimings())))
         {
         }
         WriteFile("PruneFreshProj", "A.cs", "namespace PruneFreshProj; public class A { public int X; }");
@@ -560,12 +560,12 @@ public sealed class McpPinningTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
             store.DeleteSnapshotData(snapshot1);
 
-        var ex = Assert.Throws<McpProtocolException>(() => timings.LurpTimings());
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(timings.LurpTimings()));
         Assert.Contains("lurp_refresh", ex.Message);
 
-        using var ackDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh(ack: snapshot2));
+        using var ackDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh(ack: snapshot2)));
         Assert.True(ackDoc.RootElement.GetProperty("pinned").GetBoolean());
-        using var afterDoc = JsonDocument.Parse(timings.LurpTimings());
+        using var afterDoc = JsonDocument.Parse(McpToolText.Of(timings.LurpTimings()));
         Assert.Equal(snapshot2, afterDoc.RootElement.GetProperty("freshness").GetProperty("snapshot_id").GetString());
     }
 

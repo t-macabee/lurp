@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Workspace;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -23,7 +23,7 @@ internal sealed class IndexTool
     [McpServerTool(Name = "lurp_index", Title = "Lurp Index", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(IndexOperationResponse))]
     [Description("Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full|incremental, `force` to re-extract identical snapshot, `skip_analyzers` to skip Roslyn analyzer diagnostics while keeping compiler diagnostics). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it.")]
-    public string LurpIndex(
+    public CallToolResult LurpIndex(
         string? strategy = null,
         bool? force = null,
         string? operation_id = null,
@@ -47,7 +47,7 @@ internal sealed class IndexTool
                 if (snapshot == null)
                     throw new McpProtocolException($"unknown operation_id '{operation_id}'.", McpErrorCode.InvalidParams);
 
-                return SerializeResponse(snapshot);
+                return ToResult(snapshot);
             }
 
             // Start new run — validate single-flight.
@@ -169,15 +169,15 @@ internal sealed class IndexTool
                 throw;
             }
 
-            return SerializeResponse(startSnapshot);
+            return ToResult(startSnapshot);
         }, cancellationToken);
 
-    private static string SerializeResponse(IndexOperationSnapshot snapshot) =>
-        JsonSerializer.Serialize(new IndexOperationResponse(
+    private static CallToolResult ToResult(IndexOperationSnapshot snapshot) =>
+        McpToolResult.Success(new IndexOperationResponse(
             snapshot.OperationId, snapshot.Status, snapshot.StartedAtUtc, snapshot.FinishedAtUtc,
             snapshot.Progress, snapshot.ErrorMessage, snapshot.ErrorCode, snapshot.ErrorData,
             snapshot.ResultSnapshotId, snapshot.PreviousSnapshotId, snapshot.CancelRequested,
-            snapshot.ProgressOffset, snapshot.NextProgressOffset, snapshot.ProgressOmitted), LurpJsonOptions.Compact);
+            snapshot.ProgressOffset, snapshot.NextProgressOffset, snapshot.ProgressOmitted));
 
     private sealed class McpIndexOutputSink : IOutputSink
     {

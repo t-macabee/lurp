@@ -379,7 +379,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             _drained?.TrySetResult(null);
     }
 
-    public static string RunTool(Func<string> body, CancellationToken cancellationToken)
+    public static TResult RunTool<TResult>(Func<TResult> body, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
@@ -392,7 +392,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
     }
 
-    public string RunReadTool(string? requestedSnapshotId, Func<SqliteIndexStore, string, string> body,
+    public TResult RunReadTool<TResult>(string? requestedSnapshotId, Func<SqliteIndexStore, string, TResult> body,
         CancellationToken cancellationToken) =>
         RunTool(() =>
         {
@@ -420,7 +420,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
             }
         }, cancellationToken);
 
-    public async Task<string> RunReadToolAsync(string? requestedSnapshotId, Func<SqliteIndexStore, string, Task<string>> body,
+    public async Task<TResult> RunReadToolAsync<TResult>(string? requestedSnapshotId, Func<SqliteIndexStore, string, Task<TResult>> body,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

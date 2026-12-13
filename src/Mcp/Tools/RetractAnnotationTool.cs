@@ -1,8 +1,8 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -25,7 +25,7 @@ internal sealed class RetractAnnotationTool
     [McpServerTool(Name = "lurp_retract_annotation", Title = "Lurp Retract Annotation", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(RetractAnnotationResponse))]
     [Description("Retract one annotation by annotation_id. A user note is removed from the workspace and all snapshots. An extractor annotation is removed from the pinned snapshot only.")]
-    public string LurpRetractAnnotation(
+    public CallToolResult LurpRetractAnnotation(
         [McpRequired] long? annotation_id = null,
         string? snapshot_id = null,
         CancellationToken cancellationToken = default) =>
@@ -63,7 +63,7 @@ internal sealed class RetractAnnotationTool
                 var freshness = _session.GetFreshnessJsonBypassingCache(writable, snapshotId, cancellationToken: cancellationToken);
                 var envelope = new RetractAnnotationResponse("ok", snapshotId, annotationId,
                     retracted: true, freshness, pinned: true);
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+                return McpToolResult.Success(envelope);
             }
             catch (SqliteException)
             {

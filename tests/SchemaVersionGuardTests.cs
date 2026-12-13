@@ -176,14 +176,14 @@ public sealed class SchemaVersionGuardTests : IDisposable
         }
 
         var tool = new IndexTool(session, new McpIndexSessionState());
-        using var startDoc = JsonDocument.Parse(tool.LurpIndex());
+        using var startDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpIndex()));
         var opId = startDoc.RootElement.GetProperty("operation_id").GetString()!;
 
         JsonDocument? finalDoc = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < 15000)
         {
-            var doc = JsonDocument.Parse(tool.LurpIndex(operation_id: opId));
+            var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpIndex(operation_id: opId)));
             if (doc.RootElement.GetProperty("status").GetString() != "running")
             {
                 finalDoc = doc;
@@ -277,7 +277,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         }
 
         var tool = new RefreshTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpRefresh());
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh()));
 
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
         Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
@@ -319,7 +319,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         }
 
         var tool = new RetractAnnotationTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpRetractAnnotation(annotation_id: annotationId));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRetractAnnotation(annotation_id: annotationId)));
 
         Assert.Equal(Message(StaleVersion)["ERROR: ".Length..], ex.Message);
         Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
@@ -389,7 +389,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
 
         BumpSchemaAndRenameFqn(newer: true);
 
-        var ex = Assert.Throws<McpProtocolException>(() => new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
         Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
@@ -405,7 +405,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
 
         BumpSchemaAndRenameFqn(newer: false);
 
-        var ex = Assert.Throws<McpProtocolException>(() => new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(StaleVersion)["ERROR: ".Length..], ex.Message);
         Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
@@ -422,7 +422,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         BumpSchemaAndRenameFqn(newer: true);
 
         var ex = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await new StatusTool(session).LurpStatus(sections: "manifest"));
+            McpToolText.Of(await new StatusTool(session).LurpStatus(sections: "manifest")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
     }
@@ -439,7 +439,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         BumpSchemaAndRenameFqn(newer: true);
 
         var ex = Assert.Throws<McpProtocolException>(() =>
-            new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo", snapshot_id: "snap-guard-b"));
+            McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo", snapshot_id: "snap-guard-b")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
     }
@@ -455,7 +455,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         BumpSchemaAndRenameFqn(newer: true);
 
         var ex = Assert.Throws<McpProtocolException>(() =>
-            new DiffTool(session).LurpDiff(from_snapshot: "snap-diff-a", to_snapshot: "snap-diff-b"));
+            McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: "snap-diff-a", to_snapshot: "snap-diff-b")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
     }
@@ -479,14 +479,14 @@ public sealed class SchemaVersionGuardTests : IDisposable
         BumpSchemaAndRenameFqn(newer: true);
 
         var tool = new RefreshTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpRefresh());
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh()));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
         Assert.Equal("snap-refresh-a", session.PinnedSnapshotId);
 
         RestoreSchemaAndFqn();
 
-        using var doc = JsonDocument.Parse(tool.LurpRefresh(ack: "snap-refresh-b"));
+        using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpRefresh(ack: "snap-refresh-b")));
         Assert.Equal("snap-refresh-b", session.PinnedSnapshotId);
         Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
         Assert.Equal("snap-refresh-b", doc.RootElement.GetProperty("new_snapshot_id").GetString());

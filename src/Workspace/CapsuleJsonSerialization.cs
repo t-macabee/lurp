@@ -25,11 +25,14 @@ internal enum CapsuleDeliveryFormat
 // serialization itself, in the delivery format of the surface.
 internal static class ContextCapsuleJson
 {
-    internal static string Serialize(ContextCapsule capsule, CapsuleDeliveryFormat format)
-    {
-        var options = format == CapsuleDeliveryFormat.Compact
+    internal static string Serialize(ContextCapsule capsule, CapsuleDeliveryFormat format) =>
+        JsonSerializer.Serialize(capsule, Options(format));
+
+    internal static JsonElement SerializeToElement(ContextCapsule capsule, CapsuleDeliveryFormat format) =>
+        JsonSerializer.SerializeToElement(capsule, Options(format));
+
+    private static JsonSerializerOptions Options(CapsuleDeliveryFormat format) =>
+        format == CapsuleDeliveryFormat.Compact
             ? LurpJsonOptions.CompactIgnoreNull
             : LurpJsonOptions.IndentedIgnoreNull;
-        return JsonSerializer.Serialize(capsule, options);
-    }
 }

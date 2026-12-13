@@ -617,7 +617,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             cursor = null;
             do
             {
-                using var response = JsonDocument.Parse(tool.LurpContext(symbol: part, tier: "surrounding_source", tier_limit: 1, cursor: cursor));
+                using var response = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: part, tier: "surrounding_source", tier_limit: 1, cursor: cursor)));
                 var page = response.RootElement.GetProperty("tier_page");
                 mcpIds.AddRange(page.GetProperty("items").EnumerateArray()
                     .Select(item => item.GetProperty("symbol_id").GetString()!));

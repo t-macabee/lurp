@@ -124,7 +124,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new AnnotationsTool(session);
-        var json = tool.LurpGetAnnotations(document: DocA);
+        var json = McpToolText.Of(tool.LurpGetAnnotations(document: DocA));
 
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(3, doc.RootElement.GetProperty("annotation_count").GetInt32());

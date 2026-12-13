@@ -35,7 +35,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics();
+        var json = McpToolText.Of(tool.LurpDiagnostics());
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
@@ -65,22 +65,22 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         var tool = new DiagnosticsTool(session);
 
         // Default view (no severity arg) should exclude Hidden
-        var jsonDefault = tool.LurpDiagnostics();
+        var jsonDefault = McpToolText.Of(tool.LurpDiagnostics());
         using var docDefault = JsonDocument.Parse(jsonDefault);
         var defaultCount = docDefault.RootElement.GetProperty("diagnostic_count").GetInt32();
 
         // Explicit severity=Hidden should include them
-        var jsonHidden = tool.LurpDiagnostics(severity: "Hidden");
+        var jsonHidden = McpToolText.Of(tool.LurpDiagnostics(severity: "Hidden"));
         using var docHidden = JsonDocument.Parse(jsonHidden);
         var hiddenCount = docHidden.RootElement.GetProperty("diagnostic_count").GetInt32();
 
         // severity=all returns every row, so it must be exactly default + hidden.
-        var jsonAll = tool.LurpDiagnostics(severity: "all");
+        var jsonAll = McpToolText.Of(tool.LurpDiagnostics(severity: "all"));
         using var docAll = JsonDocument.Parse(jsonAll);
         var allCount = docAll.RootElement.GetProperty("diagnostic_count").GetInt32();
 
         // The fixture's five unused locals each produce a CS0219 warning.
-        using var warningsDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219"));
+        using var warningsDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219")));
         Assert.Equal(5, warningsDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
         var warnings = warningsDoc.RootElement.GetProperty("diagnostics").EnumerateArray().ToArray();
         Assert.All(warnings, row =>
@@ -101,7 +101,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics(severity: "Hidden");
+        var json = McpToolText.Of(tool.LurpDiagnostics(severity: "Hidden"));
         using var doc = JsonDocument.Parse(json);
 
         // Every returned row should have severity "Hidden"
@@ -120,7 +120,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         var tool = new DiagnosticsTool(session);
 
         var ex = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(severity: "bogus"));
+            () => McpToolText.Of(tool.LurpDiagnostics(severity: "bogus")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.DoesNotContain("(Parameter", ex.Message);
     }
@@ -140,7 +140,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics(document: docPath);
+        var json = McpToolText.Of(tool.LurpDiagnostics(document: docPath));
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
@@ -163,7 +163,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics();
+        var json = McpToolText.Of(tool.LurpDiagnostics());
         using var doc = JsonDocument.Parse(json);
 
         foreach (var d in doc.RootElement.GetProperty("diagnostics").EnumerateArray())
@@ -189,7 +189,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics();
+        var json = McpToolText.Of(tool.LurpDiagnostics());
         using var doc = JsonDocument.Parse(json);
 
         foreach (var d in doc.RootElement.GetProperty("diagnostics").EnumerateArray())
@@ -216,7 +216,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics(project: "DiagProj");
+        var json = McpToolText.Of(tool.LurpDiagnostics(project: "DiagProj"));
         using var doc = JsonDocument.Parse(json);
 
         foreach (var d in doc.RootElement.GetProperty("diagnostics").EnumerateArray())
@@ -235,7 +235,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using (var session = CreateSession())
         {
             var tool = new DiagnosticsTool(session);
-            var json = tool.LurpDiagnostics();
+            var json = McpToolText.Of(tool.LurpDiagnostics());
             using var doc = JsonDocument.Parse(json);
             var first = doc.RootElement.GetProperty("diagnostics").EnumerateArray().First();
             targetId = first.GetProperty("id").GetString()!;
@@ -243,7 +243,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
 
         await using var session2 = CreateSession();
         var tool2 = new DiagnosticsTool(session2);
-        var json2 = tool2.LurpDiagnostics(id: targetId);
+        var json2 = McpToolText.Of(tool2.LurpDiagnostics(id: targetId));
         using var doc2 = JsonDocument.Parse(json2);
 
         foreach (var d in doc2.RootElement.GetProperty("diagnostics").EnumerateArray())
@@ -260,7 +260,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         var tool = new DiagnosticsTool(session);
 
         // Get all diagnostics at once (unpaginated)
-        var jsonAll = tool.LurpDiagnostics(limit: 500);
+        var jsonAll = McpToolText.Of(tool.LurpDiagnostics(limit: 500));
         using var docAll = JsonDocument.Parse(jsonAll);
         var totalCount = docAll.RootElement.GetProperty("diagnostic_count").GetInt32();
         var allDiags = docAll.RootElement.GetProperty("diagnostics").EnumerateArray().ToList();
@@ -280,7 +280,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         int pages = 0;
         do
         {
-            var pageJson = tool.LurpDiagnostics(limit: 2, cursor: cursor);
+            var pageJson = McpToolText.Of(tool.LurpDiagnostics(limit: 2, cursor: cursor));
             using var pageDoc = JsonDocument.Parse(pageJson);
             var pageDiags = pageDoc.RootElement.GetProperty("diagnostics");
             var pageCount = pageDoc.RootElement.GetProperty("diagnostic_count").GetInt32();
@@ -316,13 +316,13 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         var tool = new DiagnosticsTool(session);
 
         // Ensure fixture has enough diagnostics for a cursor (limit=2 over 5 => 3 pages)
-        var jsonAll = tool.LurpDiagnostics(limit: 500);
+        var jsonAll = McpToolText.Of(tool.LurpDiagnostics(limit: 500));
         using var docAll = JsonDocument.Parse(jsonAll);
         var total = docAll.RootElement.GetProperty("diagnostic_count").GetInt32();
         Assert.True(total >= 3, $"Need >=3 diagnostics for cursor test, got {total}");
 
         // Get a cursor with one set of filters (project=DiagProj)
-        var json = tool.LurpDiagnostics(project: "DiagProj", limit: 2);
+        var json = McpToolText.Of(tool.LurpDiagnostics(project: "DiagProj", limit: 2));
         using var doc = JsonDocument.Parse(json);
         var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor), "Expected next_cursor for pagination with limit=2");
@@ -330,20 +330,20 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
 
         // Reuse cursor with different project → should throw
         var exProject = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(project: "OtherProj", limit: 2, cursor: cursor));
+            () => McpToolText.Of(tool.LurpDiagnostics(project: "OtherProj", limit: 2, cursor: cursor)));
         Assert.Equal(McpErrorCode.InvalidParams, exProject.ErrorCode);
         Assert.Contains("Cursor does not match", exProject.Message);
 
         // Reuse cursor with different severity filter → should throw
         var exSeverity = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(severity: "Error", limit: 2, cursor: cursor));
+            () => McpToolText.Of(tool.LurpDiagnostics(severity: "Error", limit: 2, cursor: cursor)));
         Assert.Equal(McpErrorCode.InvalidParams, exSeverity.ErrorCode);
         Assert.Contains("Cursor does not match", exSeverity.Message);
 
         // Reuse cursor with different id filter → should throw
         var firstId = docAll.RootElement.GetProperty("diagnostics").EnumerateArray().First().GetProperty("id").GetString()!;
         var exId = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(id: firstId + "_NOPE", limit: 2, cursor: cursor));
+            () => McpToolText.Of(tool.LurpDiagnostics(id: firstId + "_NOPE", limit: 2, cursor: cursor)));
         Assert.Equal(McpErrorCode.InvalidParams, exId.ErrorCode);
         Assert.Contains("Cursor does not match", exId.Message);
 
@@ -354,13 +354,13 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
             docPath = store.GetDocumentVersionIdsByPath(snapshotId).Keys.First(k => k.Contains("Models.cs"));
         }
         var exDoc = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(document: docPath, limit: 2, cursor: cursor));
+            () => McpToolText.Of(tool.LurpDiagnostics(document: docPath, limit: 2, cursor: cursor)));
         Assert.Equal(McpErrorCode.InvalidParams, exDoc.ErrorCode);
         Assert.Contains("Cursor does not match", exDoc.Message);
 
         // Garbage cursor should also throw InvalidParams
         var exGarbage = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(limit: 2, cursor: "not-a-valid-cursor"));
+            () => McpToolText.Of(tool.LurpDiagnostics(limit: 2, cursor: "not-a-valid-cursor")));
         Assert.Equal(McpErrorCode.InvalidParams, exGarbage.ErrorCode);
 
         // Cursor issued for one snapshot must not be reusable for another snapshot (if we had one)
@@ -374,7 +374,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpDiagnostics(limit: 0));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiagnostics(limit: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -385,7 +385,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics();
+        var json = McpToolText.Of(tool.LurpDiagnostics());
         using var doc = JsonDocument.Parse(json);
 
         foreach (var d in doc.RootElement.GetProperty("diagnostics").EnumerateArray())
@@ -454,7 +454,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics(project: "UnusedUsingProj", severity: "all", limit: 500);
+        var json = McpToolText.Of(tool.LurpDiagnostics(project: "UnusedUsingProj", severity: "all", limit: 500));
         using var doc = JsonDocument.Parse(json);
 
         var diags = doc.RootElement.GetProperty("diagnostics").EnumerateArray().ToList();
@@ -473,7 +473,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         Assert.Equal("Hidden", unused.GetProperty("severity").GetString());
         Assert.Equal(1, unused.GetProperty("start_line").GetInt32());
 
-        var noDocsJson = tool.LurpDiagnostics(project: "UnusedUsingNoDocsProj", id: "CS8019", severity: "all", limit: 500);
+        var noDocsJson = McpToolText.Of(tool.LurpDiagnostics(project: "UnusedUsingNoDocsProj", id: "CS8019", severity: "all", limit: 500));
         using var noDocsDoc = JsonDocument.Parse(noDocsJson);
 
         Assert.Empty(noDocsDoc.RootElement.GetProperty("diagnostics").EnumerateArray());
@@ -506,7 +506,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var allJson = tool.LurpDiagnostics(project: "AnalyzerCheckProj", severity: "all", limit: 500);
+        var allJson = McpToolText.Of(tool.LurpDiagnostics(project: "AnalyzerCheckProj", severity: "all", limit: 500));
         using var allDoc = JsonDocument.Parse(allJson);
         var ideId = allDoc.RootElement.GetProperty("diagnostics").EnumerateArray()
             .Select(d => d.GetProperty("id").GetString())
@@ -515,7 +515,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         if (ideId == null)
             return; // No IDE-family diagnostic fired on this fixture; nothing further to check.
 
-        var filteredJson = tool.LurpDiagnostics(project: "AnalyzerCheckProj", id: ideId, severity: "all", limit: 500);
+        var filteredJson = McpToolText.Of(tool.LurpDiagnostics(project: "AnalyzerCheckProj", id: ideId, severity: "all", limit: 500));
         using var filteredDoc = JsonDocument.Parse(filteredJson);
         Assert.True(filteredDoc.RootElement.GetProperty("diagnostics").EnumerateArray().Any(),
             $"Expected id filter '{ideId}' to retrieve at least the row seen in the unfiltered view.");
@@ -550,7 +550,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var defaultJson = tool.LurpDiagnostics(project: "GenDiagProj", id: "CS0219", limit: 500);
+        var defaultJson = McpToolText.Of(tool.LurpDiagnostics(project: "GenDiagProj", id: "CS0219", limit: 500));
         using var defaultDoc = JsonDocument.Parse(defaultJson);
         Assert.False(defaultDoc.RootElement.GetProperty("include_generated").GetBoolean());
         var defaultDocs = defaultDoc.RootElement.GetProperty("diagnostics").EnumerateArray()
@@ -559,7 +559,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         Assert.DoesNotContain(defaultDocs, p => p != null && p.EndsWith("ModelSnapshot.cs", StringComparison.Ordinal));
         Assert.Contains(defaultDocs, p => p != null && p.EndsWith("Models.cs", StringComparison.Ordinal));
 
-        var includedJson = tool.LurpDiagnostics(project: "GenDiagProj", id: "CS0219", limit: 500, include_generated: true);
+        var includedJson = McpToolText.Of(tool.LurpDiagnostics(project: "GenDiagProj", id: "CS0219", limit: 500, include_generated: true));
         using var includedDoc = JsonDocument.Parse(includedJson);
         Assert.True(includedDoc.RootElement.GetProperty("include_generated").GetBoolean());
         var includedDocs = includedDoc.RootElement.GetProperty("diagnostics").EnumerateArray()
@@ -575,13 +575,13 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        var json = tool.LurpDiagnostics(limit: 2);
+        var json = McpToolText.Of(tool.LurpDiagnostics(limit: 2));
         using var doc = JsonDocument.Parse(json);
         var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor));
 
         var ex = Assert.Throws<McpProtocolException>(
-            () => tool.LurpDiagnostics(limit: 2, cursor: cursor, include_generated: true));
+            () => McpToolText.Of(tool.LurpDiagnostics(limit: 2, cursor: cursor, include_generated: true)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("Cursor does not match", ex.Message);
     }
@@ -593,9 +593,9 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DiagnosticsTool(session);
 
-        using var absentDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2));
-        using var nullDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: null));
-        using var falseDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: false));
+        using var absentDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2)));
+        using var nullDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: null)));
+        using var falseDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: false)));
 
         Assert.Equal(5, absentDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
         Assert.Equal(5, nullDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
@@ -607,13 +607,13 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         Assert.Equal(cursor, nullDoc.RootElement.GetProperty("next_cursor").GetString());
         Assert.Equal(cursor, falseDoc.RootElement.GetProperty("next_cursor").GetString());
 
-        using var continuedAbsentDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor));
-        using var continuedNullDoc = JsonDocument.Parse(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor, include_generated: null));
+        using var continuedAbsentDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor)));
+        using var continuedNullDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor, include_generated: null)));
         Assert.Equal(
             continuedAbsentDoc.RootElement.GetProperty("diagnostics").GetRawText(),
             continuedNullDoc.RootElement.GetProperty("diagnostics").GetRawText());
 
-        using var emptyDocumentDoc = JsonDocument.Parse(tool.LurpDiagnostics(document: "", id: "CS0219"));
+        using var emptyDocumentDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(document: "", id: "CS0219")));
         Assert.Equal(5, emptyDocumentDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
         Assert.Equal(JsonValueKind.Null, emptyDocumentDoc.RootElement.GetProperty("document").ValueKind);
     }

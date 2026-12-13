@@ -5,6 +5,7 @@ using Lurp.Storage;
 using Lurp.Handlers;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -22,7 +23,7 @@ internal sealed class DiffTool
     [McpServerTool(Name = "lurp_diff", Title = "Lurp Diff", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(DiffResponse))]
     [Description("Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass next_cursor to continue.")]
-    public string LurpDiff(
+    public CallToolResult LurpDiff(
         [McpRequired] string? from_snapshot = null,
         [McpRequired] string? to_snapshot = null,
         int? limit = null,
@@ -64,7 +65,7 @@ internal sealed class DiffTool
                 var envelope = new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
                     changes.Count, skippedComparisons, offset + rows.Count < changes.Count ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode() : null, rows);
 
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+                return McpToolResult.Success(envelope);
             }
             catch (SqliteException)
             {

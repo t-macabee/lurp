@@ -1,11 +1,10 @@
-using System.Buffers;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Workspace;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -23,7 +22,7 @@ internal sealed class ContextTool
     [McpServerTool(Name = "lurp_context", Title = "Lurp Context Capsule", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ContextToolResponse))]
     [Description("Assemble a context capsule for a symbol or file location. Exactly one of symbol or file+line is required. Intent: inspect | modify | diagnose (default: inspect). Supports tier continuation via tier/cursor; a tier page ends at tier_limit items or at 40,000 bytes of text, whichever comes first, and page_end is limit or size. Passing file without line, or line without file, is an error, also when symbol is given. Combining tier with intent, content_budget or a nonempty affected_project is an error, as is a nonempty cursor without tier.")]
-    public string LurpContext(
+    public CallToolResult LurpContext(
         string? symbol = null,
         string? file = null,
         int? line = null,
@@ -100,7 +99,7 @@ internal sealed class ContextTool
                     candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Envelope(candidate), LurpJsonOptions.Compact)));
                 var envelope = Envelope(page);
 
-                return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+                return McpToolResult.Success(envelope);
             }
 
             var lookup = new ContextLookup(snapshotId, binding!.ResolvedSymbolId, request.File, request.Line);
@@ -111,34 +110,11 @@ internal sealed class ContextTool
             cancellationToken.ThrowIfCancellationRequested();
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store, cancellationToken);
 
-            return WriteCapsuleEnvelope(snapshotId, _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken),
-                ContextCapsuleJson.Serialize(capsule, assemblyOptions.DeliveryFormat));
+            var capsuleEnvelope = new ContextToolResponse(snapshotId,
+                _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken), true,
+                ContextCapsuleJson.SerializeToElement(capsule, assemblyOptions.DeliveryFormat), null);
+            return McpToolResult.Success(capsuleEnvelope);
         }, cancellationToken);
-
-    /// <summary>
-    ///     Writes the capsule envelope around the capsule text that the delivery
-    ///     estimate measured, byte for byte. The property names and order are those
-    ///     of <see cref="ContextToolResponse"/>, the tool's output schema type.
-    /// </summary>
-    private static string WriteCapsuleEnvelope(string snapshotId, object freshness, string capsuleJson)
-    {
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            writer.WriteString(nameof(ContextToolResponse.snapshot_id), snapshotId);
-            writer.WritePropertyName(nameof(ContextToolResponse.freshness));
-            JsonSerializer.Serialize(writer, freshness, LurpJsonOptions.Compact);
-            writer.WriteBoolean(nameof(ContextToolResponse.pinned), true);
-            writer.WritePropertyName(nameof(ContextToolResponse.capsule));
-            // The serializer produced this text, so it is valid JSON.
-            writer.WriteRawValue(capsuleJson, skipInputValidation: true);
-            writer.WriteNull(nameof(ContextToolResponse.tier_page));
-            writer.WriteEndObject();
-        }
-
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
 }
 
 internal sealed record ContextToolResponse(

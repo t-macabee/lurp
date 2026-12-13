@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -19,7 +20,7 @@ internal sealed class DeadCandidatesTool
     [McpServerTool(Name = "lurp_dead_candidates", Title = "Lurp Dead Candidates", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(DeadCandidatePayload.McpResponse))]
     [Description(DeadCandidateLadder.ToolDescription)]
-    public string LurpDeadCandidates(
+    public CallToolResult LurpDeadCandidates(
         int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
@@ -69,6 +70,6 @@ internal sealed class DeadCandidatesTool
                 JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)));
             var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }

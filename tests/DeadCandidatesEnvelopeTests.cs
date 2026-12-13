@@ -39,7 +39,7 @@ public sealed class DeadCandidatesEnvelopeTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
         var tool = new DeadCandidatesTool(session);
-        var mcpJson = tool.LurpDeadCandidates();
+        var mcpJson = McpToolText.Of(tool.LurpDeadCandidates());
 
         using var cliDoc = JsonDocument.Parse(cliJsonResult.Stdout);
         var cliKeys = cliDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);

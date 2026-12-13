@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -19,7 +19,7 @@ internal sealed class FindSymbolTool
     [McpServerTool(Name = "lurp_find_symbol", Title = "Lurp Find Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpSymbolResponse))]
     [Description("Resolve a symbol in the pinned snapshot. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error.")]
-    public string LurpFindSymbol(
+    public CallToolResult LurpFindSymbol(
         [McpRequired] string? symbol = null,
         bool? include_generated = null,
         string? snapshot_id = null,
@@ -38,6 +38,6 @@ internal sealed class FindSymbolTool
 
             var envelope = McpSymbolEnvelope.Build(snapshotId, freshness, info, locations);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }

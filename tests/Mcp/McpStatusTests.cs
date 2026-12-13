@@ -43,7 +43,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus();
+        var json = McpToolText.Of(await tool.LurpStatus());
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
         Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
@@ -66,7 +66,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(full: true));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
         var freshness = doc.RootElement.GetProperty("freshness");
@@ -83,7 +83,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(full: true));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
         var freshness = doc.RootElement.GetProperty("freshness");
@@ -99,7 +99,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(full: true));
         using var doc = JsonDocument.Parse(json);
         var freshness = doc.RootElement.GetProperty("freshness");
         Assert.Equal("documents_only", freshness.GetProperty("scope").GetString());
@@ -117,7 +117,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
             var args = new[] { $"--solution={broken}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
             await using var session = McpSessionContext.Create(args);
             var tool = new StatusTool(session);
-            var json = await tool.LurpStatus(full: true);
+            var json = McpToolText.Of(await tool.LurpStatus(full: true));
             using var doc = JsonDocument.Parse(json);
             var freshness = doc.RootElement.GetProperty("freshness");
             Assert.Equal("documents_only", freshness.GetProperty("scope").GetString());
@@ -138,13 +138,13 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var missing = await tool.LurpStatus();
+        var missing = McpToolText.Of(await tool.LurpStatus());
         using (var doc = JsonDocument.Parse(missing))
         {
             Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("freshness").GetProperty("full_check_error").ValueKind);
         }
 
-        var explicitFalse = await tool.LurpStatus(full: false);
+        var explicitFalse = McpToolText.Of(await tool.LurpStatus(full: false));
         using (var doc = JsonDocument.Parse(explicitFalse))
         {
             Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("freshness").GetProperty("full_check_error").ValueKind);
@@ -158,7 +158,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus();
+        var json = McpToolText.Of(await tool.LurpStatus());
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
         var freshness = doc.RootElement.GetProperty("freshness");
@@ -174,7 +174,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(snapshot_id: "mismatch"));
+        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex.Message);
     }
@@ -202,12 +202,12 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await RunFullIndexNoDeleteAsync(DbPath);
         // Now touch all files to make them look stale relative to previous pinned snapshot?
         // Instead we test the capping logic directly via the uncapped path:
-        var jsonCheap = await tool.LurpStatus(detail: false, max_documents: 10);
+        var jsonCheap = McpToolText.Of(await tool.LurpStatus(detail: false, max_documents: 10));
         using var docCheap = JsonDocument.Parse(jsonCheap);
         var sampleCheap = docCheap.RootElement.GetProperty("freshness").GetProperty("changed_documents_sample");
         Assert.True(sampleCheap.GetArrayLength() <= 10);
 
-        var jsonDetail = await tool.LurpStatus(detail: true);
+        var jsonDetail = McpToolText.Of(await tool.LurpStatus(detail: true));
         using var docDetail = JsonDocument.Parse(jsonDetail);
         // Detail should include a detail object
         Assert.True(docDetail.RootElement.TryGetProperty("detail", out var detailEl));
@@ -225,7 +225,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(full: true));
         using var doc = JsonDocument.Parse(json);
         var freshness = doc.RootElement.GetProperty("freshness");
         Assert.Equal("fresh", freshness.GetProperty("state").GetString());
@@ -234,7 +234,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var sample = freshness.GetProperty("changed_documents_sample");
         Assert.Equal(0, sample.GetArrayLength());
         // Also check that the fresh result has empty mismatches when detail requested
-        var jsonDetail = await tool.LurpStatus(detail: true, full: true);
+        var jsonDetail = McpToolText.Of(await tool.LurpStatus(detail: true, full: true));
         using var docDetail = JsonDocument.Parse(jsonDetail);
         var freshnessDetail = docDetail.RootElement.GetProperty("freshness");
         Assert.Equal("fresh", freshnessDetail.GetProperty("state").GetString());
@@ -249,8 +249,8 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var cheapJson = await tool.LurpStatus();
-        var fullJson = await tool.LurpStatus(full: true);
+        var cheapJson = McpToolText.Of(await tool.LurpStatus());
+        var fullJson = McpToolText.Of(await tool.LurpStatus(full: true));
         using var cheapDoc = JsonDocument.Parse(cheapJson);
         using var fullDoc = JsonDocument.Parse(fullJson);
         var cheapKeys = cheapDoc.RootElement.GetProperty("freshness").EnumerateObject().Select(p => p.Name).ToArray();
@@ -274,7 +274,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(full: true));
         using var doc = JsonDocument.Parse(json);
         var freshness = doc.RootElement.GetProperty("freshness");
         Assert.Equal("stale", freshness.GetProperty("state").GetString());
@@ -284,7 +284,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var samplePath = sample[0].GetString();
         Assert.Contains("Models.cs", samplePath);
         // Mismatches detail should contain one DocumentModified/Added entry
-        var jsonDetail = await tool.LurpStatus(detail: true, full: true);
+        var jsonDetail = McpToolText.Of(await tool.LurpStatus(detail: true, full: true));
         using var docDetail = JsonDocument.Parse(jsonDetail);
         var freshnessDetail = docDetail.RootElement.GetProperty("freshness");
         Assert.True(freshnessDetail.TryGetProperty("mismatches", out var mismatches));
@@ -321,7 +321,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(full: true));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal("fresh", doc.RootElement.GetProperty("freshness").GetProperty("state").GetString());
         Assert.Equal(0, doc.RootElement.GetProperty("freshness").GetProperty("changed_document_count").GetInt32());
@@ -342,7 +342,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         // Ensure mtime is newer than snapshot
         File.SetLastWriteTimeUtc(projFile, DateTime.UtcNow.AddSeconds(5));
 
-        var statusJson = await statusTool.LurpStatus();
+        var statusJson = McpToolText.Of(await statusTool.LurpStatus());
         using var statusDoc = JsonDocument.Parse(statusJson);
         var state = statusDoc.RootElement.GetProperty("freshness").GetProperty("state").GetString();
         // Could be stale or fresh depending on timing; at least ensure freshness present
@@ -355,7 +355,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         {
             docPath = store.GetDocumentVersionIdsByPath(snapshotId).Keys.First();
         }
-        var sourceJson = getSourceTool.LurpGetSource(document: docPath);
+        var sourceJson = McpToolText.Of(getSourceTool.LurpGetSource(document: docPath));
         using var sourceDoc = JsonDocument.Parse(sourceJson);
         Assert.True(sourceDoc.RootElement.TryGetProperty("source", out var srcEl));
         Assert.False(string.IsNullOrEmpty(srcEl.GetString()));
@@ -374,7 +374,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "freshness");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "freshness"));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("detail").ValueKind);
         // detail may be null or missing manifest — must not contain document_versions / identities
@@ -385,7 +385,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         }
 
         // omitted sections defaults to freshness as well
-        var jsonDefault = await tool.LurpStatus();
+        var jsonDefault = McpToolText.Of(await tool.LurpStatus());
         using var docDefault = JsonDocument.Parse(jsonDefault);
         if (docDefault.RootElement.TryGetProperty("detail", out var detail2) && detail2.ValueKind == JsonValueKind.Object)
         {
@@ -402,7 +402,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "manifest");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "manifest"));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("detail", out var detail));
         Assert.Equal(JsonValueKind.Object, detail.ValueKind);
@@ -428,7 +428,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "references", max_bytes: 400000);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "references", max_bytes: 400000));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("detail", out var detail));
         Assert.True(detail.TryGetProperty("manifest", out var manifest));
@@ -445,7 +445,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "all", max_bytes: 400000);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "all", max_bytes: 400000));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("detail", out var detail));
         Assert.True(detail.TryGetProperty("manifest", out var manifest));
@@ -463,11 +463,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var exFoo = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(sections: "foo"));
+        var exFoo = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(sections: "foo")));
         Assert.Equal(McpErrorCode.InvalidParams, exFoo.ErrorCode);
         Assert.Contains("sections: unknown value", exFoo.Message);
 
-        var exList = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(sections: "manifest,foo"));
+        var exList = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(sections: "manifest,foo")));
         Assert.Equal(McpErrorCode.InvalidParams, exList.ErrorCode);
         Assert.Contains("sections: unknown value", exList.Message);
     }
@@ -480,7 +480,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "documents", max_bytes: 400000);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "documents", max_bytes: 400000));
         using var doc = JsonDocument.Parse(json);
         var manifest = doc.RootElement.GetProperty("detail").GetProperty("manifest");
         Assert.True(manifest.TryGetProperty("document_versions", out var docVers));
@@ -495,7 +495,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "completeness,references", max_bytes: 400000);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "completeness,references", max_bytes: 400000));
         using var doc = JsonDocument.Parse(json);
         var manifest = doc.RootElement.GetProperty("detail").GetProperty("manifest");
         Assert.True(manifest.TryGetProperty("metadata_reference_identities", out var ids));
@@ -529,7 +529,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(max_documents: 5);
+        var json = McpToolText.Of(await tool.LurpStatus(max_documents: 5));
         using var doc = JsonDocument.Parse(json);
         var freshness = doc.RootElement.GetProperty("freshness");
         var sample = freshness.GetProperty("changed_documents_sample");
@@ -565,7 +565,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(sections: "manifest", max_mismatches: 3, full: true);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "manifest", max_mismatches: 3, full: true));
         using var doc = JsonDocument.Parse(json);
         var freshness = doc.RootElement.GetProperty("freshness");
         Assert.True(freshness.TryGetProperty("mismatches", out var mismatches));
@@ -586,7 +586,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "manifest");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "manifest"));
         using var doc = JsonDocument.Parse(json);
         var filters = doc.RootElement.GetProperty("detail").GetProperty("filters");
         Assert.Equal(40000, filters.GetProperty("max_bytes").GetInt32());
@@ -601,11 +601,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var exZero = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_bytes: 0));
+        var exZero = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_bytes: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, exZero.ErrorCode);
         Assert.Contains("max_bytes", exZero.Message);
 
-        var exHigh = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_bytes: 400001));
+        var exHigh = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_bytes: 400001)));
         Assert.Equal(McpErrorCode.InvalidParams, exHigh.ErrorCode);
         Assert.Contains("max_bytes", exHigh.Message);
     }
@@ -618,7 +618,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var unbounded = await tool.LurpStatus(sections: "all", max_bytes: 400000);
+        var unbounded = McpToolText.Of(await tool.LurpStatus(sections: "all", max_bytes: 400000));
         var l = Encoding.UTF8.GetByteCount(unbounded);
 
         // The response echoes detail.filters.max_bytes, so the cap's own width is part of the
@@ -629,7 +629,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         // whatever the clock does.
         const int ClockMargin = 8; // checked_at_utc: up to 7 fraction digits plus the dot
         var cap = l - 2 - ClockMargin;
-        var json = await tool.LurpStatus(sections: "all", max_bytes: cap);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "all", max_bytes: cap));
         Assert.True(Encoding.UTF8.GetByteCount(json) <= cap);
 
         using var doc = JsonDocument.Parse(json);
@@ -666,7 +666,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         // The full render names which parts exist; a tiny cap must remove every one it can.
-        var full = await tool.LurpStatus(sections: "all", max_bytes: 400000);
+        var full = McpToolText.Of(await tool.LurpStatus(sections: "all", max_bytes: 400000));
         using var fullDoc = JsonDocument.Parse(full);
         var fullManifest = fullDoc.RootElement.GetProperty("detail").GetProperty("manifest");
         var presentParts = new List<string>();
@@ -685,7 +685,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
                 presentParts.Add("completeness.binding_incompleteness_summary");
         }
 
-        var json = await tool.LurpStatus(sections: "all", max_bytes: 1000);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "all", max_bytes: 1000));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.GetProperty("truncated").GetBoolean());
         var detail = doc.RootElement.GetProperty("detail");
@@ -710,7 +710,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "freshness", max_bytes: 100);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "freshness", max_bytes: 100));
         using var doc = JsonDocument.Parse(json);
         Assert.False(doc.RootElement.GetProperty("truncated").GetBoolean());
         Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("document_freshness").ValueKind);
@@ -724,7 +724,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "references", projects: _statusProjProjects, max_bytes: 400000);
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "references", projects: _statusProjProjects, max_bytes: 400000));
         using var doc = JsonDocument.Parse(json);
         Assert.False(doc.RootElement.GetProperty("truncated").GetBoolean());
 
@@ -749,7 +749,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         var ex = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await tool.LurpStatus(sections: "manifest", projects: _unknownProjects));
+            McpToolText.Of(await tool.LurpStatus(sections: "manifest", projects: _unknownProjects)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("unknown project", ex.Message);
     }
@@ -763,7 +763,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         var ex = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await tool.LurpStatus(sections: "freshness", projects: _statusProjProjects));
+            McpToolText.Of(await tool.LurpStatus(sections: "freshness", projects: _statusProjProjects)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("manifest section", ex.Message);
     }
@@ -776,7 +776,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_documents: 501));
+        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_documents: 501)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("max_documents must be <= 500", ex.Message);
 
@@ -791,7 +791,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_mismatches: 501));
+        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_mismatches: 501)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("max_mismatches must be <= 500", ex.Message);
 
@@ -803,7 +803,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
     {
         IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
         await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"]);
-        using var result = JsonDocument.Parse(await new StatusTool(session).LurpStatus(documents: []));
+        using var result = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus(documents: [])));
         Assert.Equal(JsonValueKind.Null, result.RootElement.GetProperty("document_freshness").ValueKind);
     }
 
@@ -815,7 +815,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
         foreach (var documents in new[] { new[] { "Models.cs", "   " }, new[] { "" } })
         {
-            var error = await Assert.ThrowsAsync<McpProtocolException>(() => tool.LurpStatus(documents: documents));
+            var error = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(documents: documents)));
             Assert.Equal(McpErrorCode.InvalidParams, error.ErrorCode);
             Assert.Equal("documents contains an empty path.", error.Message);
         }
@@ -906,12 +906,12 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         var overLimit = Enumerable.Range(0, 501).Select(i => $"a{i}.cs").ToArray();
-        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(documents: overLimit));
+        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(documents: overLimit)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("documents length must be <= 500", ex.Message);
 
         var atLimit = Enumerable.Range(0, 500).Select(i => $"a{i}.cs").ToArray();
-        var json = await tool.LurpStatus(documents: atLimit);
+        var json = McpToolText.Of(await tool.LurpStatus(documents: atLimit));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(500, doc.RootElement.GetProperty("document_freshness").GetArrayLength());
     }
@@ -925,7 +925,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         var ex = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await tool.LurpStatus(sections: "freshness", projects: _statusProjProjects));
+            McpToolText.Of(await tool.LurpStatus(sections: "freshness", projects: _statusProjProjects)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("except freshness", ex.Message);
     }
@@ -938,7 +938,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(detail: true);
+        var json = McpToolText.Of(await tool.LurpStatus(detail: true));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("detail", out var detail));
         Assert.True(detail.TryGetProperty("manifest", out var manifest));
@@ -963,7 +963,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(detail: detail));
+        var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(detail: detail)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("detail: unsupported value", ex.Message);
     }
@@ -980,7 +980,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         {
             using var parsed = JsonDocument.Parse(text);
             var detail = parsed.RootElement.Clone();
-            var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(detail: detail));
+            var ex = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(detail: detail)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Contains("detail: unsupported value", ex.Message);
         }
@@ -997,7 +997,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         using var jsonOne = JsonDocument.Parse("1");
         foreach (var detail in new object?[] { true, "true", "TRUE", jsonOne.RootElement.Clone() })
         {
-            var json = await tool.LurpStatus(detail: detail);
+            var json = McpToolText.Of(await tool.LurpStatus(detail: detail));
             using var doc = JsonDocument.Parse(json);
             Assert.True(doc.RootElement.TryGetProperty("detail", out var detailEl));
             Assert.True(detailEl.TryGetProperty("manifest", out var manifest));
@@ -1007,7 +1007,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         using var jsonZero = JsonDocument.Parse("0");
         foreach (var detail in new object?[] { false, "false", "", jsonZero.RootElement.Clone(), null })
         {
-            var json = await tool.LurpStatus(detail: detail);
+            var json = McpToolText.Of(await tool.LurpStatus(detail: detail));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("detail").ValueKind);
         }
@@ -1022,11 +1022,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         var ex = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await tool.LurpStatus(detail: "foo", sections: "all"));
+            McpToolText.Of(await tool.LurpStatus(detail: "foo", sections: "all")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Contains("detail: unsupported value", ex.Message);
 
-        var json = await tool.LurpStatus(detail: true, sections: "freshness");
+        var json = McpToolText.Of(await tool.LurpStatus(detail: true, sections: "freshness"));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("detail").ValueKind);
     }
@@ -1039,11 +1039,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var ex0 = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_documents: 0));
+        var ex0 = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_documents: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, ex0.ErrorCode);
         Assert.Equal("max_documents must be a positive integer.", ex0.Message);
 
-        var exNeg = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_documents: -5));
+        var exNeg = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_documents: -5)));
         Assert.Equal(McpErrorCode.InvalidParams, exNeg.ErrorCode);
     }
 
@@ -1055,11 +1055,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var ex0 = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_mismatches: 0));
+        var ex0 = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_mismatches: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, ex0.ErrorCode);
         Assert.Equal("max_mismatches must be a positive integer.", ex0.Message);
 
-        var exNeg = await Assert.ThrowsAsync<McpProtocolException>(async () => await tool.LurpStatus(max_mismatches: -1));
+        var exNeg = await Assert.ThrowsAsync<McpProtocolException>(async () => McpToolText.Of(await tool.LurpStatus(max_mismatches: -1)));
         Assert.Equal(McpErrorCode.InvalidParams, exNeg.ErrorCode);
     }
 
@@ -1084,7 +1084,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(documents: new[] { docA, docB });
+        var json = McpToolText.Of(await tool.LurpStatus(documents: new[] { docA, docB }));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("document_freshness", out var freshnessArr));
         Assert.Equal(2, freshnessArr.GetArrayLength());
@@ -1118,7 +1118,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(documents: new[] { docA, docB });
+        var json = McpToolText.Of(await tool.LurpStatus(documents: new[] { docA, docB }));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("document_freshness", out var arr));
         Assert.Equal(2, arr.GetArrayLength());
@@ -1139,7 +1139,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
-        var json = await tool.LurpStatus(documents: new[] { docA, "NotExist/Fake.cs" });
+        var json = McpToolText.Of(await tool.LurpStatus(documents: new[] { docA, "NotExist/Fake.cs" }));
         using var doc = JsonDocument.Parse(json);
         Assert.True(doc.RootElement.TryGetProperty("document_freshness", out var arr));
         var dict = arr.EnumerateArray().ToDictionary(e => e.GetProperty("document").GetString()!, e => e.GetProperty("state").GetString()!);
@@ -1163,12 +1163,12 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
         var forward = docA;
         var backslash = docA.Replace("/", "\\");
-        var jsonForward = await tool.LurpStatus(documents: new[] { forward });
+        var jsonForward = McpToolText.Of(await tool.LurpStatus(documents: new[] { forward }));
         using var docF = JsonDocument.Parse(jsonForward);
         var stateF = docF.RootElement.GetProperty("document_freshness")[0].GetProperty("state").GetString();
         var docFieldF = docF.RootElement.GetProperty("document_freshness")[0].GetProperty("document").GetString();
 
-        var jsonBack = await tool.LurpStatus(documents: new[] { backslash });
+        var jsonBack = McpToolText.Of(await tool.LurpStatus(documents: new[] { backslash }));
         using var docB = JsonDocument.Parse(jsonBack);
         var stateB = docB.RootElement.GetProperty("document_freshness")[0].GetProperty("state").GetString();
         var docFieldB = docB.RootElement.GetProperty("document_freshness")[0].GetProperty("document").GetString();
@@ -1197,7 +1197,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var cheapArgs = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var cheapSession = McpSessionContext.Create(cheapArgs);
         var cheapTool = new StatusTool(cheapSession);
-        var cheapJson = await cheapTool.LurpStatus(documents: new[] { docA });
+        var cheapJson = McpToolText.Of(await cheapTool.LurpStatus(documents: new[] { docA }));
         using var cheapDoc = JsonDocument.Parse(cheapJson);
         var cheapDocState = cheapDoc.RootElement.GetProperty("document_freshness")[0].GetProperty("state").GetString();
 
@@ -1205,7 +1205,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var fullArgs = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var fullSession = McpSessionContext.Create(fullArgs);
         var fullTool = new StatusTool(fullSession);
-        var fullJson = await fullTool.LurpStatus(documents: new[] { docA }, full: true);
+        var fullJson = McpToolText.Of(await fullTool.LurpStatus(documents: new[] { docA }, full: true));
         using var fullDoc = JsonDocument.Parse(fullJson);
         var fullFreshness = fullDoc.RootElement.GetProperty("freshness");
         Assert.Equal("full", fullFreshness.GetProperty("scope").GetString());
@@ -1232,7 +1232,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
 
         string[] expectedKeys = ["database_path", "schema_version", "contract_version", "latest_snapshot_id",
             "manifest", "filters", "git_root", "solution_path", "error", "error_message", "note"];
-        using var healthy = JsonDocument.Parse(await tool.LurpStatus(sections: "manifest"));
+        using var healthy = JsonDocument.Parse(McpToolText.Of(await tool.LurpStatus(sections: "manifest")));
         var healthyDetail = healthy.RootElement.GetProperty("detail");
         Assert.Equal(expectedKeys, healthyDetail.EnumerateObject().Select(p => p.Name));
         Assert.Equal(latestId, healthyDetail.GetProperty("latest_snapshot_id").GetString());
@@ -1251,7 +1251,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
             command.ExecuteNonQuery();
         }
 
-        var json = await tool.LurpStatus(sections: "manifest");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "manifest"));
         using var doc = JsonDocument.Parse(json);
         var detail = doc.RootElement.GetProperty("detail");
 
@@ -1301,7 +1301,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "completeness");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "completeness"));
         using var doc = JsonDocument.Parse(json);
         var completeness = doc.RootElement
             .GetProperty("detail")
@@ -1322,7 +1322,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "manifest");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "manifest"));
         using var doc = JsonDocument.Parse(json);
         var completeness = doc.RootElement
             .GetProperty("detail")
@@ -1347,7 +1347,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var json = await tool.LurpStatus(sections: "all");
+        var json = McpToolText.Of(await tool.LurpStatus(sections: "all"));
         using var doc = JsonDocument.Parse(json);
         var completeness = doc.RootElement
             .GetProperty("detail")
@@ -1368,7 +1368,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         await using var session = McpSessionContext.Create(args);
         var tool = new StatusTool(session);
 
-        var jsonManifest = await tool.LurpStatus(sections: "manifest");
+        var jsonManifest = McpToolText.Of(await tool.LurpStatus(sections: "manifest"));
         using var docManifest = JsonDocument.Parse(jsonManifest);
         var manifestCompleteness = docManifest.RootElement
             .GetProperty("detail")
@@ -1377,7 +1377,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var manifestDetailArray = manifestCompleteness.GetProperty("binding_incompleteness");
         var manifestTotal = manifestCompleteness.GetProperty("binding_incompleteness_total").GetInt32();
 
-        var jsonCompleteness = await tool.LurpStatus(sections: "completeness");
+        var jsonCompleteness = McpToolText.Of(await tool.LurpStatus(sections: "completeness"));
         using var docCompleteness = JsonDocument.Parse(jsonCompleteness);
         var completenessCompleteness = docCompleteness.RootElement
             .GetProperty("detail")
@@ -1404,7 +1404,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         async Task<JsonDocument> GetStatusAsync(string sections) =>
-            JsonDocument.Parse(await tool.LurpStatus(sections: sections));
+            JsonDocument.Parse(McpToolText.Of(await tool.LurpStatus(sections: sections)));
 
         using (var equalDoc = await GetStatusAsync("manifest"))
         {
@@ -1443,7 +1443,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         }
 
         var unknownProject = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await tool.LurpStatus(sections: "manifest", projects: ["StatusProj2"]));
+            McpToolText.Of(await tool.LurpStatus(sections: "manifest", projects: ["StatusProj2"])));
         Assert.Contains("unknown project", unknownProject.Message);
 
         CreateProject("StatusProj3", new Dictionary<string, string>
@@ -1476,7 +1476,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
             Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
         }
 
-        using (var refreshDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh(ack: snapshotC)))
+        using (var refreshDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh(ack: snapshotC))))
         {
             Assert.Equal(snapshotA, refreshDoc.RootElement.GetProperty("old_snapshot_id").GetString());
             Assert.Equal(snapshotC, refreshDoc.RootElement.GetProperty("new_snapshot_id").GetString());

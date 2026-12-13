@@ -1,8 +1,8 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -20,7 +20,7 @@ internal sealed class RefreshTool
     [McpServerTool(Name = "lurp_refresh", Title = "Lurp Refresh", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(RefreshResponse))]
     [Description("Check for a newer snapshot and optionally advance the session pin. Without ack, changed and requires_ack indicate whether a newer snapshot is pending. To acknowledge, pass the new_snapshot_id from that response as ack. The server checks the database schema version on each call and keeps the pin in session memory. An accepted ack returns pinned=true, changed=false and requires_ack=false, even when the pin was already current. Compare old_snapshot_id and new_snapshot_id in the acknowledged response to see whether the pin moved.")]
-    public string LurpRefresh(
+    public CallToolResult LurpRefresh(
         string? ack = null,
         string? snapshot_id = null,
         CancellationToken cancellationToken = default) =>
@@ -40,7 +40,7 @@ internal sealed class RefreshTool
                 {
                     _session.InvalidateFreshnessCache();
                     var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, _session.GetFreshnessJsonBypassingCache(store, oldSnapshotId, cancellationToken: cancellationToken));
-                    return JsonSerializer.Serialize(response, LurpJsonOptions.Compact);
+                    return McpToolResult.Success(response);
                 }
 
                 if (!string.Equals(ack, latest, StringComparison.Ordinal))
@@ -52,7 +52,7 @@ internal sealed class RefreshTool
                     _session.InvalidateFreshnessCache();
 
                 var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, _session.GetFreshnessJsonBypassingCache(store, latest, cancellationToken: cancellationToken));
-                return JsonSerializer.Serialize(acknowledged, LurpJsonOptions.Compact);
+                return McpToolResult.Success(acknowledged);
             }
             catch (SqliteException)
             {

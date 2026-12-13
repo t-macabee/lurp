@@ -510,7 +510,7 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new NavigateTool(session);
-        var json = tool.LurpNavigate(file: "src/Core/Shapes.cs", line: 8);
+        var json = McpToolText.Of(tool.LurpNavigate(file: "src/Core/Shapes.cs", line: 8));
         using var doc = JsonDocument.Parse(json);
         var symbolId = doc.RootElement.GetProperty("target").GetProperty("symbol_id").GetString();
         Assert.NotNull(symbolId);
@@ -540,7 +540,7 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new FindSymbolTool(session);
-        var json = tool.LurpFindSymbol(symbol: "Core.Split");
+        var json = McpToolText.Of(tool.LurpFindSymbol(symbol: "Core.Split"));
         using var doc = JsonDocument.Parse(json);
         AssertSplitLocations(doc.RootElement);
     }
@@ -552,7 +552,7 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new GetSymbolTool(session);
-        var json = tool.LurpGetSymbol(symbol: "Core.Split");
+        var json = McpToolText.Of(tool.LurpGetSymbol(symbol: "Core.Split"));
         using var doc = JsonDocument.Parse(json);
         AssertSplitLocations(doc.RootElement);
     }

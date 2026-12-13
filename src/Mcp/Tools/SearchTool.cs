@@ -1,8 +1,8 @@
 using System.ComponentModel;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -20,7 +20,7 @@ internal sealed class SearchTool
     [McpServerTool(Name = "lurp_search", Title = "Lurp Search", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(SearchResponse))]
     [Description("Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
-    public string LurpSearch(
+    public CallToolResult LurpSearch(
         [McpRequired] string? query = null,
         string? type = null,
         string? kind = null,
@@ -77,7 +77,7 @@ internal sealed class SearchTool
 
             var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, combined.NextCursor, combined.Truncated);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }
 

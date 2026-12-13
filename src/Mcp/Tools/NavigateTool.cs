@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -19,7 +19,7 @@ internal sealed class NavigateTool
     [McpServerTool(Name = "lurp_navigate", Title = "Lurp Navigate", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(NavigateResponse))]
     [Description("Navigate to the declaration containing a file+line in the pinned snapshot. A null target is success when no declaration contains the line; an unknown document is an error.")]
-    public string LurpNavigate(
+    public CallToolResult LurpNavigate(
         [McpRequired] string? file = null,
         [McpRequired] int? line = null,
         bool? include_generated = null,
@@ -45,7 +45,7 @@ internal sealed class NavigateTool
 
             var envelope = new NavigateResponse(snapshotId, freshness, pinned: true, target);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }
 

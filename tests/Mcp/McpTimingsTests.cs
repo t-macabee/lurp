@@ -25,7 +25,7 @@ public sealed class McpTimingsTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
         var tool = new TimingsTool(session);
 
-        var json = tool.LurpTimings();
+        var json = McpToolText.Of(tool.LurpTimings());
         using var doc = JsonDocument.Parse(json);
 
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
@@ -73,7 +73,7 @@ public sealed class McpTimingsTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
         var tool = new TimingsTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpTimings(snapshot_id: "mismatch"));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpTimings(snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex.Message);
     }
@@ -86,7 +86,7 @@ public sealed class McpTimingsTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
         var tool = new TimingsTool(session);
 
-        var json = tool.LurpTimings(snapshot_id: snapshotId);
+        var json = McpToolText.Of(tool.LurpTimings(snapshot_id: snapshotId));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
     }
@@ -101,7 +101,7 @@ public sealed class McpTimingsTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
         var tool = new TimingsTool(session);
 
-        var json = tool.LurpTimings();
+        var json = McpToolText.Of(tool.LurpTimings());
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
         Assert.True(doc.RootElement.TryGetProperty("steps", out var stepsEl));

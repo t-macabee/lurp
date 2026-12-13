@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Mcp.Tools;
@@ -19,7 +19,7 @@ internal sealed class TimingsTool
     [McpServerTool(Name = "lurp_timings", Title = "Lurp Timings", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(TimingsResponse))]
     [Description("Show step-by-step timing data and snapshot metrics for the pinned snapshot.")]
-    public string LurpTimings(
+    public CallToolResult LurpTimings(
         string? snapshot_id = null,
         CancellationToken cancellationToken = default) =>
         _session.RunReadTool(snapshot_id, (store, snapshotId) =>
@@ -29,7 +29,7 @@ internal sealed class TimingsTool
 
             var envelope = new TimingsResponse(snapshotId, freshness, pinned: true, built.TotalMs, built.Steps, built.Metrics);
 
-            return JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
 }
 
