@@ -201,6 +201,19 @@ internal sealed class ProjectFacts
                TestFrameworks.IsTestProjectReferenceSet(simpleNames);
     }
 
+    internal List<string> GetTestAssemblyNames()
+    {
+        var names = new List<string>();
+        foreach (var assemblyName in _referenceSimpleNamesByAssemblyName.Keys)
+        {
+            if (IsTestProject(assemblyName))
+                names.Add(assemblyName);
+        }
+
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
+
     /// <summary>
     ///     The assembly name stored for <paramref name="projectName" />, or
     ///     <paramref name="projectName" /> when the project is unknown or the column is

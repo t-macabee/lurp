@@ -215,13 +215,10 @@ internal sealed class SearchIndexMaintenance
             fqn.Value = qualifiedName;
             docId.Value = commentId;
             kind.Value = kindName;
-            kindRank.Value = SymbolSearchNames.KindRank(kindName, IsAccessor(metadataJson, id));
+            kindRank.Value = SymbolSearchNames.KindRank(kindName, metadataJson, id);
             isTest.Value = isTestAssembly ? 1 : 0;
             symbolId.Value = id;
             insert.ExecuteNonQuery();
         }
     }
-
-    private static bool IsAccessor(string? metadataJson, string symbolId) =>
-        SymbolMetadata.GetString(SymbolMetadata.Parse(metadataJson, symbolId), SymbolMetadataKeys.AccessorKind) != null;
 }

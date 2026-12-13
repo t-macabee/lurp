@@ -29,6 +29,15 @@ internal static class SymbolSearchNames
         return ((arity >= 0 ? name[..arity] : name).ToString(), container.ToString());
     }
 
+    internal static string SimpleName(string docCommentId, string fqn) =>
+        FromDocCommentId(docCommentId, fqn).Name;
+
+    internal static bool IsAccessor(string? metadataJson, string symbolId) =>
+        SymbolMetadata.GetString(SymbolMetadata.Parse(metadataJson, symbolId), SymbolMetadataKeys.AccessorKind) != null;
+
+    internal static int KindRank(string kind, string? metadataJson, string symbolId) =>
+        KindRank(kind, IsAccessor(metadataJson, symbolId));
+
     internal static string Tokenize(string name)
     {
         var tokens = new StringBuilder(name.Length);

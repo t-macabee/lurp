@@ -2,6 +2,7 @@
 // Owns: symbol FTS/substring search, keyset pagination, and FQN resolution.
 // Must not contain: the other halves, or any Roslyn dependency.
 
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace Lurp.Storage;
@@ -43,6 +44,35 @@ internal sealed class SearchSymbolStore
         _connection.CreateFunction<string, string, bool>("lurp_symbol_name_equals",
             static (name, query) => string.Equals(name, query, StringComparison.OrdinalIgnoreCase),
             isDeterministic: true);
+        _connection.CreateFunction<string?, string?, string>("lurp_symbol_simple_name",
+            static (docCommentId, fqn) => SymbolSearchNames.SimpleName(docCommentId ?? string.Empty, fqn ?? string.Empty),
+            isDeterministic: true);
+        _connection.CreateFunction<string?, string?, string?, long>("lurp_symbol_kind_rank",
+            static (kind, metadataJson, symbolId) => SymbolSearchNames.KindRank(kind ?? string.Empty, metadataJson, symbolId ?? string.Empty),
+            isDeterministic: true);
+        _connection.CreateFunction<string?, string?, bool>("lurp_symbol_is_test",
+            static (assemblyIdentity, testAssembliesJson) => IsTestAssembly(assemblyIdentity, testAssembliesJson),
+            isDeterministic: true);
+    }
+
+    private static bool IsTestAssembly(string? assemblyIdentity, string? testAssembliesJson)
+    {
+        if (string.IsNullOrEmpty(assemblyIdentity) || string.IsNullOrEmpty(testAssembliesJson))
+            return false;
+
+        var simpleName = MetadataReferenceIdentity.SimpleName(assemblyIdentity);
+        using var document = JsonDocument.Parse(testAssembliesJson);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            return false;
+
+        foreach (var entry in document.RootElement.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String &&
+                string.Equals(entry.GetString(), simpleName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>Ranks each match once and pages by the same key across all four tiers.</summary>
@@ -67,7 +97,7 @@ internal sealed class SearchSymbolStore
         {
             using var command = _connection.CreateCommand();
             command.CommandText = NonIdentifierSql(includeGenerated, hasKind, cursor != null);
-            BindCommonParameters(command, snapshotId, term, limit + 1);
+            BindCommonParameters(command, snapshotId, term, (long)limit + 1);
             command.Parameters.AddWithValue("@nameQuery", nameQuery);
             command.Parameters.AddWithValue("@containerQuery", containerQuery);
             command.Parameters.AddWithValue("@exactQuery", exactQuery);
@@ -86,7 +116,7 @@ internal sealed class SearchSymbolStore
             using (var command = _connection.CreateCommand())
             {
                 command.CommandText = Tier12Sql(includeGenerated, hasKind, cursor != null);
-                BindCommonParameters(command, snapshotId, term, limit + 1);
+                BindCommonParameters(command, snapshotId, term, (long)limit + 1);
                 command.Parameters.AddWithValue("@nameQuery", nameQuery);
                 command.Parameters.AddWithValue("@exactQuery", exactQuery);
                 if (hasKind)
@@ -102,7 +132,8 @@ internal sealed class SearchSymbolStore
             // index. Name and exact matches are excluded so no row appears in two tiers.
             using var tail = _connection.CreateCommand();
             tail.CommandText = Tier34Sql(includeGenerated, hasKind, hasCursor: false);
-            BindCommonParameters(tail, snapshotId, term, limit - rows.Count + 1);
+            BindCommonParameters(tail, snapshotId, term, (long)limit - rows.Count + 1);
+            BindTestAssemblies(tail, snapshotId);
             tail.Parameters.AddWithValue("@nameQuery", nameQuery);
             tail.Parameters.AddWithValue("@containerQuery", containerQuery);
             tail.Parameters.AddWithValue("@exactQuery", exactQuery);
@@ -114,7 +145,8 @@ internal sealed class SearchSymbolStore
 
         using var cursorCommand = _connection.CreateCommand();
         cursorCommand.CommandText = Tier34Sql(includeGenerated, hasKind, hasCursor: true);
-        BindCommonParameters(cursorCommand, snapshotId, term, limit + 1);
+        BindCommonParameters(cursorCommand, snapshotId, term, (long)limit + 1);
+        BindTestAssemblies(cursorCommand, snapshotId);
         cursorCommand.Parameters.AddWithValue("@nameQuery", nameQuery);
         cursorCommand.Parameters.AddWithValue("@containerQuery", containerQuery);
         cursorCommand.Parameters.AddWithValue("@exactQuery", exactQuery);
@@ -218,37 +250,46 @@ internal sealed class SearchSymbolStore
 
     /// <summary>
     ///     Tiers 3 and 4 of a plain-identifier query: the substring and containing-name matches,
-    ///     with every name and exact match excluded so no row appears in two tiers. Tier 3 orders
-    ///     by name alone; only tier 4 uses the container-match rank. One owner: the plan test
-    ///     pins this text.
+    ///     driven from the requested snapshot's <c>snapshot_symbols</c> rows, with every name and
+    ///     exact match excluded so no row appears in two tiers. Tier 3 orders by name alone;
+    ///     only tier 4 uses the container-match rank. One owner: the plan test pins this text.
     /// </summary>
     internal static string Tier34Sql(bool includeGenerated, bool hasKind, bool hasCursor) => $"""
         WITH name_matches AS MATERIALIZED (
-            SELECT rowid FROM symbol_fts
+            SELECT symbol_id FROM symbol_fts
             WHERE symbol_fts MATCH @nameQuery AND snapshot_id = @snapshotId
         ),
         exact_matches AS MATERIALIZED (
-            SELECT rowid FROM symbol_fts
+            SELECT symbol_id FROM symbol_fts
             WHERE symbol_fts MATCH @exactQuery AND snapshot_id = @snapshotId
         ),
         container_matches AS MATERIALIZED (
-            SELECT rowid FROM symbol_fts
+            SELECT symbol_id FROM symbol_fts
             WHERE symbol_fts MATCH @containerQuery AND snapshot_id = @snapshotId
         ),
+        candidates AS MATERIALIZED (
+            SELECT s.symbol_id, ss.fqn, s.doc_comment_id, s.kind, s.assembly_identity, ss.metadata_json,
+                   c.symbol_id AS container_symbol_id
+            FROM snapshot_symbols AS ss
+            JOIN symbols AS s ON s.symbol_id = ss.symbol_id
+            LEFT JOIN container_matches AS c ON c.symbol_id = s.symbol_id
+            WHERE ss.snapshot_id = @snapshotId
+              AND ss.fqn IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM name_matches AS nm WHERE nm.symbol_id = s.symbol_id)
+              AND NOT EXISTS (SELECT 1 FROM exact_matches AS em WHERE em.symbol_id = s.symbol_id)
+            {(hasKind ? "AND s.kind = @kind" : "")}
+            {(includeGenerated ? "" : ExcludeGeneratedOrExternalClause("s.symbol_id"))}
+        ),
         ranked AS (
-            SELECT f.symbol_id, f.fqn, f.doc_comment_id, f.kind, f.is_test, f.kind_rank,
-                   CASE WHEN {TextCaseMatching.SqlFunctionName}(f.simple_name, @term) THEN 3 ELSE 4 END AS tier,
-                   CASE WHEN c.rowid IS NOT NULL THEN 0 ELSE 1 END AS token_rank
-            FROM symbol_fts AS f
-            LEFT JOIN container_matches AS c ON c.rowid = f.rowid
-            WHERE f.snapshot_id = @snapshotId
-              AND f.rowid NOT IN (SELECT rowid FROM name_matches)
-              AND f.rowid NOT IN (SELECT rowid FROM exact_matches)
-              AND ({TextCaseMatching.SqlFunctionName}(f.simple_name, @term)
-                   OR c.rowid IS NOT NULL
-                   OR {TextCaseMatching.SqlFunctionName}(f.fqn, @term))
-            {(hasKind ? "AND f.kind = @kind" : "")}
-            {(includeGenerated ? "" : ExcludeGeneratedOrExternalClause("f.symbol_id"))}
+            SELECT symbol_id, fqn, doc_comment_id, kind,
+                   lurp_symbol_is_test(assembly_identity, @testAssemblies) AS is_test,
+                   lurp_symbol_kind_rank(kind, metadata_json, symbol_id) AS kind_rank,
+                   CASE WHEN {TextCaseMatching.SqlFunctionName}(lurp_symbol_simple_name(doc_comment_id, fqn), @term) THEN 3 ELSE 4 END AS tier,
+                   CASE WHEN container_symbol_id IS NOT NULL THEN 0 ELSE 1 END AS token_rank
+            FROM candidates
+            WHERE {TextCaseMatching.SqlFunctionName}(lurp_symbol_simple_name(doc_comment_id, fqn), @term)
+               OR container_symbol_id IS NOT NULL
+               OR {TextCaseMatching.SqlFunctionName}(fqn, @term)
         )
         SELECT symbol_id, fqn, doc_comment_id, kind, tier, is_test, kind_rank,
                CASE WHEN tier = 4 THEN token_rank ELSE 0 END AS match_rank
@@ -266,11 +307,17 @@ internal sealed class SearchSymbolStore
             """
         : "";
 
-    private static void BindCommonParameters(SqliteCommand command, string snapshotId, string term, int fetchLimit)
+    private static void BindCommonParameters(SqliteCommand command, string snapshotId, string term, long fetchLimit)
     {
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         command.Parameters.AddWithValue("@term", term);
-        command.Parameters.AddWithValue("@limitPlusOne", (long)fetchLimit);
+        command.Parameters.AddWithValue("@limitPlusOne", fetchLimit);
+    }
+
+    private void BindTestAssemblies(SqliteCommand command, string snapshotId)
+    {
+        var projects = ProjectFacts.Load(_connection, snapshotId);
+        SqlIdList.Bind(command, "@testAssemblies", projects.GetTestAssemblyNames());
     }
 
     private static void BindCursor(SqliteCommand command, SearchCursor? cursor)
