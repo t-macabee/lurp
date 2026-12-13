@@ -203,6 +203,52 @@ restoring entries already removed, and public-surface references and the
 recovery reason are restamped before each fit check. At the irreducible
 floor — mandatory framing, the recovery reason, an unresolved explanation
 and required gap evidence — `estimated_tokens` reports the actual measure.
+Cancelling a request also stops reserve allocation, enforcement and artifact
+estimation, including for a gap capsule, instead of finishing a source trim
+that was already under way.
+
+### A warning that changes after a cut is shown in its updated form
+
+When a cut removed the last document behind a binding warning, the warning
+disappeared. When a cut removed only one of its documents — a binding warning
+covering three failures in two files, or a MediatR group covering two symbols
+— the capsule dropped the warning entirely and reported one omitted, even
+though the failures that remained still applied and the updated warning fit.
+The refresh compared the old warning with the new one by exact text, so any
+change to its count, project list or symbol group read as obsolete.
+
+Warnings and verification suggestions are now rebuilt from the entries
+eligible for the surviving scope, capped at the counts shown before the cut
+and re-bounded inside the same shared reserve. A warning that changed is
+shown in its updated form, `uncertainties_omitted` counts only the eligible
+warnings still not shown, and entries already removed for the budget are
+never restored.
+
+### Tied dispatch candidates order by their dispatch source
+
+Direct callees keep their call-site order, but dispatch candidates whose call
+sites tie — most visibly when neither site has a location — were ordered by
+the direct target's ID. A call to one interface member and a read of a
+property therefore ordered by the property's ID, not by the accessor that
+actually dispatches the read, and the wrong implementation could win a budget
+or page boundary (with the grade of the winning projection).
+
+Dispatch candidates now sort by call site, then by the actual dispatch source
+ID (the accessor for a property or event access), then by mapped candidate
+ID, with ordinal tie-breaks after that. The order does not depend on stored
+edge order or input order, in capsules and in tier pages alike.
+
+### Shortened non-tier sections state the larger-budget recovery
+
+A capsule cut only in a section no tier fetch can restore — incoming paths
+bounded to three, outgoing paths, semantic causes cut to ten, or the anchor
+source itself — recorded the cut but gave no recovery instruction, because
+the larger-budget guidance recognised only dropped sections. The recovery
+reason now covers shortened sections too, in words that say they were
+shortened rather than dropped (CLI `--content-budget`, MCP `content_budget`;
+the capsule text itself stays surface-neutral). The reason is charged before
+each fit check, including the final anchor cut, so a capsule never stops one
+cut early on a stale estimate or ends over budget on its own hint.
 
 ## Versions
 

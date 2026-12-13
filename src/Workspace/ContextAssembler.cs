@@ -137,12 +137,12 @@ internal sealed class ContextAssembler
         cancellationToken.ThrowIfCancellationRequested();
         uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
         cancellationToken.ThrowIfCancellationRequested();
-        CapsuleBudgetEnforcer.BoundReserveLists(capsule, nonTierReserve);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, nonTierReserve, cancellationToken);
 
         var anchorCoversSiblings = tiers.OfType<SurroundingSiblingsTierBuilder>().Any(static tier => tier.AnchorCoveredCount > 0);
-        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings, uncertaintyDetector);
+        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings, uncertaintyDetector, cancellationToken);
 
-        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, DeliveryFormat);
+        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, DeliveryFormat, cancellationToken);
 
         return capsule;
     }
@@ -561,11 +561,11 @@ internal sealed class ContextAssembler
                 [gapAnchor.SymbolId],
                 "location_gap",
                 $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index."));
-            CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500));
+            CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500), cancellationToken);
 
-            CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames);
+            CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames, cancellationToken: cancellationToken);
 
-            CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat);
+            CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat, cancellationToken);
 
             return gapCapsule;
         }

@@ -754,6 +754,122 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         }
     }
 
+    private static FakeCapsuleDeclarationStore TiedDispatchDeclarations(int itemSourceLength)
+    {
+        var source = new string('x', itemSourceLength);
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run", IndexedSymbolKind.Method, source);
+        declarations.Add(Id("M:Ns.Z.Run"), "Ns.Z.Run", IndexedSymbolKind.Method, source);
+        declarations.Add(Id("T:Ns.ZFace"), "Ns.ZFace", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.ZImpl.Run"), "Ns.ZImpl.Run", IndexedSymbolKind.Method, source);
+        declarations.Add(Id("T:Ns.ZImpl"), "Ns.ZImpl", IndexedSymbolKind.Type);
+        declarations.Add(Id("P:Ns.A.Value"), "Ns.A.Value", IndexedSymbolKind.Property, source);
+        declarations.Add(Id("M:Ns.A.get_Value"), "Ns.A.get_Value");
+        declarations.Add(Id("M:Ns.AImpl.get_Value"), "Ns.AImpl.get_Value", IndexedSymbolKind.Method, null,
+            """{"associated_symbol":"P:Ns.AImpl.Value"}""");
+        declarations.Add(Id("P:Ns.AImpl.Value"), "Ns.AImpl.Value", IndexedSymbolKind.Property, source);
+        declarations.SetAccessors(Id("P:Ns.A.Value"), [(Id("M:Ns.A.get_Value"), "get")]);
+        return declarations;
+    }
+
+    private static List<EdgeRecord> TiedDispatchEdges()
+    {
+        var anchor = Id("M:Ns.Anchor.Run");
+        var constraints = "[[\"" + Id("T:Ns.ZFace") + "\"]]";
+        return
+        [
+            Edge(anchor, Id("M:Ns.Z.Run"), nameof(EdgeKind.Calls), Provenance.CompilerProved, constraints: constraints),
+            Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.Reads), Provenance.CompilerProved),
+            Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
+            Edge(Id("T:Ns.ZFace"), Id("M:Ns.Z.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.ZImpl"), Id("M:Ns.ZImpl.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.ZImpl"), Id("T:Ns.ZFace"), nameof(EdgeKind.Implements), Provenance.CompilerProved),
+            Edge(Id("M:Ns.Z.Run"), Id("M:Ns.ZImpl.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            Edge(Id("M:Ns.A.get_Value"), Id("M:Ns.AImpl.get_Value"), nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved)
+        ];
+    }
+
+    private static string[] ExpectedTiedDispatch() =>
+    [
+        Id("M:Ns.Z.Run"), Id("P:Ns.A.Value"), Id("P:Ns.AImpl.Value"), Id("M:Ns.ZImpl.Run")
+    ];
+
+    [Fact]
+    public void DirectCallees_TiedDispatchSites_OrderByDispatchSource_BothInputOrders()
+    {
+        var declarations = TiedDispatchDeclarations(10);
+        foreach (var edges in new[] { TiedDispatchEdges(), TiedDispatchEdges().AsEnumerable().Reverse().ToList() })
+        {
+            var items = Build(new DirectCalleesTierBuilder(
+                TierContext(new FakeCapsuleEdgeStore(edges), declarations, Id("M:Ns.Anchor.Run"))));
+            Assert.Equal(ExpectedTiedDispatch(), items.Select(item => item.SymbolId).ToArray());
+            Assert.True(items[0].Direct == true && items[1].Direct == true);
+            Assert.True(items[2].Direct == false && items[3].Direct == false);
+        }
+    }
+
+    [Fact]
+    public void DirectCallees_TiedDispatch_BudgetBoundaryAndPagesKeepTheDispatchSourceWinner()
+    {
+        var declarations = TiedDispatchDeclarations(10);
+
+        var pages = Build(new DirectCalleesTierBuilder(
+            TierContext(new FakeCapsuleEdgeStore(TiedDispatchEdges()), declarations, Id("M:Ns.Anchor.Run"))));
+        var concatenated = pages.Skip(0).Take(2).Concat(pages.Skip(2).Take(2)).ToList();
+        Assert.Equal(ExpectedTiedDispatch(), concatenated.Select(item => item.SymbolId).ToArray());
+        Assert.Equal(concatenated.Count,
+            concatenated.Select(item => item.SymbolId).Distinct(StringComparer.Ordinal).Count());
+
+        var capsule = new ContextCapsule(new CapsuleAnchor(
+            Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run", nameof(IndexedSymbolKind.Method), string.Empty));
+        var builder = new DirectCalleesTierBuilder(
+            TierContext(new FakeCapsuleEdgeStore(TiedDispatchEdges().AsEnumerable().Reverse().ToList()),
+                declarations, Id("M:Ns.Anchor.Run")));
+        ContextBudgeter.Apply(capsule, [builder], 12, 0, new BindingObservation(false, false, false, false));
+        Assert.Equal(
+            [Id("M:Ns.Z.Run"), Id("P:Ns.A.Value"), Id("P:Ns.AImpl.Value")],
+            capsule.DirectCallees.Select(item => item.SymbolId).ToArray());
+    }
+
+    [Fact]
+    public void DirectCallees_SharedDispatchTarget_WinningGradeComesFromTheFirstDispatchSource()
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run");
+        declarations.Add(Id("M:Ns.Z.Run"), "Ns.Z.Run");
+        declarations.Add(Id("T:Ns.ZFace"), "Ns.ZFace", IndexedSymbolKind.Type);
+        declarations.Add(Id("M:Ns.Shared.Run"), "Ns.Shared.Run");
+        declarations.Add(Id("T:Ns.Shared"), "Ns.Shared", IndexedSymbolKind.Type);
+        declarations.Add(Id("P:Ns.A.Value"), "Ns.A.Value", IndexedSymbolKind.Property);
+        declarations.Add(Id("M:Ns.A.get_Value"), "Ns.A.get_Value");
+        declarations.Add(Id("M:Ns.Shared.get_Value"), "Ns.Shared.get_Value", IndexedSymbolKind.Method, null,
+            """{"associated_symbol":"M:Ns.Shared.Run"}""");
+        declarations.SetAccessors(Id("P:Ns.A.Value"), [(Id("M:Ns.A.get_Value"), "get")]);
+
+        var anchor = Id("M:Ns.Anchor.Run");
+        var constraints = "[[\"" + Id("T:Ns.ZFace") + "\"]]";
+        List<EdgeRecord> Edges() =>
+        [
+            Edge(anchor, Id("M:Ns.Z.Run"), nameof(EdgeKind.Calls), Provenance.CompilerProved, constraints: constraints),
+            Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.Reads), Provenance.CompilerProved),
+            Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
+            Edge(Id("T:Ns.Shared"), Id("M:Ns.Shared.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
+            Edge(Id("T:Ns.Shared"), Id("T:Ns.ZFace"), nameof(EdgeKind.Implements), Provenance.CompilerProved),
+            Edge(Id("M:Ns.Z.Run"), Id("M:Ns.Shared.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            Edge(Id("M:Ns.A.get_Value"), Id("M:Ns.Shared.get_Value"), nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved)
+        ];
+
+        foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
+        {
+            var items = Build(new DirectCalleesTierBuilder(
+                TierContext(new FakeCapsuleEdgeStore(edges), declarations, anchor)));
+            var shared = Assert.Single(items, item => item.SymbolId == Id("M:Ns.Shared.Run"));
+            Assert.Equal("global_implementation_relation", shared.Provenance);
+            Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, shared.Relationship);
+            Assert.False(shared.Direct);
+        }
+    }
+
     [Fact]
     public void RegisteredImplementations_ScopeIncomingBeforeOutgoing_EachGroupSorted()
     {

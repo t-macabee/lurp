@@ -516,7 +516,10 @@ with a site. Remaining ties sort ordinally by source and target ID.
   by call site (document path, then numeric start and end), with a missing site
   last, then by target ID, edge kind, provenance and source ID. The `MayDispatchTo` candidates
   come next. They sort by dispatch call site in that same site order, then by
-  dispatch source ID, then by candidate ID.
+  the actual dispatch source ID (the accessor for a property or event access,
+  not the member the access names), then by mapped candidate ID. Remaining
+  ties sort ordinally, so the first candidate for a shared target — and the
+  grade it carries — does not depend on stored edge order.
 - `registered_implementations`: each symbol of the anchor scope, followed by its
   declaring types in symbol-ID order. For each symbol, the sources of incoming
   `MayDispatchTo` and `Registers` edges come first. The targets of outgoing
@@ -615,8 +618,11 @@ fit (`omitted_tiers`, category `suggested_verification` or `uncertainties`,
 reason `budget_exhausted`). In the final pass the lists trim from their ends,
 verification first and then discretionary warnings (a leading `location_gap`
 is never trimmed). When a cut removes the items or paths behind a warning or
-a suggestion, both lists are recomputed for the surviving scope; entries
-already removed for the budget are not restored, and `uncertainties_omitted`
+a suggestion, both lists are rebuilt from the warnings and suggestions eligible
+for the surviving scope, capped at the counts shown before the cut and
+re-bounded inside the same shared reserve, so a warning whose count, project
+list or symbol group changed is shown in its updated form and entries already
+removed for the budget are not restored; `uncertainties_omitted`
 always counts the eligible warnings the capsule omitted. Enforcement stops at
 the first cut that fits, so a capsule that fits after an early bound keeps its
 later sections untouched. When only mandatory framing, the recovery reason,
@@ -656,7 +662,7 @@ the emitted capsule rather than the history of how it settled. Reasons:
 | `unresolved` | Lurp could not observe the relation. A gap capsule marks every tier this way. |
 | `depth_bounded` | Not examined. `second_degree_context` holds callers from depth two, so it needs `--max-hops` of two or more. At `--max-hops=1` the tier is not examined. It is not a proved absence and not a binding loss. |
 | `unmodeled_construct` | The tier is empty because an unmodeled registration form exists (see Declared boundaries). It is not proof that no relation exists. |
-| `summarized` | Present but bounded: only the first paths kept, causes cut to ten, or item source truncated at the per-item cap. |
+| `summarized` | Present but bounded: only the first paths kept, causes cut to ten, item source truncated at the per-item cap, or anchor source truncated. |
 | `budget_exhausted` | Bounded by budget. **With items still present in the section**, the included items are a complete greedy prefix of the tier in its relevance order. The source of a kept item can also be truncated at the per-item cap; the record stays `budget_exhausted` because items are still missing. **With no items**, the tier was fully omitted. |
 
 For contracts, direct callees and surrounding source, Lurp checks for binding
@@ -677,7 +683,10 @@ CLI flags, and it is retained even when budget pressure clears every other
 inclusion reason. The omitted tier itself is the `omitted_tiers` record for
 the category. Sections that no tier fetch serves state a larger content
 budget as their recovery there too (CLI `--content-budget`, MCP
-`content_budget`).
+`content_budget`). A section only shortened to fit — bounded paths, causes
+cut to ten, or a cut anchor — states the same larger-budget recovery in words
+that say it was shortened rather than dropped, and the recovery reason is
+charged in `estimated_tokens`, including when the anchor cut is the last cut.
 
 `depth_bounded` is recovered differently. Re-run with `--max-hops` of two or
 more. Fetching `second_degree_context` at the same hop limit returns the same

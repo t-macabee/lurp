@@ -36,6 +36,8 @@ internal sealed class UncertaintyDetector
         _cancellationToken = cancellationToken;
     }
 
+    internal CancellationToken CancellationToken => _cancellationToken;
+
     internal void PopulateUncertainties(ContextCapsule capsule, IEnumerable<AnnotationRecord> mediatRPatterns)
     {
         var neighborhood = BuildNeighborhood(capsule);

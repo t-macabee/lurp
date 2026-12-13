@@ -46,25 +46,37 @@ internal static class CapsuleBudgetEnforcer
     /// </param>
     internal static void Enforce(ContextCapsule capsule, int budget, IReadOnlyList<string> tierPriority,
         CapsuleAnnotationScope? annotations = null, bool anchorCoversSiblings = false,
-        UncertaintyDetector? detector = null)
+        UncertaintyDetector? detector = null, CancellationToken cancellationToken = default)
     {
+        void ThrowIfCancelled()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            detector?.CancellationToken.ThrowIfCancellationRequested();
+        }
+
+        var reserveTokens = Math.Min(Math.Max(0, budget) / 4, 500);
         var trimmer = new SectionTrimmer(capsule);
 
         bool Finalize(bool membershipChanged)
         {
+            ThrowIfCancelled();
             if (membershipChanged)
             {
                 annotations?.RetainConstraints(capsule);
                 if (detector != null)
-                    RefreshReserveLists(capsule, annotations, detector);
+                    RefreshReserveLists(capsule, annotations, detector, reserveTokens);
             }
 
+            ThrowIfCancelled();
             SettlePublicSurfaces(capsule);
             ComposeRecoveryInstruction(capsule, tierPriority);
+            ThrowIfCancelled();
             var estimate = Measure(capsule);
             capsule.EstimatedTokens = estimate;
             return estimate <= budget;
         }
+
+        ThrowIfCancelled();
 
         if (Finalize(membershipChanged: false))
             return;
@@ -97,6 +109,7 @@ internal static class CapsuleBudgetEnforcer
                 continue;
             for (var i = items.Count - 1; i >= 0; i--)
             {
+                ThrowIfCancelled();
                 var item = items[i];
                 if (item.Source == null || item.Source.Length <= MaxItemSourceChars)
                     continue;
@@ -109,6 +122,7 @@ internal static class CapsuleBudgetEnforcer
 
         while (trimmer.TrimNext() is { } trimmed)
         {
+            ThrowIfCancelled();
             RecordTruncation(capsule, trimmed.Entry);
             if (Finalize(trimmed.MembershipChanged))
                 return;
@@ -121,6 +135,7 @@ internal static class CapsuleBudgetEnforcer
                 continue;
             while (items.Count > 0)
             {
+                ThrowIfCancelled();
                 items.RemoveAt(items.Count - 1);
                 RecordTruncation(capsule, new TruncationEntry(name, "budget_exhausted"));
                 if (Finalize(membershipChanged: true))
@@ -128,44 +143,58 @@ internal static class CapsuleBudgetEnforcer
             }
         }
 
-        var allowed = AllowedAnchorChars(capsule, budget);
-        if (anchorCoversSiblings && capsule.Anchor.Source.Length > allowed)
+        ThrowIfCancelled();
+        var siblingsMarked = false;
+        var anchorRecorded = false;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            MarkSiblingsCut(capsule);
             ComposeRecoveryInstruction(capsule, tierPriority);
-            allowed = Math.Min(AllowedAnchorChars(capsule, budget), capsule.Anchor.Source.Length - 1);
+            var allowed = AllowedAnchorChars(capsule, budget);
+            var effectiveAllowed = siblingsMarked
+                ? Math.Min(allowed, capsule.Anchor.Source.Length - 1)
+                : allowed;
+            if (capsule.Anchor.Source.Length <= effectiveAllowed)
+                break;
+            if (!anchorRecorded)
+            {
+                if (anchorCoversSiblings && !siblingsMarked)
+                {
+                    MarkSiblingsCut(capsule);
+                    siblingsMarked = true;
+                }
+                RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
+                anchorRecorded = true;
+                continue;
+            }
+
+            BoundAnchorSourceToFit(capsule, effectiveAllowed);
+            break;
         }
 
-        if (BoundAnchorSourceToFit(capsule, allowed))
-            RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
+        ThrowIfCancelled();
         capsule.EstimatedTokens = Measure(capsule);
         if (capsule.EstimatedTokens > budget)
             RecordTruncation(capsule, new TruncationEntry("anchor", "budget_exhausted"));
         ComposeRecoveryInstruction(capsule, tierPriority);
+        ThrowIfCancelled();
         capsule.EstimatedTokens = Measure(capsule);
     }
 
     private static void RefreshReserveLists(ContextCapsule capsule, CapsuleAnnotationScope? annotations,
-        UncertaintyDetector detector)
+        UncertaintyDetector detector, int reserveTokens)
     {
+        var previousWarnings = capsule.Uncertainties.Count;
+        var previousVerification = capsule.SuggestedVerification.Count;
+
         var eligibleUncertainties = detector.ComputeUncertainties(capsule,
             annotations?.MediatRPatterns(capsule) ?? []);
-        var eligibleUncertaintyKeys = new HashSet<string>(
-            eligibleUncertainties.Select(UncertaintyKey), StringComparer.Ordinal);
-        capsule.Uncertainties.RemoveAll(entry => !eligibleUncertaintyKeys.Contains(UncertaintyKey(entry)));
-        capsule.UncertaintiesOmitted = Math.Max(0, eligibleUncertainties.Count - capsule.Uncertainties.Count);
-        SyncReserveRecord(capsule, "uncertainties", capsule.UncertaintiesOmitted > 0);
-
         var eligibleVerification = detector.ComputeSuggestedVerification(capsule);
-        var eligibleVerificationIds = new HashSet<string>(
-            eligibleVerification.Select(static entry => entry.TestId), StringComparer.Ordinal);
-        capsule.SuggestedVerification.RemoveAll(entry => !eligibleVerificationIds.Contains(entry.TestId));
-        SyncReserveRecord(capsule, "suggested_verification",
-            capsule.SuggestedVerification.Count < eligibleVerification.Count);
-    }
 
-    private static string UncertaintyKey(UncertaintyEntry entry) =>
-        string.Concat(entry.RelationshipKind, "\u0001", string.Join("\u0001", entry.SymbolIds), "\u0001", entry.Description);
+        var warningCandidates = eligibleUncertainties.Take(previousWarnings).ToList();
+        var verificationCandidates = eligibleVerification.Take(previousVerification).ToList();
+        ApplyReserveBounds(capsule, warningCandidates, verificationCandidates,
+            eligibleUncertainties.Count, eligibleVerification.Count, reserveTokens, detector.CancellationToken);
+    }
 
     private static void SyncReserveRecord(ContextCapsule capsule, string category, bool cut)
     {
@@ -189,13 +218,25 @@ internal static class CapsuleBudgetEnforcer
         }
     }
 
-    internal static void BoundReserveLists(ContextCapsule capsule, int reserveTokens)
+    internal static void BoundReserveLists(ContextCapsule capsule, int reserveTokens,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        ApplyReserveBounds(capsule, capsule.Uncertainties.ToList(), capsule.SuggestedVerification.ToList(),
+            capsule.Uncertainties.Count, capsule.SuggestedVerification.Count, reserveTokens, cancellationToken);
+    }
+
+    private static void ApplyReserveBounds(ContextCapsule capsule,
+        List<UncertaintyEntry> warningCandidates, List<VerificationSuggestion> verificationCandidates,
+        int eligibleWarnings, int eligibleVerification, int reserveTokens,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var totalAllowance = 3L * Math.Max(0, reserveTokens);
-        var warningMarginals = EntryMarginals(capsule.Uncertainties);
-        var verificationMarginals = EntryMarginals(capsule.SuggestedVerification);
-        var mandatoryFirst = capsule.Uncertainties.Count > 0
-            && string.Equals(capsule.Uncertainties[0].RelationshipKind, "location_gap", StringComparison.Ordinal);
+        var warningMarginals = EntryMarginals(warningCandidates);
+        var verificationMarginals = EntryMarginals(verificationCandidates);
+        var mandatoryFirst = warningCandidates.Count > 0
+            && string.Equals(warningCandidates[0].RelationshipKind, "location_gap", StringComparison.Ordinal);
 
         var warnings = Prefix(warningMarginals, (totalAllowance + 1) / 2, mandatoryFirst);
         var verification = Prefix(verificationMarginals, totalAllowance / 2, mandatoryFirst: false);
@@ -203,23 +244,15 @@ internal static class CapsuleBudgetEnforcer
         warnings = Extend(warningMarginals, warnings, ref unused);
         verification = Extend(verificationMarginals, verification, ref unused);
 
-        if (warnings.Kept < capsule.Uncertainties.Count)
-        {
-            capsule.UncertaintiesOmitted = capsule.Uncertainties.Count - warnings.Kept;
-            capsule.Uncertainties.RemoveRange(warnings.Kept, capsule.Uncertainties.Count - warnings.Kept);
-            RecordTruncation(capsule, new TruncationEntry("uncertainties", "budget_exhausted"));
-        }
-        else
-        {
-            capsule.UncertaintiesOmitted = 0;
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        capsule.Uncertainties.Clear();
+        capsule.Uncertainties.AddRange(warningCandidates.Take(warnings.Kept));
+        capsule.UncertaintiesOmitted = Math.Max(0, eligibleWarnings - warnings.Kept);
+        SyncReserveRecord(capsule, "uncertainties", capsule.UncertaintiesOmitted > 0);
 
-        if (verification.Kept < capsule.SuggestedVerification.Count)
-        {
-            capsule.SuggestedVerification.RemoveRange(
-                verification.Kept, capsule.SuggestedVerification.Count - verification.Kept);
-            RecordTruncation(capsule, new TruncationEntry("suggested_verification", "budget_exhausted"));
-        }
+        capsule.SuggestedVerification.Clear();
+        capsule.SuggestedVerification.AddRange(verificationCandidates.Take(verification.Kept));
+        SyncReserveRecord(capsule, "suggested_verification", verification.Kept < eligibleVerification);
     }
 
     private static long[] EntryMarginals<T>(IReadOnlyList<T> entries)
@@ -265,20 +298,22 @@ internal static class CapsuleBudgetEnforcer
     private static void ComposeRecoveryInstruction(ContextCapsule capsule, IReadOnlyList<string> tierPriority)
     {
         var fetchableOmitted = false;
-        var nonFetchableOmitted = false;
+        var droppedOmitted = false;
+        var shortenedOmitted = false;
         foreach (var entry in capsule.OmittedTiers)
-            switch (entry.Reason)
+        {
+            if (tierPriority.Contains(entry.Category, StringComparer.Ordinal))
             {
-                case "budget_exhausted" or "summarized"
-                    when tierPriority.Contains(entry.Category, StringComparer.Ordinal):
+                if (entry.Reason is "budget_exhausted" or "summarized")
                     fetchableOmitted = true;
-                    break;
-                case "budget_exhausted":
-                    nonFetchableOmitted = true;
-                    break;
             }
+            else if (entry.Reason == "budget_exhausted")
+                droppedOmitted = true;
+            else if (entry.Reason == "summarized")
+                shortenedOmitted = true;
+        }
 
-        if (!fetchableOmitted && !nonFetchableOmitted)
+        if (!fetchableOmitted && !droppedOmitted && !shortenedOmitted)
         {
             capsule.InclusionReasons.Remove("omitted_tiers_budget_exhausted");
             return;
@@ -287,8 +322,10 @@ internal static class CapsuleBudgetEnforcer
         var parts = new List<string>();
         if (fetchableOmitted)
             parts.Add("Fetch an omitted tier for this anchor on its own, unbudgeted, and follow next_cursor for further pages.");
-        if (nonFetchableOmitted)
+        if (droppedOmitted)
             parts.Add("Sections not served by a tier fetch were dropped to fit the budget; request a larger content budget to retain them.");
+        if (shortenedOmitted)
+            parts.Add("Some sections not served by a tier fetch were shortened to fit the budget; request a larger content budget to retain them in full.");
 
         capsule.InclusionReasons["omitted_tiers_budget_exhausted"] = string.Join(" ", parts);
     }
@@ -303,10 +340,12 @@ internal static class CapsuleBudgetEnforcer
     ///     residual error is one character, far below one token). The estimate
     ///     measures the capsule in the delivery format of the surface that emits it.
     /// </summary>
-    internal static void StampArtifactEstimate(ContextCapsule capsule, CapsuleDeliveryFormat format)
+    internal static void StampArtifactEstimate(ContextCapsule capsule, CapsuleDeliveryFormat format,
+        CancellationToken cancellationToken = default)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var estimate = ContextAssembler.EstimateTokens(ContextCapsuleJson.Serialize(capsule, format));
             if (estimate == capsule.EstimatedArtifactTokens)
                 return;

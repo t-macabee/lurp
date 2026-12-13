@@ -75,9 +75,50 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 CapsuleRelationship.DirectCallee, true);
         }
 
-        // Give direct callees priority when a dispatch projection reaches the same target.
+        var dispatchJobs = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,
+            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, EdgeRecord Candidate, string MappedId)>();
         foreach (var (access, source, isMemberAccess) in dispatchSites)
-            AddMayDispatchTargets(access, source, isMemberAccess);
+        {
+            context.ThrowIfCancellationRequested();
+            var receiverAlternatives = ReceiverTypeConstraints.Deserialize(access.ReceiverTypeConstraintsJson)
+                .Select(static alternative => alternative.AsReadOnly())
+                .ToList();
+            if (receiverAlternatives.Count == 0 && !isMemberAccess)
+                continue;
+            foreach (var candidate in context.GetMayDispatchEdges(source))
+                dispatchJobs.Add((access, source, isMemberAccess, receiverAlternatives, candidate,
+                    MappedCandidateId(candidate, isMemberAccess)));
+        }
+
+        dispatchJobs.Sort(static (left, right) =>
+        {
+            var comparison = ContextTierContext.CompareSites(left.Access, right.Access);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.DispatchSource, right.DispatchSource);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.MappedId, right.MappedId);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Candidate.Kind, right.Candidate.Kind);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Candidate.Provenance, right.Candidate.Provenance);
+            if (comparison != 0) return comparison;
+            comparison = ContextTierContext.CompareSites(left.Candidate, right.Candidate);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Candidate.TargetSymbolId, right.Candidate.TargetSymbolId);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Candidate.SourceSymbolId, right.Candidate.SourceSymbolId);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Access.TargetSymbolId, right.Access.TargetSymbolId);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Access.Kind, right.Access.Kind);
+            if (comparison != 0) return comparison;
+            comparison = StringComparer.Ordinal.Compare(left.Access.Provenance, right.Access.Provenance);
+            if (comparison != 0) return comparison;
+            return StringComparer.Ordinal.Compare(left.Access.SourceSymbolId, right.Access.SourceSymbolId);
+        });
+
+        foreach (var job in dispatchJobs)
+            AddMayDispatchTarget(job.Access, job.Candidate, job.ReceiverAlternatives, job.MappedId);
 
         return results;
 
@@ -94,78 +135,52 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
 
         string DisplayType(string typeId) => context.GetSymbolInfo(typeId)?.FullyQualifiedName ?? typeId;
 
-        void AddMayDispatchTargets(EdgeRecord callEdge, string dispatchSource, bool isMemberAccess)
+        string MappedCandidateId(EdgeRecord candidate, bool isMemberAccess)
+        {
+            if (!isMemberAccess)
+                return candidate.TargetSymbolId;
+            var associated = SymbolMetadata.GetString(context.GetSymbolMetadata(candidate.TargetSymbolId), SymbolMetadataKeys.AssociatedSymbol);
+            return associated is null
+                ? candidate.TargetSymbolId
+                : SymbolId.Compose(associated, SymbolId.Parse(candidate.TargetSymbolId).AssemblyIdentity);
+        }
+
+        void AddMayDispatchTarget(EdgeRecord callEdge, EdgeRecord edge,
+            IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, string targetId)
         {
             context.ThrowIfCancellationRequested();
-            var receiverAlternatives = ReceiverTypeConstraints.Deserialize(callEdge.ReceiverTypeConstraintsJson)
-                .Select(static alternative => alternative.AsReadOnly())
-                .ToList();
-            if (receiverAlternatives.Count == 0 && !isMemberAccess)
+            var target = SymbolId.Parse(edge.TargetSymbolId);
+            if (context.ProjectFacts is { } projects &&
+                !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity)) &&
+                projects.IsTestProject(MetadataReferenceIdentity.SimpleName(target.AssemblyIdentity)))
                 return;
-
-            string DispatchTargetId(EdgeRecord candidate)
+            string? witnessTypeId = null;
+            string? declaringTypeId = null;
+            if (receiverAlternatives.Count > 0)
             {
-                if (!isMemberAccess)
-                    return candidate.TargetSymbolId;
-                var associated = SymbolMetadata.GetString(context.GetSymbolMetadata(candidate.TargetSymbolId), SymbolMetadataKeys.AssociatedSymbol);
-                return associated is null
-                    ? candidate.TargetSymbolId
-                    : SymbolId.Compose(associated, SymbolId.Parse(candidate.TargetSymbolId).AssemblyIdentity);
+                var compatibility = context.EvaluateReceiverCompatibility(
+                    context.GetDeclaringTypeIds(edge.TargetSymbolId), receiverAlternatives,
+                    edge.Provenance == Provenance.Possible);
+                if (!compatibility.Accepted)
+                    return;
+                witnessTypeId = compatibility.WitnessTypeId;
+                declaringTypeId = compatibility.DeclaringTypeId;
             }
 
-            var candidates = context.GetMayDispatchEdges(dispatchSource).ToList();
-            candidates.Sort((left, right) =>
-            {
-                var comparison = StringComparer.Ordinal.Compare(DispatchTargetId(left), DispatchTargetId(right));
-                if (comparison != 0) return comparison;
-                comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
-                if (comparison != 0) return comparison;
-                comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
-                if (comparison != 0) return comparison;
-                comparison = ContextTierContext.CompareSites(left, right);
-                if (comparison != 0) return comparison;
-                comparison = StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
-                if (comparison != 0) return comparison;
-                return StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
-            });
-
-            foreach (var edge in candidates)
-            {
-                context.ThrowIfCancellationRequested();
-                var target = SymbolId.Parse(edge.TargetSymbolId);
-                if (context.ProjectFacts is { } projects &&
-                    !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity)) &&
-                    projects.IsTestProject(MetadataReferenceIdentity.SimpleName(target.AssemblyIdentity)))
-                    continue;
-                string? witnessTypeId = null;
-                string? declaringTypeId = null;
-                if (receiverAlternatives.Count > 0)
-                {
-                    var compatibility = context.EvaluateReceiverCompatibility(
-                        context.GetDeclaringTypeIds(edge.TargetSymbolId), receiverAlternatives,
-                        edge.Provenance == Provenance.Possible);
-                    if (!compatibility.Accepted)
-                        continue;
-                    witnessTypeId = compatibility.WitnessTypeId;
-                    declaringTypeId = compatibility.DeclaringTypeId;
-                }
-
-                var receiverEvidence = receiverAlternatives.Count > 0
-                    ? witnessTypeId == null
-                        ? " The containing type satisfies the call site's persisted static receiver-type constraints."
-                        : $" A subtype {DisplayType(witnessTypeId)} of the declaring type {DisplayType(declaringTypeId!)} satisfies the call site's persisted static receiver-type constraints, while the declaring type itself does not. This is conservative evidence that the implementation can be reached from the call, not proof that the runtime call selects it."
-                    : "";
-                var provenance = receiverAlternatives.Count > 0
-                    ? CapsuleProvenance.ReceiverFilteredDispatchCandidate
-                    : edge.Provenance == Provenance.CompilerProved
-                        ? CapsuleProvenance.GlobalImplementationRelation
-                        : Provenance.Possible;
-                var targetId = DispatchTargetId(edge);
-                AddItem(targetId, edge.Kind, provenance,
-                    $"The anchor reaches the interface or virtual member via {callEdge.Kind} ({callEdge.Provenance}). " +
-                    $"A MayDispatchTo edge ({edge.Provenance}) identifies this candidate implementation." + receiverEvidence,
-                    CapsuleRelationship.IndirectDispatchCandidate, false);
-            }
+            var receiverEvidence = receiverAlternatives.Count > 0
+                ? witnessTypeId == null
+                    ? " The containing type satisfies the call site's persisted static receiver-type constraints."
+                    : $" A subtype {DisplayType(witnessTypeId)} of the declaring type {DisplayType(declaringTypeId!)} satisfies the call site's persisted static receiver-type constraints, while the declaring type itself does not. This is conservative evidence that the implementation can be reached from the call, not proof that the runtime call selects it."
+                : "";
+            var provenance = receiverAlternatives.Count > 0
+                ? CapsuleProvenance.ReceiverFilteredDispatchCandidate
+                : edge.Provenance == Provenance.CompilerProved
+                    ? CapsuleProvenance.GlobalImplementationRelation
+                    : Provenance.Possible;
+            AddItem(targetId, edge.Kind, provenance,
+                $"The anchor reaches the interface or virtual member via {callEdge.Kind} ({callEdge.Provenance}). " +
+                $"A MayDispatchTo edge ({edge.Provenance}) identifies this candidate implementation." + receiverEvidence,
+                CapsuleRelationship.IndirectDispatchCandidate, false);
         }
     }
 

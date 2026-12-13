@@ -79,7 +79,7 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
 
         context.ThrowIfCancellationRequested();
         var spansBySymbol = context.DeclarationStore.GetDeclarationSourceSpans(context.SnapshotId,
-            siblings.Select(static sibling => sibling.SymbolId).Distinct(StringComparer.Ordinal), context.IncludeGenerated);
+            siblings.Select(static sibling => sibling.SymbolId), context.IncludeGenerated);
         foreach (var (symbolId, spans) in spansBySymbol)
             if (spans.Count > 0 && spans.All(span => anchorSpans.Any(span.IsInside)))
                 covered.Add(symbolId);

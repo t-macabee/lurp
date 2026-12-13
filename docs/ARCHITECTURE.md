@@ -324,7 +324,10 @@ nor a binding loss.
 Individual tiers can be fetched on their own. The capsule's recovery reason
 states this in surface-neutral terms (an omitted tier, this anchor,
 `next_cursor`); CLI flags appear only in CLI output, and non-tier sections
-name a larger content budget as their recovery. Source cuts keep surrogate
+name a larger content budget as their recovery — dropped sections as dropped,
+and sections only shortened (bounded paths, causes cut to ten, a cut anchor)
+as shortened. The recovery reason is charged before each fit check, including
+the last anchor cut. Source cuts keep surrogate
 pairs whole, and the truncation marker counts inside the per-item cap and
 inside the anchor allowance.
 
@@ -336,8 +339,11 @@ partial write. `UncertaintyDetector` fills `suggested_verification` and
 containers and the decimal digits of `uncertainties_omitted` included) and
 bounded inside the reserve; in the trim pass both lists trim from their ends
 (discretionary warnings only, never a leading `location_gap`), and a cut that
-changes membership recomputes both lists for the surviving scope without
-restoring entries already removed. `suggested_verification` groups distinct covering tests by unambiguous
+changes membership rebuilds both lists from the entries eligible for the
+surviving scope, capped at the counts shown before the cut and re-bounded
+inside the same shared reserve, without restoring entries already removed —
+so a warning whose count, projects or symbol group changed replaces its stale
+form instead of disappearing. `suggested_verification` groups distinct covering tests by unambiguous
 indexed project path: one test keeps its exact filter, one class keeps its
 class filter, and several classes keep one project command that names the
 project and the distinct test count; unknown or conflicting paths fall back
