@@ -14,29 +14,59 @@ internal sealed class TextSearchStore
     public TextSearchStore(SqliteConnection connection)
     {
         _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+        _connection.CreateFunction<byte[]?, byte[]?, long, long>(
+            "lurp_count_occurrences", CountOccurrences, isDeterministic: true);
+        _connection.CreateCollation("lurp_ordinal", string.CompareOrdinal);
     }
 
+    private const string ContentSql = """
+        SELECT dv.content, dv.line_starts
+        FROM document_versions dv
+        WHERE dv.document_version_id = @versionId;
+        """;
+
+    private static string GeneratedFilter(bool includeGenerated) => includeGenerated
+        ? ""
+        : GeneratedDocumentFilter.ExcludeGeneratedDocuments("dv.document_version_id");
+
+    private static string ContainsPredicate(bool ignoreCase) => ignoreCase
+        ? $" AND {TextCaseMatching.SqlFunctionName}(CAST(dv.content AS TEXT), @query)"
+        : " AND instr(CAST(dv.content AS TEXT), @query) > 0";
+
     /// <summary>
-    ///     The candidate query of <see cref="SearchTextPage" />. Case-sensitive uses instr;
-    ///     case-insensitive uses the registered OrdinalIgnoreCase SQLite function (D184.4).
-    ///     One owner: the plan tests pin this text.
+    ///     The candidate-key query of <see cref="SearchTextPage" />: narrow path and
+    ///     version keys in ordinal path order, without content. Case-sensitive uses
+    ///     instr; case-insensitive uses the registered OrdinalIgnoreCase SQLite
+    ///     function (D184.4). One owner: the plan tests pin this text.
     /// </summary>
-    internal static string CandidateSql(bool includeGenerated, bool ignoreCase)
+    internal static string CandidateKeysSql(bool includeGenerated, bool ignoreCase, bool hasCursor)
     {
-        var filter = includeGenerated
-            ? ""
-            : GeneratedDocumentFilter.ExcludeGeneratedDocuments("dv.document_version_id");
-        var contains = ignoreCase
-            ? $" AND {TextCaseMatching.SqlFunctionName}(CAST(dv.content AS TEXT), @query)"
-            : " AND instr(CAST(dv.content AS TEXT), @query) > 0";
+        var cursor = hasCursor
+            ? " AND d.relative_path COLLATE lurp_ordinal >= @cursorPath"
+            : "";
         return $"""
-            SELECT d.relative_path, dv.content, dv.line_starts, dv.document_version_id
+            SELECT d.relative_path, dv.document_version_id
             FROM snapshot_documents sd
             JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
             JOIN documents d ON d.document_id = dv.document_id
-            WHERE sd.snapshot_id = @snapshotId AND dv.content IS NOT NULL{filter}{contains};
+            WHERE sd.snapshot_id = @snapshotId AND dv.content IS NOT NULL{GeneratedFilter(includeGenerated)}{ContainsPredicate(ignoreCase)}{cursor}
+            ORDER BY d.relative_path COLLATE lurp_ordinal, dv.document_version_id COLLATE lurp_ordinal;
             """;
     }
+
+    /// <summary>
+    ///     The exact-match count query of <see cref="SearchTextPage" />: the same
+    ///     candidate predicate as <see cref="CandidateKeysSql" />, summed over
+    ///     non-overlapping occurrences by the registered count function. One owner:
+    ///     the plan tests pin this text.
+    /// </summary>
+    internal static string CountMatchesSql(bool includeGenerated, bool ignoreCase) => $"""
+        SELECT COALESCE(SUM(lurp_count_occurrences(CAST(dv.content AS BLOB), CAST(@query AS BLOB), @ignoreCase)), 0)
+        FROM snapshot_documents sd
+        JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
+        JOIN documents d ON d.document_id = dv.document_id
+        WHERE sd.snapshot_id = @snapshotId AND dv.content IS NOT NULL{GeneratedFilter(includeGenerated)}{ContainsPredicate(ignoreCase)};
+        """;
 
     public TextSearchPage SearchTextPage(string query, string snapshotId, int limit, bool includeGenerated, bool ignoreCase, TextSearchCursor? cursor)
     {
@@ -47,46 +77,56 @@ internal sealed class TextSearchStore
         cursor?.Validate(snapshotId, fingerprint);
 
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var totalCount = CountMatches(snapshotId, query, includeGenerated, ignoreCase);
+        var keys = ReadCandidateKeys(snapshotId, query, includeGenerated, ignoreCase, cursor);
 
-        // Fetch candidate documents that contain the literal. Push the literal containment
-        // into SQL to avoid fetching every document's content.
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = CandidateSql(includeGenerated, ignoreCase);
-
-        cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
-        cmd.Parameters.AddWithValue("@query", query);
-
-        var candidates = new List<(string Path, byte[] Bytes, int[] LineStarts, string DocumentVersionId)>();
-        using (var reader = cmd.ExecuteReader())
+        var results = new List<TextSearchResult>();
+        var hasMore = false;
+        foreach (var (path, documentVersionId) in keys)
         {
-            while (reader.Read())
-            {
-                var path = reader.GetString(0);
-                var bytes = (byte[])reader[1];
-                var lineStartsJson = reader.IsDBNull(2) ? null : reader.GetString(2);
-                var documentVersionId = reader.GetString(3);
-                var lineStarts = SourceLineMap.ParseLineStarts(lineStartsJson, documentVersionId)
-                    ?? throw new InvalidOperationException($"Missing line_starts for document version '{documentVersionId}'.");
-                candidates.Add((path, bytes, lineStarts, documentVersionId));
-            }
-        }
+            if (hasMore)
+                break;
 
-        // Order candidates by Ordinal path to match C# cursor comparisons (D184.5).
-        candidates.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
+            var (bytes, lineStartsJson) = ReadContent(documentVersionId);
+            if (bytes is null)
+                continue;
 
-        // Expand to per-occurrence results in deterministic order: path ascending, offset ascending.
-        var all = new List<TextSearchResult>();
-        foreach (var (path, bytes, lineStarts, documentVersionId) in candidates)
-        {
             var content = Encoding.UTF8.GetString(bytes);
-            var occs = FindOccurrences(content, query, comparison);
-            var charPos = 0;
+            var onCursorFile = cursor != null && string.Equals(path, cursor.LastDocumentPath, StringComparison.Ordinal);
+            int[]? lineStarts = null;
             var bytePos = 0;
-            foreach (var offset in occs)
+            var charPos = 0;
+            var accounted = false;
+            var enumerator = new OccurrenceEnumerator(content.AsSpan(), query.AsSpan(), comparison);
+            while (enumerator.MoveNext())
             {
-                bytePos += Encoding.UTF8.GetByteCount(content.AsSpan(charPos, offset - charPos));
-                charPos = offset;
+                var offset = enumerator.Current;
+                if (onCursorFile && offset <= cursor!.LastOffset)
+                    continue;
+
+                if (results.Count >= limit)
+                {
+                    hasMore = true;
+                    break;
+                }
+
+                if (lineStarts is null)
+                {
+                    lineStarts = SourceLineMap.ParseLineStarts(lineStartsJson, documentVersionId)
+                        ?? throw new InvalidOperationException($"Missing line_starts for document version '{documentVersionId}'.");
+                }
+
+                if (!accounted)
+                {
+                    bytePos = Encoding.UTF8.GetByteCount(content.AsSpan(0, offset));
+                    accounted = true;
+                }
+                else
+                {
+                    bytePos += Encoding.UTF8.GetByteCount(content.AsSpan(charPos, offset - charPos));
+                }
                 var startByteOffset = bytePos;
+                charPos = offset;
 
                 var endOffset = offset + query.Length;
                 bytePos += Encoding.UTF8.GetByteCount(content.AsSpan(charPos, endOffset - charPos));
@@ -102,60 +142,110 @@ internal sealed class TextSearchStore
                 var endColumn = SourceLineMap.Utf8Column(bytes, lineStarts[endLineIndex], endByteOffset);
 
                 var lineText = SourceLineMap.ExtractLineText(bytes, lineStarts, startLineIndex, documentVersionId);
-                all.Add(new TextSearchResult(path, startLine, startColumn, endLine, endColumn, lineText, offset));
+                results.Add(new TextSearchResult(path, startLine, startColumn, endLine, endColumn, lineText, offset));
             }
         }
-
-        // Keyset pagination: start at the first result strictly after the cursor key (D184.5).
-        var startIndex = 0;
-        if (cursor != null)
-        {
-            startIndex = all.Count;
-            for (var i = 0; i < all.Count; i++)
-            {
-                if (IsAfterCursor(all[i], cursor))
-                {
-                    startIndex = i;
-                    break;
-                }
-            }
-        }
-
-        var totalCount = all.Count;
-        var pageItems = all.Skip(startIndex).Take(limit + 1).ToList();
 
         string? nextCursor = null;
-        if (pageItems.Count > limit)
+        if (hasMore)
         {
-            pageItems.RemoveAt(pageItems.Count - 1);
-            var last = pageItems[^1];
+            var last = results[^1];
             nextCursor = new TextSearchCursor(snapshotId, fingerprint, last.DocumentPath, last.StartOffset).Encode();
         }
 
-        return new TextSearchPage(pageItems, nextCursor, totalCount);
+        return new TextSearchPage(results, nextCursor, totalCount);
     }
 
-    private static bool IsAfterCursor(TextSearchResult result, TextSearchCursor cursor)
+    private int CountMatches(string snapshotId, string query, bool includeGenerated, bool ignoreCase)
     {
-        var pathComparison = string.CompareOrdinal(result.DocumentPath, cursor.LastDocumentPath);
-        return pathComparison > 0 || (pathComparison == 0 && result.StartOffset > cursor.LastOffset);
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = CountMatchesSql(includeGenerated, ignoreCase);
+        cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
+        cmd.Parameters.AddWithValue("@query", query);
+        cmd.Parameters.AddWithValue("@ignoreCase", ignoreCase ? 1L : 0L);
+        return Convert.ToInt32(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static List<int> FindOccurrences(string content, string query, StringComparison comparison)
+    private List<(string Path, string DocumentVersionId)> ReadCandidateKeys(
+        string snapshotId, string query, bool includeGenerated, bool ignoreCase, TextSearchCursor? cursor)
     {
-        var offsets = new List<int>();
-        if (string.IsNullOrEmpty(query))
-            return offsets;
-        var idx = 0;
-        while (idx <= content.Length - query.Length)
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = CandidateKeysSql(includeGenerated, ignoreCase, cursor != null);
+        cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
+        cmd.Parameters.AddWithValue("@query", query);
+        if (cursor != null)
+            cmd.Parameters.AddWithValue("@cursorPath", cursor.LastDocumentPath);
+
+        var keys = new List<(string Path, string DocumentVersionId)>();
+        using (var reader = cmd.ExecuteReader())
         {
-            var found = content.IndexOf(query, idx, comparison);
-            if (found < 0)
-                break;
-            offsets.Add(found);
-            // Non-overlapping occurrences: resume after the matched span (D66).
-            idx = found + query.Length;
+            while (reader.Read())
+                keys.Add((reader.GetString(0), reader.GetString(1)));
         }
-        return offsets;
+        return keys;
+    }
+
+    private (byte[]? Bytes, string? LineStartsJson) ReadContent(string documentVersionId)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = ContentSql;
+        cmd.Parameters.AddWithValue("@versionId", documentVersionId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read())
+            return (null, null);
+        var bytes = reader.IsDBNull(0) ? null : (byte[])reader[0];
+        var lineStartsJson = reader.IsDBNull(1) ? null : reader.GetString(1);
+        return (bytes, lineStartsJson);
+    }
+
+    private static long CountOccurrences(byte[]? contentBytes, byte[]? queryBytes, long ignoreCase)
+    {
+        if (contentBytes is null || queryBytes is null || queryBytes.Length == 0)
+            return 0;
+
+        var content = Encoding.UTF8.GetString(contentBytes);
+        var query = Encoding.UTF8.GetString(queryBytes);
+        if (query.Length == 0)
+            return 0;
+
+        var comparison = ignoreCase != 0 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        long count = 0;
+        var enumerator = new OccurrenceEnumerator(content.AsSpan(), query.AsSpan(), comparison);
+        while (enumerator.MoveNext())
+            count++;
+        return count;
+    }
+
+    private ref struct OccurrenceEnumerator
+    {
+        private readonly ReadOnlySpan<char> _content;
+        private readonly ReadOnlySpan<char> _query;
+        private readonly StringComparison _comparison;
+        private int _index;
+
+        public OccurrenceEnumerator(ReadOnlySpan<char> content, ReadOnlySpan<char> query, StringComparison comparison)
+        {
+            _content = content;
+            _query = query;
+            _comparison = comparison;
+            _index = 0;
+            Current = -1;
+        }
+
+        public int Current { get; private set; }
+
+        public bool MoveNext()
+        {
+            if (_query.Length == 0 || _index > _content.Length - _query.Length)
+                return false;
+
+            var found = _content.Slice(_index).IndexOf(_query, _comparison);
+            if (found < 0)
+                return false;
+
+            Current = _index + found;
+            _index = Current + _query.Length;
+            return true;
+        }
     }
 }

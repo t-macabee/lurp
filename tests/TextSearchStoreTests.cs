@@ -219,4 +219,170 @@ public sealed class TextSearchStoreTests : IDisposable
         var bad = new TextSearchCursor(SnapshotId, "badfp", page1.Items[0].DocumentPath, page1.Items[0].StartOffset);
         Assert.Throws<ArgumentException>(() => _store.SearchTextPage("Newpassword1!", SnapshotId, 2, false, false, bad));
     }
+
+    private static void InsertDocWithLineStarts(SqliteConnection conn, string relPath, string content, string docId, string versionId, string lineStartsJson, string snapshotId)
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        using var cmd2 = conn.CreateCommand();
+        cmd2.CommandText = "INSERT OR IGNORE INTO documents (document_id, relative_path) VALUES (@did, @path);";
+        cmd2.Parameters.AddWithValue("@did", docId);
+        cmd2.Parameters.AddWithValue("@path", relPath);
+        cmd2.ExecuteNonQuery();
+        using var cmd3 = conn.CreateCommand();
+        cmd3.CommandText = "INSERT OR IGNORE INTO document_versions (document_version_id, document_id, content_hash, content, encoding, byte_count, line_starts, is_generated) VALUES (@vid, @did, @hash, @content, 'utf-8', @bc, @ls, 0);";
+        cmd3.Parameters.AddWithValue("@vid", versionId);
+        cmd3.Parameters.AddWithValue("@did", docId);
+        cmd3.Parameters.AddWithValue("@hash", hash);
+        cmd3.Parameters.AddWithValue("@content", bytes);
+        cmd3.Parameters.AddWithValue("@bc", bytes.Length);
+        cmd3.Parameters.AddWithValue("@ls", lineStartsJson);
+        cmd3.ExecuteNonQuery();
+        using var cmd4 = conn.CreateCommand();
+        cmd4.CommandText = "INSERT OR IGNORE INTO snapshot_documents (snapshot_id, document_version_id) VALUES (@sid, @vid);";
+        cmd4.Parameters.AddWithValue("@sid", snapshotId);
+        cmd4.Parameters.AddWithValue("@vid", versionId);
+        cmd4.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public void Grep_TwoFiles_PagingOneByOne_KeepsExactTotalPastEnd()
+    {
+        const string snap = "snap-grep-stream";
+        using (var conn = TestDatabase.Open(_dbPath))
+        {
+            using (var pragma = conn.CreateCommand()) { pragma.CommandText = "PRAGMA foreign_keys=OFF;"; pragma.ExecuteNonQuery(); }
+            InsertDoc(conn, "a/First.cs", "aaaa", "doc-first", "ver-first", snapshotId: snap);
+            InsertDoc(conn, "b/Second.cs", "aa", "doc-second", "ver-second", snapshotId: snap);
+        }
+
+        var walked = new List<(string Path, int Offset)>();
+        TextSearchCursor? cursor = null;
+        var pages = 0;
+        do
+        {
+            var page = _store.SearchTextPage("aa", snap, 1, includeGenerated: false, ignoreCase: false, cursor: cursor);
+            Assert.Equal(3, page.TotalCount);
+            walked.AddRange(page.Items.Select(i => (i.DocumentPath, i.StartOffset)));
+            cursor = page.NextCursor is null ? null : TextSearchCursor.TryDecode(page.NextCursor);
+            pages++;
+            Assert.True(pages <= 3);
+        } while (cursor is not null);
+
+        Assert.Equal([("a/First.cs", 0), ("a/First.cs", 2), ("b/Second.cs", 0)], walked);
+        Assert.Equal(3, pages);
+
+        var fingerprint = TextSearchCursor.ComputeFingerprint("aa", false, false);
+        var beyond = _store.SearchTextPage(
+            "aa", snap, 1, includeGenerated: false, ignoreCase: false,
+            new TextSearchCursor(snap, fingerprint, "b/Second.cs", 0));
+        Assert.Empty(beyond.Items);
+        Assert.Equal(3, beyond.TotalCount);
+        Assert.Null(beyond.NextCursor);
+    }
+
+    [Fact]
+    public void Grep_InvalidLineStartsBeyondReturnedPage_DoNotThrowUntilNeeded()
+    {
+        const string snap = "snap-grep-lazy-map";
+        using (var conn = TestDatabase.Open(_dbPath))
+        {
+            using (var pragma = conn.CreateCommand()) { pragma.CommandText = "PRAGMA foreign_keys=OFF;"; pragma.ExecuteNonQuery(); }
+            InsertDoc(conn, "a/Good.cs", "needle\n", "doc-good", "ver-good", snapshotId: snap);
+            InsertDocWithLineStarts(conn, "b/Bad.cs", "needle needle\n", "doc-bad", "ver-bad", "not-json", snap);
+        }
+
+        var page1 = _store.SearchTextPage("needle", snap, 1, includeGenerated: false, ignoreCase: false, cursor: null);
+        Assert.Equal(3, page1.TotalCount);
+        var first = Assert.Single(page1.Items);
+        Assert.Equal("a/Good.cs", first.DocumentPath);
+        Assert.NotNull(page1.NextCursor);
+
+        var cursor = TextSearchCursor.TryDecode(page1.NextCursor!);
+        Assert.NotNull(cursor);
+        Assert.Throws<InvalidOperationException>(() =>
+            _store.SearchTextPage("needle", snap, 1, includeGenerated: false, ignoreCase: false, cursor));
+    }
+
+    [Fact]
+    public void Grep_MatrixExactTotalsOffsetsAndOrdering()
+    {
+        const string snap = "snap-grep-matrix";
+        using (var conn = TestDatabase.Open(_dbPath))
+        {
+            using (var pragma = conn.CreateCommand()) { pragma.CommandText = "PRAGMA foreign_keys=OFF;"; pragma.ExecuteNonQuery(); }
+            InsertDoc(conn, "m/Multi.cs", "foo\nbar foo\nbar\n", "doc-multi", "ver-multi", snapshotId: snap);
+            InsertDoc(conn, "m/Emoji.cs", "\U0001F600 needle\nsecond needle\n", "doc-emoji", "ver-emoji", snapshotId: snap);
+            InsertDoc(conn, "m/Crlf.cs", "one\r\nneedle\r\nthree\r\n", "doc-crlf", "ver-crlf", snapshotId: snap);
+            InsertDoc(conn, "m/Count.cs", "count Count COUNT\n", "doc-count", "ver-count", snapshotId: snap);
+            InsertDoc(conn, "m/Gen.cs", "needle\n", "doc-genmatrix", "ver-genmatrix", isGenerated: true, snapshotId: snap);
+            InsertDoc(conn, "x/\U0001F600.cs", "needle\n", "doc-xemoji", "ver-xemoji", snapshotId: snap);
+            InsertDoc(conn, "x/\uFFFD.cs", "needle\n", "doc-xrepl", "ver-xrepl", snapshotId: snap);
+        }
+
+        var needle = _store.SearchTextPage("needle", snap, 50, includeGenerated: false, ignoreCase: false, cursor: null);
+        Assert.Equal(5, needle.TotalCount);
+        Assert.Equal(
+            [("m/Crlf.cs", 5), ("m/Emoji.cs", 3), ("m/Emoji.cs", 17), ("x/\U0001F600.cs", 0), ("x/\uFFFD.cs", 0)],
+            needle.Items.Select(i => (i.DocumentPath, i.StartOffset)).ToArray());
+
+        var crlf = Assert.Single(needle.Items, i => i.DocumentPath == "m/Crlf.cs");
+        Assert.Equal((2, 0, 2, 6), (crlf.StartLine, crlf.StartColumn, crlf.EndLine, crlf.EndColumn));
+        Assert.Equal("needle", crlf.LineText);
+
+        var emojiHits = needle.Items.Where(i => i.DocumentPath == "m/Emoji.cs").ToArray();
+        Assert.Equal(2, emojiHits.Length);
+        Assert.Equal((1, 3, 1, 9), (emojiHits[0].StartLine, emojiHits[0].StartColumn, emojiHits[0].EndLine, emojiHits[0].EndColumn));
+        Assert.Equal("\U0001F600 needle", emojiHits[0].LineText);
+        Assert.Equal((2, 7, 2, 13), (emojiHits[1].StartLine, emojiHits[1].StartColumn, emojiHits[1].EndLine, emojiHits[1].EndColumn));
+        Assert.Equal("second needle", emojiHits[1].LineText);
+
+        var withGenerated = _store.SearchTextPage("needle", snap, 50, includeGenerated: true, ignoreCase: false, cursor: null);
+        Assert.Equal(6, withGenerated.TotalCount);
+        Assert.Equal("m/Gen.cs", withGenerated.Items[3].DocumentPath);
+
+        var walked = new List<(string Path, int Offset)>();
+        TextSearchCursor? walkCursor = null;
+        do
+        {
+            var page = _store.SearchTextPage("needle", snap, 2, includeGenerated: false, ignoreCase: false, cursor: walkCursor);
+            Assert.Equal(5, page.TotalCount);
+            walked.AddRange(page.Items.Select(i => (i.DocumentPath, i.StartOffset)));
+            walkCursor = page.NextCursor is null ? null : TextSearchCursor.TryDecode(page.NextCursor);
+        } while (walkCursor is not null);
+        Assert.Equal(
+            [("m/Crlf.cs", 5), ("m/Emoji.cs", 3), ("m/Emoji.cs", 17), ("x/\U0001F600.cs", 0), ("x/\uFFFD.cs", 0)],
+            walked);
+
+        var multiline = _store.SearchTextPage("foo\nbar", snap, 50, includeGenerated: false, ignoreCase: false, cursor: null);
+        Assert.Equal(2, multiline.TotalCount);
+        Assert.Equal(
+            [(1, 0, 2, 3, 0), (2, 4, 3, 3, 8)],
+            multiline.Items.Select(i => (i.StartLine, i.StartColumn, i.EndLine, i.EndColumn, i.StartOffset)).ToArray());
+        Assert.Equal("foo", multiline.Items[0].LineText);
+        Assert.Equal("bar foo", multiline.Items[1].LineText);
+
+        var folded = _store.SearchTextPage("COUNT", snap, 50, includeGenerated: false, ignoreCase: true, cursor: null);
+        Assert.Equal(3, folded.TotalCount);
+        Assert.Equal([0, 6, 12], folded.Items.Select(i => i.StartOffset).ToArray());
+        Assert.All(folded.Items, i => Assert.Equal("m/Count.cs", i.DocumentPath));
+
+        var absent = _store.SearchTextPage("absent-needle", snap, 50, includeGenerated: false, ignoreCase: false, cursor: null);
+        Assert.Empty(absent.Items);
+        Assert.Equal(0, absent.TotalCount);
+        Assert.Null(absent.NextCursor);
+
+        var absentFolded = _store.SearchTextPage("ABSENT-NEEDLE", snap, 50, includeGenerated: false, ignoreCase: true, cursor: null);
+        Assert.Equal(0, absentFolded.TotalCount);
+
+        var emptyQuery = _store.SearchTextPage("", snap, 50, includeGenerated: false, ignoreCase: false, cursor: null);
+        Assert.Empty(emptyQuery.Items);
+        Assert.Equal(0, emptyQuery.TotalCount);
+        Assert.Null(emptyQuery.NextCursor);
+
+        var fingerprint = TextSearchCursor.ComputeFingerprint("needle", false, false);
+        Assert.Throws<ArgumentException>(() => _store.SearchTextPage(
+            "needle", snap, 5, includeGenerated: false, ignoreCase: false,
+            new TextSearchCursor("snap-grep-other", fingerprint, "m/Crlf.cs", 5)));
+    }
 }

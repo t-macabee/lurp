@@ -7,8 +7,9 @@ namespace Lurp.Tests;
 ///     The filter must use the covering index idx_document_versions_generated with and
 ///     without planner statistics, so the plan does not depend on the statistics. The SQL texts
 ///     are the stores' own <see cref="Lurp.Storage.SearchSourceStore.FtsMatchSql" />,
-///     <see cref="Lurp.Storage.SearchSourceStore.FallbackSql" /> and
-///     <see cref="Lurp.Storage.TextSearchStore.CandidateSql" />, so a change to a store query
+///     <see cref="Lurp.Storage.SearchSourceStore.FallbackSql" />,
+///     <see cref="Lurp.Storage.TextSearchStore.CandidateKeysSql" /> and
+///     <see cref="Lurp.Storage.TextSearchStore.CountMatchesSql" />, so a change to a store query
 ///     fails this test instead of pinning the old text.
 /// </summary>
 public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
@@ -19,8 +20,10 @@ public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
     // The fallback query of SearchSourceStore.SearchSource.
     private static readonly string FallbackQuerySql = Lurp.Storage.SearchSourceStore.FallbackSql(includeGenerated: false);
 
-    // The candidate query of TextSearchStore.SearchTextPage, case-sensitive.
-    private static readonly string GrepCandidateQuerySql = Lurp.Storage.TextSearchStore.CandidateSql(includeGenerated: false, ignoreCase: false);
+    // The candidate-key and count queries of TextSearchStore.SearchTextPage, case-sensitive.
+    private static readonly string GrepCandidateKeysQuerySql = Lurp.Storage.TextSearchStore.CandidateKeysSql(includeGenerated: false, ignoreCase: false, hasCursor: false);
+    private static readonly string GrepCandidateKeysCursorQuerySql = Lurp.Storage.TextSearchStore.CandidateKeysSql(includeGenerated: false, ignoreCase: false, hasCursor: true);
+    private static readonly string GrepCountQuerySql = Lurp.Storage.TextSearchStore.CountMatchesSql(includeGenerated: false, ignoreCase: false);
 
     [Fact]
     public async Task Plans_WithAndWithoutStatistics_UseCoveringGeneratedFilterIndex()
@@ -37,6 +40,7 @@ public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
     private static void AssertGeneratedFilterPlans(SqliteConnection connection, string snapshotId)
     {
         Lurp.Storage.TextCaseMatching.Register(connection);
+        _ = new Lurp.Storage.TextSearchStore(connection);
         const string covering = "COVERING INDEX idx_document_versions_generated (document_version_id=? AND is_generated=?)";
 
         var ftsPlan = QueryPlanFixture.Explain(connection, FtsMatchQuerySql, new Dictionary<string, object>
@@ -55,11 +59,27 @@ public sealed class SourceSearchQueryPlanTests : IntegrationTestBase
         });
         Assert.Contains(fallbackPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
 
-        var grepPlan = QueryPlanFixture.Explain(connection, GrepCandidateQuerySql, new Dictionary<string, object>
+        var grepPlan = QueryPlanFixture.Explain(connection, GrepCandidateKeysQuerySql, new Dictionary<string, object>
         {
             ["@snapshotId"] = snapshotId,
             ["@query"] = "Probe"
         });
         Assert.Contains(grepPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
+
+        var grepCursorPlan = QueryPlanFixture.Explain(connection, GrepCandidateKeysCursorQuerySql, new Dictionary<string, object>
+        {
+            ["@snapshotId"] = snapshotId,
+            ["@query"] = "Probe",
+            ["@cursorPath"] = "src"
+        });
+        Assert.Contains(grepCursorPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
+
+        var grepCountPlan = QueryPlanFixture.Explain(connection, GrepCountQuerySql, new Dictionary<string, object>
+        {
+            ["@snapshotId"] = snapshotId,
+            ["@query"] = "Probe",
+            ["@ignoreCase"] = 0L
+        });
+        Assert.Contains(grepCountPlan, detail => detail.Contains(covering, StringComparison.Ordinal));
     }
 }
