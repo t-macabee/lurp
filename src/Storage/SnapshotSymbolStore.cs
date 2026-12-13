@@ -133,8 +133,9 @@ internal sealed class SnapshotSymbolStore(SqliteConnection connection)
         command.ExecuteNonQuery();
     }
 
-    internal List<string> GetSymbolIdsInSnapshot(string snapshotId)
+    internal List<string> GetSymbolIdsInSnapshot(string snapshotId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.CommandText = """
             SELECT symbol_id
@@ -146,7 +147,12 @@ internal sealed class SnapshotSymbolStore(SqliteConnection connection)
 
         var results = new List<string>();
         using var reader = command.ExecuteReader();
-        while (reader.Read()) results.Add(reader.GetString(0));
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            results.Add(reader.GetString(0));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         return results;
     }
 

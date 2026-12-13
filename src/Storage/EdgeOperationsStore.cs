@@ -466,7 +466,7 @@ internal sealed class EdgeOperationsStore
         "source_document_path, source_start_line, source_start_column, source_end_line, " +
         "source_end_column, is_cross_generated, type_arguments_json, receiver_type_constraints_json";
 
-    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null)
+    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default)
     {
         using var command = _connection.CreateCommand();
         if (symbolId != null)
@@ -492,7 +492,7 @@ internal sealed class EdgeOperationsStore
 
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
 
-        return ReadEdgeRecords(command);
+        return ReadEdgeRecords(command, cancellationToken);
     }
 
     /// <summary>
@@ -512,13 +512,14 @@ internal sealed class EdgeOperationsStore
         ORDER BY edge_id;
         """;
 
-    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds)
+    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.CommandText = EdgesTouchingSymbolsSql();
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         SqlIdList.Bind(command, "@symbolIds", symbolIds);
-        return ReadEdgeRecords(command);
+        return ReadEdgeRecords(command, cancellationToken);
     }
 
     public int CountEdges(string snapshotId)
@@ -810,12 +811,17 @@ internal sealed class EdgeOperationsStore
         command.ExecuteNonQuery();
     }
 
-    private static List<EdgeRecord> ReadEdgeRecords(SqliteCommand command)
+    private static List<EdgeRecord> ReadEdgeRecords(SqliteCommand command, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var results = new List<EdgeRecord>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             results.Add(EdgeRecordReader.Read(reader, 0));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         return results;
     }
 

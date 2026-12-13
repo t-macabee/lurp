@@ -12,6 +12,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
     private readonly object _pinLock = new();
     private string _pinnedSnapshotId;
     private readonly SessionFreshnessCache _freshnessCache;
+    private readonly SessionDiffCache _diffCache = new();
 
     private readonly object _poolLock = new();
     private readonly SemaphoreSlim _readSlots = new(MaxPooledReadStores, MaxPooledReadStores);
@@ -295,6 +296,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
 
         _freshnessCache.Invalidate();
+        _diffCache.Invalidate();
         return retired;
     }
 
@@ -310,6 +312,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
 
         _freshnessCache.Invalidate();
+        _diffCache.Invalidate();
         candidate.DisposeReal();
         DisposeRealStores(retired);
     }
@@ -515,6 +518,43 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
     public void InvalidateFreshnessCache() => _freshnessCache.Invalidate();
 
+    internal void InvalidateDiffCache() => _diffCache.Invalidate();
+
+    internal CachedSemanticDiff GetCompleteDiff(SqliteIndexStore store, string fromSnapshotId, string toSnapshotId, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var fromStamp = ReadBuildStampOrThrow(store, fromSnapshotId);
+            var toStamp = ReadBuildStampOrThrow(store, toSnapshotId);
+            long generation;
+            lock (_poolLock)
+                generation = _readStoreGeneration;
+
+            var key = new DiffCacheKey(fromSnapshotId, toSnapshotId, fromStamp, toStamp, generation);
+            var result = _diffCache.GetOrCompute(key, () =>
+            {
+                var (changes, skippedComparisons) =
+                    new SemanticDiffer(store, store, store).ComputeDiff(fromSnapshotId, toSnapshotId, cancellationToken: cancellationToken);
+                return new CachedSemanticDiff(changes.ToArray(), skippedComparisons);
+            }, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            long currentGeneration;
+            lock (_poolLock)
+                currentGeneration = _readStoreGeneration;
+            if (currentGeneration == generation
+                && store.GetSnapshotBuildStamp(fromSnapshotId) == fromStamp
+                && store.GetSnapshotBuildStamp(toSnapshotId) == toStamp)
+                return result;
+        }
+    }
+
+    private static SnapshotBuildStamp ReadBuildStampOrThrow(SqliteIndexStore store, string snapshotId) =>
+        store.GetSnapshotBuildStamp(snapshotId)
+        ?? throw new McpProtocolException($"snapshot '{snapshotId}' not found.", McpErrorCode.InvalidParams);
+
     private void RequireCurrentSchemaVersionAndInvalidateFreshness(SqliteIndexStore store)
     {
         try
@@ -524,6 +564,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         catch (CliExitException)
         {
             InvalidateFreshnessCache();
+            _diffCache.Invalidate();
             throw;
         }
     }
@@ -601,6 +642,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
 
         _freshnessCache.Shutdown();
+        _diffCache.Shutdown();
         _admissionClosed.Cancel();
         lock (_poolLock)
             SignalDrainedLocked();

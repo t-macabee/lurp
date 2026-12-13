@@ -24,9 +24,9 @@ public interface IDeclarationStore
     string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated);
     string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated);
     List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false);
-    Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId);
-    Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds);
-    Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId);
+    Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default);
+    Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default);
+    Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default);
 
     void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId);
     void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds);

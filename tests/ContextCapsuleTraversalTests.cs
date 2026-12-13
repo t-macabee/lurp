@@ -1063,7 +1063,7 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
 
 internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<AnnotationRecord>? annotations = null) : IEdgeStore
 {
-    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null)
+    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default)
     {
         var filtered = edges.Where(edge => edge.SnapshotId == snapshotId);
         if (symbolId != null)
@@ -1089,7 +1089,7 @@ internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<Annotati
 
     public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) => annotations ?? [];
 
-    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds)
+    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
         var wanted = symbolIds.ToHashSet(StringComparer.Ordinal);
         return [.. edges.Where(edge => edge.SnapshotId == snapshotId &&
@@ -1149,11 +1149,11 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
     public List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false) =>
         _locations.GetValueOrDefault(symbolId) ?? [];
 
-    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId) => [];
+    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default) => [];
 
-    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds) => [];
+    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default) => [];
 
-    public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId) => [];
+    public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default) => [];
 
     public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) => throw new NotSupportedException();
 

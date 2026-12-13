@@ -471,10 +471,22 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _symbols!.DeleteSymbolTargetFrameworksBySymbolIds(snapshotId, symbolIds);
     }
 
-    public List<string> GetSymbolIdsInSnapshot(string snapshotId)
+    public List<string> GetSymbolIdsInSnapshot(string snapshotId, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _symbols!.GetSymbolIdsInSnapshot(snapshotId);
+        return _symbols!.GetSymbolIdsInSnapshot(snapshotId, cancellationToken);
+    }
+
+    internal SnapshotBuildStamp? GetSnapshotBuildStamp(string snapshotId)
+    {
+        EnsureOpen();
+        return _lifecycle!.GetSnapshotBuildStamp(snapshotId);
+    }
+
+    internal IDisposable BeginCancellationInterrupt(CancellationToken cancellationToken)
+    {
+        EnsureOpen();
+        return new SqliteInterruptScope(_connection!, cancellationToken);
     }
 
     public int CountSymbolsInSnapshot(string snapshotId)
@@ -605,22 +617,22 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetDeclarationLocations(symbolId, snapshotId, includeGenerated);
     }
 
-    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId)
+    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _declReader!.GetDocumentVersionIdsBySymbol(snapshotId);
+        return _declReader!.GetDocumentVersionIdsBySymbol(snapshotId, cancellationToken);
     }
 
-    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds)
+    public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _declReader!.GetDocumentVersionIdsBySymbol(snapshotId, symbolIds);
+        return _declReader!.GetDocumentVersionIdsBySymbol(snapshotId, symbolIds, cancellationToken);
     }
 
-    public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId)
+    public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _declReader!.GetSymbolDiffInfoBySymbol(snapshotId);
+        return _declReader!.GetSymbolDiffInfoBySymbol(snapshotId, cancellationToken);
     }
 
     public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId)
@@ -691,16 +703,16 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _annotations!.SaveUserAnnotation(snapshotId, symbolId, kind, value);
     }
 
-    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null)
+    public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _edgeOps!.GetEdges(snapshotId, symbolId);
+        return _edgeOps!.GetEdges(snapshotId, symbolId, cancellationToken);
     }
 
-    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds)
+    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _edgeOps!.GetEdgesTouchingSymbols(snapshotId, symbolIds);
+        return _edgeOps!.GetEdgesTouchingSymbols(snapshotId, symbolIds, cancellationToken);
     }
 
     public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
@@ -934,10 +946,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
 
     // ── Semantic diff reads ────────────────────────────────────────────
 
-    public IReadOnlyList<SymbolTransitionCandidate> LoadTransitionCandidates(string snapshotId, IReadOnlyCollection<string> symbolIds)
+    public IReadOnlyList<SymbolTransitionCandidate> LoadTransitionCandidates(string snapshotId, IReadOnlyCollection<string> symbolIds, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _declReader!.LoadTransitionCandidates(snapshotId, symbolIds);
+        return _declReader!.LoadTransitionCandidates(snapshotId, symbolIds, cancellationToken);
     }
 
     // ── ISemanticDiffStore ─────────────────────────────────────────────

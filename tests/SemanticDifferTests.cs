@@ -1,5 +1,6 @@
 using Lurp.Storage;
 using Lurp.Workspace;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -1373,6 +1374,174 @@ public sealed class SemanticDifferTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ComputeDiff_HandListedAcrossIntermediateSnapshot_ExactOrderIdsAndSkipped()
+    {
+        using var store = OpenStore();
+        const string a = "snap-hand-a";
+        const string b = "snap-hand-b";
+        const string c = "snap-hand-c";
+        CreateSnapshotWithDocument(store, a);
+        CreateSnapshotWithDocument(store, b);
+        CreateSnapshotWithDocument(store, c);
+
+        SymbolDeclaration Decl(string snapshotId, string symbolId, string metadataJson, int? sigS = 0, int? sigE = 5) =>
+            MakeDecl(docCommentId: SymbolId.Parse(symbolId).DocCommentId, assembly: "asm1", kind: IndexedSymbolKind.Method,
+                docVersionId: "doc-" + snapshotId + ":hash1", fullS: 0, fullE: 10, sigS: sigS, sigE: sigE,
+                bodyS: 6, bodyE: 10, nameS: 0, nameE: 5, metadataJson: metadataJson, symbolId: symbolId);
+
+        store.SaveDeclarations(a, [
+            Decl(a, "M:Ns.Unchanged|asm1", """{"signature":"void Unchanged()"}"""),
+            Decl(a, "M:Ns.Edited|asm1", """{"signature":"void Edited(int x)"}"""),
+            Decl(a, "M:Ns.Removed|asm1", """{"signature":"void Removed()"}"""),
+            Decl(a, "M:Ns.Uncomparable|asm1", """{"signature":"void Uncomparable()"}""")
+        ]);
+        store.SaveDeclarations(c, [
+            Decl(c, "M:Ns.Unchanged|asm1", """{"signature":"void Unchanged()"}"""),
+            Decl(c, "M:Ns.Edited|asm1", """{"signature":"void Edited(long x)"}"""),
+            Decl(c, "M:Ns.Added|asm1", """{"signature":"void Added()"}"""),
+            Decl(c, "M:Ns.Uncomparable|asm1", """{"signature":"void Uncomparable()"}""", sigS: null, sigE: null)
+        ]);
+
+        var differ = MakeDiffer(store);
+        var (changes, skipped) = differ.ComputeDiff(a, c);
+
+        Assert.Equal(1, skipped);
+        Assert.Equal(
+            [(ChangeType.SymbolAdded, "M:Ns.Added|asm1"),
+             (ChangeType.SignatureChanged, "M:Ns.Edited|asm1"),
+             (ChangeType.SymbolRemoved, "M:Ns.Removed|asm1"),
+             (ChangeType.ComparisonUnavailable, "M:Ns.Uncomparable|asm1")],
+            changes.Select(change => (change.ChangeType, change.SymbolId)).ToList());
+
+        const string editedDetail = """{"before":"void Edited(int x)","after":"void Edited(long x)"}""";
+        var edited = Assert.Single(changes, change => change.SymbolId == "M:Ns.Edited|asm1");
+        Assert.Equal(editedDetail, edited.DetailJson);
+        var payload = JsonSerializer.Serialize(new object?[] { a, c, ChangeType.SignatureChanged, "M:Ns.Edited|asm1", editedDetail, 0 });
+        var expectedId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+        Assert.Equal(expectedId, edited.ChangeId);
+    }
+
+    [Theory]
+    [InlineData("documentVersions")]
+    [InlineData("symbolInfo")]
+    [InlineData("source")]
+    public void ComputeDiff_CancelledDuringLoadingOrComparing_ThrowsAndCleanRetryMatchesBaseline(string cancelOn)
+    {
+        using var store = OpenStore();
+        SaveFastPathSnapshots(store);
+        SaveFastPathDeclarations(store);
+
+        var baselineDiffer = MakeDiffer(store);
+        var (baseline, baselineSkipped) = baselineDiffer.ComputeDiff(FastPathFromSnapshotId, FastPathToSnapshotId);
+        Assert.NotEmpty(baseline);
+
+        using var cts = new CancellationTokenSource();
+        var cancelling = new CancellingDeclarationStore(store, cts, cancelOn);
+        var differ = new SemanticDiffer(store, cancelling, store);
+
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            differ.ComputeDiff(FastPathFromSnapshotId, FastPathToSnapshotId, cancellationToken: cts.Token));
+
+        var (retry, retrySkipped) = new SemanticDiffer(store, store, store)
+            .ComputeDiff(FastPathFromSnapshotId, FastPathToSnapshotId);
+        Assert.Equal(baselineSkipped, retrySkipped);
+        Assert.Equal(
+            baseline.Select(change => (change.ChangeId, change.ChangeType, change.SymbolId, change.DetailJson)).ToList(),
+            retry.Select(change => (change.ChangeId, change.ChangeType, change.SymbolId, change.DetailJson)).ToList());
+    }
+
+    [Fact]
+    public void ComputeDiff_PreCancelledToken_ThrowsOnBothOverloads()
+    {
+        using var store = OpenStore();
+        SaveFastPathSnapshots(store);
+        SaveFastPathDeclarations(store);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var differ = MakeDiffer(store);
+
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            differ.ComputeDiff(FastPathFromSnapshotId, FastPathToSnapshotId, cancellationToken: cts.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            differ.ComputeDiff(FastPathFromSnapshotId, FastPathToSnapshotId,
+                new HashSet<string> { "M:Ns.SigEdit|asm1" }, cancellationToken: cts.Token));
+    }
+
+    private sealed class CancellingDeclarationStore(IDeclarationStore inner, CancellationTokenSource cts, string cancelOn) : IDeclarationStore
+    {
+        private void MaybeCancel(string phase)
+        {
+            if (phase == cancelOn)
+                cts.Cancel();
+        }
+
+        public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default)
+        {
+            var result = inner.GetDocumentVersionIdsBySymbol(snapshotId, cancellationToken);
+            MaybeCancel("documentVersions");
+            return result;
+        }
+
+        public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
+        {
+            var result = inner.GetDocumentVersionIdsBySymbol(snapshotId, symbolIds, cancellationToken);
+            MaybeCancel("documentVersions");
+            return result;
+        }
+
+        public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default)
+        {
+            var result = inner.GetSymbolDiffInfoBySymbol(snapshotId, cancellationToken);
+            MaybeCancel("symbolInfo");
+            return result;
+        }
+
+        public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
+        {
+            var result = inner.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
+            MaybeCancel("source");
+            return result;
+        }
+
+        public void SaveDeclarations(string snapshotId, IEnumerable<SymbolDeclaration> declarations) =>
+            inner.SaveDeclarations(snapshotId, declarations);
+
+        public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId) =>
+            inner.GetSymbolInfo(symbolId, snapshotId);
+
+        public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
+            inner.GetAccessorsForSymbol(snapshotId, associatedSymbolId);
+
+        public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
+            inner.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
+
+        public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated) =>
+            inner.GetDeclarationSourceSpans(snapshotId, symbolIds, includeGenerated);
+
+        public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated) =>
+            inner.GetContainingTypeSource(symbolId, snapshotId, includeGenerated);
+
+        public string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated) =>
+            inner.GetSurroundingLines(symbolId, snapshotId, contextLines, includeGenerated);
+
+        public List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false) =>
+            inner.GetDeclarationLocations(symbolId, snapshotId, includeGenerated);
+
+        public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) =>
+            inner.CopySnapshotDeclarations(fromSnapshotId, toSnapshotId);
+
+        public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
+            inner.DeleteSnapshotDeclarationsByDocumentVersionIds(snapshotId, documentVersionIds);
+
+        public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
+            inner.GetSymbolIdsByDocumentVersionIds(snapshotId, documentVersionIds);
+
+        public NavigationTarget? NavigateToLocation(string relativePath, int line, string snapshotId, bool includeGenerated = false) =>
+            inner.NavigateToLocation(relativePath, line, snapshotId, includeGenerated);
+    }
+
     private sealed class CountingDeclarationStore(IDeclarationStore inner, bool fastPathEnabled) : IDeclarationStore
     {
         private readonly Dictionary<string, int> _declarationLocationCalls = [];
@@ -1387,26 +1556,26 @@ public sealed class SemanticDifferTests : IDisposable
         public int DocumentVersionMapFullLoads { get; private set; }
         public int DocumentVersionMapScopedLoads { get; private set; }
 
-        public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId)
+        public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default)
         {
             DocumentVersionMapFullLoads++;
             return fastPathEnabled
-                ? inner.GetDocumentVersionIdsBySymbol(snapshotId)
+                ? inner.GetDocumentVersionIdsBySymbol(snapshotId, cancellationToken)
                 : new Dictionary<string, List<string>>(StringComparer.Ordinal);
         }
 
-        public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds)
+        public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
         {
             DocumentVersionMapScopedLoads++;
             return fastPathEnabled
-                ? inner.GetDocumentVersionIdsBySymbol(snapshotId, symbolIds)
+                ? inner.GetDocumentVersionIdsBySymbol(snapshotId, symbolIds, cancellationToken)
                 : new Dictionary<string, List<string>>(StringComparer.Ordinal);
         }
 
-        public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId)
+        public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default)
         {
             SymbolDiffInfoPreloads++;
-            return inner.GetSymbolDiffInfoBySymbol(snapshotId);
+            return inner.GetSymbolDiffInfoBySymbol(snapshotId, cancellationToken);
         }
 
         public void SaveDeclarations(string snapshotId, IEnumerable<SymbolDeclaration> declarations) =>

@@ -439,6 +439,35 @@ closes. A check that comes back `unknown`, fails or is cancelled is not
 kept. CLI reads and the MCP write tools check on every call, as before.
 No tool, parameter or output changes.
 
+### MCP diff pages reuse one complete computation, and cancelling stops it
+
+`lurp_diff` rebuilt the entire comparison for every page, so reading a large
+diff cost one full computation per page. The computation also had no
+cancellation: cancelling the MCP request did not stop the server-side work.
+
+An MCP session now keeps one complete diff result for an ordered pair of
+resolved snapshot IDs, keyed by that pair, each snapshot's build stamp and the
+read-store generation. Consecutive pages of the same pair, including
+concurrent requests, share that one computation; a request for another pair,
+including the reverse direction, replaces the entry and computes its own.
+Every request still validates that both snapshots are readable, resolves
+`latest` against the current session pin, and checks `limit` and `cursor`
+before the kept result is used, and the freshness value and `pinned` flag are
+still produced per request. The kept result drops when a snapshot is rebuilt
+or pruned, when the schema version fails, when the database file is replaced,
+and when the session closes. The stored stamps are read again before a result
+is kept, so a pair rebuilt during the computation is not published.
+
+Cancelling a diff request now stops the work. The token reaches both
+`ComputeDiff` paths, the bulk snapshot readers and every comparison loop, and
+a token cancel interrupts the running SQLite work on that connection alone.
+A cancelled computation publishes nothing, and the next request computes
+cleanly. A diff between snapshots that were never persisted as a pair (for
+example A to C with B in between) computes in full and reports its own
+`skipped_comparisons`, as before. The CLI `--mode=diff` and the index-time
+semantic diff keep their order, deterministic change IDs and skip accounting,
+and no output changes.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

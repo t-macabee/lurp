@@ -50,8 +50,9 @@ internal sealed class DiffTool
                 if (!RequestError.TryDecodeAndValidateCursor(cursor, toSnapshotId, fingerprint, "diff", out var offset, out var error))
                     throw new McpProtocolException(error!.FormatMcp(), McpErrorCode.InvalidParams);
 
-                var differ = new SemanticDiffer(store, store, store);
-                var (changes, skippedComparisons) = differ.ComputeDiff(fromSnapshotId, toSnapshotId);
+                var completeDiff = _session.GetCompleteDiff(store, fromSnapshotId, toSnapshotId, cancellationToken);
+                var changes = completeDiff.Changes;
+                var skippedComparisons = completeDiff.SkippedComparisons;
 
                 var freshnessStamp = _session.GetFreshness(store, toSnapshotId, cancellationToken);
                 var freshness = FreshnessJson.Cheap(freshnessStamp);
@@ -68,6 +69,7 @@ internal sealed class DiffTool
             catch (SqliteException)
             {
                 McpSessionContext.DiscardReadStore(store);
+                _session.InvalidateDiffCache();
                 HandlerBootstrap.RequireCurrentSchemaVersion(store);
                 throw;
             }

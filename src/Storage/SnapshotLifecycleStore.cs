@@ -5,6 +5,8 @@ using System.Text.Json;
 
 namespace Lurp.Storage;
 
+internal readonly record struct SnapshotBuildStamp(string SnapshotId, DateTime BuiltAtUtc, DateTime SelectedAtUtc);
+
 internal sealed class SnapshotLifecycleStore(SqliteConnection connection)
 {
     /// <summary>
@@ -553,6 +555,26 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             BuildStrategy = row.BuildStrategy,
             ConfigurationHash = row.ConfigurationHash
         };
+    }
+
+    internal SnapshotBuildStamp? GetSnapshotBuildStamp(string snapshotId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT snapshot_id, built_at_utc, selected_at_utc
+            FROM snapshots
+            WHERE snapshot_id = @snapshotId;
+            """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            return null;
+
+        var builtAtUtc = DateTime.Parse(reader.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        var selectedAtUtc = reader.IsDBNull(2)
+            ? builtAtUtc
+            : DateTime.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        return new SnapshotBuildStamp(reader.GetString(0), builtAtUtc, selectedAtUtc);
     }
 
     internal string? GetSnapshotGitRoot(string snapshotId)

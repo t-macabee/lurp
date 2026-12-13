@@ -462,7 +462,7 @@ public sealed class ImpactReachabilityTests
 
         public int IncomingEdgeQueryCount(string symbolId) => _incomingEdgeQueries.GetValueOrDefault(symbolId);
 
-        public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null)
+        public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default)
         {
             var filtered = edges.Where(e => e.SnapshotId == snapshotId);
             if (symbolId != null)
@@ -495,7 +495,7 @@ public sealed class ImpactReachabilityTests
             throw new NotSupportedException();
         }
 
-        public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds)
+        public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
         }
@@ -517,7 +517,7 @@ public sealed class ImpactReachabilityTests
             return [.. edges.Where(e => e.SnapshotId == snapshotId && e.TargetSymbolId == symbolId)];
         }
 
-        public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null)
+        public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
         }
@@ -534,7 +534,7 @@ public sealed class ImpactReachabilityTests
             throw new NotSupportedException();
         }
 
-        public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds)
+        public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
         }

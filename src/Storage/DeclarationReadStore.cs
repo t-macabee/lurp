@@ -347,8 +347,9 @@ internal sealed class DeclarationReadStore
         return results;
     }
 
-    internal Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId)
+    internal Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.CommandText = $"""
             SELECT d.symbol_id, d.document_version_id
@@ -358,7 +359,7 @@ internal sealed class DeclarationReadStore
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
 
-        return ReadDocumentVersionIdsBySymbol(command);
+        return ReadDocumentVersionIdsBySymbol(command, cancellationToken);
     }
 
     // The scoped form of the full map above: the same rows restricted to the listed symbols.
@@ -370,22 +371,25 @@ internal sealed class DeclarationReadStore
         ORDER BY d.symbol_id, d.document_version_id;
         """;
 
-    internal Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds)
+    internal Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.CommandText = DocumentVersionIdsBySymbolsSql();
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         SqlIdList.Bind(command, "@symbolIds", symbolIds);
 
-        return ReadDocumentVersionIdsBySymbol(command);
+        return ReadDocumentVersionIdsBySymbol(command, cancellationToken);
     }
 
-    private static Dictionary<string, List<string>> ReadDocumentVersionIdsBySymbol(SqliteCommand command)
+    private static Dictionary<string, List<string>> ReadDocumentVersionIdsBySymbol(SqliteCommand command, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var symbolId = reader.GetString(0);
             if (!result.TryGetValue(symbolId, out var documentVersionIds))
             {
@@ -401,8 +405,9 @@ internal sealed class DeclarationReadStore
         return result;
     }
 
-    internal Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId)
+    internal Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.CommandText = """
             SELECT s.symbol_id, s.doc_comment_id, ss.fqn, ss.metadata_json
@@ -416,6 +421,7 @@ internal sealed class DeclarationReadStore
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             result.Add(reader.GetString(0), new SymbolDiffInfo(
                 reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
@@ -481,8 +487,10 @@ internal sealed class DeclarationReadStore
 
     internal IReadOnlyList<SymbolTransitionCandidate> LoadTransitionCandidates(
         string snapshotId,
-        IReadOnlyCollection<string> symbolIds)
+        IReadOnlyCollection<string> symbolIds,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (symbolIds.Count == 0)
             return [];
 
@@ -513,6 +521,7 @@ internal sealed class DeclarationReadStore
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var symbolId = reader.GetString(0);
             var kindStr = reader.GetString(1);
             var assemblyIdentity = reader.GetString(2);
@@ -570,6 +579,7 @@ internal sealed class DeclarationReadStore
         var results = new List<SymbolTransitionCandidate>();
         foreach (var symbolId in symbolIds.OrderBy(id => id, StringComparer.Ordinal))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!symbolMeta.TryGetValue(symbolId, out var meta))
                 continue;
             if (!declarationsBySymbol.TryGetValue(symbolId, out var decls) || decls.Count == 0)

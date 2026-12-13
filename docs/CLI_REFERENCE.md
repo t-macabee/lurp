@@ -409,6 +409,15 @@ MCP `lurp_diff` accepts `"latest"` for either snapshot. It returns up to 100
 changes per page by default. Use `limit` to set the page size. Pass
 `next_cursor` as `cursor` to get the next page.
 
+An MCP session computes the complete diff once for an ordered snapshot pair and
+reuses it for the following pages of that pair. The reverse pair is a different
+diff and computes on its own. A rebuilt or pruned snapshot, a schema change, or
+a session close drops the reused result, so the next request computes again.
+Each request still checks that both snapshots are readable and validates
+`limit` and `cursor`, and each page still carries a current freshness value.
+Cancelling a request stops the computation; no partial result is kept. The CLI
+mode computes the diff on each call, as before.
+
 ---
 
 ### `--mode=impact`
