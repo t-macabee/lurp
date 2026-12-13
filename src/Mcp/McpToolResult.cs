@@ -1,16 +1,30 @@
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace Lurp.Mcp;
 
 internal static class McpToolResult
 {
-    internal static CallToolResult Success<T>(T payload) =>
-        Success(JsonSerializer.SerializeToElement(payload, LurpJsonOptions.Compact));
+    internal static CallToolResult Success<T>(T payload, int? maxBytes = null) =>
+        Success(JsonSerializer.SerializeToElement(payload, LurpJsonOptions.Compact), maxBytes);
 
-    internal static CallToolResult Success(JsonElement structuredContent) => new()
+    internal static CallToolResult Success(JsonElement structuredContent, int? maxBytes = null)
     {
-        Content = [new TextContentBlock { Text = structuredContent.GetRawText() }],
-        StructuredContent = structuredContent
-    };
+        var text = structuredContent.GetRawText();
+        if (maxBytes.HasValue)
+        {
+            var bytes = PageByteCap.Utf8Bytes(text);
+            if (bytes > maxBytes.Value)
+                throw new McpProtocolException(
+                    $"max_bytes: the payload is {bytes} UTF-8 bytes, over the {maxBytes.Value}-byte ceiling. Narrow the scope or raise max_bytes.",
+                    McpErrorCode.InvalidParams);
+        }
+
+        return new()
+        {
+            Content = [new TextContentBlock { Text = text }],
+            StructuredContent = structuredContent
+        };
+    }
 }

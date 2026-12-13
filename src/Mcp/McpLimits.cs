@@ -48,6 +48,9 @@ internal static class McpLimits
     [Description("`max_bytes` on `lurp_status` (UTF-8 bytes)")]
     public const int MaxStatusBytes = 400_000;
 
+    [Description("`max_bytes` on every read tool except `lurp_status` (UTF-8 bytes)")]
+    public const int MaxPayloadBytes = 400_000;
+
     /// <summary>
     ///     Uses the default when no value is supplied and validates the resolved value
     ///     against the inclusive range from 1 to <paramref name="max" />.
@@ -60,6 +63,17 @@ internal static class McpLimits
 
         RequireAtMost(resolved, max, name);
         return resolved;
+    }
+
+    public static int? RequireOptionalPositiveAtMost(int? value, int max, string name)
+    {
+        if (value == null)
+            return null;
+        if (value.Value < 1)
+            throw new McpProtocolException($"{name} must be a positive integer.", McpErrorCode.InvalidParams);
+
+        RequireAtMost(value, max, name);
+        return value;
     }
 
     /// <summary>

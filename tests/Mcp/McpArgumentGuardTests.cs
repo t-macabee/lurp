@@ -79,6 +79,11 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     [InlineData("lurp_impact", """{"symbol":"Demo.Foo.Bar","provenance":[null]}""", "provenance[0]", "a string")]
     [InlineData("lurp_status", """{"projects":[null],"sections":"manifest"}""", "projects[0]", "a string")]
     [InlineData("lurp_context", """{"symbol":"Demo.Foo.Bar","affected_project":[null]}""", "affected_project[0]", "a string")]
+    [InlineData("lurp_search", """{"query":"Foo","max_bytes":"100"}""", "max_bytes", "an integer")]
+    [InlineData("lurp_context", """{"symbol":"Demo.Foo.Bar","max_bytes":1.5}""", "max_bytes", "an integer")]
+    [InlineData("lurp_refresh", """{"max_bytes":2147483648}""", "max_bytes", "an integer")]
+    [InlineData("lurp_diagnostics", """{"max_bytes":true}""", "max_bytes", "an integer")]
+    [InlineData("lurp_timings", """{"max_bytes":1.0}""", "max_bytes", "an integer")]
     public async Task Serve_WrongArgumentType_ReturnsNamedError(string tool, string json, string parameter, string expectedType)
     {
         IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
@@ -188,6 +193,92 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var response = await server.Client.SendAsync("tools/call", new { name = "lurp_index", arguments = arguments.RootElement }, timeout);
 
         Assert.Equal("progress_offset requires an operation_id.", AssertToolError(response));
+        Assert.Equal(0, server.Close(5000));
+    }
+
+    [Fact]
+    public async Task Serve_MaxBytes_OnSearch_AcceptsALargeCeiling_AndRejectsATinyOne()
+    {
+        IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
+
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        var accepted = await server.Client.CallToolAsync("lurp_search", new { query = "Foo", max_bytes = 400_000 });
+        Assert.False(accepted.TryGetProperty("isError", out var acceptedError) && acceptedError.GetBoolean(), accepted.GetRawText());
+        Assert.False(string.IsNullOrEmpty(accepted.GetProperty("content").EnumerateArray().First().GetProperty("text").GetString()));
+
+        var rejected = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_search", arguments = new { query = "Foo", max_bytes = 1 } }, timeout);
+        var message = AssertToolError(rejected);
+        Assert.Contains("max_bytes", message, StringComparison.Ordinal);
+        Assert.Contains("1-byte ceiling", message, StringComparison.Ordinal);
+
+        Assert.Equal(0, server.Close(5000));
+    }
+
+    [Fact]
+    public async Task Serve_MaxBytes_EveryReadTool_TinyCeilingFailsCleanly()
+    {
+        CreateProject("CeilingProj", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                namespace CeilingProj {
+                    public class Foo {
+                        public void Bar() {}
+                        public void Caller() { Bar(); }
+                    }
+                }
+                """
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+
+        string symbolId;
+        string documentPath;
+        using (var store = OpenStore(DbPath))
+        {
+            symbolId = store.GetSymbolIdsInSnapshot(snapshotId).First(id =>
+                store.GetSymbolInfo(id, snapshotId)?.FullyQualifiedName?.Contains("CeilingProj.Foo.Bar") == true);
+            documentPath = store.GetDocumentVersionIdsByPath(snapshotId).Keys.First(k => k.Contains("Models.cs"));
+            store.Close();
+        }
+
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--solution={SolutionPath}", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("test", timeout);
+
+        var calls = new (string Name, object Arguments)[]
+        {
+            ("lurp_context", new { symbol = symbolId, max_bytes = 1 }),
+            ("lurp_get_source", new { document = documentPath, max_bytes = 1 }),
+            ("lurp_outline", new { document = documentPath, max_bytes = 1 }),
+            ("lurp_navigate", new { file = documentPath, line = 3, max_bytes = 1 }),
+            ("lurp_find_symbol", new { symbol = symbolId, max_bytes = 1 }),
+            ("lurp_search", new { query = "Foo", max_bytes = 1 }),
+            ("lurp_impact", new { symbol = symbolId, max_bytes = 1 }),
+            ("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId, max_bytes = 1 }),
+            ("lurp_get_symbol", new { symbol = symbolId, max_bytes = 1 }),
+            ("lurp_get_annotations", new { max_bytes = 1 }),
+            ("lurp_diagnostics", new { max_bytes = 1 }),
+            ("lurp_grep", new { query = "Bar", max_bytes = 1 }),
+            ("lurp_timings", new { max_bytes = 1 }),
+            ("lurp_refresh", new { max_bytes = 1 }),
+            ("lurp_dead_candidates", new { max_bytes = 1 }),
+        };
+        Assert.Equal(15, calls.Length);
+
+        foreach (var (name, arguments) in calls)
+        {
+            var response = await server.Client.SendAsync("tools/call", new { name, arguments }, timeout);
+            var message = AssertToolError(response);
+            Assert.Contains("max_bytes", message, StringComparison.Ordinal);
+            Assert.Contains("1-byte ceiling", message, StringComparison.Ordinal);
+        }
+
+        var nullCeiling = await server.Client.CallToolAsync("lurp_search", new { query = "Foo", max_bytes = (int?)null });
+        Assert.False(nullCeiling.TryGetProperty("isError", out var nullIsError) && nullIsError.GetBoolean(), nullCeiling.GetRawText());
+
         Assert.Equal(0, server.Close(5000));
     }
 

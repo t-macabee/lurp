@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Lurp.Tests.Mcp;
@@ -64,6 +66,157 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         var aboveMax = Assert.Throws<McpProtocolException>(() => McpLimits.RequirePositiveAtMost(6, 3, 5, "x"));
         Assert.Equal("x must be <= 5.", aboveMax.Message);
+    }
+
+    [Fact]
+    public void RequireOptionalPositiveAtMost_NullPasses_ZeroAndNegativeFail_AboveMaxFails()
+    {
+        Assert.Null(McpLimits.RequireOptionalPositiveAtMost(null, 5, "x"));
+        Assert.Equal(1, McpLimits.RequireOptionalPositiveAtMost(1, 5, "x"));
+        Assert.Equal(5, McpLimits.RequireOptionalPositiveAtMost(5, 5, "x"));
+
+        foreach (var value in new[] { 0, -1 })
+        {
+            var error = Assert.Throws<McpProtocolException>(() => McpLimits.RequireOptionalPositiveAtMost(value, 5, "x"));
+            Assert.Equal("x must be a positive integer.", error.Message);
+        }
+
+        var aboveMax = Assert.Throws<McpProtocolException>(() => McpLimits.RequireOptionalPositiveAtMost(6, 5, "x"));
+        Assert.Equal("x must be <= 5.", aboveMax.Message);
+    }
+
+    [Fact]
+    public void PayloadCeiling_CountsTheFinalCompactTextOnce_InUtf8Bytes()
+    {
+        var payload = new { text = "café 😀 \"x\" \\ <tag>" };
+        const string expected = """{"text":"caf\u00E9 \uD83D\uDE00 \u0022x\u0022 \\ \u003Ctag\u003E"}""";
+        var expectedBytes = Encoding.UTF8.GetByteCount(expected);
+
+        var accepted = McpToolResult.Success(payload, expectedBytes);
+        Assert.Equal(expected, McpToolText.Of(accepted));
+        Assert.Equal(expected, McpToolText.StructuredOf(accepted).GetRawText());
+        Assert.Equal(expected, McpToolText.Of(McpToolResult.Success(payload, expectedBytes + 1000)));
+        Assert.Equal(expected, McpToolText.Of(McpToolResult.Success(payload)));
+
+        var rejected = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(payload, expectedBytes - 1));
+        Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
+        Assert.Contains($"payload is {expectedBytes} UTF-8 bytes", rejected.Message, StringComparison.Ordinal);
+        Assert.Contains($"over the {expectedBytes - 1}-byte ceiling", rejected.Message, StringComparison.Ordinal);
+        Assert.Contains("Narrow the scope or raise max_bytes", rejected.Message, StringComparison.Ordinal);
+
+        var element = JsonSerializer.SerializeToElement(payload, LurpJsonOptions.Compact);
+        Assert.Equal(expected, McpToolText.Of(McpToolResult.Success(element, expectedBytes)));
+        Assert.Throws<McpProtocolException>(() => McpToolResult.Success(element, expectedBytes - 1));
+    }
+
+    private sealed class FrozenTimeProvider : TimeProvider
+    {
+        private static readonly DateTimeOffset Epoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => 0;
+
+        public override DateTimeOffset GetUtcNow() => Epoch;
+    }
+
+    private McpSessionContext CreateFrozenSession() =>
+        McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"], timeProvider: new FrozenTimeProvider());
+
+    private static string CallReadTool(McpSessionContext session, string tool, string symbolId, string documentPath, string snapshotId, int? maxBytes) =>
+        tool switch
+        {
+            "annotations" => McpToolText.Of(new AnnotationsTool(session).LurpGetAnnotations(max_bytes: maxBytes)),
+            "context" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, max_bytes: maxBytes)),
+            "context_tier" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, tier: "direct_callers", max_bytes: maxBytes)),
+            "dead_candidates" => McpToolText.Of(new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: maxBytes)),
+            "diagnostics" => McpToolText.Of(new DiagnosticsTool(session).LurpDiagnostics(max_bytes: maxBytes)),
+            "diff" => McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snapshotId, to_snapshot: snapshotId, max_bytes: maxBytes)),
+            "find_symbol" => McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: symbolId, max_bytes: maxBytes)),
+            "get_source" => McpToolText.Of(new GetSourceTool(session).LurpGetSource(document: documentPath, max_bytes: maxBytes)),
+            "get_symbol" => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: symbolId, max_bytes: maxBytes)),
+            "grep" => McpToolText.Of(new GrepTool(session).LurpGrep(query: "Bar", max_bytes: maxBytes)),
+            "impact" => McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: symbolId, max_bytes: maxBytes)),
+            "navigate" => McpToolText.Of(new NavigateTool(session).LurpNavigate(file: documentPath, line: 3, max_bytes: maxBytes)),
+            "outline" => McpToolText.Of(new OutlineTool(session).LurpOutline(document: documentPath, max_bytes: maxBytes)),
+            "search" => McpToolText.Of(new SearchTool(session).LurpSearch(query: "Foo", max_bytes: maxBytes)),
+            "timings" => McpToolText.Of(new TimingsTool(session).LurpTimings(max_bytes: maxBytes)),
+            _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null)
+        };
+
+    private static readonly string[] CeilingTools =
+        ["annotations", "context", "dead_candidates", "diagnostics", "diff", "find_symbol", "get_source", "get_symbol", "grep", "impact", "navigate", "outline", "search", "timings"];
+
+    [Fact]
+    public async Task MaxBytes_ExactBytesSucceedIdentically_OneBelowFails_OnEveryReadTool()
+    {
+        var (snapshotId, symbolId, documentPath) = await IndexAsync();
+        await using var session = CreateFrozenSession();
+
+        foreach (var tool in CeilingTools.Append("context_tier"))
+        {
+            var unbounded = CallReadTool(session, tool, symbolId, documentPath, snapshotId, null);
+            var bytes = Encoding.UTF8.GetByteCount(unbounded);
+
+            Assert.Equal(unbounded, CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes));
+            Assert.Equal(unbounded, CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes + 1000));
+
+            var rejected = Assert.Throws<McpProtocolException>(
+                () => CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes - 1));
+            Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
+            Assert.Contains($"payload is {bytes} UTF-8 bytes", rejected.Message, StringComparison.Ordinal);
+            Assert.Contains($"over the {bytes - 1}-byte ceiling", rejected.Message, StringComparison.Ordinal);
+        }
+
+        var refresh = McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 400_000));
+        Assert.Contains(snapshotId, refresh, StringComparison.Ordinal);
+        var refreshRejected = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 1)));
+        Assert.Contains("1-byte ceiling", refreshRejected.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MaxBytes_InvalidValues_AreRejectedByEveryReadToolBeforeWork()
+    {
+        await IndexAsync();
+        await using var session = CreateFrozenSession();
+
+        var invalidCalls = new (string Tool, Func<int?, CallToolResult> Call)[]
+        {
+            ("annotations", mb => new AnnotationsTool(session).LurpGetAnnotations(max_bytes: mb)),
+            ("context", mb => new ContextTool(session).LurpContext(max_bytes: mb)),
+            ("dead_candidates", mb => new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: mb)),
+            ("diagnostics", mb => new DiagnosticsTool(session).LurpDiagnostics(max_bytes: mb)),
+            ("diff", mb => new DiffTool(session).LurpDiff(max_bytes: mb)),
+            ("find_symbol", mb => new FindSymbolTool(session).LurpFindSymbol(max_bytes: mb)),
+            ("get_source", mb => new GetSourceTool(session).LurpGetSource(max_bytes: mb)),
+            ("get_symbol", mb => new GetSymbolTool(session).LurpGetSymbol(max_bytes: mb)),
+            ("grep", mb => new GrepTool(session).LurpGrep(max_bytes: mb)),
+            ("impact", mb => new ImpactTool(session).LurpImpact(max_bytes: mb)),
+            ("navigate", mb => new NavigateTool(session).LurpNavigate(max_bytes: mb)),
+            ("outline", mb => new OutlineTool(session).LurpOutline(max_bytes: mb)),
+            ("refresh", mb => new RefreshTool(session).LurpRefresh(max_bytes: mb)),
+            ("search", mb => new SearchTool(session).LurpSearch(max_bytes: mb)),
+            ("timings", mb => new TimingsTool(session).LurpTimings(max_bytes: mb)),
+        };
+        Assert.Equal(15, invalidCalls.Length);
+
+        foreach (var (tool, call) in invalidCalls)
+        {
+            foreach (var value in new[] { 0, -3 })
+            {
+                var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(call(value)));
+                Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+                Assert.Equal("max_bytes must be a positive integer.", ex.Message);
+            }
+
+            var aboveMax = Assert.Throws<McpProtocolException>(() => McpToolText.Of(call(400_001)));
+            Assert.Equal(McpErrorCode.InvalidParams, aboveMax.ErrorCode);
+            Assert.Equal("max_bytes must be <= 400000.", aboveMax.Message);
+            _ = tool;
+        }
+
+        var status = McpToolText.Of(await new StatusTool(session).LurpStatus(sections: "freshness", max_bytes: 1));
+        Assert.Contains("\"freshness\"", status, StringComparison.Ordinal);
     }
 
     [Fact]

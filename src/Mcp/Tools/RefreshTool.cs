@@ -23,9 +23,12 @@ internal sealed class RefreshTool
     public CallToolResult LurpRefresh(
         string? ack = null,
         string? snapshot_id = null,
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
+            var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+
             if (!string.IsNullOrEmpty(snapshot_id))
                 _session.RequirePinnedSnapshot(snapshot_id);
 
@@ -40,19 +43,29 @@ internal sealed class RefreshTool
                 {
                     _session.InvalidateFreshnessCache();
                     var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, _session.GetFreshnessJsonBypassingCache(store, oldSnapshotId, cancellationToken: cancellationToken));
-                    return McpToolResult.Success(response);
+                    return McpToolResult.Success(response, ceiling);
                 }
 
                 if (!string.Equals(ack, latest, StringComparison.Ordinal))
                     throw new McpProtocolException($"ack must equal the new_snapshot_id of a lurp_refresh call without ack ({latest}).", McpErrorCode.InvalidParams);
 
-                if (changed)
-                    _session.AdvancePin(store, latest);
-                else
-                    _session.InvalidateFreshnessCache();
-
                 var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, _session.GetFreshnessJsonBypassingCache(store, latest, cancellationToken: cancellationToken));
-                return McpToolResult.Success(acknowledged);
+                var result = McpToolResult.Success(acknowledged, ceiling);
+
+                if (changed)
+                {
+                    if (!string.Equals(_session.PinnedSnapshotId, oldSnapshotId, StringComparison.Ordinal)
+                        || !string.Equals(store.GetLatestSnapshotId(), latest, StringComparison.Ordinal))
+                        throw new McpProtocolException("snapshot changed during lurp_refresh; retry without ack.", McpErrorCode.InvalidParams);
+
+                    _session.AdvancePin(store, latest);
+                }
+                else
+                {
+                    _session.InvalidateFreshnessCache();
+                }
+
+                return result;
             }
             catch (SqliteException)
             {

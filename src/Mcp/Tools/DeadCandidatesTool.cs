@@ -30,8 +30,11 @@ internal sealed class DeadCandidatesTool
         bool? include_public = null,
         bool? include_generated = null,
         bool? include_tests = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             if (!string.IsNullOrEmpty(kind) && !DeadCandidateLiveness.IsCandidateKind(kind!))
                 throw new McpProtocolException($"kind must be one of: {DeadCandidateLiveness.CandidateKindsText}. Got '{kind}'.", McpErrorCode.InvalidParams);
@@ -70,6 +73,7 @@ internal sealed class DeadCandidatesTool
                 JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)));
             var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);
 
-            return McpToolResult.Success(envelope);
+            return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
+    }
 }

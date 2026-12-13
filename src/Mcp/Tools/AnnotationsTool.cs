@@ -26,8 +26,11 @@ internal sealed class AnnotationsTool
         int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var hasSymbol = !string.IsNullOrEmpty(symbol);
             var hasDocument = !string.IsNullOrEmpty(document);
@@ -74,8 +77,9 @@ internal sealed class AnnotationsTool
                 resolvedSymbol, normalizedDocument, kindFilter,
                 page.Items.Select(SurfacePayloads.AnnotationRow).ToList(), page.TotalCount, page.NextCursor);
 
-            return McpToolResult.Success(envelope);
+            return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
+    }
 }
 
 internal sealed record AnnotationsResponse(

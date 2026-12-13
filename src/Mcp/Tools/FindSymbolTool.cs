@@ -23,8 +23,11 @@ internal sealed class FindSymbolTool
         [McpRequired] string? symbol = null,
         bool? include_generated = null,
         string? snapshot_id = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             if (string.IsNullOrEmpty(symbol))
                 throw new McpProtocolException("symbol is required.", McpErrorCode.InvalidParams);
@@ -38,6 +41,7 @@ internal sealed class FindSymbolTool
 
             var envelope = McpSymbolEnvelope.Build(snapshotId, freshness, info, locations);
 
-            return McpToolResult.Success(envelope);
+            return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
+    }
 }

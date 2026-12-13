@@ -26,6 +26,41 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
     private McpSessionContext CreateSession() =>
         McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
 
+    private sealed class FrozenTimeProvider : TimeProvider
+    {
+        private static readonly DateTimeOffset Epoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => 0;
+
+        public override DateTimeOffset GetUtcNow() => Epoch;
+    }
+
+    [Fact]
+    public async Task ImpactPage_WithCeilingAtItsExactBytes_Succeeds_AndOneBelowFails()
+    {
+        var snapshot = await IndexInitialAsync();
+        var anchor = ResolveSymbolId(snapshot, "global::ImpactProj.Foo.Bar");
+        await using var session = McpSessionContext.Create(
+            [$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"],
+            timeProvider: new FrozenTimeProvider());
+        var tool = new ImpactTool(session);
+
+        var unbounded = McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: 50));
+        var bytes = Utf8(unbounded);
+        Assert.True(bytes <= Cap, $"the trimmed page has {bytes} bytes; the cap is {Cap}");
+
+        var exact = McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: 50, max_bytes: bytes));
+        Assert.Equal(unbounded, exact);
+        Assert.True(Utf8(exact) <= Cap);
+
+        var rejected = Assert.Throws<ModelContextProtocol.McpProtocolException>(
+            () => McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: 50, max_bytes: bytes - 1)));
+        Assert.Equal(ModelContextProtocol.McpErrorCode.InvalidParams, rejected.ErrorCode);
+        Assert.Contains($"payload is {bytes} UTF-8 bytes", rejected.Message, StringComparison.Ordinal);
+    }
+
     private static int Utf8(string text) => Encoding.UTF8.GetByteCount(text);
 
     private static Page ParseCli(string stdout, Surface surface, string itemType, string itemsProperty)

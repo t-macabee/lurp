@@ -26,8 +26,11 @@ internal sealed class GetSourceTool
         int? context_lines = null,
         string? snapshot_id = null,
         bool? outline = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var normalized = HandlerBootstrap.NormalizeDocumentPath(document);
             if (string.IsNullOrEmpty(normalized))
@@ -86,8 +89,9 @@ internal sealed class GetSourceTool
                 slice.Source, normalized, slice.StartLine, slice.EndLine, slice.TotalLines, slice.Truncated,
                 outlinePayload, outlineNextCursor, outlineCount);
 
-            return McpToolResult.Success(envelope);
+            return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
+    }
 }
 
 internal sealed record GetSourceResponse(

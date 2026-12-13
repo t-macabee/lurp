@@ -149,6 +149,38 @@ public sealed class McpRefreshTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Refresh_AckOverTheCeiling_DoesNotAdvanceThePin()
+    {
+        var snapshot1 = await IndexInitialAsync();
+        var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
+        await using var session = McpSessionContext.Create(args);
+
+        CreateProject("RefreshProj2", new Dictionary<string, string>
+        {
+            ["B.cs"] = "namespace RefreshProj2 { public class B { public void Bar() {} } }"
+        });
+        var snapshot2 = await RunFullIndexNoDeleteAsync(DbPath);
+        Assert.NotEqual(snapshot1, snapshot2);
+
+        var tool = new RefreshTool(session);
+
+        var noAck = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh(max_bytes: 1)));
+        Assert.Equal(McpErrorCode.InvalidParams, noAck.ErrorCode);
+        Assert.Contains("1-byte ceiling", noAck.Message, StringComparison.Ordinal);
+        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+
+        var ack = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh(ack: snapshot2, max_bytes: 1)));
+        Assert.Equal(McpErrorCode.InvalidParams, ack.ErrorCode);
+        Assert.Contains("1-byte ceiling", ack.Message, StringComparison.Ordinal);
+        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+
+        var accepted = McpToolText.Of(tool.LurpRefresh(ack: snapshot2, max_bytes: 400_000));
+        using var doc = JsonDocument.Parse(accepted);
+        Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
+        Assert.Equal(snapshot2, session.PinnedSnapshotId);
+    }
+
+    [Fact]
     public async Task ToolCall_OnStaleData_ReturnsStaleFlag_AndPayload()
     {
         var snapshot1 = await IndexInitialAsync();

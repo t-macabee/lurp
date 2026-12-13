@@ -504,6 +504,25 @@ output schemas and all tool parameters do not change. The database schema,
 the CLI/MCP contract and the output schema stay at v59, v11 and v9. No index
 run is needed.
 
+### Read tools accept an optional whole-payload byte ceiling
+
+Every read tool except `lurp_status` now accepts an optional `max_bytes`: a
+positive integer ceiling (at most 400,000) on the UTF-8 bytes of the final
+compact JSON payload, counted once. Omitting it or passing `null` keeps
+today's behaviour with no ceiling; a payload at or under the ceiling returns
+unchanged. Over the ceiling the call returns an `InvalidParams` tool error
+naming the actual and allowed byte counts and suggesting a narrower scope or
+a larger `max_bytes`, instead of a payload the client then has to cut. A
+rejected `lurp_refresh` ack does not move the session pin: the acknowledged
+reply is sized before the pin advances.
+
+`lurp_status` keeps its existing `max_bytes` meaning (a manifest-trimming
+target with a 40,000 default), and the write tools take no `max_bytes`.
+Existing page caps and trimming run first, so a byte-trimmed page is charged
+at its final size. The CLI is unchanged. No index run is needed, and the
+database schema, the CLI/MCP contract and the output schema stay at v59, v11
+and v9.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

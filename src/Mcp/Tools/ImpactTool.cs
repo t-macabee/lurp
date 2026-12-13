@@ -31,8 +31,11 @@ internal sealed class ImpactTool
         int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var (request, parseError) = ImpactRequest.Parse(
                 symbol,
@@ -73,6 +76,7 @@ internal sealed class ImpactTool
                 pinned: true,
                 includeLimitEcho: true);
 
-            return McpToolResult.Success(response);
+            return McpToolResult.Success(response, ceiling);
         }, cancellationToken);
+    }
 }

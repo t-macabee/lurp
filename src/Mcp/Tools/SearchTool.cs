@@ -29,8 +29,11 @@ internal sealed class SearchTool
         string? cursor = null,
         bool? include_generated = null,
         string? snapshot_id = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             if (string.IsNullOrEmpty(query))
                 throw new McpProtocolException("query is required.", McpErrorCode.InvalidParams);
@@ -77,8 +80,9 @@ internal sealed class SearchTool
 
             var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, combined.NextCursor, combined.Truncated);
 
-            return McpToolResult.Success(envelope);
+            return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
+    }
 }
 
 internal sealed record SearchResponse(

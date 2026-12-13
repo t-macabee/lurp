@@ -92,7 +92,9 @@ MSBuild, writes a new snapshot and prunes old snapshots as `--mode=index` does.
 ## Input limits
 
 Each bound is a constant in `src/Mcp/McpLimits.cs`. A larger value returns a
-tool error (`isError: true`).
+tool error (`isError: true`). The read tools' optional `max_bytes` is such a
+bound: over the ceiling the tool returns that error instead of an oversized
+payload, and a `lurp_refresh` ack rejected this way does not move the pin.
 
 <!-- generated:mcp-limits -->
 | Parameter | Maximum |
@@ -106,6 +108,7 @@ tool error (`isError: true`).
 | `max_hops` on `lurp_context` | 20 |
 | `snippet_tokens` on `lurp_search` | 2000 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
+| `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |
 <!-- /generated:mcp-limits -->
 
 ## What Lurp writes

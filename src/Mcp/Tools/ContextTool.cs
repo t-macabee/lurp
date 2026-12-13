@@ -39,8 +39,11 @@ internal sealed class ContextTool
         int? tier_limit = null,
         string? cursor = null,
         string? snapshot_id = null,
-        CancellationToken cancellationToken = default) =>
-        _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var (request, parseError) = ContextRequest.Parse(
                 symbol,
@@ -99,7 +102,7 @@ internal sealed class ContextTool
                     candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Envelope(candidate), LurpJsonOptions.Compact)));
                 var envelope = Envelope(page);
 
-                return McpToolResult.Success(envelope);
+                return McpToolResult.Success(envelope, ceiling);
             }
 
             var lookup = new ContextLookup(snapshotId, binding!.ResolvedSymbolId, request.File, request.Line);
@@ -113,8 +116,9 @@ internal sealed class ContextTool
             var capsuleEnvelope = new ContextToolResponse(snapshotId,
                 _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken), true,
                 ContextCapsuleJson.SerializeToElement(capsule, assemblyOptions.DeliveryFormat), null);
-            return McpToolResult.Success(capsuleEnvelope);
+            return McpToolResult.Success(capsuleEnvelope, ceiling);
         }, cancellationToken);
+    }
 }
 
 internal sealed record ContextToolResponse(

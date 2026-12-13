@@ -28,9 +28,11 @@ internal sealed class DiffTool
         [McpRequired] string? to_snapshot = null,
         int? limit = null,
         string? cursor = null,
+        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
+            var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
             using var store = _session.OpenReadStore(cancellationToken);
             try
             {
@@ -65,7 +67,7 @@ internal sealed class DiffTool
                 var envelope = new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
                     changes.Count, skippedComparisons, offset + rows.Count < changes.Count ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode() : null, rows);
 
-                return McpToolResult.Success(envelope);
+                return McpToolResult.Success(envelope, ceiling);
             }
             catch (SqliteException)
             {

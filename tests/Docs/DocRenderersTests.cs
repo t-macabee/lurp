@@ -130,7 +130,7 @@ public sealed class DocRenderersTests
             .Where(field => field.IsLiteral)
             .ToList();
 
-        Assert.Equal(9, fields.Count);
+        Assert.Equal(10, fields.Count);
         Assert.All(fields, field =>
             Assert.False(string.IsNullOrWhiteSpace(field.GetCustomAttribute<DescriptionAttribute>()?.Description), field.Name));
     }
@@ -148,7 +148,8 @@ public sealed class DocRenderersTests
             "| `max_depth` on `lurp_impact` | 20 |\n" +
             "| `max_hops` on `lurp_context` | 20 |\n" +
             "| `snippet_tokens` on `lurp_search` | 2000 |\n" +
-            "| `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |\n";
+            "| `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |\n" +
+            "| `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |\n";
 
         Assert.Equal(expected, DocRenderers.RenderMcpLimits());
     }
