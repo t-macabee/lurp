@@ -77,6 +77,8 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             if (item != null) results.Add(item);
         }
 
+        string DisplayType(string typeId) => context.GetSymbolInfo(typeId)?.FullyQualifiedName ?? typeId;
+
         void AddMayDispatchTargets(EdgeRecord callEdge, string dispatchSource, bool isMemberAccess)
         {
             context.ThrowIfCancellationRequested();
@@ -94,18 +96,34 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                     !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity)) &&
                     projects.IsTestProject(MetadataReferenceIdentity.SimpleName(target.AssemblyIdentity)))
                     continue;
-                if (receiverAlternatives.Count > 0 && !context.GetDeclaringTypeIds(edge.TargetSymbolId)
-                        .Any(candidateTypeId => context.IsReceiverCompatible(candidateTypeId, receiverAlternatives)))
-                    continue;
+                string? witnessTypeId = null;
+                string? declaringTypeId = null;
+                if (receiverAlternatives.Count > 0)
+                {
+                    var compatibility = context.EvaluateReceiverCompatibility(
+                        context.GetDeclaringTypeIds(edge.TargetSymbolId), receiverAlternatives,
+                        edge.Provenance == Provenance.Possible);
+                    if (!compatibility.Accepted)
+                        continue;
+                    witnessTypeId = compatibility.WitnessTypeId;
+                    declaringTypeId = compatibility.DeclaringTypeId;
+                }
 
                 var receiverEvidence = receiverAlternatives.Count > 0
-                    ? " The containing type satisfies the call site's persisted static receiver-type constraints."
+                    ? witnessTypeId == null
+                        ? " The containing type satisfies the call site's persisted static receiver-type constraints."
+                        : $" A subtype {DisplayType(witnessTypeId)} of the declaring type {DisplayType(declaringTypeId!)} satisfies the call site's persisted static receiver-type constraints, while the declaring type itself does not. This is conservative evidence that the implementation can be reached from the call, not proof that the runtime call selects it."
                     : "";
+                var provenance = receiverAlternatives.Count > 0
+                    ? CapsuleProvenance.ReceiverFilteredDispatchCandidate
+                    : edge.Provenance == Provenance.CompilerProved
+                        ? CapsuleProvenance.GlobalImplementationRelation
+                        : Provenance.Possible;
                 var associated = isMemberAccess
                     ? SymbolMetadata.GetString(context.GetSymbolMetadata(edge.TargetSymbolId), SymbolMetadataKeys.AssociatedSymbol)
                     : null;
                 var targetId = associated is null ? edge.TargetSymbolId : SymbolId.Compose(associated, target.AssemblyIdentity);
-                AddItem(targetId, edge.Kind, CapsuleProvenance.GlobalImplementationRelation,
+                AddItem(targetId, edge.Kind, provenance,
                     $"The anchor reaches the interface or virtual member via {callEdge.Kind} ({callEdge.Provenance}). " +
                     $"A MayDispatchTo edge ({edge.Provenance}) identifies this candidate implementation." + receiverEvidence,
                     CapsuleRelationship.IndirectDispatchCandidate, false);

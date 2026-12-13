@@ -414,6 +414,18 @@ public sealed class McpImpactTests : ImpactIndexFixture
     }
 
     [Fact]
+    public async Task Impact_ReceiverFilteredDispatchCandidateProvenance_ThrowsInvalidParams()
+    {
+        await IndexInitialAsync();
+        await using var session = CreateSession();
+        var tool = new ImpactTool(session);
+
+        var ex = Assert.Throws<McpProtocolException>(() => tool.LurpImpact(symbol: "T:ImpactProj.Foo|ImpactProj", provenance: ["receiver_filtered_dispatch_candidate"]));
+        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+        Assert.Contains("Unknown provenance 'receiver_filtered_dispatch_candidate' in provenance.", ex.Message);
+    }
+
+    [Fact]
     public async Task Mcp_KindsAreCaseInsensitive()
     {
         var snap = await IndexInitialAsync();

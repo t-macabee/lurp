@@ -1,6 +1,7 @@
 using Lurp.Handlers;
 using Lurp.Storage;
 using Lurp.Workspace;
+using System.Text.Json;
 
 namespace Lurp.Tests;
 
@@ -75,6 +76,236 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
             Assert.Equal(expected.Order(), capsule.DirectCallees.Select(item => item.SymbolId).Order());
             Assert.Equal(expected.Order(), page.Items.Select(item => item.SymbolId).Order());
         }
+    }
+
+    [Fact]
+    public async Task DispatchCandidates_InheritedImplementation_RecoveredThroughSubtypeWitness()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Members.cs"] = """
+                namespace App;
+                public interface IFoo { void Run(); }
+                public class Impl : IFoo { public void Run() { } }
+                public class Base { public void Run() { } }
+                public class Derived : Base, IFoo { }
+                public interface IFoo2 { void Run(); }
+                public class Base2 { public void Run() { } }
+                public class Mid2 : Base2 { }
+                public class Leaf2 : Mid2, IFoo2 { }
+                public static class Caller
+                {
+                    public static void Call(IFoo foo) => foo.Run();
+                    public static void Call2(IFoo2 foo) => foo.Run();
+                    public static void CallGeneric<T>(T value) where T : class, IFoo => value.Run();
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::App.{name}");
+        ContextCapsule Capsule(string anchor) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, anchor, null, null), new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 4), store, store);
+
+        var direct = Capsule(Id("Caller.Call")).DirectCallees;
+        Assert.Equal(3, direct.Count);
+        Assert.Equal(1, direct.Count(item => item.SymbolId == Id("IFoo.Run")));
+        Assert.Equal(1, direct.Count(item => item.SymbolId == Id("Impl.Run")));
+        Assert.Equal(1, direct.Count(item => item.SymbolId == Id("Base.Run")));
+        var contract = Assert.Single(direct, item => item.SymbolId == Id("IFoo.Run"));
+        Assert.True(contract.Direct);
+        Assert.Equal(CapsuleRelationship.DirectCallee, contract.Relationship);
+        var impl = Assert.Single(direct, item => item.SymbolId == Id("Impl.Run"));
+        Assert.Equal("receiver_filtered_dispatch_candidate", impl.Provenance);
+        Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, impl.Relationship);
+        Assert.False(impl.Direct);
+        Assert.Contains("compiler_proved", impl.InclusionReason);
+        var inherited = Assert.Single(direct, item => item.SymbolId == Id("Base.Run"));
+        Assert.Equal("receiver_filtered_dispatch_candidate", inherited.Provenance);
+        Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, inherited.Relationship);
+        Assert.False(inherited.Direct);
+        Assert.Contains("possible", inherited.InclusionReason);
+        Assert.Contains("Derived", inherited.InclusionReason);
+        Assert.Contains("subtype", inherited.InclusionReason);
+
+        var twoLevel = Capsule(Id("Caller.Call2")).DirectCallees;
+        var leafCandidate = Assert.Single(twoLevel, item => item.SymbolId == Id("Base2.Run"));
+        Assert.Equal("receiver_filtered_dispatch_candidate", leafCandidate.Provenance);
+        Assert.Contains("Leaf2", leafCandidate.InclusionReason);
+        Assert.Contains("subtype", leafCandidate.InclusionReason);
+
+        var generic = Capsule(Id("Caller.CallGeneric<T>"));
+        Assert.Equal([Id("IFoo.Run")], generic.DirectCallees.Select(item => item.SymbolId));
+        Assert.Contains(generic.Uncertainties, item => item.RelationshipKind == "receiver_constraints_unavailable");
+    }
+
+    [Fact]
+    public async Task DispatchCandidates_TestOnlySubtypeWitness_ExcludedForProductionAnchor()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Members.cs"] = """
+                namespace App;
+                public interface IFoo { void Run(); }
+                public class Base { public void Run() { } }
+                public static class Caller { public static void Call(IFoo foo) => foo.Run(); }
+                """
+        });
+        CreateProject("Checks", new Dictionary<string, string>
+        {
+            ["Checks.cs"] = """
+                namespace Checks;
+                public class Derived : App.Base, App.IFoo { }
+                public static class Caller { public static void Call(App.IFoo foo) => foo.Run(); }
+                """
+        }, projectReferences: ["App"], metadataReferences: [typeof(Xunit.FactAttribute).Assembly.Location]);
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::{name}");
+        ContextCapsule Capsule(string anchor) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, anchor, null, null), new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 4), store, store);
+
+        var production = Capsule(Id("App.Caller.Call"));
+        Assert.DoesNotContain(production.DirectCallees, item => item.SymbolId == Id("App.Base.Run"));
+
+        var testAnchor = Capsule(Id("Checks.Caller.Call"));
+        var candidate = Assert.Single(testAnchor.DirectCallees, item => item.SymbolId == Id("App.Base.Run"));
+        Assert.Equal("receiver_filtered_dispatch_candidate", candidate.Provenance);
+        Assert.Contains("Derived", candidate.InclusionReason);
+    }
+
+    [Fact]
+    public async Task DispatchCandidates_UnfilteredMemberAccess_GradesByUnderlyingMapping()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Members.cs"] = """
+                namespace App;
+                public interface IGetter { int Value { get; } }
+                public class DirectGetter : IGetter { public int Value => 1; }
+                public class PlainGetter { public int Value => 2; }
+                public class SubGetter : PlainGetter, IGetter { }
+                public static class Reader { public static int Read(IGetter getter) => getter.Value; }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::App.{name}");
+        var capsule = ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, Id("Reader.Read"), null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 4), store, store);
+
+        var direct = Assert.Single(capsule.DirectCallees, item => item.SymbolId == Id("DirectGetter.Value"));
+        Assert.Equal("global_implementation_relation", direct.Provenance);
+        Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, direct.Relationship);
+        Assert.False(direct.Direct);
+        var inherited = Assert.Single(capsule.DirectCallees, item => item.SymbolId == Id("PlainGetter.Value"));
+        Assert.Equal("possible", inherited.Provenance);
+        Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, inherited.Relationship);
+        Assert.False(inherited.Direct);
+        Assert.Contains("possible", inherited.InclusionReason);
+    }
+
+    [Fact]
+    public async Task DispatchCandidates_ConstrainedProjection_UsesOneSubtypeForWholeAlternative()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Members.cs"] = """
+                namespace App;
+                public interface IFoo { void Run(); }
+                public interface IExtra { void Extra(); }
+                public class Lonely { public void Run() { } }
+                public class SubA : Lonely, IFoo { }
+                public class SubB : Lonely, IExtra { public void Extra() { } }
+                public class Unrelated : IFoo { public void Run() { } }
+                public static class Caller
+                {
+                    public static void Empty() { }
+                    public static void Empty2() { }
+                    public static void Empty3() { }
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::App.{name}");
+        string Constraints(params string[][] alternatives) => JsonSerializer.Serialize(alternatives);
+        store.SaveEdges(snapshot, [
+            new EdgeRecord
+            {
+                SourceSymbolId = Id("Caller.Empty"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.Calls),
+                Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion,
+                ReceiverTypeConstraintsJson = Constraints([Id("IFoo"), Id("IExtra")])
+            },
+            new EdgeRecord
+            {
+                SourceSymbolId = Id("Caller.Empty2"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.Calls),
+                Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion,
+                ReceiverTypeConstraintsJson = Constraints([Id("SubB")], [Id("IFoo")])
+            },
+            new EdgeRecord
+            {
+                SourceSymbolId = Id("Caller.Empty3"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.Calls),
+                Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion,
+                ReceiverTypeConstraintsJson = Constraints([Id("Unrelated")])
+            }
+        ]);
+        ContextCapsule Capsule(string anchor) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, anchor, null, null), new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 4), store, store);
+
+        var conjunction = Capsule(Id("Caller.Empty"));
+        Assert.DoesNotContain(conjunction.DirectCallees, item => item.SymbolId == Id("Lonely.Run"));
+        Assert.DoesNotContain(conjunction.DirectCallees, item => item.SymbolId == Id("Unrelated.Run"));
+
+        var alternatives = Capsule(Id("Caller.Empty2"));
+        var accepted = Assert.Single(alternatives.DirectCallees, item => item.SymbolId == Id("Lonely.Run"));
+        Assert.Equal("receiver_filtered_dispatch_candidate", accepted.Provenance);
+
+        var unrelatedOnly = Capsule(Id("Caller.Empty3"));
+        Assert.DoesNotContain(unrelatedOnly.DirectCallees, item => item.SymbolId == Id("Lonely.Run"));
+        Assert.Contains(unrelatedOnly.DirectCallees, item => item.SymbolId == Id("Unrelated.Run"));
+    }
+
+    [Fact]
+    public async Task DispatchCandidates_ProvedIncompatibleAndCyclicSubtypes_AreRejectedWithoutHanging()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Members.cs"] = """
+                namespace App;
+                public interface IFoo { void Run(); }
+                public class Lonely { public void Run() { } }
+                public class SubA : Lonely, IFoo { }
+                public class Lonely2 { public void Run() { } }
+                public class Sub2 : Lonely2, IFoo { }
+                public class CycA { public void Run() { } }
+                public class CycB { public void Run() { } }
+                public static class Caller { public static void Call(IFoo foo) => foo.Run(); }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::App.{name}");
+        EdgeRecord Edge(string source, string target, string kind, string provenance) => new()
+        {
+            SourceSymbolId = source, TargetSymbolId = target, Kind = kind,
+            Provenance = provenance, ExtractorVersion = VersionConstants.ExtractorVersion
+        };
+        store.SaveEdges(snapshot, [
+            Edge(Id("IFoo.Run"), Id("Lonely2.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
+            Edge(Id("IFoo.Run"), Id("CycA.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
+            Edge(Id("CycA"), Id("CycB"), nameof(EdgeKind.Inherits), Provenance.CompilerProved),
+            Edge(Id("CycB"), Id("CycA"), nameof(EdgeKind.Inherits), Provenance.CompilerProved)
+        ]);
+
+        var capsule = ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, Id("Caller.Call"), null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 4), store, store);
+        var accepted = Assert.Single(capsule.DirectCallees, item => item.SymbolId == Id("Lonely.Run"));
+        Assert.Equal("receiver_filtered_dispatch_candidate", accepted.Provenance);
+        Assert.DoesNotContain(capsule.DirectCallees, item => item.SymbolId == Id("Lonely2.Run"));
+        Assert.DoesNotContain(capsule.DirectCallees, item => item.SymbolId == Id("CycA.Run"));
     }
 
     [Fact]

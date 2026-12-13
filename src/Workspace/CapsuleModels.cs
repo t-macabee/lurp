@@ -88,6 +88,8 @@ internal static class CapsuleProvenance
     ///     call is not established.
     /// </summary>
     public const string GlobalImplementationRelation = "global_implementation_relation";
+
+    public const string ReceiverFilteredDispatchCandidate = "receiver_filtered_dispatch_candidate";
 }
 
 internal sealed class CapsuleItem

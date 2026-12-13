@@ -168,6 +168,14 @@ public sealed class CliExitSmokeTests : IDisposable
     }
 
     [Fact]
+    public void Impact_ReceiverFilteredDispatchCandidateProvenance_FailsWithUnknownProvenance()
+    {
+        var ex = Assert.Throws<CliExitException>(() => ImpactHandler.Run(["--symbol=x", "--provenance=receiver_filtered_dispatch_candidate"], new CapturingOutputSink()));
+
+        Assert.Contains("Unknown provenance 'receiver_filtered_dispatch_candidate' in --provenance", ex.Message);
+    }
+
+    [Fact]
     public void ContextHandler_BadIntent_ThrowsCliExit()
     {
         var ex = Assert.Throws<CliExitException>(() => ContextHandler.Run(["--symbol=T:Crash.Probe|probe", "--intent=banana", $"--output-dir={NoIndexOutputDir()}"], new CapturingOutputSink()));

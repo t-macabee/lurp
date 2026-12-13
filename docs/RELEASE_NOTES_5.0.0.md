@@ -1,9 +1,10 @@
 # Lurp 5.0.0 (draft)
 
-5.0.0 fixes the `omitted_tiers` record of `second_degree_context` and the
-`surrounding_source` tier of a context capsule. The extractor, the database
-schema, the CLI/MCP contract and the output schema do not change in these
-corrections. No index run is needed.
+5.0.0 fixes the `omitted_tiers` record of `second_degree_context`, the
+`surrounding_source` tier of a context capsule and inherited dispatch
+candidates in `direct_callees`. The extractor, the database schema, the
+CLI/MCP contract and the output schema do not change in these corrections.
+No index run is needed.
 
 ## Changes
 
@@ -34,6 +35,30 @@ A nested type anchor now lists its own members and nested types first. It then
 lists the other nested types of its containing type. It does not list the
 containing type's members. A member anchor still lists every member and nested
 type of its containing type.
+
+### `direct_callees` recovers inherited implementations and grades filtered candidates
+
+A type can inherit an interface implementation from a base type that does not
+itself declare the interface. A call through the interface recorded that
+possible mapping, but capsule assembly checked only the declaring base type
+against the call site's receiver constraints. The base type does not satisfy
+them, so the candidate was missing from `direct_callees`. Every dispatch
+candidate that did appear also carried `global_implementation_relation`,
+even when the receiver constraints had filtered it or the underlying
+`MayDispatchTo` edge was only `possible`.
+
+Capsule assembly now follows inheritance from the declaring type when a
+possible mapping fails the receiver check. One subtype must satisfy every
+constraint of one alternative on its own; sibling subtypes are never
+combined. The inclusion reason names that subtype witness separately from
+the declaring type. Accepted constrained candidates now carry
+`receiver_filtered_dispatch_candidate`. An unfiltered member access keeps
+the underlying grade: `possible` for a possible mapping and
+`global_implementation_relation` only for a compiler-proved mapping. The
+underlying grade stays in the inclusion reason. Both capsule grades remain
+outside the stored evidence ladder, so impact filters refuse them as
+`--provenance` (CLI) or `provenance` (MCP) values, as before for
+`global_implementation_relation`.
 
 ## Versions
 
