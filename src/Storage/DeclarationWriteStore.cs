@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Globalization;
 
 namespace Lurp.Storage;
 
@@ -61,10 +62,7 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
         private readonly SqliteParameter _declarationGeneratorIdentity;
 
         private readonly SqliteCommand _link;
-        private readonly SqliteParameter _linkSymbolId;
-        private readonly SqliteParameter _linkDocumentVersionId;
-        private readonly SqliteParameter _linkFullStart;
-        private readonly SqliteParameter _linkFullEnd;
+        private readonly SqliteParameter _linkDeclarationId;
 
         internal DeclarationBatchWriter(SqliteConnection connection, SqliteTransaction transaction, string snapshotId)
         {
@@ -115,7 +113,8 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
                     name_end          = excluded.name_end,
                     is_partial        = excluded.is_partial,
                     is_generated      = excluded.is_generated,
-                    generator_identity = excluded.generator_identity;
+                    generator_identity = excluded.generator_identity
+                RETURNING declaration_id;
                 """);
             _declarationSymbolId = _declaration.Parameters.Add("@symbolId", SqliteType.Text);
             _declarationDocumentVersionId = _declaration.Parameters.Add("@documentVersionId", SqliteType.Text);
@@ -133,17 +132,10 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
 
             _link = Create(connection, transaction, """
                 INSERT OR IGNORE INTO snapshot_declarations (snapshot_id, declaration_id)
-                SELECT @snapshotId, declaration_id
-                FROM declarations
-                WHERE symbol_id = @symbolId AND document_version_id = @documentVersionId
-                  AND COALESCE(full_start, -1) = COALESCE(@fullStart, -1)
-                  AND COALESCE(full_end, -1) = COALESCE(@fullEnd, -1);
+                VALUES (@snapshotId, @declarationId);
                 """);
             _link.Parameters.AddWithValue("@snapshotId", snapshotId);
-            _linkSymbolId = _link.Parameters.Add("@symbolId", SqliteType.Text);
-            _linkDocumentVersionId = _link.Parameters.Add("@documentVersionId", SqliteType.Text);
-            _linkFullStart = _link.Parameters.Add("@fullStart", SqliteType.Integer);
-            _linkFullEnd = _link.Parameters.Add("@fullEnd", SqliteType.Integer);
+            _linkDeclarationId = _link.Parameters.Add("@declarationId", SqliteType.Integer);
         }
 
         internal void Write(SymbolDeclaration decl)
@@ -181,12 +173,9 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
             _declarationIsPartial.Value = decl.IsPartial ? 1 : 0;
             _declarationIsGenerated.Value = decl.IsGenerated ? 1 : 0;
             _declarationGeneratorIdentity.Value = OrNull(decl.GeneratorIdentity);
-            _declaration.ExecuteNonQuery();
+            var declarationId = Convert.ToInt64(_declaration.ExecuteScalar(), CultureInfo.InvariantCulture);
 
-            _linkSymbolId.Value = symbolId;
-            _linkDocumentVersionId.Value = decl.DocumentVersionId;
-            _linkFullStart.Value = OrNull(decl.FullSpan.Start);
-            _linkFullEnd.Value = OrNull(decl.FullSpan.End);
+            _linkDeclarationId.Value = declarationId;
             _link.ExecuteNonQuery();
         }
 
