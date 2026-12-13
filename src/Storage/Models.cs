@@ -310,6 +310,8 @@ public sealed record SnapshotFailureRow(string SnapshotId, string ReasonCode, st
 
 public sealed record PinnedSnapshotRow(string WorkspaceId, string PinnedSnapshotId, DateTime PinnedAtUtc, string? PreviousPinnedSnapshotId, DateTime? BuiltAtUtc);
 
+public sealed record SetPinnedSnapshotResult(PinnedSnapshotRow PinnedSnapshot, string? PreviousPinnedSnapshotId, string? StalePinnedSnapshotId, string? EffectiveLatestSnapshotId, string? SelectedLatestSnapshotId);
+
 internal static class DocumentOrigins
 {
     internal const string Source = "source";

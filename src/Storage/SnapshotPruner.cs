@@ -31,15 +31,18 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
     private void PruneWorkspace(string workspaceId, int keep)
     {
-        var completeIds = ReadCompleteSnapshotIds(workspaceId);
-        var failedToDelete = ReadPrunableFailedSnapshotIds(workspaceId);
-
-        if (completeIds.Count <= keep && failedToDelete.Count == 0)
-            return;
-
         using var transaction = _connection.BeginTransaction();
         try
         {
+            var completeIds = ReadCompleteSnapshotIds(workspaceId, transaction);
+            var failedToDelete = ReadPrunableFailedSnapshotIds(workspaceId, transaction);
+
+            if (completeIds.Count <= keep && failedToDelete.Count == 0)
+            {
+                transaction.Commit();
+                return;
+            }
+
             var pinnedIds = GetPinnedSnapshotIds(workspaceId, transaction);
             var pruneIds = new List<string>(failedToDelete.Where(id => !pinnedIds.Contains(id)));
             if (completeIds.Count > keep)
@@ -65,9 +68,10 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         }
     }
 
-    private List<string> ReadCompleteSnapshotIds(string workspaceId)
+    private List<string> ReadCompleteSnapshotIds(string workspaceId, SqliteTransaction transaction)
     {
         using var cmd = _connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = """
             SELECT snapshot_id FROM snapshots
             WHERE workspace_id = @workspaceId
@@ -84,9 +88,10 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         return ids;
     }
 
-    private List<string> ReadPrunableFailedSnapshotIds(string workspaceId)
+    private List<string> ReadPrunableFailedSnapshotIds(string workspaceId, SqliteTransaction transaction)
     {
         using var cmd = _connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = $"""
             SELECT f.snapshot_id,
                    CASE WHEN {SnapshotLifecycleStore.SupersededFailureExistsSql} THEN 1 ELSE 0 END AS is_superseded
@@ -117,28 +122,32 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
     internal void DeleteIncompleteSnapshots()
     {
-        using var listCmd = _connection.CreateCommand();
-        listCmd.CommandText = """
-            SELECT snapshot_id
-            FROM snapshots
-            WHERE status IN (@inProgress, @failed)
-              AND payload_pruned = 0;
-            """;
-        listCmd.Parameters.AddWithValue("@inProgress", SnapshotStatusValues.InProgress);
-        listCmd.Parameters.AddWithValue("@failed", SnapshotStatusValues.Failed);
-        var snapshotIds = new List<string>();
-        using (var reader = listCmd.ExecuteReader())
-        {
-            while (reader.Read())
-                snapshotIds.Add(reader.GetString(0));
-        }
-
-        if (snapshotIds.Count == 0)
-            return;
-
         using var transaction = _connection.BeginTransaction();
         try
         {
+            using var listCmd = _connection.CreateCommand();
+            listCmd.Transaction = transaction;
+            listCmd.CommandText = """
+                SELECT snapshot_id
+                FROM snapshots
+                WHERE status IN (@inProgress, @failed)
+                  AND payload_pruned = 0;
+                """;
+            listCmd.Parameters.AddWithValue("@inProgress", SnapshotStatusValues.InProgress);
+            listCmd.Parameters.AddWithValue("@failed", SnapshotStatusValues.Failed);
+            var snapshotIds = new List<string>();
+            using (var reader = listCmd.ExecuteReader())
+            {
+                while (reader.Read())
+                    snapshotIds.Add(reader.GetString(0));
+            }
+
+            if (snapshotIds.Count == 0)
+            {
+                transaction.Commit();
+                return;
+            }
+
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
 

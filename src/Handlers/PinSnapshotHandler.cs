@@ -1,3 +1,4 @@
+using Lurp.Storage;
 using Lurp.Workspace;
 using System.Text.Json;
 
@@ -61,16 +62,10 @@ internal static class PinSnapshotHandler
 
             var snapshotId = snapshotArg!;
 
-            HandlerBootstrap.RequireSnapshotExists(store, snapshotId, "pinned");
-            var workspaceId = store.LoadSnapshotMetadata(snapshotId)!.WorkspaceId;
-
-            HandlerBootstrap.ClearStalePinWithNotice(store, output);
-            var previousPin = store.GetPinnedSnapshot(workspaceId);
-            var previousId = previousPin?.PinnedSnapshotId;
-
+            SetPinnedSnapshotResult result;
             try
             {
-                store.SetPinnedSnapshot(snapshotId);
+                result = store.SetPinnedSnapshot(snapshotId);
             }
             catch (InvalidOperationException ex)
             {
@@ -78,11 +73,14 @@ internal static class PinSnapshotHandler
                 return;
             }
 
-            var pinnedRow = store.GetPinnedSnapshot(workspaceId);
-            if (pinnedRow == null)
-                HandlerBootstrap.Fail($"ERROR: the pin on snapshot '{snapshotId}' was not stored.");
-            var selectedLatestId = store.GetSelectedLatestSnapshotId();
-            var effectiveLatestId = store.GetLatestSnapshotId();
+            if (result.StalePinnedSnapshotId != null)
+                output.WriteErrorLine(HandlerBootstrap.StalePinRemovedNotice(result.StalePinnedSnapshotId));
+
+            var pinnedRow = result.PinnedSnapshot;
+            var workspaceId = pinnedRow.WorkspaceId;
+            var previousId = result.PreviousPinnedSnapshotId;
+            var selectedLatestId = result.SelectedLatestSnapshotId;
+            var effectiveLatestId = result.EffectiveLatestSnapshotId;
 
             if (asJson)
             {

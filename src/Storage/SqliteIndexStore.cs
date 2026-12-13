@@ -361,10 +361,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _pinStore!.ClearStalePin(workspaceId);
     }
 
-    public void SetPinnedSnapshot(string snapshotId)
+    public SetPinnedSnapshotResult SetPinnedSnapshot(string snapshotId)
     {
         EnsureOpen();
-        _pinStore!.SetPinnedSnapshot(snapshotId);
+        return _pinStore!.SetPinnedSnapshot(snapshotId);
     }
 
     public bool ClearPinnedSnapshot(string? workspaceId = null)

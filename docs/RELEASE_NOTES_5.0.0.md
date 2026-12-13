@@ -264,6 +264,23 @@ Supported combinations keep their meaning: `summary` by default, JSON for
 `--json` or `--output=json`, and JSON when `--json` accompanies
 `--output=summary`.
 
+### Setting a pin and pruning no longer race each other
+
+`pin-snapshot` checked the snapshot, cleared a stale pin and read the previous
+pin in separate autocommit statements, then wrote the new pin. A prune running
+in between could delete the snapshot, and the pin write then failed with a raw
+foreign-key error. A failed pin write also left a stale pin already removed,
+with its notice already printed.
+
+Setting a pin now runs the existence and status check, the stale-pin removal,
+the previous-pin read, the pin write and the latest-snapshot reads in one
+immediate transaction, and returns the stored pin from inside it. The
+stale-pin notice prints only after the transaction commits. A prune that wins
+the race gives the clean `snapshot '<id>' not found` error and leaves no pin
+row; a pin that wins is protected from that prune. Retention selection and
+incomplete-snapshot cleanup now also read their candidates inside their delete
+transactions. Clear, latest and pinned-retention behavior do not change.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

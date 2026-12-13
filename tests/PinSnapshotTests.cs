@@ -453,6 +453,216 @@ public sealed class PinSnapshotTests : IDisposable
     }
 
     [Fact]
+    public async Task PinAndPrune_OnAContendedLock_ResolveCleanlyWithoutAnOrphanPin()
+    {
+        using var setup = CreateStore();
+        const string ws = "ws-pin-prune-race";
+        var baseTime = DateTime.UtcNow.AddHours(-10);
+        for (var i = 1; i <= 4; i++)
+            InsertSnapshot(setup, $"snap-{i}", ws, baseTime.AddHours(i));
+        setup.Close();
+
+        using var pinStore = CreateStore();
+        using var pruneStore = CreateStore();
+
+        using var control = new SqliteConnection($"Data Source={_dbPath}");
+        control.Open();
+        using var controlTx = control.BeginTransaction(deferred: false);
+
+        using var pinEntered = new ManualResetEventSlim(false);
+        using var pruneEntered = new ManualResetEventSlim(false);
+        var pinTask = Task.Run(() =>
+        {
+            pinEntered.Set();
+            pinStore.SetPinnedSnapshot("snap-1");
+        });
+        var pruneTask = Task.Run(() =>
+        {
+            pruneEntered.Set();
+            pruneStore.PruneOldSnapshots(3);
+        });
+
+        Assert.True(pinEntered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(pruneEntered.Wait(TimeSpan.FromSeconds(10)));
+        AssertBlocked(pinTask, "pin");
+        AssertBlocked(pruneTask, "prune");
+
+        controlTx.Commit();
+
+        var pinError = await CaptureAsync(pinTask);
+        var pruneError = await CaptureAsync(pruneTask);
+
+        Assert.Null(pruneError);
+        Assert.True(pinError == null || pinError is InvalidOperationException,
+            $"pin failed with {pinError?.GetType().Name}: {pinError?.Message}");
+
+        var ids = pruneStore.GetSnapshotIds(ws);
+        var pinRow = PinnedSnapshotIdInDb(_dbPath);
+        if (pinError is InvalidOperationException)
+        {
+            Assert.Contains("not found", pinError.Message);
+            Assert.DoesNotContain("snap-1", ids);
+            Assert.Null(pinRow);
+        }
+        else
+        {
+            Assert.Contains("snap-1", ids);
+            Assert.Equal("snap-1", pinRow);
+        }
+    }
+
+    [Fact]
+    public async Task PinBlockedWhileTheSnapshotIsDeleted_GivesCleanNotFoundAndLeavesNoPin()
+    {
+        using var setup = CreateStore();
+        const string ws = "ws-pin-delete-race";
+        InsertSnapshot(setup, "snap-1", ws, DateTime.UtcNow.AddHours(-1));
+        InsertSnapshot(setup, "snap-2", ws, DateTime.UtcNow);
+        setup.Close();
+
+        using var pinStore = CreateStore();
+
+        using var control = new SqliteConnection($"Data Source={_dbPath}");
+        control.Open();
+        using var controlTx = control.BeginTransaction(deferred: false);
+
+        using var pinEntered = new ManualResetEventSlim(false);
+        var pinTask = Task.Run(() =>
+        {
+            pinEntered.Set();
+            pinStore.SetPinnedSnapshot("snap-1");
+        });
+
+        Assert.True(pinEntered.Wait(TimeSpan.FromSeconds(10)));
+        AssertBlocked(pinTask, "pin");
+
+        using (var delete = control.CreateCommand())
+        {
+            delete.Transaction = controlTx;
+            delete.CommandText = "DELETE FROM snapshots WHERE snapshot_id = 'snap-1';";
+            delete.ExecuteNonQuery();
+        }
+        controlTx.Commit();
+
+        var pinError = await CaptureAsync(pinTask);
+
+        Assert.IsType<InvalidOperationException>(pinError);
+        Assert.Contains("not found", pinError!.Message);
+        Assert.Null(PinnedSnapshotIdInDb(_dbPath));
+    }
+
+    [Fact]
+    public async Task PinFirst_WhenPruneRunsAfterwards_ProtectsThePinnedSnapshot()
+    {
+        using var setup = CreateStore();
+        const string ws = "ws-pin-first-race";
+        var baseTime = DateTime.UtcNow.AddHours(-10);
+        for (var i = 1; i <= 4; i++)
+            InsertSnapshot(setup, $"snap-{i}", ws, baseTime.AddHours(i));
+        setup.Close();
+
+        using var pinStore = CreateStore();
+        using var pruneStore = CreateStore();
+
+        using var control = new SqliteConnection($"Data Source={_dbPath}");
+        control.Open();
+        using var controlTx = control.BeginTransaction(deferred: false);
+
+        using var pinEntered = new ManualResetEventSlim(false);
+        var pinTask = Task.Run(() =>
+        {
+            pinEntered.Set();
+            pinStore.SetPinnedSnapshot("snap-1");
+        });
+
+        Assert.True(pinEntered.Wait(TimeSpan.FromSeconds(10)));
+        AssertBlocked(pinTask, "pin");
+
+        controlTx.Commit();
+        Assert.Null(await CaptureAsync(pinTask));
+
+        pruneStore.PruneOldSnapshots(3);
+
+        var ids = pruneStore.GetSnapshotIds(ws);
+        Assert.Contains("snap-1", ids);
+        Assert.Equal(4, ids.Count);
+        Assert.Equal("snap-1", PinnedSnapshotIdInDb(_dbPath));
+    }
+
+    [Fact]
+    public void PinAfterPrune_SnapshotDeleted_GivesCleanNotFoundAndLeavesNoPin()
+    {
+        using var store = CreateStore();
+        const string ws = "ws-pin-after-prune";
+        var baseTime = DateTime.UtcNow.AddHours(-10);
+        for (var i = 1; i <= 4; i++)
+            InsertSnapshot(store, $"snap-{i}", ws, baseTime.AddHours(i));
+
+        store.PruneOldSnapshots(3);
+        Assert.DoesNotContain("snap-1", store.GetSnapshotIds(ws));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => store.SetPinnedSnapshot("snap-1"));
+        Assert.Contains("not found", ex.Message);
+        Assert.Null(PinnedSnapshotIdInDb(_dbPath));
+        store.Close();
+    }
+
+    [Fact]
+    public void PinSnapshot_WhenTheUpsertFails_KeepsThePriorPinAndPrintsNoNotice()
+    {
+        var dir = CreateIndexedDirWithTwoSnapshots(out var staleId, out var latestId);
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={Path.Combine(dir, "index.db")}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TRIGGER block_pin_insert BEFORE INSERT ON snapshot_pins BEGIN SELECT RAISE(ABORT, 'pin insert blocked'); END;";
+                command.ExecuteNonQuery();
+            }
+
+            var sink = new CapturingOutputSink();
+            var ex = Assert.Throws<SqliteException>(() => PinSnapshotHandler.Run([
+                $"--snapshot={latestId}",
+                $"--output-dir={dir}"
+            ], sink));
+
+            Assert.Contains("pin insert blocked", ex.Message);
+            Assert.DoesNotContain("NOTICE", sink.Stderr);
+            Assert.DoesNotContain($"Pinned snapshot {latestId}", sink.Stdout);
+            Assert.Equal(staleId, PinnedSnapshotIdIn(dir));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static void AssertBlocked(Task task, string name)
+    {
+        var until = DateTime.UtcNow.AddMilliseconds(500);
+        while (DateTime.UtcNow < until)
+        {
+            Assert.False(task.IsCompleted, $"{name} completed while the control lock was held");
+            Thread.Sleep(25);
+        }
+    }
+
+    private static async Task<Exception?> CaptureAsync(Task task)
+    {
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromSeconds(60));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    [Fact]
     public void Prune_FailsWithTheRealError_WhenThePinsCannotBeRead()
     {
         using var store = CreateStore();

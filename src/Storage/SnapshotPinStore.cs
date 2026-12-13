@@ -32,9 +32,10 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
     }
 
     /// <summary>Returns the active pin, or <c>null</c> when there is no pin or the pinned snapshot is stale.</summary>
-    internal PinnedSnapshotRow? GetPinnedSnapshot(string? workspaceId = null)
+    internal PinnedSnapshotRow? GetPinnedSnapshot(string? workspaceId = null, SqliteTransaction? transaction = null)
     {
         using var command = BuildPinCommand(workspaceId, complete: true);
+        command.Transaction = transaction;
 
         using var reader = command.ExecuteReader();
         if (!reader.Read())
@@ -86,12 +87,16 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
     internal string? ClearStalePin(string? workspaceId = null)
     {
         using var transaction = _connection.BeginTransaction(deferred: false);
+        var cleared = ClearStalePinCore(workspaceId, transaction);
+        transaction.Commit();
+        return cleared;
+    }
+
+    private string? ClearStalePinCore(string? workspaceId, SqliteTransaction transaction)
+    {
         var stale = ReadStalePin(workspaceId, transaction);
         if (stale == null)
-        {
-            transaction.Commit();
             return null;
-        }
 
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
@@ -99,7 +104,6 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
         command.Parameters.AddWithValue("@workspaceId", stale.Value.WorkspaceId);
         command.Parameters.AddWithValue("@pinnedSnapshotId", stale.Value.PinnedSnapshotId);
         command.ExecuteNonQuery();
-        transaction.Commit();
         return stale.Value.PinnedSnapshotId;
     }
 
@@ -117,16 +121,18 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
         return command.ExecuteScalar() != null;
     }
 
-    internal void SetPinnedSnapshot(string snapshotId)
+    internal SetPinnedSnapshotResult SetPinnedSnapshot(string snapshotId)
     {
         if (string.IsNullOrWhiteSpace(snapshotId))
             throw new ArgumentException("snapshotId is required.", nameof(snapshotId));
 
-        // Resolve workspace_id and status for this snapshot.
-        string? workspaceId;
-        string? status;
+        using var transaction = _connection.BeginTransaction();
+
+        string workspaceId;
+        string status;
         using (var cmd = _connection.CreateCommand())
         {
+            cmd.Transaction = transaction;
             cmd.CommandText = "SELECT workspace_id, status FROM snapshots WHERE snapshot_id = @snapshotId;";
             cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
             using var reader = cmd.ExecuteReader();
@@ -139,30 +145,53 @@ internal sealed class SnapshotPinStore(SqliteConnection connection)
         if (!string.Equals(status, SnapshotStatusValues.Complete, StringComparison.Ordinal))
             throw new InvalidOperationException($"snapshot '{snapshotId}' has status '{status}' and cannot be pinned. Only snapshots with status 'complete' can be pinned.");
 
-        // Fetch previous pin to preserve audit trail.
+        var stalePinnedSnapshotId = ClearStalePinCore(null, transaction);
+        var previousPinnedSnapshotId = GetPinnedSnapshot(workspaceId, transaction)?.PinnedSnapshotId;
+
         string? previousPinned;
         using (var cmd = _connection.CreateCommand())
         {
+            cmd.Transaction = transaction;
             cmd.CommandText = "SELECT pinned_snapshot_id FROM snapshot_pins WHERE workspace_id = @workspaceId;";
             cmd.Parameters.AddWithValue("@workspaceId", workspaceId);
             previousPinned = cmd.ExecuteScalar() as string;
         }
 
-        // If re-pinning same id, just update pinned_at.
-        using var upsert = _connection.CreateCommand();
-        upsert.CommandText = """
-            INSERT INTO snapshot_pins (workspace_id, pinned_snapshot_id, pinned_at_utc, previous_pinned_snapshot_id)
-            VALUES (@workspaceId, @pinnedSnapshotId, @pinnedAtUtc, @previousPinnedSnapshotId)
-            ON CONFLICT(workspace_id) DO UPDATE SET
-                pinned_snapshot_id = excluded.pinned_snapshot_id,
-                pinned_at_utc = excluded.pinned_at_utc,
-                previous_pinned_snapshot_id = excluded.previous_pinned_snapshot_id;
-            """;
-        upsert.Parameters.AddWithValue("@workspaceId", workspaceId);
-        upsert.Parameters.AddWithValue("@pinnedSnapshotId", snapshotId);
-        upsert.Parameters.AddWithValue("@pinnedAtUtc", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-        upsert.Parameters.AddWithValue("@previousPinnedSnapshotId", (object?)previousPinned ?? DBNull.Value);
-        upsert.ExecuteNonQuery();
+        using (var upsert = _connection.CreateCommand())
+        {
+            upsert.Transaction = transaction;
+            upsert.CommandText = """
+                INSERT INTO snapshot_pins (workspace_id, pinned_snapshot_id, pinned_at_utc, previous_pinned_snapshot_id)
+                VALUES (@workspaceId, @pinnedSnapshotId, @pinnedAtUtc, @previousPinnedSnapshotId)
+                ON CONFLICT(workspace_id) DO UPDATE SET
+                    pinned_snapshot_id = excluded.pinned_snapshot_id,
+                    pinned_at_utc = excluded.pinned_at_utc,
+                    previous_pinned_snapshot_id = excluded.previous_pinned_snapshot_id;
+                """;
+            upsert.Parameters.AddWithValue("@workspaceId", workspaceId);
+            upsert.Parameters.AddWithValue("@pinnedSnapshotId", snapshotId);
+            upsert.Parameters.AddWithValue("@pinnedAtUtc", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            upsert.Parameters.AddWithValue("@previousPinnedSnapshotId", (object?)previousPinned ?? DBNull.Value);
+            upsert.ExecuteNonQuery();
+        }
+
+        var pinnedSnapshot = GetPinnedSnapshot(workspaceId, transaction)
+            ?? throw new InvalidOperationException($"the pin on snapshot '{snapshotId}' was not stored.");
+        var selectedLatestSnapshotId = ReadSelectedLatestSnapshotId(transaction);
+        var effectiveLatestSnapshotId = GetPinnedSnapshot(null, transaction)?.PinnedSnapshotId ?? selectedLatestSnapshotId;
+
+        transaction.Commit();
+        return new SetPinnedSnapshotResult(pinnedSnapshot, previousPinnedSnapshotId, stalePinnedSnapshotId,
+            effectiveLatestSnapshotId, selectedLatestSnapshotId);
+    }
+
+    private string? ReadSelectedLatestSnapshotId(SqliteTransaction transaction)
+    {
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT snapshot_id FROM snapshots WHERE status = @status ORDER BY selected_at_utc DESC LIMIT 1;";
+        command.Parameters.AddWithValue("@status", SnapshotStatusValues.Complete);
+        return command.ExecuteScalar() as string;
     }
 
     internal bool ClearPinnedSnapshot(string? workspaceId = null)
