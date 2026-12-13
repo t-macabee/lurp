@@ -14,7 +14,9 @@ internal enum RequestErrorKind
     NoAnchor,
     HalfPair,
     InvalidCursor,
-    NoSymbolAtLocation
+    NoSymbolAtLocation,
+    Requires,
+    ConflictsWith
 }
 
 /// <summary>
@@ -72,6 +74,10 @@ internal sealed record RequestError(
                 Message ?? $"{name} is not a valid continuation token.",
             RequestErrorKind.NoSymbolAtLocation =>
                 $"no symbol found at {File}:{Line}; {name} needs an anchor symbol.",
+            RequestErrorKind.Requires =>
+                $"{name} requires {nameOf(SecondaryParameter!)}.",
+            RequestErrorKind.ConflictsWith =>
+                $"{name} cannot be combined with {nameOf(SecondaryParameter!)}.",
             _ => throw new InvalidOperationException($"Unhandled request error kind: {Kind}.")
         };
     }

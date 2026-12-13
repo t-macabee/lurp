@@ -112,7 +112,7 @@ public sealed class DocRenderersTests
         Assert.Contains("| `lurp_index` | write (needs `--enable-write-tools`) |", table);
         Assert.Contains("Both snapshots are required; limit defaults to 100. Pass next_cursor to continue.", table);
         Assert.Contains("`from_snapshot` (string, required)", table);
-        Assert.Contains("(bool, default `false`)", table);
+        Assert.Contains("`include_generated` (bool)", table);
         Assert.Contains("`affected_project` (string[])", table);
         Assert.Contains("`detail` (true, false, 1 or 0)", table);
     }

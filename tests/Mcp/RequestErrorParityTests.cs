@@ -88,4 +88,59 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
             () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--max-hops=0", $"--output-dir={outputDir}"], sink),
             () => contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", max_hops: 0));
     }
+
+    [Fact]
+    public async Task Context_IgnoredCombinations_GiveTheSameErrorOnBothSurfaces()
+    {
+        await IndexFixtureAsync();
+        var outputDir = Path.GetDirectoryName(DbPath)!;
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={outputDir}"]);
+        var contextTool = new ContextTool(session);
+        var sink = new CapturingOutputSink();
+
+        void AssertSamePair(string flagName, string propertyName, string secondaryFlagName, string secondaryPropertyName, string template, Action cliCall, Action mcpCall)
+        {
+            var cliEx = Assert.Throws<CliExitException>(cliCall);
+            Assert.Equal("ERROR: " + string.Format(CultureInfo.InvariantCulture, template, flagName, secondaryFlagName), cliEx.Message);
+
+            var mcpEx = Assert.Throws<McpProtocolException>(mcpCall);
+            Assert.Equal(McpErrorCode.InvalidParams, mcpEx.ErrorCode);
+            Assert.Equal(string.Format(CultureInfo.InvariantCulture, template, propertyName, secondaryPropertyName), mcpEx.Message);
+        }
+
+        AssertSamePair(
+            "--cursor", "cursor", "--tier", "tier",
+            "{0} requires {1}.",
+            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--cursor=bad", $"--output-dir={outputDir}"], sink),
+            () => contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", cursor: "bad"));
+
+        AssertSamePair(
+            "--tier", "tier", "--intent", "intent",
+            "{0} cannot be combined with {1}.",
+            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--intent=inspect", $"--output-dir={outputDir}"], sink),
+            () => contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "direct_callers", intent: "inspect"));
+
+        AssertSamePair(
+            "--tier", "tier", "--content-budget", "content_budget",
+            "{0} cannot be combined with {1}.",
+            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--content-budget=100", $"--output-dir={outputDir}"], sink),
+            () => contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "direct_callers", content_budget: 100));
+
+        AssertSamePair(
+            "--tier", "tier", "--affected-project", "affected_project",
+            "{0} cannot be combined with {1}.",
+            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--affected-project=ReqProj", "--affected-project=OtherProj", $"--output-dir={outputDir}"], sink),
+            () => contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "direct_callers", affected_project: ["ReqProj", "OtherProj"]));
+    }
+
+    [Fact]
+    public async Task Context_EmptyCapsuleOnlyArguments_AreAbsentOnCli()
+    {
+        await IndexFixtureAsync();
+        var outputDir = Path.GetDirectoryName(DbPath)!;
+        var sink = new CapturingOutputSink();
+
+        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--cursor=", $"--output-dir={outputDir}"], sink);
+        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--content-budget=", "--affected-project=", "--cursor=", $"--output-dir={outputDir}"], sink);
+    }
 }

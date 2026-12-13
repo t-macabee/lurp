@@ -298,6 +298,25 @@ without `--document=`. A non-empty document path keeps its forward-slash
 normalization on both surfaces. The output does not change:
 `include_generated` stays a Boolean and `document` stays nullable.
 
+### Ignored context argument combinations are rejected
+
+A cursor with no tier was dropped, so a valid anchor with `cursor="bad"` (CLI
+`--cursor=bad`) assembled a capsule and succeeded. A tier fetch also dropped
+its capsule-only inputs without saying so: `intent`, `content_budget` and
+`affected_project` had no effect on a tier page.
+
+`--cursor=` (MCP `cursor`) now requires `--tier=` (MCP `tier`), and `--tier=`
+cannot be combined with an explicit `--intent=` (CLI), including `inspect`,
+the capsule default, a supplied `--content-budget=` (`content_budget`), or a
+nonempty `--affected-project=` selection (`affected_project`). Each
+combination fails on both surfaces before any graph work, naming the two
+inputs in that surface's own form. Omitted, `null` and empty values still
+count as absent, so an empty cursor assembles a capsule and a tier with no
+intent, no budget and no affected projects fetches its first page. Cursor
+fingerprint and snapshot validation for a real tier page do not change, and
+`--max-hops=`, `--tier-limit=`, `--scope=`, `--include-generated` and
+`--completeness-detail` are not rejected with `--tier=`.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

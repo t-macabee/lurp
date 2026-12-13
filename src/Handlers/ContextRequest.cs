@@ -120,6 +120,31 @@ internal sealed record ContextRequest(
             ? affectedProjects.Where(static v => !string.IsNullOrWhiteSpace(v)).ToArray()
             : [];
 
+        var hasTier = !string.IsNullOrEmpty(tier);
+        if (!hasTier && !string.IsNullOrEmpty(cursor))
+            return (null, new RequestError(
+                RequestErrorKind.Requires,
+                FlagCatalog.Cursor,
+                SecondaryParameter: FlagCatalog.Tier));
+
+        if (hasTier && !string.IsNullOrEmpty(intent))
+            return (null, new RequestError(
+                RequestErrorKind.ConflictsWith,
+                FlagCatalog.Tier,
+                SecondaryParameter: FlagCatalog.Intent));
+
+        if (hasTier && parsedBudget is not null)
+            return (null, new RequestError(
+                RequestErrorKind.ConflictsWith,
+                FlagCatalog.Tier,
+                SecondaryParameter: FlagCatalog.ContentBudget));
+
+        if (hasTier && projects.Length > 0)
+            return (null, new RequestError(
+                RequestErrorKind.ConflictsWith,
+                FlagCatalog.Tier,
+                SecondaryParameter: FlagCatalog.AffectedProject));
+
         return (new ContextRequest(
             symbol,
             normalizedFile,

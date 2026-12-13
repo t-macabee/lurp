@@ -383,6 +383,41 @@ public sealed class McpContextTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Tier_OmittedCapsuleOnlyArguments_StillFetchesTier()
+    {
+        await IndexFixtureAndGetSnapshot();
+        var (session, tool) = CreateSessionTool();
+        await using (session)
+        {
+            using var omitted = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", intent: null, content_budget: null, affected_project: null, cursor: null));
+            Assert.Equal("direct_callers", omitted.RootElement.GetProperty("tier_page").GetProperty("tier").GetString());
+
+            using var emptyArray = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", affected_project: []));
+            Assert.Equal("direct_callers", emptyArray.RootElement.GetProperty("tier_page").GetProperty("tier").GetString());
+
+            using var emptyItems = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", affected_project: [""], cursor: ""));
+            Assert.Equal("direct_callers", emptyItems.RootElement.GetProperty("tier_page").GetProperty("tier").GetString());
+
+            using var emptyCursor = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar", cursor: ""));
+            Assert.Equal(JsonValueKind.Object, emptyCursor.RootElement.GetProperty("capsule").ValueKind);
+        }
+    }
+
+    [Fact]
+    public async Task TierPage_WrongSnapshot_ReturnsInvalidParams()
+    {
+        await IndexFixtureAndGetSnapshot();
+        var (session, tool) = CreateSessionTool();
+        await using (session)
+        {
+            var ex = Assert.Throws<McpProtocolException>(() =>
+                tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", snapshot_id: "mismatch-snapshot-id"));
+            Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+            Assert.Equal("snapshot 'mismatch-snapshot-id' not found.", ex.Message);
+        }
+    }
+
     // Covers the entry check only: it passes with or without the token forwarded into assembly.
     [Fact]
     public async Task Context_PreCancelledToken_Throws()
