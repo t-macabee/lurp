@@ -29,28 +29,35 @@ public sealed class SemanticDiffStore : ISemanticDiffStore
     {
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO semantic_changes (change_id, from_snapshot_id, to_snapshot_id, change_type, symbol_id, detail_json, created_at_utc)
+            VALUES (@changeId, @fromSnapshotId, @toSnapshotId, @changeType, @symbolId, @detailJson, @createdAtUtc)
+            ON CONFLICT(change_id) DO UPDATE SET
+                from_snapshot_id = excluded.from_snapshot_id,
+                to_snapshot_id = excluded.to_snapshot_id,
+                change_type = excluded.change_type,
+                symbol_id = excluded.symbol_id,
+                detail_json = excluded.detail_json,
+                created_at_utc = excluded.created_at_utc;
+            """;
+        var changeIdParam = command.Parameters.Add("@changeId", SqliteType.Text);
+        var fromSnapshotIdParam = command.Parameters.Add("@fromSnapshotId", SqliteType.Text);
+        fromSnapshotIdParam.Value = fromSnapshotId;
+        var toSnapshotIdParam = command.Parameters.Add("@toSnapshotId", SqliteType.Text);
+        toSnapshotIdParam.Value = toSnapshotId;
+        var changeTypeParam = command.Parameters.Add("@changeType", SqliteType.Text);
+        var symbolIdParam = command.Parameters.Add("@symbolId", SqliteType.Text);
+        var detailJsonParam = command.Parameters.Add("@detailJson", SqliteType.Text);
+        var createdAtUtcParam = command.Parameters.Add("@createdAtUtc", SqliteType.Text);
+        command.Prepare();
 
         foreach (var change in changes)
         {
-            command.CommandText = """
-                INSERT INTO semantic_changes (change_id, from_snapshot_id, to_snapshot_id, change_type, symbol_id, detail_json, created_at_utc)
-                VALUES (@changeId, @fromSnapshotId, @toSnapshotId, @changeType, @symbolId, @detailJson, @createdAtUtc)
-                ON CONFLICT(change_id) DO UPDATE SET
-                    from_snapshot_id = excluded.from_snapshot_id,
-                    to_snapshot_id = excluded.to_snapshot_id,
-                    change_type = excluded.change_type,
-                    symbol_id = excluded.symbol_id,
-                    detail_json = excluded.detail_json,
-                    created_at_utc = excluded.created_at_utc;
-                """;
-            command.Parameters.Clear();
-            command.Parameters.AddWithValue("@changeId", change.ChangeId);
-            command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-            command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-            command.Parameters.AddWithValue("@changeType", change.ChangeType);
-            command.Parameters.AddWithValue("@symbolId", change.SymbolId);
-            command.Parameters.AddWithValue("@detailJson", (object?)change.DetailJson ?? DBNull.Value);
-            command.Parameters.AddWithValue("@createdAtUtc", change.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+            changeIdParam.Value = change.ChangeId;
+            changeTypeParam.Value = change.ChangeType;
+            symbolIdParam.Value = change.SymbolId;
+            detailJsonParam.Value = (object?)change.DetailJson ?? DBNull.Value;
+            createdAtUtcParam.Value = change.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture);
             command.ExecuteNonQuery();
         }
     }

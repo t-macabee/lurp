@@ -530,4 +530,84 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         Assert.Equal(["diag in A", "diag in Gone"], Messages(page));
         Assert.Equal(2, page.TotalCount);
     }
+
+    private static void AssertDiagnostic(DiagnosticRecord expected, DiagnosticRecord actual)
+    {
+        Assert.Equal(expected.ProjectName, actual.ProjectName);
+        Assert.Equal(expected.DocumentPath, actual.DocumentPath);
+        Assert.Equal(expected.Severity, actual.Severity);
+        Assert.Equal(expected.Id, actual.Id);
+        Assert.Equal(expected.Message, actual.Message);
+        Assert.Equal(expected.StartLine, actual.StartLine);
+        Assert.Equal(expected.StartColumn, actual.StartColumn);
+        Assert.Equal(expected.EndLine, actual.EndLine);
+        Assert.Equal(expected.EndColumn, actual.EndColumn);
+    }
+
+    [Fact]
+    public void SaveDiagnostics_AlternatingRowsAndDuplicates_PersistEveryColumn()
+    {
+        var complete = new DiagnosticRecord
+        {
+            ProjectName = "App", DocumentPath = "src/A.cs", Severity = "Warning", Id = "CS0168",
+            Message = "save-row-complete", StartLine = 3, StartColumn = 4, EndLine = 5, EndColumn = 6
+        };
+        var nulls = new DiagnosticRecord
+        {
+            ProjectName = "Lib", DocumentPath = null, Severity = "Error", Id = "CS9999",
+            Message = "save-row-nulls"
+        };
+        var complete2 = new DiagnosticRecord
+        {
+            ProjectName = "App", DocumentPath = "src/B.cs", Severity = "Info", Id = "CS0001",
+            Message = "save-row-complete2", StartLine = 10, StartColumn = 0, EndLine = 10, EndColumn = 2
+        };
+
+        _store.SaveDiagnostics(SnapshotId, []);
+        _store.SaveDiagnostics(SnapshotId, [complete, nulls, complete2, complete]);
+
+        var rows = _store.GetDiagnostics(SnapshotId)
+            .Where(d => d.Message.StartsWith("save-row-", StringComparison.Ordinal)).ToList();
+        Assert.Equal(4, rows.Count);
+        AssertDiagnostic(complete, rows[0]);
+        AssertDiagnostic(nulls, rows[1]);
+        AssertDiagnostic(complete2, rows[2]);
+        AssertDiagnostic(complete, rows[3]);
+    }
+
+    [Fact]
+    public void SaveDiagnostics_FailingMiddleRow_RollsBackWholeBatch()
+    {
+        static IEnumerable<DiagnosticRecord> Rows()
+        {
+            yield return new DiagnosticRecord { ProjectName = "App", Severity = "Warning", Id = "CS0001", Message = "save-fail-1" };
+            yield return new DiagnosticRecord { ProjectName = "App", Severity = "Warning", Id = "CS0001", Message = "save-fail-2" };
+            throw new InvalidOperationException("boom");
+        }
+
+        Assert.Throws<InvalidOperationException>(() => _store.SaveDiagnostics(SnapshotId, Rows()));
+        var rows = _store.GetDiagnostics(SnapshotId);
+        Assert.Equal(4, rows.Count);
+        Assert.DoesNotContain(rows, d => d.Message.StartsWith("save-fail-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SaveDiagnostics_LargeBatch_ReusesParameterSlots()
+    {
+        var warmup = new[]
+        {
+            new DiagnosticRecord { ProjectName = "App", Severity = "Warning", Id = "CS0168", Message = "alloc-warm-1" },
+            new DiagnosticRecord { ProjectName = "App", Severity = "Warning", Id = "CS0168", Message = "alloc-warm-2" }
+        };
+        var rows = new List<DiagnosticRecord>(1000);
+        for (var i = 0; i < 1000; i++)
+            rows.Add(new DiagnosticRecord { ProjectName = "App", Severity = "Warning", Id = "CS0168", Message = $"alloc-{i}" });
+
+        _store.SaveDiagnostics(SnapshotId, warmup);
+        _store.SaveDiagnostics(SnapshotId, warmup);
+        var allocated = AllocationProbe.Measure(() => _store.SaveDiagnostics(SnapshotId, rows));
+
+        Assert.True(allocated < 1_450_000, $"allocated bytes for 1000 rows: {allocated}");
+        Assert.Equal(1000, _store.GetDiagnostics(SnapshotId).Count(d => d.Message.StartsWith("alloc-", StringComparison.Ordinal) && !d.Message.StartsWith("alloc-warm-", StringComparison.Ordinal)));
+    }
 }

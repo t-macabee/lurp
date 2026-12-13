@@ -23,15 +23,20 @@ internal sealed class AnnotationStore
                 INSERT OR IGNORE INTO annotations (snapshot_id, symbol_id, kind, value, document_path)
                 VALUES (@snapshotId, @symbolId, @kind, @value, @documentPath);
                 """;
+            var snapshotIdParam = command.Parameters.Add("@snapshotId", SqliteType.Text);
+            snapshotIdParam.Value = snapshotId;
+            var symbolIdParam = command.Parameters.Add("@symbolId", SqliteType.Text);
+            var kindParam = command.Parameters.Add("@kind", SqliteType.Text);
+            var valueParam = command.Parameters.Add("@value", SqliteType.Text);
+            var documentPathParam = command.Parameters.Add("@documentPath", SqliteType.Text);
+            command.Prepare();
 
             foreach (var ann in annotations)
             {
-                command.Parameters.Clear();
-                command.Parameters.AddWithValue("@snapshotId", snapshotId);
-                command.Parameters.AddWithValue("@symbolId", ann.SymbolId);
-                command.Parameters.AddWithValue("@kind", ann.Kind);
-                command.Parameters.AddWithValue("@value", ann.Value);
-                command.Parameters.AddWithValue("@documentPath", (object?)ann.DocumentPath ?? DBNull.Value);
+                symbolIdParam.Value = ann.SymbolId;
+                kindParam.Value = ann.Kind;
+                valueParam.Value = ann.Value;
+                documentPathParam.Value = (object?)ann.DocumentPath ?? DBNull.Value;
                 command.ExecuteNonQuery();
             }
 

@@ -24,24 +24,34 @@ internal sealed class DiagnosticStore
         {
             using var command = _connection.CreateCommand();
             command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message,start_line, start_column, end_line, end_column)
+                VALUES (@snapshotId, @projectName, @documentPath, @severity, @id, @message,@startLine, @startColumn, @endLine, @endColumn);
+                """;
+            var snapshotIdParam = command.Parameters.Add("@snapshotId", SqliteType.Text);
+            snapshotIdParam.Value = snapshotId;
+            var projectNameParam = command.Parameters.Add("@projectName", SqliteType.Text);
+            var documentPathParam = command.Parameters.Add("@documentPath", SqliteType.Text);
+            var severityParam = command.Parameters.Add("@severity", SqliteType.Text);
+            var idParam = command.Parameters.Add("@id", SqliteType.Text);
+            var messageParam = command.Parameters.Add("@message", SqliteType.Text);
+            var startLineParam = command.Parameters.Add("@startLine", SqliteType.Integer);
+            var startColumnParam = command.Parameters.Add("@startColumn", SqliteType.Integer);
+            var endLineParam = command.Parameters.Add("@endLine", SqliteType.Integer);
+            var endColumnParam = command.Parameters.Add("@endColumn", SqliteType.Integer);
+            command.Prepare();
 
             foreach (var diag in diagnostics)
             {
-                command.CommandText = """
-                    INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message,start_line, start_column, end_line, end_column)
-                    VALUES (@snapshotId, @projectName, @documentPath, @severity, @id, @message,@startLine, @startColumn, @endLine, @endColumn);
-                    """;
-                command.Parameters.Clear();
-                command.Parameters.AddWithValue("@snapshotId", snapshotId);
-                command.Parameters.AddWithValue("@projectName", diag.ProjectName);
-                command.Parameters.AddWithValue("@documentPath", (object?)diag.DocumentPath ?? DBNull.Value);
-                command.Parameters.AddWithValue("@severity", diag.Severity);
-                command.Parameters.AddWithValue("@id", diag.Id);
-                command.Parameters.AddWithValue("@message", diag.Message);
-                command.Parameters.AddWithValue("@startLine", (object?)diag.StartLine ?? DBNull.Value);
-                command.Parameters.AddWithValue("@startColumn", (object?)diag.StartColumn ?? DBNull.Value);
-                command.Parameters.AddWithValue("@endLine", (object?)diag.EndLine ?? DBNull.Value);
-                command.Parameters.AddWithValue("@endColumn", (object?)diag.EndColumn ?? DBNull.Value);
+                projectNameParam.Value = diag.ProjectName;
+                documentPathParam.Value = (object?)diag.DocumentPath ?? DBNull.Value;
+                severityParam.Value = diag.Severity;
+                idParam.Value = diag.Id;
+                messageParam.Value = diag.Message;
+                startLineParam.Value = (object?)diag.StartLine ?? DBNull.Value;
+                startColumnParam.Value = (object?)diag.StartColumn ?? DBNull.Value;
+                endLineParam.Value = (object?)diag.EndLine ?? DBNull.Value;
+                endColumnParam.Value = (object?)diag.EndColumn ?? DBNull.Value;
                 command.ExecuteNonQuery();
             }
 
