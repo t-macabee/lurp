@@ -813,12 +813,26 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
     {
         var declarations = TiedDispatchDeclarations(10);
 
-        var pages = Build(new DirectCalleesTierBuilder(
-            TierContext(new FakeCapsuleEdgeStore(TiedDispatchEdges()), declarations, Id("M:Ns.Anchor.Run"))));
-        var concatenated = pages.Skip(0).Take(2).Concat(pages.Skip(2).Take(2)).ToList();
-        Assert.Equal(ExpectedTiedDispatch(), concatenated.Select(item => item.SymbolId).ToArray());
-        Assert.Equal(concatenated.Count,
-            concatenated.Select(item => item.SymbolId).Distinct(StringComparer.Ordinal).Count());
+        using var store = OpenStore(DbPath);
+        var edges = new FakeCapsuleEdgeStore(TiedDispatchEdges());
+        var anchor = SymbolId.Parse(Id("M:Ns.Anchor.Run"));
+        CapsuleTierPage Page(int offset) => ContextAssembler.BuildTierPage(
+            edges, declarations, store, "snap", anchor, "direct_callees", 3, false, offset, limit: 2);
+
+        var first = Page(0);
+        Assert.Equal(0, first.Offset);
+        Assert.Equal(4, first.TotalItems);
+        Assert.Equal(2, first.Items.Count);
+        Assert.True(first.HasMore);
+        Assert.Equal(PageEnds.Limit, first.PageEnd);
+
+        var second = Page(first.Offset + first.Items.Count);
+        Assert.Equal(2, second.Offset);
+        Assert.Equal(4, second.TotalItems);
+        Assert.Equal(2, second.Items.Count);
+        Assert.False(second.HasMore);
+        Assert.Null(second.PageEnd);
+        Assert.Equal(ExpectedTiedDispatch(), first.Items.Concat(second.Items).Select(item => item.SymbolId).ToArray());
 
         var capsule = new ContextCapsule(new CapsuleAnchor(
             Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run", nameof(IndexedSymbolKind.Method), string.Empty));
