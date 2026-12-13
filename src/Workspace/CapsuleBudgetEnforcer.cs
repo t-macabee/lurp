@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Lurp.Workspace;
@@ -10,8 +11,8 @@ namespace Lurp.Workspace;
 // change sites, topology, completeness, suggested verification, affected public
 // surfaces). Per-item identity framing (symbol ids, fully-qualified names, edge
 // kinds, provenance, coordinates) is navigation metadata and is not counted as
-// content. `uncertainties` is added after the budget pass, so it is neither
-// counted nor trimmed.
+// content. `uncertainties` and `suggested_verification` are bounded inside
+// the reserve before this pass and are counted here.
 //
 // Over-budget capsules first keep only the first whole paths and bound
 // semantic causes (a "summarized" entry), then bound tier-item source text to
@@ -131,6 +132,79 @@ internal static class CapsuleBudgetEnforcer
         }
     }
 
+    internal static void BoundReserveLists(ContextCapsule capsule, int reserveTokens)
+    {
+        var totalAllowance = 3L * Math.Max(0, reserveTokens);
+        var warningMarginals = EntryMarginals(capsule.Uncertainties);
+        var verificationMarginals = EntryMarginals(capsule.SuggestedVerification);
+        var mandatoryFirst = capsule.Uncertainties.Count > 0
+            && string.Equals(capsule.Uncertainties[0].RelationshipKind, "location_gap", StringComparison.Ordinal);
+
+        var warnings = Prefix(warningMarginals, (totalAllowance + 1) / 2, mandatoryFirst);
+        var verification = Prefix(verificationMarginals, totalAllowance / 2, mandatoryFirst: false);
+        var unused = Math.Max(0, totalAllowance - warnings.Used - verification.Used);
+        warnings = Extend(warningMarginals, warnings, ref unused);
+        verification = Extend(verificationMarginals, verification, ref unused);
+
+        if (warnings.Kept < capsule.Uncertainties.Count)
+        {
+            capsule.UncertaintiesOmitted = capsule.Uncertainties.Count - warnings.Kept;
+            capsule.Uncertainties.RemoveRange(warnings.Kept, capsule.Uncertainties.Count - warnings.Kept);
+            RecordTruncation(capsule, new TruncationEntry("uncertainties", "budget_exhausted"));
+        }
+        else
+        {
+            capsule.UncertaintiesOmitted = 0;
+        }
+
+        if (verification.Kept < capsule.SuggestedVerification.Count)
+        {
+            capsule.SuggestedVerification.RemoveRange(
+                verification.Kept, capsule.SuggestedVerification.Count - verification.Kept);
+            RecordTruncation(capsule, new TruncationEntry("suggested_verification", "budget_exhausted"));
+        }
+    }
+
+    private static long[] EntryMarginals<T>(IReadOnlyList<T> entries)
+    {
+        var marginals = new long[entries.Count];
+        for (var index = 0; index < entries.Count; index++)
+            marginals[index] = SerializedChars(entries[index]) + (index == 0 ? 0 : 1);
+        return marginals;
+    }
+
+    private static (int Kept, long Used) Prefix(long[] marginals, long allowance, bool mandatoryFirst)
+    {
+        var kept = 0;
+        long used = 0;
+        while (kept < marginals.Length && used + marginals[kept] <= allowance)
+        {
+            used += marginals[kept];
+            kept++;
+        }
+
+        if (mandatoryFirst && kept == 0 && marginals.Length > 0)
+        {
+            kept = 1;
+            used = marginals[0];
+        }
+
+        return (kept, used);
+    }
+
+    private static (int Kept, long Used) Extend(long[] marginals, (int Kept, long Used) prefix, ref long unused)
+    {
+        var (kept, used) = prefix;
+        while (kept < marginals.Length && marginals[kept] <= unused)
+        {
+            unused -= marginals[kept];
+            used += marginals[kept];
+            kept++;
+        }
+
+        return (kept, used);
+    }
+
     private static void ComposeRecoveryInstruction(ContextCapsule capsule, IReadOnlyList<string> tierPriority)
     {
         var fetchableOmitted = false;
@@ -211,6 +285,8 @@ internal static class CapsuleBudgetEnforcer
         chars += SerializedChars(capsule.Topology);
         chars += SerializedChars(capsule.Completeness);
         chars += SerializedChars(capsule.SuggestedVerification);
+        chars += SerializedChars(capsule.Uncertainties);
+        chars += capsule.UncertaintiesOmitted.ToString(CultureInfo.InvariantCulture).Length;
         return chars;
     }
 

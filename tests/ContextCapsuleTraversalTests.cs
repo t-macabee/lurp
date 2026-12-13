@@ -977,6 +977,8 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
 
     internal HashSet<string> GeneratedOnly { get; } = new(StringComparer.Ordinal);
 
+    internal int SymbolInfoReads { get; private set; }
+
     internal void Add(string symbolId, string fullyQualifiedName, IndexedSymbolKind kind = IndexedSymbolKind.Method,
         string? source = null, string? metadataJson = null, string? document = null, int line = 1)
     {
@@ -991,8 +993,11 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
     public void SaveDeclarations(string snapshotId, IEnumerable<SymbolDeclaration> declarations) =>
         throw new NotSupportedException();
 
-    public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId) =>
-        _symbols.GetValueOrDefault(symbolId);
+    public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId)
+    {
+        SymbolInfoReads++;
+        return _symbols.GetValueOrDefault(symbolId);
+    }
 
     public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
         _accessors.GetValueOrDefault(associatedSymbolId) ?? [];

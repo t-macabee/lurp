@@ -452,6 +452,8 @@ internal sealed class ContextCapsule
 
     [JsonPropertyName("uncertainties")] public List<UncertaintyEntry> Uncertainties { get; init; } = [];
 
+    [JsonPropertyName("uncertainties_omitted")] public int UncertaintiesOmitted { get; set; }
+
     [JsonPropertyName("suggested_verification")]
     public List<VerificationSuggestion> SuggestedVerification { get; init; } = [];
 }

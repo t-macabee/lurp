@@ -405,10 +405,8 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
         var expected = new[]
         {
             "full-suite",
-            UId("M:NsTests2.ACase.ATest", "TestsAAsm"),
-            UId("M:NsTests2.BCase.BTest", "TestsAAsm"),
-            UId("M:NsTests.ZTests.ZTest", "TestsZAsm"),
-            UId("T:NsTests.ATests", "TestsZAsm")
+            "project/src/Alpha/Alpha.csproj",
+            "project/src/Zeta/Zeta.csproj"
         };
 
         foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
@@ -423,12 +421,143 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             detector.PopulateSuggestedVerification(capsule);
 
             Assert.Equal(expected, capsule.SuggestedVerification.Select(suggestion => suggestion.TestId).ToArray());
-            var alphaTest = capsule.SuggestedVerification.Single(suggestion => suggestion.TestId == expected[1]);
-            Assert.Contains("\"src/Alpha/Alpha.csproj\"", alphaTest.Command);
-            Assert.Contains("FullyQualifiedName=NsTests2.ACase.ATest", alphaTest.Command);
-            var zetaClass = capsule.SuggestedVerification.Single(suggestion => suggestion.TestId == expected[4]);
-            Assert.Contains("\"src/Zeta/Zeta.csproj\"", zetaClass.Command);
-            Assert.Contains("FullyQualifiedName~NsTests.ATests", zetaClass.Command);
+            var alphaProject = capsule.SuggestedVerification.Single(suggestion => suggestion.TestId == expected[1]);
+            Assert.Equal("dotnet test \"src/Alpha/Alpha.csproj\"", alphaProject.Command);
+            Assert.DoesNotContain("FullyQualifiedName", alphaProject.Command);
+            Assert.Contains("src/Alpha/Alpha.csproj", alphaProject.TestName);
+            Assert.Contains("2 tests", alphaProject.Description);
+            var zetaProject = capsule.SuggestedVerification.Single(suggestion => suggestion.TestId == expected[2]);
+            Assert.Equal("dotnet test \"src/Zeta/Zeta.csproj\"", zetaProject.Command);
+            Assert.Contains("3 tests", zetaProject.Description);
         }
+    }
+
+    [Fact]
+    public void SuggestedVerification_MultipleClassesInOneProject_EmitsOneProjectSuggestionWithoutPerTestReads()
+    {
+        var anchor = UId("M:NsProd.Anchor.Run", "ProdAsm");
+        var snapshot = new SnapshotRow
+        {
+            SnapshotId = "snap",
+            Projects =
+            [
+                new ProjectRow { Name = "Prod", AssemblyName = "ProdAsm", ProjectPath = "src/Prod/Prod.csproj" },
+                new ProjectRow { Name = "Alpha.Tests", AssemblyName = "TestsAAsm", ProjectPath = "src\\Alpha\\Alpha.csproj" }
+            ]
+        };
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(UId("M:NsTests.ACase.ATest1", "TestsAAsm"), "NsTests.ACase.ATest1");
+        declarations.Add(UId("M:NsTests.ACase.ATest2", "TestsAAsm"), "NsTests.ACase.ATest2");
+        declarations.Add(UId("M:NsTests.BCase.BTest1", "TestsAAsm"), "NsTests.BCase.BTest1");
+        List<EdgeRecord> edges =
+        [
+            UEdge(anchor, UId("M:NsTests.BCase.BTest1", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.ACase.ATest2", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.ACase.ATest1", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
+        ];
+
+        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+            SymbolId.Parse(anchor), false, snapshot);
+        var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
+        detector.PopulateSuggestedVerification(capsule);
+
+        var suggestion = Assert.Single(capsule.SuggestedVerification);
+        Assert.Equal("project/src/Alpha/Alpha.csproj", suggestion.TestId);
+        Assert.Equal("src/Alpha/Alpha.csproj", suggestion.TestName);
+        Assert.Contains("src/Alpha/Alpha.csproj", suggestion.Description);
+        Assert.Contains("3 tests", suggestion.Description);
+        Assert.Equal("dotnet test \"src/Alpha/Alpha.csproj\"", suggestion.Command);
+        Assert.Equal(0, declarations.SymbolInfoReads);
+    }
+
+    [Fact]
+    public void SuggestedVerification_SingleTestAndSingleClass_DescriptionsIncludeDistinctCounts()
+    {
+        var anchor = UId("M:NsProd.Anchor.Run", "ProdAsm");
+        var snapshot = new SnapshotRow
+        {
+            SnapshotId = "snap",
+            Projects =
+            [
+                new ProjectRow { Name = "Prod", AssemblyName = "ProdAsm", ProjectPath = "src/Prod/Prod.csproj" },
+                new ProjectRow { Name = "Alpha.Tests", AssemblyName = "TestsAAsm", ProjectPath = "src/Alpha/Alpha.csproj" },
+                new ProjectRow { Name = "Beta.Tests", AssemblyName = "TestsBAsm", ProjectPath = "src/Beta/Beta.csproj" }
+            ]
+        };
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(UId("M:NsTests.Solo.ATest", "TestsAAsm"), "NsTests.Solo.ATest");
+        declarations.Add(UId("M:NsTests.Pair.BTest1", "TestsBAsm"), "NsTests.Pair.BTest1");
+        declarations.Add(UId("M:NsTests.Pair.BTest2", "TestsBAsm"), "NsTests.Pair.BTest2");
+        List<EdgeRecord> edges =
+        [
+            UEdge(anchor, UId("M:NsTests.Pair.BTest2", "TestsBAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.Solo.ATest", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.Pair.BTest1", "TestsBAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
+        ];
+
+        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+            SymbolId.Parse(anchor), false, snapshot);
+        var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
+        detector.PopulateSuggestedVerification(capsule);
+
+        Assert.Equal(
+            [UId("M:NsTests.Solo.ATest", "TestsAAsm"), UId("T:NsTests.Pair", "TestsBAsm")],
+            capsule.SuggestedVerification.Select(suggestion => suggestion.TestId).ToArray());
+        var solo = capsule.SuggestedVerification[0];
+        Assert.Contains("FullyQualifiedName=NsTests.Solo.ATest", solo.Command);
+        Assert.Contains("\"src/Alpha/Alpha.csproj\"", solo.Command);
+        Assert.Contains("1 test", solo.Description);
+        var pair = capsule.SuggestedVerification[1];
+        Assert.Contains("FullyQualifiedName~NsTests.Pair", pair.Command);
+        Assert.Contains("\"src/Beta/Beta.csproj\"", pair.Command);
+        Assert.Contains("2 tests", pair.Description);
+    }
+
+    [Fact]
+    public void SuggestedVerification_UnknownOrConflictingPath_GroupsByAssemblyAndClassWithSolutionFallback()
+    {
+        var anchor = UId("M:NsProd.Anchor.Run", "ProdAsm");
+        var snapshot = new SnapshotRow
+        {
+            SnapshotId = "snap",
+            SolutionPath = "Test.slnx",
+            Projects =
+            [
+                new ProjectRow { Name = "Prod", AssemblyName = "ProdAsm", ProjectPath = "src/Prod/Prod.csproj" },
+                new ProjectRow { Name = "One.Tests", AssemblyName = "TestsAAsm", ProjectPath = "src/One/One.csproj" },
+                new ProjectRow { Name = "Two.Tests", AssemblyName = "TestsAAsm", ProjectPath = "src/Two/Two.csproj" }
+            ]
+        };
+        var declarations = new FakeCapsuleDeclarationStore();
+        declarations.Add(UId("M:NsTests.Solo.ATest", "TestsAAsm"), "NsTests.Solo.ATest");
+        declarations.Add(UId("M:NsTests.Pair.BTest1", "TestsAAsm"), "NsTests.Pair.BTest1");
+        declarations.Add(UId("M:NsTests.Pair.BTest2", "TestsAAsm"), "NsTests.Pair.BTest2");
+        declarations.Add(UId("M:NsOther.First.CTest", "UnknownAsm"), "NsOther.First.CTest");
+        declarations.Add(UId("M:NsOther.Second.DTest", "UnknownAsm"), "NsOther.Second.DTest");
+        List<EdgeRecord> edges =
+        [
+            UEdge(anchor, UId("M:NsTests.Solo.ATest", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.Pair.BTest1", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsTests.Pair.BTest2", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsOther.First.CTest", "UnknownAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved),
+            UEdge(anchor, UId("M:NsOther.Second.DTest", "UnknownAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
+        ];
+
+        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+            SymbolId.Parse(anchor), false, snapshot);
+        var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
+        detector.PopulateSuggestedVerification(capsule);
+
+        Assert.DoesNotContain(capsule.SuggestedVerification, suggestion => suggestion.TestId.StartsWith("project/", StringComparison.Ordinal));
+        var solo = Assert.Single(capsule.SuggestedVerification, suggestion => suggestion.TestId == UId("M:NsTests.Solo.ATest", "TestsAAsm"));
+        Assert.Contains("\"Test.slnx\"", solo.Command);
+        Assert.Contains("FullyQualifiedName=NsTests.Solo.ATest", solo.Command);
+        Assert.Contains("1 test", solo.Description);
+        var pair = Assert.Single(capsule.SuggestedVerification, suggestion => suggestion.TestId == UId("T:NsTests.Pair", "TestsAAsm"));
+        Assert.Contains("\"Test.slnx\"", pair.Command);
+        Assert.Contains("FullyQualifiedName~NsTests.Pair", pair.Command);
+        Assert.Contains("2 tests", pair.Description);
+        Assert.Contains(capsule.SuggestedVerification, suggestion => suggestion.TestId == UId("M:NsOther.First.CTest", "UnknownAsm"));
+        Assert.Contains(capsule.SuggestedVerification, suggestion => suggestion.TestId == UId("M:NsOther.Second.DTest", "UnknownAsm"));
     }
 }

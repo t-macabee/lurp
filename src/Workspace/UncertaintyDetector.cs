@@ -413,30 +413,78 @@ internal sealed class UncertaintyDetector
             }
         }
 
-        var testsPerClass = tests
-            .Where(static test => test.ClassId != null)
-            .GroupBy(static test => test.ClassId!, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.Count(), StringComparer.Ordinal);
+        var pathByAssembly = new Dictionary<string, string?>(StringComparer.Ordinal);
+
+        string? ProjectPathFor(string id)
+        {
+            if (!SymbolId.TryParse(id, out var parsed))
+                return ResolveProjectPath(id);
+
+            var assemblyName = MetadataReferenceIdentity.SimpleName(parsed.AssemblyIdentity);
+            if (!pathByAssembly.TryGetValue(assemblyName, out var path))
+                pathByAssembly[assemblyName] = path = ResolveProjectPath(id);
+            return path;
+        }
 
         string VerificationGroupPath(string id) => ResolveProjectPath(id) ?? ResolveSnapshotSolutionPath() ?? string.Empty;
 
-        var groups = new List<(string Id, bool IsClass, string ProjectPath)>();
-        var emittedClasses = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (testId, classId) in tests)
+        var projectGroups = new Dictionary<string, List<(string TestId, string? ClassId)>>(StringComparer.Ordinal);
+        var fallbackTests = new List<(string TestId, string? ClassId)>();
+        foreach (var test in tests)
         {
-            if (classId == null || testsPerClass[classId] == 1)
+            var projectPath = ProjectPathFor(test.TestId);
+            if (projectPath == null)
             {
-                groups.Add((testId, false, VerificationGroupPath(testId)));
+                fallbackTests.Add(test);
+                continue;
+            }
+
+            if (!projectGroups.TryGetValue(projectPath, out var groupTests))
+                projectGroups[projectPath] = groupTests = [];
+            groupTests.Add(test);
+        }
+
+        var groups = new List<(string SortPath, string Id, string Kind, string Key, int Count)>();
+        foreach (var (projectPath, groupTests) in projectGroups)
+        {
+            var distinctClasses = groupTests
+                .Select(static test => test.ClassId ?? test.TestId)
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+            if (groupTests.Count == 1)
+            {
+                groups.Add((projectPath, groupTests[0].TestId, "test", groupTests[0].TestId, 1));
+            }
+            else if (distinctClasses == 1 && groupTests[0].ClassId is { } classId)
+            {
+                groups.Add((projectPath, classId, "class", classId, groupTests.Count));
+            }
+            else
+            {
+                groups.Add((projectPath, $"project/{projectPath}", "project", projectPath, groupTests.Count));
+            }
+        }
+
+        var fallbackPerClass = fallbackTests
+            .Where(static test => test.ClassId != null)
+            .GroupBy(static test => test.ClassId!, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.Count(), StringComparer.Ordinal);
+        var emittedClasses = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (testId, classId) in fallbackTests)
+        {
+            if (classId == null || fallbackPerClass[classId] == 1)
+            {
+                groups.Add((VerificationGroupPath(testId), testId, "test", testId, 1));
                 continue;
             }
 
             if (emittedClasses.Add(classId))
-                groups.Add((classId, true, VerificationGroupPath(classId)));
+                groups.Add((VerificationGroupPath(classId), classId, "class", classId, fallbackPerClass[classId]));
         }
 
         groups.Sort(static (left, right) =>
         {
-            var comparison = StringComparer.Ordinal.Compare(left.ProjectPath, right.ProjectPath);
+            var comparison = StringComparer.Ordinal.Compare(left.SortPath, right.SortPath);
             return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Id, right.Id);
         });
 
@@ -457,16 +505,18 @@ internal sealed class UncertaintyDetector
                 "multi_project_blast_radius"));
         }
 
-        foreach (var (id, isClass, _) in groups)
+        foreach (var (_, _, kind, key, count) in groups)
         {
-            if (isClass)
-                AddClassSuggestion(capsule, id);
+            if (kind == "project")
+                AddProjectSuggestion(capsule, key, count);
+            else if (kind == "class")
+                AddClassSuggestion(capsule, key, count);
             else
-                AddTestSuggestion(capsule, id);
+                AddTestSuggestion(capsule, key, count);
         }
     }
 
-    private void AddTestSuggestion(ContextCapsule capsule, string testId)
+    private void AddTestSuggestion(ContextCapsule capsule, string testId, int count)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var testInfo = _declarationStore.GetSymbolInfo(testId, _snapshotId);
@@ -480,11 +530,11 @@ internal sealed class UncertaintyDetector
         capsule.SuggestedVerification.Add(new VerificationSuggestion(
             testId,
             testName,
-            $"Run '{testName}' to verify correctness after modifications.",
+            $"Run '{testName}' ({count} {(count == 1 ? "test" : "tests")}) to verify correctness after modifications.",
             command));
     }
 
-    private void AddClassSuggestion(ContextCapsule capsule, string classId)
+    private void AddClassSuggestion(ContextCapsule capsule, string classId, int count)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var className = _declarationStore.GetSymbolInfo(classId, _snapshotId)?.FullyQualifiedName;
@@ -499,8 +549,18 @@ internal sealed class UncertaintyDetector
         capsule.SuggestedVerification.Add(new VerificationSuggestion(
             classId,
             className,
-            $"Run '{className}' to verify correctness after modifications.",
+            $"Run '{className}' ({count} {(count == 1 ? "test" : "tests")}) to verify correctness after modifications.",
             command));
+    }
+
+    private void AddProjectSuggestion(ContextCapsule capsule, string projectPath, int count)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        capsule.SuggestedVerification.Add(new VerificationSuggestion(
+            $"project/{projectPath}",
+            projectPath,
+            $"Run all {count} {(count == 1 ? "test" : "tests")} in '{projectPath}' to verify correctness after modifications.",
+            $"dotnet test \"{projectPath}\""));
     }
 
     private static string DeriveTypeName(string classId)

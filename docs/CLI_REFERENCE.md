@@ -453,7 +453,7 @@ Assemble a context capsule for a symbol or source location.
 | `--file=<path>` | Yes* | Source file path (use with `--line`). |
 | `--line=<n>` | Yes* | Line number in the source file. |
 | `--intent=<inspect\|modify\|diagnose>` | No | Intent hint for assembly (default: `inspect`). |
-| `--content-budget=<n>` | No | Token budget for capsule content (default: 8000, or 16000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted: a type's callee/caller tiers scale with member fan-out, so the default is kind-aware. An explicit `--content-budget=` is always honored as-is). Even at 16000, a large type anchor can still exhaust the budget before its lowest-priority tiers are reached (typically `relevant_tests` and `second_degree_context`). That is not a failure to budget away: refetch those tiers on their own with `--tier=`, e.g. `lurp --mode=context --symbol=<symbol-id> --tier=relevant_tests` (see `--tier=` below). Reported as `estimated_tokens`: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, verification, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length, so a budget of N allows up to 3N+2 counted characters. `uncertainties` is appended after this pass, so it is not counted and is never trimmed. Per-item identity/provenance framing is navigation metadata and is not counted, so the emitted file is larger than `estimated_tokens`: size a context window from `estimated_artifact_tokens`. Over-budget capsules first keep only the first whole paths and bound item source (recorded as `summarized`), then clear the lowest-priority sections greedily (`budget_exhausted`); `suggested_verification` is measured and can be cleared this way, while `uncertainties` is not. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
+| `--content-budget=<n>` | No | Token budget for capsule content (default: 8000, or 16000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted: a type's callee/caller tiers scale with member fan-out, so the default is kind-aware. An explicit `--content-budget=` is always honored as-is). Even at 16000, a large type anchor can still exhaust the budget before its lowest-priority tiers are reached (typically `relevant_tests` and `second_degree_context`). That is not a failure to budget away: refetch those tiers on their own with `--tier=`, e.g. `lurp --mode=context --symbol=<symbol-id> --tier=relevant_tests` (see `--tier=` below). Reported as `estimated_tokens`: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, verification, uncertainties and the decimal digits of `uncertainties_omitted`, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length, so a budget of N allows up to 3N+2 counted characters. `suggested_verification` and `uncertainties` are assembled before the final pass and share a reserve of at most 3×min(N/4, 500) additional serialized characters, split half and half between the lists with unused space going to warnings first and then to verification; a cut list keeps whole entries in order, leaves one `budget_exhausted` record in `omitted_tiers`, and `uncertainties_omitted` counts the omitted warnings. Per-item identity/provenance framing is navigation metadata and is not counted, so the emitted file is larger than `estimated_tokens`: size a context window from `estimated_artifact_tokens`. Over-budget capsules first keep only the first whole paths and bound item source (recorded as `summarized`), then clear the lowest-priority sections greedily (`budget_exhausted`); `suggested_verification` is measured and can be cleared this way, while `uncertainties` are bounded inside the reserve before the final pass and counted in the measure. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
 | `--max-hops=<n>` | No | Maximum graph hops to expand (default: 3). |
 | `--scope=<label>` | No | Logical scope label recorded on the anchor (default: the symbol ID). |
 | `--affected-project=<name>` | No | Repeatable. A project affected by the change. May be repeated. |
@@ -526,9 +526,20 @@ with a site. Remaining ties sort ordinally by source and target ID.
   first. The nested types that its containing type contains come next.
 
 `likely_change_sites` sorts by rank, then path, then role, then symbol ID.
-`suggested_verification` sorts its entries by the normalized project path of the
-test or test class, then by that full ID. A full-suite entry, when present, comes
-first. `uncertainties` keeps its collector order. Within one collector, entries
+`suggested_verification` groups the distinct covering tests by the indexed
+project of the test. One test in a project keeps its exact
+`FullyQualifiedName=<Test>` entry, with the distinct test count in its
+description. Tests in one class keep one class-filter
+(`FullyQualifiedName~<Class>`) entry, with the class's distinct test count in
+its description. Tests in several classes of one project keep one project
+entry: its `test_id` is `project/<normalized path>`, its description names the
+project path and the distinct test count, and its command is
+`dotnet test "<project path>"` with no filter. When the project path is
+unknown or conflicting for an assembly, tests group by assembly and class
+instead, with the indexed solution as the command target when one is stored.
+Entries sort by the normalized project path of the test, class or project,
+then by that full ID. A full-suite entry, when present, comes first.
+`uncertainties` keeps its collector order. Within one collector, entries
 sort by relationship kind, then by their symbol ID list in order, then by
 description. The source and target order inside an entry does not change.
 
@@ -565,7 +576,7 @@ A capsule reports two different numbers, and they are not interchangeable:
 
 | Field | What it measures | Use it for |
 |---|---|---|
-| `estimated_tokens` | **Content only**: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, suggested verification, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once, rounding down: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length with nulls omitted, so a budget of N allows up to 3N+2 counted characters. Per-item identity/provenance framing (symbol IDs, fully-qualified names, edge kinds, provenance, coordinates) is navigation metadata and is not counted. | Understanding what `--content-budget` bounded. This is the budget basis. |
+| `estimated_tokens` | **Content only**: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, suggested verification, uncertainties and the decimal digits of `uncertainties_omitted`, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once, rounding down: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length with nulls omitted, so a budget of N allows up to 3N+2 counted characters. Per-item identity/provenance framing (symbol IDs, fully-qualified names, edge kinds, provenance, coordinates) is navigation metadata and is not counted. | Understanding what `--content-budget` bounded. This is the budget basis. |
 | `estimated_artifact_tokens` | The **whole delivered capsule** (serialized length ÷ 3), framing included. The CLI measures the indented capsule file. `lurp_context` measures the compact capsule JSON inside `content[0].text`. | Sizing a context window. |
 
 Both numbers are a model-neutral, character-based size hint (characters ÷ 3).
@@ -586,16 +597,26 @@ against: budgeting on the whole serialization was measured to force dropping
 whole tiers (`direct_callees`, `registered_implementations`, `surrounding_source`)
 at realistic budgets, which is a worse capsule for the same context cost.
 
-Population order decides what the budget sees. `suggested_verification` is
-assembled before the budget pass, so it counts toward `estimated_tokens` and
-can be dropped to fit (`omitted_tiers`, category `suggested_verification`,
-reason `budget_exhausted`). When one test class contributes more than one
-covering test, the section carries one entry per class with a
-`dotnet test --filter "FullyQualifiedName~<Class>"` command instead of one
-entry per test; a class with a single test keeps its exact
-`FullyQualifiedName=<Test>` entry, and running the class filter runs every
-test it holds. Each command names the indexed project of the test. Without a stored project path (a snapshot from before 4.0.0), it names the indexed solution. `uncertainties` is assembled after the budget pass: it is
-neither counted against `--content-budget` nor trimmed.
+Population order decides what the budget sees. `suggested_verification` and
+`uncertainties` are both assembled before the final budget pass, so both count
+toward `estimated_tokens` — an empty list counts its two JSON characters, and
+`uncertainties_omitted` counts its decimal digits — and both can be dropped to
+fit (`omitted_tiers`, category `suggested_verification` or `uncertainties`,
+reason `budget_exhausted`). The two lists share one hard ceiling inside the
+non-tier reserve: at most 3R additional serialized characters in total, where
+R is `min(budget/4, 500)` tokens. Each list starts with half the allowance
+(the odd character goes to `uncertainties`); unused space then goes to
+`uncertainties` first and to `suggested_verification` after it. A list keeps a
+whole ordered prefix only, at its entries' serialized costs including
+escaping, and a cut list leaves exactly one `budget_exhausted` record.
+`uncertainties_omitted` always states how many eligible warnings the capsule
+omitted (the eligible count minus the shown count, including zero). The one
+exception is a gap capsule: its single `location_gap` warning is retained even
+when the reserve is zero, because it explains the missing anchor.
+`suggested_verification` groups its entries by indexed project, as described
+under tier order above: a class filter runs every test in its class, a project
+command runs the whole project, and without a stored project path (a snapshot
+from before 4.0.0) the command names the indexed solution instead.
 `estimated_artifact_tokens` is stamped last, over the delivered capsule, so it
 includes both sections.
 

@@ -521,6 +521,9 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             var uncertainty = Assert.Single(capsule.Uncertainties);
             Assert.Equal("location_gap", uncertainty.RelationshipKind);
             Assert.DoesNotContain(capsule.OmittedTiers, e => e.Category == "uncertainties");
+            using var doc = JsonDocument.Parse(ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Compact));
+            Assert.True(doc.RootElement.TryGetProperty("uncertainties_omitted", out var omitted), "uncertainties_omitted is missing.");
+            Assert.Equal(0, omitted.GetInt32());
         }
         finally
         {
@@ -750,6 +753,43 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         return source.ToString();
     }
 
+    private static string ManyTestClassesSource(int count)
+    {
+        var source = new StringBuilder();
+        source.AppendLine("using Xunit;");
+        source.AppendLine();
+        source.AppendLine("namespace TestProject.Tests;");
+        for (var i = 0; i < count; i++)
+        {
+            source.AppendLine(CultureInfo.InvariantCulture, $"public class T{i:D2}Tests");
+            source.AppendLine("{");
+            source.AppendLine("    [Fact]");
+            source.AppendLine(CultureInfo.InvariantCulture, $"    public void Run_{i}() => new TestProject.TestTarget().Run({i});");
+            source.AppendLine("}");
+        }
+        return source.ToString();
+    }
+
+    private static string ManyReflectionMethodsSource(int count)
+    {
+        var source = new StringBuilder();
+        source.AppendLine("namespace TestProject;");
+        source.AppendLine();
+        source.AppendLine("public static class ReflectionHost");
+        source.AppendLine("{");
+        source.AppendLine("    public static void All(string name)");
+        source.AppendLine("    {");
+        for (var i = 0; i < count; i++)
+            source.AppendLine(CultureInfo.InvariantCulture, $"        M{i:D2}(name);");
+        source.AppendLine("    }");
+        for (var i = 0; i < count; i++)
+        {
+            source.AppendLine(CultureInfo.InvariantCulture, $"    public static void M{i:D2}(string name) => System.Type.GetType(name);");
+        }
+        source.AppendLine("}");
+        return source.ToString();
+    }
+
     private async Task<(string SnapshotId, string AnchorId)> IndexTestedAnchorAsync()
     {
         CreateProject("TestProject", new Dictionary<string, string> { ["TestTarget.cs"] = TestTargetSource });
@@ -906,6 +946,238 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         {
             store.Close();
         }
+    }
+
+    [Fact]
+    public async Task Capsule_TestedByNinetyNineSingleTestClasses_EmitsOneProjectSuggestion()
+    {
+        CreateProject("TestProject", new Dictionary<string, string> { ["TestTarget.cs"] = TestTargetSource });
+        CreateProject("TestProject.Tests",
+            new Dictionary<string, string> { ["TestTargetTests.cs"] = ManyTestClassesSource(99) },
+            projectReferences: ["TestProject"],
+            packageReferences: ["xunit@2.9.3"]);
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = ResolveSymbolId(snapshotId, "global::TestProject.TestTarget.Run");
+
+        using var store = OpenStore(DbPath);
+        var capsule = ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshotId, anchorId, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 30_000, 1), store, store);
+
+        var suggestion = Assert.Single(capsule.SuggestedVerification);
+        Assert.Equal("project/src/TestProject.Tests/TestProject.Tests.csproj", suggestion.TestId);
+        Assert.Contains("src/TestProject.Tests/TestProject.Tests.csproj", suggestion.TestName);
+        Assert.Contains("99 tests", suggestion.Description);
+        Assert.Equal("dotnet test \"src/TestProject.Tests/TestProject.Tests.csproj\"", suggestion.Command);
+    }
+
+    [Fact]
+    public async Task Capsule_SixtyFiveReflectionWarnings_AreBoundedInsideTheReserveWithOmittedCount()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["ReflectionHost.cs"] = ManyReflectionMethodsSource(65)
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = ResolveSymbolId(snapshotId, "global::TestProject.ReflectionHost.All");
+
+        using var store = OpenStore(DbPath);
+        var capsule = ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshotId, anchorId, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 10_000, 1), new CapsuleBindingReader([]), store);
+
+        var warnings = capsule.Uncertainties
+            .Where(entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionTargetUnknown))
+            .ToList();
+        Assert.True(warnings.Count >= 1 && warnings.Count < 65,
+            $"Expected a bounded prefix of the 65 warnings, got {warnings.Count} shown.");
+        var expectedIds = Enumerable.Range(0, 65)
+            .Select(i => ResolveSymbolId(snapshotId, $"global::TestProject.ReflectionHost.M{i:D2}"))
+            .ToList();
+        Assert.Equal(expectedIds.Take(warnings.Count),
+            warnings.Select(entry => entry.SymbolIds[0]));
+        using var doc = JsonDocument.Parse(ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Compact));
+        Assert.True(doc.RootElement.TryGetProperty("uncertainties_omitted", out var omitted), "uncertainties_omitted is missing.");
+        Assert.Equal(65, warnings.Count + omitted.GetInt32());
+        Assert.Equal(capsule.Uncertainties.Count, warnings.Count);
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry is { Category: "uncertainties", Reason: "budget_exhausted" });
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "uncertainties");
+        Assert.Contains("larger content budget",
+            capsule.InclusionReasons["omitted_tiers_budget_exhausted"], StringComparison.Ordinal);
+        Assert.True(capsule.EstimatedTokens <= 10_000,
+            $"EstimatedTokens ({capsule.EstimatedTokens}) exceeded the budget.");
+    }
+
+    [Fact]
+    public void Measure_CountsUncertaintiesAndEmptyContainers()
+    {
+        const string entryJson = """{"symbol_ids":["T:A"],"relationship_kind":"k","description":"d"}""";
+        var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Type), string.Empty))
+        {
+            Topology = null
+        };
+        capsule.Uncertainties.Add(new UncertaintyEntry(["T:A"], "k", "d"));
+
+        var expectedChars = 24 + 2 + entryJson.Length + 1;
+        Assert.Equal(expectedChars / 3, CapsuleBudgetEnforcer.Measure(capsule));
+    }
+
+    private static UncertaintyEntry WarningEntry(string description, string id = "A") =>
+        new([id], "k", description);
+
+    private static VerificationSuggestion VerificationEntry() => new("T", "T", string.Empty, "c", "r");
+
+    private static ContextCapsule ReserveCapsule(UncertaintyEntry[] warnings, VerificationSuggestion[] verification)
+    {
+        var capsule = new ContextCapsule(
+            new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Type), string.Empty));
+        capsule.Uncertainties.AddRange(warnings);
+        capsule.SuggestedVerification.AddRange(verification);
+        return capsule;
+    }
+
+    [Fact]
+    public void BoundReserveLists_OddReserve_ExactFitWarningsKeepWholeEntries()
+    {
+        const string firstJson = """{"symbol_ids":["A"],"relationship_kind":"k","description":"12"}""";
+        const string secondJson = """{"symbol_ids":["A"],"relationship_kind":"k","description":""}""";
+        const string verificationJson = """{"test_id":"T","test_name":"T","description":"","command":"c","reason":"r"}""";
+        Assert.Equal(63, firstJson.Length);
+        Assert.Equal(61, secondJson.Length);
+        Assert.Equal(75, verificationJson.Length);
+
+        var capsule = ReserveCapsule(
+            [WarningEntry("12"), WarningEntry(string.Empty)],
+            [VerificationEntry(), VerificationEntry()]);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, 83);
+
+        Assert.Equal(2, capsule.Uncertainties.Count);
+        Assert.Equal(0, capsule.UncertaintiesOmitted);
+        Assert.Single(capsule.SuggestedVerification);
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "uncertainties");
+        Assert.Single(capsule.OmittedTiers,
+            entry => entry is { Category: "suggested_verification", Reason: "budget_exhausted" });
+    }
+
+    [Fact]
+    public void BoundReserveLists_UnusedSpaceGoesToWarningsBeforeVerification()
+    {
+        const string verificationJson = """{"test_id":"T","test_name":"T","description":"0123456789","command":"c","reason":"r"}""";
+        Assert.Equal(85, verificationJson.Length);
+
+        var capsule = ReserveCapsule(
+            [WarningEntry(string.Empty), WarningEntry(string.Empty), WarningEntry(string.Empty)],
+            [new VerificationSuggestion("T", "T", "0123456789", "c", "r")]);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, 50);
+
+        Assert.Equal(2, capsule.Uncertainties.Count);
+        Assert.Equal(1, capsule.UncertaintiesOmitted);
+        Assert.Empty(capsule.SuggestedVerification);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "uncertainties", Reason: "budget_exhausted" });
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "suggested_verification", Reason: "budget_exhausted" });
+    }
+
+    [Fact]
+    public void BoundReserveLists_UnusedSpaceReachesVerificationAfterWarnings()
+    {
+        const string verificationJson = """{"test_id":"T","test_name":"T","description":"","reason":"r"}""";
+        Assert.Equal(61, verificationJson.Length);
+
+        var capsule = ReserveCapsule([],
+            [
+                new VerificationSuggestion("T", "T", string.Empty, null, "r"),
+                new VerificationSuggestion("T", "T", string.Empty, null, "r"),
+                new VerificationSuggestion("T", "T", string.Empty, null, "r")
+            ]);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, 50);
+
+        Assert.Equal(0, capsule.UncertaintiesOmitted);
+        Assert.Equal(2, capsule.SuggestedVerification.Count);
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "uncertainties");
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "suggested_verification");
+    }
+
+    [Fact]
+    public void BoundReserveLists_OversizedFirstEntriesKeepNothing()
+    {
+        var capsule = ReserveCapsule(
+            [WarningEntry(string.Empty), WarningEntry(string.Empty)],
+            [VerificationEntry()]);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, 10);
+
+        Assert.Empty(capsule.Uncertainties);
+        Assert.Empty(capsule.SuggestedVerification);
+        Assert.Equal(2, capsule.UncertaintiesOmitted);
+        Assert.True(capsule.Truncated);
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "uncertainties", Reason: "budget_exhausted" });
+        Assert.Single(capsule.OmittedTiers, entry => entry is { Category: "suggested_verification", Reason: "budget_exhausted" });
+    }
+
+    [Fact]
+    public void BoundReserveLists_EscapedCharactersCountAtSerializedLength()
+    {
+        const string escapedJson = """{"symbol_ids":["A"],"relationship_kind":"k","description":"a\"b\\c"}""";
+        const string plainJson = """{"symbol_ids":[],"relationship_kind":"k","description":""}""";
+        Assert.Equal(68, escapedJson.Length);
+        Assert.Equal(58, plainJson.Length);
+
+        var capsule = ReserveCapsule(
+            [WarningEntry("a\"b\\c"), new UncertaintyEntry([], "k", string.Empty)],
+            [VerificationEntry()]);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, 67);
+
+        var kept = Assert.Single(capsule.Uncertainties);
+        Assert.Equal("a\"b\\c", kept.Description);
+        Assert.Equal(1, capsule.UncertaintiesOmitted);
+    }
+
+    [Fact]
+    public void BoundReserveLists_ZeroReserveRetainsMandatoryLocationGap()
+    {
+        var sole = ReserveCapsule(
+            [new UncertaintyEntry(["A"], "location_gap", "missing")], []);
+        CapsuleBudgetEnforcer.BoundReserveLists(sole, 0);
+        Assert.Single(sole.Uncertainties);
+        Assert.Equal(0, sole.UncertaintiesOmitted);
+        Assert.Empty(sole.OmittedTiers);
+        Assert.False(sole.Truncated);
+
+        var capsule = ReserveCapsule(
+            [new UncertaintyEntry(["A"], "location_gap", "missing"), WarningEntry(string.Empty)],
+            [VerificationEntry()]);
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, 0);
+        Assert.Single(capsule.Uncertainties);
+        Assert.Equal("location_gap", capsule.Uncertainties[0].RelationshipKind);
+        Assert.Equal(1, capsule.UncertaintiesOmitted);
+        Assert.Empty(capsule.SuggestedVerification);
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "uncertainties");
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "suggested_verification");
+    }
+
+    [Fact]
+    public void Measure_CountsDecimalDigitsOfOmittedCount()
+    {
+        const string firstJson = """{"symbol_ids":["T:A"],"relationship_kind":"k","description":"dxx"}""";
+        const string secondJson = """{"symbol_ids":["A"],"relationship_kind":"k","description":""}""";
+        Assert.Equal(66, firstJson.Length);
+        Assert.Equal(61, secondJson.Length);
+
+        ContextCapsule CapsuleWithOmitted(int omitted)
+        {
+            var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Type), string.Empty))
+            {
+                Topology = null,
+                UncertaintiesOmitted = omitted
+            };
+            capsule.Uncertainties.Add(new UncertaintyEntry(["T:A"], "k", "dxx"));
+            capsule.Uncertainties.Add(WarningEntry(string.Empty));
+            return capsule;
+        }
+
+        Assert.Equal(51, CapsuleBudgetEnforcer.Measure(CapsuleWithOmitted(9)));
+        Assert.Equal(52, CapsuleBudgetEnforcer.Measure(CapsuleWithOmitted(65)));
     }
 
     // ── Step 4: witness-path capsule paths and topology (output schema 5) ──
@@ -1136,9 +1408,10 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         capsule.DirectCallers.Add(BudgeterItem("M:Empty", string.Empty));
         capsule.DirectCallers.Add(BudgeterItem("M:NullAgain", null));
 
-        // 480 item characters plus 24 section characters (eight empty containers at
-        // 2 characters each, topology and completeness null at 4 each): 504 / 3 = 168.
-        Assert.Equal(168, CapsuleBudgetEnforcer.Measure(capsule));
+        // 480 item characters plus 27 section characters (nine empty containers at
+        // 2 characters each, topology and completeness null at 4 each, and the
+        // one-digit omitted count): 507 / 3 = 169.
+        Assert.Equal(169, CapsuleBudgetEnforcer.Measure(capsule));
     }
 
     [Fact]
@@ -1151,9 +1424,9 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
                 Completeness = null
             };
 
-        // 24 section characters: a budget of 100 allows 302 counted characters in all.
-        Assert.Equal(100, CapsuleBudgetEnforcer.Measure(CapsuleWithAnchorChars(278)));
-        Assert.Equal(101, CapsuleBudgetEnforcer.Measure(CapsuleWithAnchorChars(279)));
+        // 27 section characters: a budget of 100 allows 302 counted characters in all.
+        Assert.Equal(100, CapsuleBudgetEnforcer.Measure(CapsuleWithAnchorChars(275)));
+        Assert.Equal(101, CapsuleBudgetEnforcer.Measure(CapsuleWithAnchorChars(276)));
     }
 
     [Fact]
@@ -1229,7 +1502,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             Completeness = null
         };
 
-        CapsuleBudgetEnforcer.Enforce(capsule, 22, ContextAssembler.TierNames);
+        CapsuleBudgetEnforcer.Enforce(capsule, 23, ContextAssembler.TierNames);
 
         Assert.Equal("aaa\n// … source truncated by token budget …", capsule.Anchor.Source);
         _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(capsule.Anchor.Source);
@@ -1245,7 +1518,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             Completeness = null
         };
 
-        CapsuleBudgetEnforcer.Enforce(capsule, 20, ContextAssembler.TierNames);
+        CapsuleBudgetEnforcer.Enforce(capsule, 21, ContextAssembler.TierNames);
 
         Assert.Equal(new string('a', 35) + "\U0001F600" + "b", capsule.Anchor.Source);
         _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(capsule.Anchor.Source);

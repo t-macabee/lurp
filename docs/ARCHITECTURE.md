@@ -260,7 +260,7 @@ For a type anchor, `relevant_tests` and `surrounding_source` swap positions wher
 
 A capsule delivers each piece of source once: `affected_public_surfaces` holds references, and `surrounding_source` leaves out the siblings that the anchor source already holds. The rules are in [Source appears once](CLI_REFERENCE.md#source-appears-once).
 
-Trim order (first dropped to last dropped; `uncertainties` is appended after the budget pass and is never counted or trimmed): `surrounding_source`, `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification`, then the remaining tiers from lowest priority up, then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget).
+Trim order (first dropped to last dropped): `surrounding_source`, `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification`, then the remaining tiers from lowest priority up, then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget).
 
 Incoming and outgoing capsule paths use the default impact filter, which excludes
 `Declares`, `Contains` and `TestedBy`. The caller and test tiers share a walk from
@@ -292,7 +292,14 @@ anchor source length, each item's source length (160 characters for an item with
 no source) and the compact ignore-null JSON length of each substantive section.
 Both passes sum the characters in wide integers and divide by three once, so
 budget B admits up to 3B+2 counted characters; tier selection reserves three
-characters per reserved token of that admission for the non-tier sections. Over the budget, the capsule
+characters per reserved token of that admission for the non-tier sections.
+The reserve R = min(B/4, 500) tokens is also a shared hard ceiling of 3R
+additional serialized characters for `uncertainties` and
+`suggested_verification` together: half each to start (the odd character to
+warnings), unused space to warnings first and then to verification, whole
+ordered prefixes only. A cut list records one `budget_exhausted` entry, and
+`uncertainties_omitted` counts the omitted warnings. A gap capsule retains
+its one `location_gap` warning even below that floor. Over the budget, the capsule
 keeps the first three incoming or outgoing paths whole, in witness-path order,
 and drops the rest (`summarized`), never cutting a path; tiers are included in
 priority order (greedy-prefix) until the budget is exhausted; omitted tiers
@@ -314,9 +321,16 @@ inside the anchor allowance.
 Every capsule records its origin at the top level (`snapshot_id`,
 `tool_version`, `output_schema_version`) and is written atomically, so a
 capsule found on disk can be checked against `status` and never shows a
-partial write. `UncertaintyDetector` fills `suggested_verification` before the
-budget pass, so it is measured and droppable; `uncertainties` is appended
-after it and is never trimmed; the artifact estimate is stamped last over the
+partial write. `UncertaintyDetector` fills `suggested_verification` and
+`uncertainties` before the final budget pass, so both are measured (empty
+containers and the decimal digits of `uncertainties_omitted` included) and
+bounded inside the reserve; `suggested_verification` is droppable by the trim
+pass. `suggested_verification` groups distinct covering tests by unambiguous
+indexed project path: one test keeps its exact filter, one class keeps its
+class filter, and several classes keep one project command that names the
+project and the distinct test count; unknown or conflicting paths fall back
+to grouping by assembly and class with the indexed solution. The artifact
+estimate is stamped last over the
 capsule in the delivery format of the surface (the indented CLI file or the
 compact MCP text). Binding-incompleteness warnings cover document rows
 inside the retained capsule scope and project-wide rows (no document) for

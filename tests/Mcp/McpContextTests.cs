@@ -369,6 +369,20 @@ public sealed class McpContextTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public async Task Context_Capsule_CarriesUncertaintiesOmittedCount()
+    {
+        await IndexFixtureAndGetSnapshot();
+        var (session, tool) = CreateSessionTool();
+        await using (session)
+        {
+            using var doc = JsonDocument.Parse(tool.LurpContext(symbol: "CtxProj.Foo.Bar"));
+            var capsule = doc.RootElement.GetProperty("capsule");
+            Assert.True(capsule.TryGetProperty("uncertainties_omitted", out var omitted), "uncertainties_omitted is missing.");
+            Assert.Equal(0, omitted.GetInt32());
+        }
+    }
+
     // Covers the entry check only: it passes with or without the token forwarded into assembly.
     [Fact]
     public async Task Context_PreCancelledToken_Throws()

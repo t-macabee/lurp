@@ -5,7 +5,9 @@
 candidates in `direct_callees`, project-wide binding loss warnings in
 capsule uncertainties and the order in which capsule candidates are
 selected. Capsule content also has one shared character cost, source cuts
-keep text intact, and the budget recovery reason is surface-neutral. The extractor, the database schema, the
+keep text intact, and the budget recovery reason is surface-neutral.
+Verification suggestions now group by test project, and capsule warnings are
+bounded inside the budget reserve. The extractor, the database schema, the
 CLI/MCP contract and the output schema do not change in these corrections.
 No index run is needed.
 
@@ -128,6 +130,30 @@ content budget for sections that no tier fetch serves. The CLI summary
 still offers `--tier=` because printed CLI text is CLI-only. A
 `depth_bounded`, `unresolved` or `unmodeled_construct` record gets no fetch
 offer from this reason.
+
+### Verification suggestions group by project, and warnings fit the reserve
+
+A symbol covered by tests in many classes of one test project produced one
+suggested-verification entry per test or class, with no bound. One indexed
+capsule carried 99 such entries. The warnings list had the opposite defect:
+it was appended after the budget pass, so it was neither counted nor bounded.
+
+`suggested_verification` now groups the distinct covering tests by their
+indexed project. One test keeps its exact filter and one class keeps its
+class filter, each description now stating the distinct test count. Tests in
+several classes of one project keep one project entry whose command runs the
+whole project (`dotnet test "<project path>"`) and whose description names
+the project and the count. Unknown or conflicting project paths keep the
+assembly-and-class grouping with the indexed solution as the target.
+
+Both lists are now assembled before the final budget pass and share the
+non-tier reserve as a hard ceiling of three characters per reserved token of
+additional serialized content, split half and half with unused space going
+to warnings first. A list keeps whole entries in order at their serialized
+costs, a cut list records one `budget_exhausted` entry, and the new
+`uncertainties_omitted` field states how many eligible warnings were left
+out. Both lists and that count are part of the content measure. A gap
+capsule still keeps its `location_gap` warning at any budget.
 
 ## Versions
 

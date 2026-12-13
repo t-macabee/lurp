@@ -135,17 +135,12 @@ internal sealed class ContextAssembler
         var uncertaintyDetector = new UncertaintyDetector(EdgeStore, DeclarationStore, SnapshotId, SymbolId, IncludeGenerated, snapshotMetadata, bindingIncompleteness, cancellationToken);
         uncertaintyDetector.PopulateSuggestedVerification(capsule);
         cancellationToken.ThrowIfCancellationRequested();
+        uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
+        cancellationToken.ThrowIfCancellationRequested();
+        CapsuleBudgetEnforcer.BoundReserveLists(capsule, nonTierReserve);
 
-        // The tier budgeter bounds tier item source; this final pass measures the
-        // emitted capsule representation itself and trims/summarizes every
-        // consumer-visible section (paths, topology, completeness, constraints,
-        // verification, ...) against the same estimator. Run enforcement before
-        // uncertainty detection so tier sections get their full budget allocation
-        // before untiered metadata (uncertainties) is appended.
         var anchorCoversSiblings = tiers.OfType<SurroundingSiblingsTierBuilder>().Any(static tier => tier.AnchorCoveredCount > 0);
         CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings);
-
-        uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
 
         CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, DeliveryFormat);
 
@@ -550,12 +545,13 @@ internal sealed class ContextAssembler
                 + "'unresolved': the relation could not be observed. It is NOT evidence that "
                 + "no such relation exists. Only tiers marked 'empty' are a proved absence.";
 
-            CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames);
-
             gapCapsule.Uncertainties.Add(new UncertaintyEntry(
                 [gapAnchor.SymbolId],
                 "location_gap",
                 $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index."));
+            CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500));
+
+            CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames);
 
             CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat);
 

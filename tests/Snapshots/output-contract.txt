@@ -269,6 +269,7 @@ cli:context:json[capsule] $.uncertainties[].description string
 cli:context:json[capsule] $.uncertainties[].relationship_kind string
 cli:context:json[capsule] $.uncertainties[].symbol_ids array
 cli:context:json[capsule] $.uncertainties[].symbol_ids[] string
+cli:context:json[capsule] $.uncertainties_omitted number
 cli:context:json[tier] $ object
 cli:context:json[tier] $.budget_applied boolean
 cli:context:json[tier] $.freshness object
@@ -1492,6 +1493,7 @@ mcp:context $.capsule.uncertainties[].description string
 mcp:context $.capsule.uncertainties[].relationship_kind string
 mcp:context $.capsule.uncertainties[].symbol_ids array
 mcp:context $.capsule.uncertainties[].symbol_ids[] string
+mcp:context $.capsule.uncertainties_omitted number
 mcp:context $.freshness object
 mcp:context $.freshness.changed_document_count number
 mcp:context $.freshness.changed_documents_sample array(empty)
