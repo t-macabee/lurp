@@ -975,10 +975,16 @@ Set once (e.g. in the shell profile an agent's session inherits) and every mode 
 
 Lurp runs as an MCP server over stdio, exposing <!-- generated:mcp-tools:read -->16 read tools (`lurp_context`, `lurp_get_source`, `lurp_outline`, `lurp_navigate`, `lurp_find_symbol`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_get_annotations`, `lurp_diagnostics`, `lurp_grep`, `lurp_status`, `lurp_timings`, `lurp_refresh`, `lurp_dead_candidates`)<!-- /generated:mcp-tools:read --> via `tools/list`. Passing `--enable-write-tools` additionally registers <!-- generated:mcp-tools:write -->`lurp_index` and `lurp_retract_annotation`<!-- /generated:mcp-tools:write --> (<!-- generated:mcp-tools:total -->18<!-- /generated:mcp-tools:total --> tools total). There
 is no `lurp_annotate` tool by design, and no `lurp_pin_snapshot` tool either —
-[`--mode=pin-snapshot`](#--modepin-snapshot) is CLI-only. Each tool call opens its
-own short-lived read-only connection (`Mode=ReadOnly` plus `PRAGMA query_only=ON`),
-so parallel reads use independent connections. Read tools never write to the
-database or target tree.
+[`--mode=pin-snapshot`](#--modepin-snapshot) is CLI-only. The session keeps at
+most two read-only connections (`Mode=ReadOnly` plus `PRAGMA query_only=ON`) and
+lends each tool call one exclusively until the call finishes, so parallel reads
+use independent connections and reused calls keep the database page cache. A
+third concurrent call waits until a connection is returned; cancelling the call
+cancels the wait. If `index.db` is replaced or deleted, or its schema changes,
+under a running session, the pooled connections are retired and the next call
+reopens the file and checks the schema version before it reads anything (see
+[Schema version of the database](#schema-version-of-the-database)). Read tools
+never write to the database or target tree.
 `lurp_index` and `lurp_retract_annotation` use separate writable connections.
 `lurp_index` indexes the solution configured at session startup (`--solution=`). See
 [`--mode=retract-annotation`](#--moderetract-annotation) for the retract semantics.

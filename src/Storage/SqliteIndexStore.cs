@@ -8,6 +8,7 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     private AnnotationStore? _annotations;
     private BindingIncompletenessStore? _bindingIncompletenessStore;
     private SqliteConnection? _connection;
+    private bool _openedReadOnly;
 
     private DeclarationMaintenanceStore? _declMaintenance;
     private DeclarationReadStore? _declReader;
@@ -36,6 +37,8 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     }
 
     public string DbPath => _dbPath;
+
+    internal bool IsReadOnlyOpen => _connection != null && _openedReadOnly;
 
     public void Dispose()
     {
@@ -96,16 +99,21 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         var connection = new SqliteConnection(builder.ConnectionString);
         TextCaseMatching.Register(connection);
         connection.Open();
+        _openedReadOnly = mode == SqliteOpenMode.ReadOnly;
 
         // Explicit busy handling for every connection: WAL lets readers proceed
         // while a writer commits, but writer-vs-writer still has to wait its turn
         // instead of failing with SQLITE_BUSY.
-        // synchronous=NORMAL is corruption-safe in WAL mode (MigrationRunner sets WAL): a power
-        // loss can roll back only the last commits, and an index run rebuilds them.
+        // Writable connections also use synchronous=NORMAL, corruption-safe in WAL
+        // mode (MigrationRunner sets WAL): a power loss can roll back only the last
+        // commits, and an index run rebuilds them. Read-only connections skip it
+        // because they cannot write, so the durability setting has no effect there.
         // temp_store=MEMORY keeps the sorter and temporary B-trees off the disk.
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
+            command.CommandText = mode == SqliteOpenMode.ReadOnly
+                ? "PRAGMA busy_timeout=30000; PRAGMA temp_store=MEMORY;"
+                : "PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
             command.ExecuteNonQuery();
         }
 
@@ -159,6 +167,7 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _connection.Close();
         _connection.Dispose();
         _connection = null;
+        _openedReadOnly = false;
 
         _lifecycle = null;
         _pinStore = null;

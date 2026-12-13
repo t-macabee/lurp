@@ -113,7 +113,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         var second = await RunFullIndexNoDeleteAsync(DbPath);
         var json = session.RunReadTool(null, (store, snapshotId) =>
         {
-            session.AdvancePin(second);
+            session.AdvancePin(store, second);
             return JsonSerializer.Serialize(McpSessionContext.GetFreshnessJson(store, snapshotId));
         }, CancellationToken.None);
         using var result = JsonDocument.Parse(json);
@@ -327,9 +327,11 @@ public sealed class McpPinningTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
         // Session currently pinned to latest (snapshot2); create a new session pinned to snapshot1 manually?
         // Instead test the capping via direct freshness call: ensure sample never exceeds 10.
-        using var freshnessStore = session.OpenReadStore();
-        var freshness = McpSessionContext.GetFreshness(freshnessStore, session.PinnedSnapshotId);
-        Assert.True(freshness.ChangedDocumentsSample.Count <= 10);
+        using (var freshnessStore = session.OpenReadStore())
+        {
+            var freshness = McpSessionContext.GetFreshness(freshnessStore, session.PinnedSnapshotId);
+            Assert.True(freshness.ChangedDocumentsSample.Count <= 10);
+        }
         var tool = new Lurp.Mcp.Tools.SearchTool(session);
         var json = tool.LurpSearch(query: "A", type: "symbol");
         using var doc = System.Text.Json.JsonDocument.Parse(json);

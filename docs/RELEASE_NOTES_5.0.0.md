@@ -371,6 +371,29 @@ its handle and reports the schema message when the version changed.
 Startup, the `--mode=status` mismatch report and the write-side checks do
 not change.
 
+### MCP sessions reuse two read connections
+
+Each MCP read call used to open a fresh read-only store and dispose it at the
+end of the call. That rebuilt the store graph and its SQLite functions for
+every call and threw the page cache away each time.
+
+An MCP session now lazily creates at most two read-only stores and reuses
+them. A call holds one store exclusively until its last awaited operation
+completes. A third concurrent call waits for a free store, and cancelling the
+call cancels the wait. Closing the session cancels queued waits, lets active
+calls finish, and then closes every pooled store.
+
+Reuse does not skip the checks. Every rental still checks the schema version
+on that connection before it reads snapshot metadata. The session also
+compares the database file stamp (resolved path, creation and last-write
+times, and length) before opening and on reuse. A stamp change, a missing or
+unreadable file, a schema failure, a failed database call, or a cancelled call
+retires the affected stores instead of returning them to the pool. Read-only
+connections no longer set `PRAGMA synchronous=NORMAL`, which had no effect on
+a connection that cannot write; writable connections keep it. No tool,
+parameter or output changes. CLI reads, session startup and the writable
+index and retract paths do not change.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

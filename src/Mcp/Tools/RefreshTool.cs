@@ -29,7 +29,7 @@ internal sealed class RefreshTool
             if (!string.IsNullOrEmpty(snapshot_id))
                 _session.RequirePinnedSnapshot(snapshot_id);
 
-            using var store = _session.OpenReadStore();
+            using var store = _session.OpenReadStore(cancellationToken);
             try
             {
                 var oldSnapshotId = _session.PinnedSnapshotId;
@@ -53,7 +53,13 @@ internal sealed class RefreshTool
             }
             catch (SqliteException)
             {
+                McpSessionContext.DiscardReadStore(store);
                 HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                McpSessionContext.DiscardReadStore(store);
                 throw;
             }
         }, cancellationToken);

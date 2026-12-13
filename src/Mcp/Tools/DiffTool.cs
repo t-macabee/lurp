@@ -30,7 +30,7 @@ internal sealed class DiffTool
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
-            using var store = _session.OpenReadStore();
+            using var store = _session.OpenReadStore(cancellationToken);
             try
             {
                 if (string.IsNullOrEmpty(from_snapshot))
@@ -67,7 +67,13 @@ internal sealed class DiffTool
             }
             catch (SqliteException)
             {
+                McpSessionContext.DiscardReadStore(store);
                 HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                McpSessionContext.DiscardReadStore(store);
                 throw;
             }
         }, cancellationToken);

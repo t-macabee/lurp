@@ -7,8 +7,21 @@ namespace Lurp.Mcp;
 
 internal sealed class McpSessionContext : IAsyncDisposable
 {
+    private const int MaxPooledReadStores = 2;
+
     private readonly object _pinLock = new();
     private string _pinnedSnapshotId;
+
+    private readonly object _poolLock = new();
+    private readonly SemaphoreSlim _readSlots = new(MaxPooledReadStores, MaxPooledReadStores);
+    private readonly CancellationTokenSource _admissionClosed = new();
+    private readonly Stack<PooledReadStore> _idleReadStores = new();
+    private long _readStoreGeneration;
+    private DatabaseStamp? _generationStamp;
+    private int _activeReadStores;
+    private int _waitingReadStores;
+    private bool _disposed;
+    private TaskCompletionSource<object?>? _drained;
 
     public string PinnedSnapshotId
     {
@@ -74,24 +87,287 @@ internal sealed class McpSessionContext : IAsyncDisposable
     }
 
     /// <summary>
-    ///     Opens a fresh read-only connection for one tool call. Snapshots are
-    ///     immutable, so every concurrent call can read its own pinned snapshot
-    ///     without sharing — or closing — another call's connection.
+    ///     Rents one of the session's two pooled read-only stores, creating it
+    ///     lazily on first use. Disposing the returned store returns it to the
+    ///     pool instead of closing it; the session disposes failed, interrupted,
+    ///     schema-invalid or superseded stores for real. A call holds its store
+    ///     exclusively until its last awaited operation completes and must not
+    ///     rent again while holding one.
     /// </summary>
-    public SqliteIndexStore OpenReadStore()
+    public SqliteIndexStore OpenReadStore() => OpenReadStore(CancellationToken.None);
+
+    public SqliteIndexStore OpenReadStore(CancellationToken cancellationToken)
     {
-        var store = new SqliteIndexStore(DbPath);
+        AcquireReadSlot(cancellationToken);
         try
         {
-            store.OpenReadOnly();
-            HandlerBootstrap.RequireCurrentSchemaVersion(store);
-            return store;
+            return RentReadStoreCore();
         }
         catch
         {
-            store.Dispose();
+            ReleaseReadSlot();
             throw;
         }
+    }
+
+    private async Task<SqliteIndexStore> OpenReadStoreAsync(CancellationToken cancellationToken)
+    {
+        await AcquireReadSlotAsync(cancellationToken);
+        try
+        {
+            return RentReadStoreCore();
+        }
+        catch
+        {
+            ReleaseReadSlot();
+            throw;
+        }
+    }
+
+    internal static void DiscardReadStore(SqliteIndexStore store)
+    {
+        if (store is PooledReadStore pooled)
+            pooled.MarkBroken();
+    }
+
+    private void AcquireReadSlot(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_poolLock)
+        {
+            ThrowIfDisposedLocked();
+            _waitingReadStores++;
+        }
+
+        var acquired = false;
+        var countedActive = false;
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _admissionClosed.Token);
+            _readSlots.Wait(linked.Token);
+            acquired = true;
+        }
+        finally
+        {
+            lock (_poolLock)
+            {
+                _waitingReadStores--;
+                if (acquired && !_disposed)
+                {
+                    _activeReadStores++;
+                    countedActive = true;
+                }
+                SignalDrainedLocked();
+            }
+        }
+
+        var disposedAfterAcquire = acquired && IsDisposed();
+        if (disposedAfterAcquire && countedActive)
+            ReleaseReadSlot();
+        ObjectDisposedException.ThrowIf(disposedAfterAcquire, nameof(McpSessionContext));
+    }
+
+    private async Task AcquireReadSlotAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_poolLock)
+        {
+            ThrowIfDisposedLocked();
+            _waitingReadStores++;
+        }
+
+        var acquired = false;
+        var countedActive = false;
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _admissionClosed.Token);
+            await _readSlots.WaitAsync(linked.Token);
+            acquired = true;
+        }
+        finally
+        {
+            lock (_poolLock)
+            {
+                _waitingReadStores--;
+                if (acquired && !_disposed)
+                {
+                    _activeReadStores++;
+                    countedActive = true;
+                }
+                SignalDrainedLocked();
+            }
+        }
+
+        var disposedAfterAcquire = acquired && IsDisposed();
+        if (disposedAfterAcquire && countedActive)
+            ReleaseReadSlot();
+        ObjectDisposedException.ThrowIf(disposedAfterAcquire, nameof(McpSessionContext));
+    }
+
+    private void ReleaseReadSlot()
+    {
+        _readSlots.Release();
+        lock (_poolLock)
+        {
+            _activeReadStores--;
+            SignalDrainedLocked();
+        }
+    }
+
+    private PooledReadStore RentReadStoreCore()
+    {
+        DisposeRealStores(RetireGenerationIfStampChanged(ReadDatabaseStamp()));
+
+        while (true)
+        {
+            PooledReadStore candidate;
+            long generation;
+            bool reused;
+            lock (_poolLock)
+            {
+                ThrowIfDisposedLocked();
+                generation = _readStoreGeneration;
+                if (_idleReadStores.Count > 0)
+                {
+                    candidate = _idleReadStores.Pop();
+                    reused = true;
+                }
+                else
+                {
+                    candidate = new PooledReadStore(this, DbPath);
+                    reused = false;
+                }
+            }
+
+            if (reused)
+            {
+                if (!candidate.TryRentFromIdle(generation))
+                    continue;
+            }
+            else
+            {
+                candidate.Attach(generation);
+                try
+                {
+                    candidate.OpenReadOnly();
+                }
+                catch
+                {
+                    candidate.DisposeReal();
+                    throw;
+                }
+            }
+
+            try
+            {
+                HandlerBootstrap.RequireCurrentSchemaVersion(candidate);
+                return candidate;
+            }
+            catch (CliExitException)
+            {
+                InvalidateGenerationAfterSchemaFailure(candidate);
+                throw;
+            }
+            catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
+            {
+                candidate.DisposeReal();
+                if (!reused)
+                    throw;
+            }
+        }
+    }
+
+    private List<PooledReadStore> RetireGenerationIfStampChanged(DatabaseStamp? stamp)
+    {
+        lock (_poolLock)
+        {
+            ThrowIfDisposedLocked();
+            if (Equals(_generationStamp, stamp))
+                return [];
+
+            _readStoreGeneration++;
+            _generationStamp = stamp;
+            var retired = new List<PooledReadStore>(_idleReadStores);
+            _idleReadStores.Clear();
+            return retired;
+        }
+    }
+
+    private void InvalidateGenerationAfterSchemaFailure(PooledReadStore candidate)
+    {
+        List<PooledReadStore> retired;
+        lock (_poolLock)
+        {
+            _readStoreGeneration++;
+            _generationStamp = null;
+            retired = [.. _idleReadStores];
+            _idleReadStores.Clear();
+        }
+
+        candidate.DisposeReal();
+        DisposeRealStores(retired);
+    }
+
+    private DatabaseStamp? ReadDatabaseStamp()
+    {
+        try
+        {
+            var resolvedPath = Path.GetFullPath(DbPath);
+            var info = new FileInfo(resolvedPath);
+            if (!info.Exists)
+                return null;
+
+            return new DatabaseStamp(resolvedPath, info.CreationTimeUtc, info.LastWriteTimeUtc, info.Length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private void ReturnPooledReadStore(PooledReadStore store)
+    {
+        var disposeReal = false;
+        lock (_poolLock)
+        {
+            if (!_disposed && !store.Broken && store.Generation == _readStoreGeneration && store.IsReadOnlyOpen
+                && _idleReadStores.Count < MaxPooledReadStores)
+            {
+                _idleReadStores.Push(store);
+            }
+            else
+            {
+                disposeReal = true;
+            }
+        }
+
+        if (disposeReal)
+            store.DisposeReal();
+
+        ReleaseReadSlot();
+    }
+
+    private static void DisposeRealStores(List<PooledReadStore> stores)
+    {
+        foreach (var store in stores)
+            store.DisposeReal();
+    }
+
+    private bool IsDisposed()
+    {
+        lock (_poolLock)
+            return _disposed;
+    }
+
+    private void ThrowIfDisposedLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, nameof(McpSessionContext));
+    }
+
+    private void SignalDrainedLocked()
+    {
+        if (_disposed && _activeReadStores == 0 && _waitingReadStores == 0)
+            _drained?.TrySetResult(null);
     }
 
     public static string RunTool(Func<string> body, CancellationToken cancellationToken)
@@ -112,7 +388,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         RunTool(() =>
         {
             var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
-            using var store = OpenReadStore();
+            var store = OpenReadStore(cancellationToken);
             try
             {
                 RequireReadablePin(store, snapshotId);
@@ -120,8 +396,18 @@ internal sealed class McpSessionContext : IAsyncDisposable
             }
             catch (SqliteException)
             {
+                DiscardReadStore(store);
                 HandlerBootstrap.RequireCurrentSchemaVersion(store);
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                DiscardReadStore(store);
+                throw;
+            }
+            finally
+            {
+                store.Dispose();
             }
         }, cancellationToken);
 
@@ -132,7 +418,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         try
         {
             var snapshotId = RequirePinnedSnapshot(requestedSnapshotId);
-            using var store = OpenReadStore();
+            var store = await OpenReadStoreAsync(cancellationToken);
             try
             {
                 RequireReadablePin(store, snapshotId);
@@ -140,8 +426,18 @@ internal sealed class McpSessionContext : IAsyncDisposable
             }
             catch (SqliteException)
             {
+                DiscardReadStore(store);
                 HandlerBootstrap.RequireCurrentSchemaVersion(store);
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                DiscardReadStore(store);
+                throw;
+            }
+            finally
+            {
+                store.Dispose();
             }
         }
         catch (Exception ex) when (ex is not (McpProtocolException or OperationCanceledException))
@@ -167,7 +463,24 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
         using (var store = OpenReadStore())
         {
-            if (store.LoadSnapshotMetadata(requestedSnapshotId) == null)
+            bool exists;
+            try
+            {
+                exists = store.LoadSnapshotMetadata(requestedSnapshotId) != null;
+            }
+            catch (SqliteException)
+            {
+                DiscardReadStore(store);
+                HandlerBootstrap.RequireCurrentSchemaVersion(store);
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                DiscardReadStore(store);
+                throw;
+            }
+
+            if (!exists)
                 throw new McpProtocolException($"snapshot '{requestedSnapshotId}' not found.", McpErrorCode.InvalidParams);
         }
 
@@ -219,9 +532,111 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        // Every tool call opens and closes its own connection; the session owns none.
-        return ValueTask.CompletedTask;
+        List<PooledReadStore> idle;
+        TaskCompletionSource<object?>? drained;
+        bool isFirst;
+        lock (_poolLock)
+        {
+            isFirst = !_disposed;
+            if (isFirst)
+            {
+                _disposed = true;
+                idle = [.. _idleReadStores];
+                _idleReadStores.Clear();
+                if (_activeReadStores > 0 || _waitingReadStores > 0)
+                    _drained = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            else
+            {
+                idle = [];
+            }
+
+            drained = _drained;
+        }
+
+        if (!isFirst)
+        {
+            if (drained != null)
+                await drained.Task;
+            return;
+        }
+
+        _admissionClosed.Cancel();
+        lock (_poolLock)
+            SignalDrainedLocked();
+
+        DisposeRealStores(idle);
+
+        if (drained != null)
+            await drained.Task;
+
+        _readSlots.Dispose();
+        _admissionClosed.Dispose();
+    }
+
+    private readonly record struct DatabaseStamp(string ResolvedPath, DateTime CreationTimeUtc, DateTime LastWriteTimeUtc, long Length);
+
+    private sealed class PooledReadStore : SqliteIndexStore
+    {
+        private const int Created = 0;
+        private const int Rented = 1;
+        private const int Idle = 2;
+        private const int Disposed = 3;
+
+        private readonly McpSessionContext _session;
+        private int _state = Created;
+        private volatile bool _broken;
+
+        internal PooledReadStore(McpSessionContext session, string dbPath)
+            : base(dbPath)
+        {
+            _session = session;
+        }
+
+        internal long Generation { get; private set; }
+
+        internal bool Broken => _broken;
+
+        internal void MarkBroken() => _broken = true;
+
+        internal void Attach(long generation)
+        {
+            Generation = generation;
+            _broken = false;
+            Interlocked.Exchange(ref _state, Rented);
+        }
+
+        internal bool TryRentFromIdle(long generation)
+        {
+            if (Interlocked.CompareExchange(ref _state, Rented, Idle) != Idle)
+                return false;
+
+            Generation = generation;
+            _broken = false;
+            return true;
+        }
+
+        internal void DisposeReal()
+        {
+            if (Interlocked.Exchange(ref _state, Disposed) == Disposed)
+                return;
+
+            base.Dispose(true);
+        }
+
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA2215:Dispose methods should call base class Dispose",
+            Justification = "A pooled store returns to the session pool instead of closing; the session calls the real dispose when it discards the store.")]
+        protected override void Dispose(bool disposing)
+        {
+            if (!disposing)
+                return;
+
+            if (Interlocked.CompareExchange(ref _state, Idle, Rented) != Rented)
+                return;
+
+            _session.ReturnPooledReadStore(this);
+        }
     }
 }

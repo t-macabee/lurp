@@ -4,6 +4,7 @@ using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
+using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -314,5 +315,294 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         Assert.NotNull(snapshot);
         Assert.Equal("completed", snapshot!.Status);
         Assert.Empty(failures);
+    }
+
+    private static SqliteIndexStore CaptureSync(McpSessionContext session)
+    {
+        SqliteIndexStore? captured = null;
+        session.RunReadTool(null, (store, _) =>
+        {
+            captured = store;
+            return "\"ok\"";
+        }, CancellationToken.None);
+        return captured!;
+    }
+
+    private static async Task<SqliteIndexStore> CaptureAsync(McpSessionContext session)
+    {
+        SqliteIndexStore? captured = null;
+        await session.RunReadToolAsync(null, (store, _) =>
+        {
+            captured = store;
+            return Task.FromResult("\"ok\"");
+        }, CancellationToken.None);
+        return captured!;
+    }
+
+    [Fact]
+    public async Task SequentialReads_ReuseOnePooledStore_AcrossSyncDirectAndAsyncPaths()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+
+        var directFirst = session.OpenReadStore();
+        directFirst.Dispose();
+        var directSecond = session.OpenReadStore();
+        try
+        {
+            Assert.Same(directFirst, directSecond);
+        }
+        finally
+        {
+            directSecond.Dispose();
+        }
+
+        var sync = CaptureSync(session);
+        Assert.Same(directFirst, sync);
+
+        var asyncStore = await CaptureAsync(session);
+        Assert.Same(sync, asyncStore);
+    }
+
+    [Fact]
+    public async Task OverlappingReads_UseAtMostTwoStores_AndThirdWaitsCancellably()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thirdStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SqliteIndexStore? firstStore = null;
+        SqliteIndexStore? secondStore = null;
+        SqliteIndexStore? thirdStore = null;
+
+        var first = session.RunReadToolAsync(null, async (store, _) =>
+        {
+            firstStore = store;
+            firstStarted.TrySetResult();
+            await release.Task;
+            return "\"first\"";
+        }, CancellationToken.None);
+        var second = session.RunReadToolAsync(null, async (store, _) =>
+        {
+            secondStore = store;
+            secondStarted.TrySetResult();
+            await release.Task;
+            return "\"second\"";
+        }, CancellationToken.None);
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotSame(firstStore, secondStore);
+
+        using var thirdToken = new CancellationTokenSource();
+        var third = session.RunReadToolAsync(null, async (store, _) =>
+        {
+            thirdStore = store;
+            thirdStarted.TrySetResult();
+            await release.Task;
+            return "\"third\"";
+        }, thirdToken.Token);
+
+        await Task.Delay(300);
+        Assert.False(thirdStarted.Task.IsCompleted);
+
+        thirdToken.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => third.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Null(thirdStore);
+
+        release.TrySetResult();
+        Assert.Equal("\"first\"", await first.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal("\"second\"", await second.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        var retryStore = await CaptureAsync(session);
+        Assert.True(ReferenceEquals(retryStore, firstStore) || ReferenceEquals(retryStore, secondStore));
+    }
+
+    [Fact]
+    public async Task ReadAfterSqliteError_DiscardsTheStore()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+
+        var before = CaptureSync(session);
+        Assert.Same(before, CaptureSync(session));
+
+        var ex = Assert.Throws<McpProtocolException>(() => session.RunReadTool(null, (store, _) =>
+        {
+            var field = typeof(SqliteIndexStore).GetField("_connection", BindingFlags.Instance | BindingFlags.NonPublic);
+            var connection = Assert.IsType<SqliteConnection>(field!.GetValue(store));
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT * FROM table_that_does_not_exist_1b16;";
+            command.ExecuteScalar();
+            return "\"unreachable\"";
+        }, CancellationToken.None));
+        Assert.Equal(McpErrorCode.InternalError, ex.ErrorCode);
+
+        Assert.NotSame(before, CaptureSync(session));
+        Assert.Same(CaptureSync(session), CaptureSync(session));
+    }
+
+    [Fact]
+    public async Task ReadAfterCancellation_DiscardsTheStore()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+
+        var before = CaptureSync(session);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => session.RunReadTool(null, (_, _) =>
+            throw new OperationCanceledException(), CancellationToken.None));
+
+        Assert.NotSame(before, CaptureSync(session));
+        Assert.Same(CaptureSync(session), CaptureSync(session));
+    }
+
+    [Fact]
+    public async Task SessionDisposal_CancelsWaiters_DrainsActiveCalls_AndClosesAdmission()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+        var search = new SearchTool(session);
+        _ = search.LurpSearch(query: "Foo", type: "symbol");
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thirdStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        try
+        {
+            var first = session.RunReadToolAsync(null, async (_, _) =>
+            {
+                firstStarted.TrySetResult();
+                await release.Task;
+                return "\"first\"";
+            }, CancellationToken.None);
+            var second = session.RunReadToolAsync(null, async (_, _) =>
+            {
+                secondStarted.TrySetResult();
+                await release.Task;
+                return "\"second\"";
+            }, CancellationToken.None);
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+            var third = session.RunReadToolAsync(null, async (_, _) =>
+            {
+                thirdStarted.TrySetResult();
+                await release.Task;
+                return "\"third\"";
+            }, CancellationToken.None);
+            Assert.False(thirdStarted.Task.IsCompleted);
+
+            var disposal = session.DisposeAsync().AsTask();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => third.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.False(disposal.IsCompleted);
+
+            release.TrySetResult();
+            Assert.Equal("\"first\"", await first.WaitAsync(TimeSpan.FromSeconds(30)));
+            Assert.Equal("\"second\"", await second.WaitAsync(TimeSpan.FromSeconds(30)));
+            await disposal.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        Assert.Throws<ObjectDisposedException>(() => session.OpenReadStore());
+        await session.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SchemaSwap_IsDetectedOnTheReusedStore_ThenRecoversWithAFreshStore()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+        var search = new SearchTool(session);
+        var before = CaptureSync(session);
+        Assert.Same(before, CaptureSync(session));
+
+        using (var connection = TestDatabase.Open(DbPath))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES ({MigrationRunner.LatestVersion + 1}, '2030-01-01T00:00:00.0000000Z', 'FutureMigration');";
+            command.ExecuteNonQuery();
+        }
+
+        var ex = Assert.Throws<McpProtocolException>(() => search.LurpSearch(query: "Foo", type: "symbol"));
+        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+        Assert.Equal($"Index database at {DbPath} uses schema v{MigrationRunner.LatestVersion + 1}, newer than this Lurp (v{MigrationRunner.LatestVersion}). Update Lurp.", ex.Message);
+
+        using (var connection = TestDatabase.Open(DbPath))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"DELETE FROM schema_metadata WHERE version > {MigrationRunner.LatestVersion};";
+            command.ExecuteNonQuery();
+        }
+
+        _ = search.LurpSearch(query: "Foo", type: "symbol");
+        Assert.NotSame(before, CaptureSync(session));
+    }
+
+    [Fact]
+    public async Task DatabaseReplacementAtSamePath_IsPickedUpOnNextRead()
+    {
+        var (snapshotId, _, _) = await IndexAsync();
+
+        var replacementPath = DbPath + ".replacement";
+        File.Copy(DbPath, replacementPath);
+        const string replacementSnapshotId = "snap-replacement-1b16";
+        using (var store = OpenStore(replacementPath))
+        {
+            var existing = store.LoadSnapshotMetadata(snapshotId)!;
+            store.SaveSnapshot(new SnapshotRow
+            {
+                SnapshotId = replacementSnapshotId,
+                WorkspaceId = existing.WorkspaceId,
+                GitRoot = existing.GitRoot,
+                SolutionPath = existing.SolutionPath,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            store.MarkSnapshotComplete(replacementSnapshotId);
+            store.MarkSnapshotSelected(replacementSnapshotId, DateTime.UtcNow.AddMinutes(1));
+            store.Close();
+        }
+
+        await using var session = CreateSession();
+        var before = CaptureSync(session);
+
+        File.Copy(replacementPath, DbPath, overwrite: true);
+        File.SetLastWriteTimeUtc(DbPath, DateTime.UtcNow.AddMinutes(5));
+
+        using var refreshDoc = JsonDocument.Parse(new RefreshTool(session).LurpRefresh());
+        Assert.Equal(replacementSnapshotId, refreshDoc.RootElement.GetProperty("new_snapshot_id").GetString());
+        Assert.NotSame(before, CaptureSync(session));
+    }
+
+    [Fact]
+    public async Task DatabaseDeletion_FailsNextRead_AndRecoveryUsesAFreshStore()
+    {
+        await IndexAsync();
+        await using var session = CreateSession();
+        var search = new SearchTool(session);
+        var before = CaptureSync(session);
+
+        var backupPath = DbPath + ".bak";
+        File.Copy(DbPath, backupPath);
+        File.Delete(DbPath);
+        File.Delete(DbPath + "-wal");
+        File.Delete(DbPath + "-shm");
+
+        var ex = Assert.Throws<McpProtocolException>(() => search.LurpSearch(query: "Foo", type: "symbol"));
+        Assert.Equal(McpErrorCode.InternalError, ex.ErrorCode);
+        Assert.Contains("unable to open", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        File.Delete(DbPath + "-wal");
+        File.Delete(DbPath + "-shm");
+        File.Copy(backupPath, DbPath, overwrite: true);
+        _ = search.LurpSearch(query: "Foo", type: "symbol");
+        Assert.NotSame(before, CaptureSync(session));
     }
 }
