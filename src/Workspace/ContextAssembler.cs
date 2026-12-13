@@ -240,15 +240,27 @@ internal sealed class ContextAssembler
                 missingFriendFacts = true;
         }
 
+        var feederCut = CapsuleBudgetEnforcer.PublicSurfaceFeederCut(capsule);
         if (capsule.AffectedPublicSurfaces.Count == 0)
         {
-            var reason = observation.IsUnobservable(TierBindingScope.CallerProjects) || missingFriendFacts ? "unresolved" : "empty";
-            capsule.OmittedTiers.Add(new TruncationEntry("affected_public_surfaces", reason));
+            var reason = feederCut ? "budget_exhausted"
+                : observation.IsUnobservable(TierBindingScope.CallerProjects) || missingFriendFacts ? "unresolved" : "empty";
+            var entry = new TruncationEntry("affected_public_surfaces", reason);
+            if (reason == "budget_exhausted")
+                CapsuleBudgetEnforcer.RecordTruncation(capsule, entry);
+            else
+                CapsuleBudgetEnforcer.RecordOmission(capsule, entry);
+        }
+        else if (feederCut)
+        {
+            CapsuleBudgetEnforcer.RecordTruncation(capsule,
+                new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
         }
 
         if (capsule.OmittedTiers.Any(entry => entry.Reason == "unresolved"))
             capsule.InclusionReasons["omitted_tiers_unresolved"] =
-                observation.Explain(missingFriendFacts && capsule.AffectedPublicSurfaces.Count == 0);
+                observation.Explain(missingFriendFacts && capsule.OmittedTiers.Any(
+                    static entry => entry is { Category: "affected_public_surfaces", Reason: "unresolved" }));
 
         if (BindingIncompletenessStore != null)
         {

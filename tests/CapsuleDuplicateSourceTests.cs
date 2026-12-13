@@ -109,6 +109,103 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             Path.GetFileName(surface.GetProperty("document_path").GetString())));
     }
 
+    [Fact]
+    public async Task CutPublicCallers_MarkSurfacesBudgetExhausted_PartialThenAbsent()
+    {
+        var padding = new string('x', 3_000);
+        var callerA = $"public void CallA() {{ var pad = \"{padding}\"; new Target().Hit(); }}";
+        var callerB = $"public void CallB() {{ var pad = \"{padding}\"; new Target().Hit(); }}";
+        var snapshot = await IndexFullAsync("Dup", new Dictionary<string, string>
+        {
+            ["Target.cs"] = "namespace Dup; internal class Target { internal void Hit() { } }",
+            ["CallerA.cs"] = $"namespace Dup; public class CallerA {{ {callerA} }}",
+            ["CallerB.cs"] = $"namespace Dup; public class CallerB {{ {callerB} }}"
+        });
+        var anchor = ResolveSymbolId(snapshot, "global::Dup.Target.Hit");
+        var callerAId = ResolveSymbolId(snapshot, "global::Dup.CallerA.CallA");
+        var callerBId = ResolveSymbolId(snapshot, "global::Dup.CallerB.CallB");
+
+        List<string> SurfaceIds(JsonElement capsule) => capsule.GetProperty("affected_public_surfaces").EnumerateArray()
+            .Select(surface => surface.GetProperty("symbol_id").GetString()!).ToList();
+        List<string> CallerIds(JsonElement capsule) => capsule.GetProperty("direct_callers").EnumerateArray()
+            .Select(item => item.GetProperty("symbol_id").GetString()!).ToList();
+        int SurfaceRecords(JsonElement capsule) => capsule.GetProperty("omitted_tiers").EnumerateArray()
+            .Count(entry => entry.GetProperty("category").GetString() == "affected_public_surfaces");
+
+        var full = Assemble(snapshot, anchor, 50_000);
+        Assert.Equal([callerAId, callerBId], SurfaceIds(full));
+        Assert.Equal(["direct_callers", "direct_callers"],
+            full.GetProperty("affected_public_surfaces").EnumerateArray()
+                .Select(surface => surface.GetProperty("from_tier").GetString()));
+        Assert.All(full.GetProperty("affected_public_surfaces").EnumerateArray(),
+            surface => Assert.Contains(surface.GetProperty("symbol_id").GetString(), CallerIds(full)));
+        Assert.Equal(0, SurfaceRecords(full));
+        Assert.Equal(1, Occurrences(full, callerA));
+        Assert.Equal(1, Occurrences(full, callerB));
+
+        JsonElement? partial = null;
+        for (var budget = 1_000; budget <= 3_000; budget += 50)
+        {
+            var candidate = Assemble(snapshot, anchor, budget);
+            if (CallerIds(candidate).SequenceEqual([callerAId]) && SurfaceIds(candidate).SequenceEqual([callerAId]))
+            {
+                partial = candidate;
+                break;
+            }
+        }
+
+        Assert.True(partial != null, "no budget admitted exactly the first public caller with its surface");
+        var partialCapsule = partial!.Value;
+        Assert.Equal("budget_exhausted", OmittedReason(partialCapsule, "affected_public_surfaces"));
+        Assert.Equal(1, SurfaceRecords(partialCapsule));
+        Assert.Contains("affected_public_surfaces",
+            partialCapsule.GetProperty("truncated_categories").EnumerateArray().Select(entry => entry.GetString()));
+        Assert.Equal("direct_callers",
+            partialCapsule.GetProperty("affected_public_surfaces")[0].GetProperty("from_tier").GetString());
+        Assert.Contains("larger content budget",
+            partialCapsule.GetProperty("inclusion_reasons").GetProperty("omitted_tiers_budget_exhausted").GetString(),
+            StringComparison.Ordinal);
+
+        JsonElement? absent = null;
+        for (var budget = 200; budget <= 2_000; budget += 25)
+        {
+            var candidate = Assemble(snapshot, anchor, budget);
+            if (CallerIds(candidate).Count == 0 && SurfaceIds(candidate).Count == 0
+                && candidate.GetProperty("anchor").GetProperty("source").GetString() == "internal void Hit() { }")
+            {
+                absent = candidate;
+                break;
+            }
+        }
+
+        Assert.True(absent != null, "no budget admitted zero public callers with the anchor intact");
+        var absentCapsule = absent!.Value;
+        Assert.Equal("budget_exhausted", OmittedReason(absentCapsule, "affected_public_surfaces"));
+        Assert.Equal(1, SurfaceRecords(absentCapsule));
+        Assert.Contains("affected_public_surfaces",
+            absentCapsule.GetProperty("truncated_categories").EnumerateArray().Select(entry => entry.GetString()));
+    }
+
+    [Fact]
+    public async Task PrivateOnlySurfaces_AtFullBudget_AreProvedEmpty()
+    {
+        var snapshot = await IndexFullAsync("Dup", new Dictionary<string, string>
+        {
+            ["Target.cs"] = "namespace Dup; internal class Target { internal void Hit() { } }",
+            ["Caller.cs"] = "namespace Dup; internal class Caller { private void Call() { new Target().Hit(); } }"
+        });
+        var anchor = ResolveSymbolId(snapshot, "global::Dup.Target.Hit");
+
+        var capsule = Assemble(snapshot, anchor, 50_000);
+
+        Assert.Empty(capsule.GetProperty("affected_public_surfaces").EnumerateArray());
+        Assert.Equal("empty", OmittedReason(capsule, "affected_public_surfaces"));
+        Assert.Single(capsule.GetProperty("omitted_tiers").EnumerateArray(),
+            entry => entry.GetProperty("category").GetString() == "affected_public_surfaces");
+        Assert.DoesNotContain("affected_public_surfaces",
+            capsule.GetProperty("truncated_categories").EnumerateArray().Select(entry => entry.GetString()));
+    }
+
     private async Task<(string Snapshot, string Part, string[] Members)> IndexPartialTypeAsync(string alphaBody)
     {
         var snapshot = await IndexFullAsync("Dup", new Dictionary<string, string>

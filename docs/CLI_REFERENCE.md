@@ -552,7 +552,17 @@ A capsule delivers each piece of source once.
   fields (`document_path`, `start_line`, `start_column`, `end_line`,
   `end_column`) and `from_tier`. `from_tier` names the section that holds the
   source: `anchor`, `contracts`, `direct_callers` or
-  `registered_implementations`.
+  `registered_implementations`. Every reference points into a section the
+  capsule retains. If a budget cut removes the section a reference named, the
+  reference is rebuilt from another retained section that holds the same
+  symbol, or dropped when none does. If `contracts`, `direct_callers` or
+  `registered_implementations` loses items to the budget, the
+  `affected_public_surfaces` record is `budget_exhausted` even when references
+  remain, and it is also `budget_exhausted` when the budget drops the section
+  itself. Bounding retained item source (`summarized`) does not change the
+  record, because every retained ID is still present. With no budget cut, an
+  empty section is `unresolved` when friend or binding facts are missing and
+  `empty` otherwise.
 - `surrounding_source` leaves out a sibling when the anchor source already
   holds all of its source: every source span of the sibling lies inside a
   span of the anchor in the same document version. Examples are the members

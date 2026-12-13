@@ -38,6 +38,9 @@ namespace Lurp.Workspace;
 // to a prefix still misses items after its kept item source is bounded.
 internal static class CapsuleBudgetEnforcer
 {
+    private static readonly string[] PublicSurfaceFeederTiers =
+        ["contracts", "direct_callers", "registered_implementations"];
+
     private const int MaxBoundPaths = 3;
     private const int MaxBoundCauses = 10;
     private const int MaxItemSourceChars = 800;
@@ -79,6 +82,8 @@ internal static class CapsuleBudgetEnforcer
 
         while (true)
         {
+            SettlePublicSurfaces(capsule);
+
             // The recovery instruction is (re)stamped here, from the CURRENT
             // omitted_tiers, in surface-neutral terms, and its own cost stays
             // inside every measured estimate. Budget-governed sections outside
@@ -342,12 +347,67 @@ internal static class CapsuleBudgetEnforcer
         return JsonSerializer.Serialize(value, SectionOptions).Length;
     }
 
-    private static void RecordTruncation(ContextCapsule capsule, TruncationEntry entry)
+    internal static bool PublicSurfaceFeederCut(ContextCapsule capsule) =>
+        PublicSurfaceFeederTiers.Any(feeder => capsule.OmittedTiers.Any(entry =>
+            string.Equals(entry.Category, feeder, StringComparison.Ordinal) && entry.Reason == "budget_exhausted"));
+
+    private static void SettlePublicSurfaces(ContextCapsule capsule)
+    {
+        if (!PublicSurfaceFeederCut(capsule))
+            return;
+
+        if (capsule.AffectedPublicSurfaces.Count > 0)
+        {
+            var holders = new Dictionary<string, CapsuleSurfaceReference>(StringComparer.Ordinal)
+            {
+                [capsule.Anchor.SymbolId] = CapsuleSurfaceReference.FromAnchor(capsule.Anchor)
+            };
+            AddSurfaceHolders(holders, capsule.Contracts, "contracts");
+            AddSurfaceHolders(holders, capsule.DirectCallers, "direct_callers");
+            AddSurfaceHolders(holders, capsule.RegisteredImplementations, "registered_implementations");
+
+            for (var index = capsule.AffectedPublicSurfaces.Count - 1; index >= 0; index--)
+            {
+                if (holders.TryGetValue(capsule.AffectedPublicSurfaces[index].SymbolId, out var holder))
+                    capsule.AffectedPublicSurfaces[index] = holder;
+                else
+                    capsule.AffectedPublicSurfaces.RemoveAt(index);
+            }
+        }
+
+        var existing = capsule.OmittedTiers.FindIndex(record =>
+            string.Equals(record.Category, "affected_public_surfaces", StringComparison.Ordinal));
+        if (existing >= 0 && capsule.OmittedTiers[existing].Reason == "budget_exhausted")
+            return;
+
+        RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
+        if (!capsule.OmittedTiers.Any(static entry => entry.Reason == "unresolved"))
+            capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
+    }
+
+    private static void AddSurfaceHolders(Dictionary<string, CapsuleSurfaceReference> holders,
+        List<CapsuleItem> items, string tierName)
+    {
+        foreach (var item in items)
+            holders.TryAdd(item.SymbolId, CapsuleSurfaceReference.FromItem(item, tierName));
+    }
+
+    internal static void RecordOmission(ContextCapsule capsule, TruncationEntry entry)
+    {
+        RecordTerminal(capsule, entry);
+    }
+
+    internal static void RecordTruncation(ContextCapsule capsule, TruncationEntry entry)
     {
         capsule.Truncated = true;
         if (!capsule.TruncatedCategories.Contains(entry.Category))
             capsule.TruncatedCategories.Add(entry.Category);
 
+        RecordTerminal(capsule, entry);
+    }
+
+    private static void RecordTerminal(ContextCapsule capsule, TruncationEntry entry)
+    {
         // One terminal record per category. A category can be trimmed more
         // than once (bounded, then cleared), and a chronological log of those
         // steps forces the consumer to reconstruct which record is current.

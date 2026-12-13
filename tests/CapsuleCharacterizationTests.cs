@@ -1604,6 +1604,154 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         Assert.Single(capsule.Uncertainties);
     }
 
+    private static CapsuleItem MakeSurfaceItem(string id, string? source = "public void M() { }", string? path = null) =>
+        new(id, nameof(IndexedSymbolKind.Method), id, Provenance.CompilerProved, "Calls", source,
+            path == null ? null : new DeclarationLocation(path, 1, 0, 1, 10, false));
+
+    private static ContextCapsule SurfaceCapsule()
+    {
+        return new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Type), "public class A {}"));
+    }
+
+    [Theory]
+    [InlineData("contracts")]
+    [InlineData("direct_callers")]
+    [InlineData("registered_implementations")]
+    public void PublicSurfaces_FeederCut_MarkBudgetExhaustedWithSurfacesLeft(string feeder)
+    {
+        var capsule = SurfaceCapsule();
+        var item = MakeSurfaceItem("M:Surface");
+        ContextAssembler.AddTierToCapsule(capsule, feeder, [item]);
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(item, feeder));
+        capsule.OmittedTiers.Add(new TruncationEntry(feeder, "budget_exhausted"));
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add(feeder);
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 50_000, ContextAssembler.TierNames);
+
+        Assert.Equal(["M:Surface"], capsule.AffectedPublicSurfaces.Select(surface => surface.SymbolId));
+        Assert.Equal(feeder, capsule.AffectedPublicSurfaces[0].FromTier);
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry is { Category: "affected_public_surfaces", Reason: "budget_exhausted" });
+        Assert.Contains("affected_public_surfaces", capsule.TruncatedCategories);
+    }
+
+    [Fact]
+    public void PublicSurfaces_SourceOnlyFeederCut_KeepsReferenceWithoutBudgetRecord()
+    {
+        var capsule = SurfaceCapsule();
+        var item = MakeSurfaceItem("M:Surface", new string('x', 2_000));
+        capsule.Contracts.Add(item);
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(item, "contracts"));
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 500, ContextAssembler.TierNames);
+
+        Assert.Equal(800, capsule.Contracts[0].Source!.Length);
+        Assert.Equal(["M:Surface"], capsule.AffectedPublicSurfaces.Select(surface => surface.SymbolId));
+        Assert.Equal("contracts", capsule.AffectedPublicSurfaces[0].FromTier);
+        Assert.Contains(capsule.OmittedTiers, entry => entry is { Category: "contracts", Reason: "summarized" });
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+        Assert.DoesNotContain("affected_public_surfaces", capsule.TruncatedCategories);
+    }
+
+    [Fact]
+    public void PublicSurfaces_UnrelatedTierCut_KeepsReferenceWithoutBudgetRecord()
+    {
+        var capsule = SurfaceCapsule();
+        var item = MakeSurfaceItem("M:Surface");
+        capsule.Contracts.Add(item);
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(item, "contracts"));
+        capsule.OmittedTiers.Add(new TruncationEntry("relevant_tests", "budget_exhausted"));
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add("relevant_tests");
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 50_000, ContextAssembler.TierNames);
+
+        Assert.Equal(["M:Surface"], capsule.AffectedPublicSurfaces.Select(surface => surface.SymbolId));
+        Assert.Equal("contracts", capsule.AffectedPublicSurfaces[0].FromTier);
+        Assert.DoesNotContain(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+    }
+
+    [Fact]
+    public void PublicSurfaces_RemovedFeederHolder_RebuildsFromSurvivingDuplicate()
+    {
+        var capsule = SurfaceCapsule();
+        var contractItem = MakeSurfaceItem("M:X", path: "Contracts.cs");
+        var callerItem = MakeSurfaceItem("M:X", path: "Callers.cs");
+        capsule.Contracts.Add(contractItem);
+        capsule.DirectCallers.Add(callerItem);
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(contractItem, "contracts"));
+        capsule.Contracts.Clear();
+        capsule.OmittedTiers.Add(new TruncationEntry("contracts", "budget_exhausted"));
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add("contracts");
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 50_000, ContextAssembler.TierNames);
+
+        var surface = Assert.Single(capsule.AffectedPublicSurfaces);
+        Assert.Equal("M:X", surface.SymbolId);
+        Assert.Equal("direct_callers", surface.FromTier);
+        Assert.Equal("Callers.cs", surface.DocumentPath);
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry is { Category: "affected_public_surfaces", Reason: "budget_exhausted" });
+    }
+
+    [Fact]
+    public void PublicSurfaces_NoSurvivingHolder_DropsReferenceAndMarksBudgetExhausted()
+    {
+        var capsule = SurfaceCapsule();
+        var item = MakeSurfaceItem("M:X");
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(item, "contracts"));
+        capsule.OmittedTiers.Add(new TruncationEntry("contracts", "budget_exhausted"));
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add("contracts");
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 50_000, ContextAssembler.TierNames);
+
+        Assert.Empty(capsule.AffectedPublicSurfaces);
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry is { Category: "affected_public_surfaces", Reason: "budget_exhausted" });
+    }
+
+    [Fact]
+    public void PublicSurfaces_UnresolvedSupersededByFeederCut_RemovesUnresolvedExplanation()
+    {
+        var capsule = SurfaceCapsule();
+        capsule.OmittedTiers.Add(new TruncationEntry("affected_public_surfaces", "unresolved"));
+        capsule.OmittedTiers.Add(new TruncationEntry("contracts", "budget_exhausted"));
+        capsule.InclusionReasons["omitted_tiers_unresolved"] = "unresolved explanation";
+        capsule.Truncated = true;
+        capsule.TruncatedCategories.Add("contracts");
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 50_000, ContextAssembler.TierNames);
+
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry is { Category: "affected_public_surfaces", Reason: "budget_exhausted" });
+        Assert.DoesNotContain("omitted_tiers_unresolved", capsule.InclusionReasons.Keys);
+        Assert.Contains("larger content budget", capsule.InclusionReasons["omitted_tiers_budget_exhausted"],
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PublicSurfaces_ItselfCleared_LeavesOneBudgetRecord()
+    {
+        var capsule = SurfaceCapsule();
+        var item = MakeSurfaceItem("M:Surface");
+        capsule.Contracts.Add(item);
+        capsule.AffectedPublicSurfaces.Add(CapsuleSurfaceReference.FromItem(item, "contracts"));
+
+        CapsuleBudgetEnforcer.Enforce(capsule, 0, ContextAssembler.TierNames);
+
+        Assert.Empty(capsule.AffectedPublicSurfaces);
+        Assert.Single(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry is { Category: "affected_public_surfaces", Reason: "budget_exhausted" });
+    }
+
     /// <summary>
     ///     Pins the one item character cost: a source-less item counts 160 characters
     ///     in tier selection and in the final measure, never zero.

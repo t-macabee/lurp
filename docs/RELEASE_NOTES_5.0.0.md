@@ -7,8 +7,10 @@ capsule uncertainties and the order in which capsule candidates are
 selected. Capsule content also has one shared character cost, source cuts
 keep text intact, and the budget recovery reason is surface-neutral.
 Verification suggestions now group by test project, and capsule warnings are
-bounded inside the budget reserve. The extractor, the database schema, the
-CLI/MCP contract and the output schema do not change in these corrections.
+bounded inside the budget reserve. A public-surface section cut by the budget
+is now recorded as `budget_exhausted`, not as empty. The extractor, the
+database schema, the CLI/MCP contract and the output schema do not change in
+these corrections.
 No index run is needed.
 
 ## Changes
@@ -154,6 +156,27 @@ costs, a cut list records one `budget_exhausted` entry, and the new
 `uncertainties_omitted` field states how many eligible warnings were left
 out. Both lists and that count are part of the content measure. A gap
 capsule still keeps its `location_gap` warning at any budget.
+
+### A cut public surface is no longer reported as an empty one
+
+`affected_public_surfaces` holds references into the anchor, `contracts`,
+`direct_callers` and `registered_implementations`. Assembly read only the
+references retained after tier selection. A capsule whose budget admitted
+neither of two public callers recorded the section as `empty`, and a capsule
+that admitted one gave no record at all, so a missing caller could have been
+public without the capsule saying so. References also kept naming a feeder
+section after a budget cut removed it.
+
+Every reference now points into a section the capsule retains. After a
+removal, assembly rebuilds each reference from the surviving holders: another
+retained tier holding the same symbol supplies the reference, and the
+reference drops when none does. When `contracts`, `direct_callers` or
+`registered_implementations` loses items to the budget, the section records
+`budget_exhausted` even when some references remain, and it records the same
+when the budget drops the section itself. Bounding retained item source alone
+does not change the record, because every retained ID is still present. With
+no budget cut, an empty section is `unresolved` when friend or binding facts
+are missing and `empty` otherwise.
 
 ## Versions
 

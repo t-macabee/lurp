@@ -279,7 +279,15 @@ Affected public surfaces and the dead-candidate ladder use the same access
 rules. Every symbol uses effective access, which intersects declared access with
 every containing type, and falls back to declared access only when effective
 access is unavailable. Internal and private protected symbols need a friend grant
-to an assembly outside the snapshot.
+to an assembly outside the snapshot. Capsule assembly builds the surfaces from
+the retained anchor, contracts, direct callers and registered implementations,
+and the budget pass rebuilds each reference from the surviving holders whenever
+a feeder tier loses items: a reference moves to another retained tier that
+holds the same symbol, or drops when none does. A feeder cut, or dropping the
+section itself, records `budget_exhausted` even when some references remain;
+bounding item source alone does not, because the IDs survive. An empty section
+with no cut is `unresolved` when friend or binding facts are missing and
+`empty` otherwise.
 
 Constraints apply to the anchor, its containing types, emitted items and
 the endpoints of emitted hops. The budget pass removes constraints when it
