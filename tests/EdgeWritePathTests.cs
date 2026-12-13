@@ -1,6 +1,9 @@
 using Lurp.Storage;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 
 namespace Lurp.Tests;
 
@@ -1178,5 +1181,270 @@ public sealed class EdgeWritePathTests : IDisposable
             && edge.TypeArgumentsJson == """[["TA"],["TB"]]"""
             && edge.Provenance == Provenance.CompilerProved
             && edge.SourceDocumentPath == null));
+    }
+
+    private sealed class StatementTrace : IDisposable
+    {
+        private readonly SqliteConnection _connection;
+        private readonly List<string> _statements = [];
+        private readonly strdelegate_trace _callback;
+
+        public StatementTrace(SqliteConnection connection)
+        {
+            _connection = connection;
+            _callback = (_, statement) => _statements.Add(statement);
+        }
+
+        public List<string> Statements => _statements;
+
+        public void Start() => raw.sqlite3_trace(_connection.Handle, _callback, new object());
+
+        public void Dispose() => raw.sqlite3_trace(_connection.Handle, (strdelegate_trace)null!, new object());
+    }
+
+    private static int JsonPayloadCount(string statement)
+    {
+        const string marker = "json_each('";
+        var start = statement.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        var payload = new StringBuilder();
+        for (var i = start; i < statement.Length; i++)
+        {
+            if (statement[i] != '\'')
+            {
+                payload.Append(statement[i]);
+                continue;
+            }
+
+            if (i + 1 < statement.Length && statement[i + 1] == '\'')
+            {
+                payload.Append('\'');
+                i++;
+                continue;
+            }
+
+            break;
+        }
+
+        using var document = JsonDocument.Parse(payload.ToString());
+        return document.RootElement.GetArrayLength();
+    }
+
+    private static EdgeOperationsStore OpenEdgeOps(string dbPath, out SqliteConnection connection)
+    {
+        connection = new SqliteConnection($"Data Source={dbPath}");
+        connection.Open();
+        return new EdgeOperationsStore(connection);
+    }
+
+    private static int CompareSqliteBinary(string left, string right) =>
+        Encoding.UTF8.GetBytes(left).AsSpan().SequenceCompareTo(Encoding.UTF8.GetBytes(right));
+
+    private static void SeedWinnerAndLoserEdges(SqliteIndexStore store, List<string> sources,
+        string winnerProvenance, string loserProvenance)
+    {
+        var records = new List<EdgeRecord>();
+        for (var i = 0; i < sources.Count; i++)
+        {
+            records.Add(MakeSiteEdge(sources[i], "tgt", "Calls", winnerProvenance, "src/A.cs", i, 0, i, 5));
+            records.Add(MakeSiteEdge(sources[i], "tgt", "Calls", loserProvenance, "src/Z.cs", i, 0, i, 5));
+        }
+
+        store.SaveEdges(SnapshotId, records);
+    }
+
+    [Fact]
+    public void GetEdgeSites_LargeReversedDuplicatedInput_ExecutesBoundedChunksOncePerDistinctTriple()
+    {
+        using var store = OpenStore();
+        const int count = 4001;
+        var sources = Enumerable.Range(0, count).Select(i => $"src{i:D4}").ToList();
+        SeedWinnerAndLoserEdges(store, sources, Provenance.CompilerProved, Provenance.NameCandidate);
+
+        var distinctTriples = sources.Select(source => (source, "tgt", "Calls")).ToList();
+        var input = distinctTriples.AsEnumerable().Reverse().ToList();
+        input.Add(distinctTriples[0]);
+        input.Add(distinctTriples[1999]);
+        input.Add(distinctTriples[2000]);
+
+        var edgeOps = OpenEdgeOps(_dbPath, out var connection);
+        using (connection)
+        {
+            using var trace = new StatementTrace(connection);
+            trace.Start();
+            var result = edgeOps.GetEdgeSites(SnapshotId, input);
+            trace.Dispose();
+
+            var executions = trace.Statements
+                .Where(statement => statement.Contains("JOIN edge_sites es", StringComparison.Ordinal))
+                .ToList();
+            Assert.Equal(3, executions.Count);
+            Assert.Equal([2000, 2000, 1], executions.Select(JsonPayloadCount).ToList());
+
+            Assert.Equal(count, result.Count);
+            for (var i = 0; i < count; i++)
+            {
+                var sites = result[(sources[i], "tgt", "Calls")]
+                    .Select(site => (site.DocumentPath, site.StartLine, site.StartColumn, site.EndLine, site.EndColumn))
+                    .ToList();
+                Assert.Equal([("src/A.cs", i, 0, i, 5)], sites);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(1999)]
+    [InlineData(2000)]
+    [InlineData(2001)]
+    [InlineData(4001)]
+    public void GetEdgeSites_BoundaryCounts_ReturnsEveryWinningSiteInSqliteBinaryKeyOrder(int count)
+    {
+        using var store = OpenStore();
+        var sources = Enumerable.Range(0, count).Select(i => $"src{i:D4}").ToList();
+        if (count > 0)
+        {
+            var records = new List<EdgeRecord>();
+            foreach (var source in sources)
+            {
+                records.Add(MakeSiteEdge(source, "tgt", "Calls", Provenance.CompilerProved, "src/B.cs", 20, 0, 20, 5));
+                records.Add(MakeSiteEdge(source, "tgt", "Calls", Provenance.CompilerProved, "src/A.cs", 10, 0, 10, 5));
+            }
+
+            store.SaveEdges(SnapshotId, records);
+        }
+
+        var triples = sources.Select(source => (source, "tgt", "Calls")).ToList();
+        var input = triples.AsEnumerable().Reverse().ToList();
+        if (count > 0)
+            input.Add(triples[0]);
+
+        var result = store.GetEdgeSites(SnapshotId, input);
+
+        var expectedKeys = triples
+            .OrderBy(triple => triple.Item1, Comparer<string>.Create(CompareSqliteBinary))
+            .ToList();
+        Assert.Equal(expectedKeys, result.Keys.ToList());
+        foreach (var key in expectedKeys)
+        {
+            var sites = result[key]
+                .Select(site => (site.DocumentPath, site.StartLine, site.StartColumn, site.EndLine, site.EndColumn))
+                .ToList();
+            Assert.Equal([("src/A.cs", 10, 0, 10, 5), ("src/B.cs", 20, 0, 20, 5)], sites);
+        }
+    }
+
+    [Fact]
+    public void GetEdgeSites_UnicodeKeysAcrossChunks_KeepSqliteBinaryOrder()
+    {
+        using var store = OpenStore();
+        var sources = new List<string>();
+        sources.AddRange(Enumerable.Range(0, 1500).Select(i => $"a{i:D4}"));
+        sources.AddRange(Enumerable.Range(0, 1000).Select(i => $"z{i:D4}"));
+        sources.AddRange(Enumerable.Range(0, 1000).Select(i => $"\uE000p{i:D4}"));
+        sources.AddRange(Enumerable.Range(0, 501).Select(i => $"\U00010000s{i:D4}"));
+        Assert.Equal(4001, sources.Count);
+
+        var records = sources
+            .Select(source => MakeSiteEdge(source, "tgt", "Calls", Provenance.CompilerProved, "src/A.cs", 1, 0, 1, 5))
+            .ToList();
+        store.SaveEdges(SnapshotId, records);
+
+        var triples = sources.Select(source => (source, "tgt", "Calls")).ToList();
+        var result = store.GetEdgeSites(SnapshotId, triples.AsEnumerable().Reverse());
+
+        var expectedKeys = triples
+            .OrderBy(triple => triple.Item1, Comparer<string>.Create(CompareSqliteBinary))
+            .ToList();
+        Assert.Equal(expectedKeys, result.Keys.ToList());
+        Assert.All(result.Values, sites => Assert.Single(sites));
+    }
+
+    [Fact]
+    public void SaveEdges_ManyExistingEdges_ProjectsWinnersInBoundedChunks()
+    {
+        using var store = OpenStore();
+        const int count = 4001;
+        var sources = Enumerable.Range(0, count).Select(i => $"src{i:D4}").ToList();
+        SeedWinnerAndLoserEdges(store, sources, Provenance.Possible, Provenance.NameCandidate);
+
+        var merges = sources
+            .Select((source, i) => MakeSiteEdge(source, "tgt", "Calls", Provenance.CompilerProved, "src/B.cs", 9000 + i, 0, 9000 + i, 5))
+            .ToList();
+
+        var edgeOps = OpenEdgeOps(_dbPath, out var connection);
+        using (connection)
+        {
+            using var trace = new StatementTrace(connection);
+            trace.Start();
+            edgeOps.SaveEdges(SnapshotId, merges);
+            trace.Dispose();
+
+            var executions = trace.Statements
+                .Where(statement => statement.Contains("FROM edge_sites AS winner", StringComparison.Ordinal))
+                .ToList();
+            Assert.Equal(3, executions.Count);
+            Assert.Equal([2000, 2000, 1], executions.Select(JsonPayloadCount).ToList());
+        }
+
+        var edgesBySource = store.GetEdges(SnapshotId).ToDictionary(edge => edge.SourceSymbolId);
+        Assert.Equal(count, edgesBySource.Count);
+        for (var i = 0; i < count; i++)
+        {
+            var edge = edgesBySource[sources[i]];
+            Assert.Equal(Provenance.CompilerProved, edge.Provenance);
+            Assert.Equal("src/B.cs", edge.SourceDocumentPath);
+            Assert.Equal(9000 + i, edge.SourceStartLine);
+        }
+
+        Assert.Equal(
+            [
+                (Provenance.CompilerProved, "src/B.cs", 9000),
+                (Provenance.NameCandidate, "src/Z.cs", 0),
+                (Provenance.Possible, "src/A.cs", 0)
+            ],
+            ReadEvidence(sources[0], "tgt", "Calls"));
+    }
+
+    [Fact]
+    public void SaveEdges_ProjectionFailureInSecondChunk_RollsBackFirstChunk()
+    {
+        using var store = OpenStore();
+        const int count = 2500;
+        var sources = Enumerable.Range(0, count).Select(i => $"src{i:D4}").ToList();
+        SeedWinnerAndLoserEdges(store, sources, Provenance.Possible, Provenance.NameCandidate);
+
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TRIGGER fail_second_chunk_projection
+                BEFORE UPDATE ON edges
+                WHEN NEW.source_symbol_id = 'src2000'
+                BEGIN
+                  SELECT RAISE(ABORT, 'boom-second-chunk');
+                END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var merges = sources
+            .Select((source, i) => MakeSiteEdge(source, "tgt", "Calls", Provenance.FrameworkDerived, "src/B.cs", 9000 + i, 0, 9000 + i, 5))
+            .ToList();
+
+        Assert.Throws<SqliteException>(() => store.SaveEdges(SnapshotId, merges));
+
+        var edgesBySource = store.GetEdges(SnapshotId).ToDictionary(edge => edge.SourceSymbolId);
+        Assert.Equal(count, edgesBySource.Count);
+        for (var i = 0; i < count; i++)
+        {
+            var edge = edgesBySource[sources[i]];
+            Assert.Equal(Provenance.Possible, edge.Provenance);
+            Assert.Equal("src/A.cs", edge.SourceDocumentPath);
+            Assert.Equal(i, edge.SourceStartLine);
+        }
+
+        Assert.Equal([("src/A.cs", 0, 0, 0, 5)], ReadSites(store, SnapshotId, sources[0], "tgt", "Calls"));
     }
 }

@@ -9,6 +9,8 @@ internal sealed class EdgeOperationsStore
     private const string SiteOrderSql =
         "document_path COLLATE lurp_ordinal, start_line, start_column, end_line, end_column";
 
+    private const int BatchChunkSize = 2000;
+
     internal const string ProjectEvidenceSql = $"""
         UPDATE edges
         SET provenance = winner.provenance,
@@ -165,7 +167,6 @@ internal sealed class EdgeOperationsStore
                 return existing;
         }
 
-        const int chunkSize = 2000;
         using var lookupCmd = _connection.CreateCommand();
         lookupCmd.Transaction = transaction;
         lookupCmd.CommandText = """
@@ -180,10 +181,10 @@ internal sealed class EdgeOperationsStore
         lookupCmd.Parameters.Add(new SqliteParameter("@snapshotId", snapshotId));
         var triplesParam = lookupCmd.Parameters.Add(new SqliteParameter("@triples", string.Empty));
 
-        for (var offset = 0; offset < edges.Count; offset += chunkSize)
+        for (var offset = 0; offset < edges.Count; offset += BatchChunkSize)
         {
             triplesParam.Value = JsonSerializer.Serialize(
-                edges.Skip(offset).Take(chunkSize).Select(static e => new[] { e.SourceSymbolId, e.TargetSymbolId, e.Kind }));
+                edges.Skip(offset).Take(BatchChunkSize).Select(static e => new[] { e.SourceSymbolId, e.TargetSymbolId, e.Kind }));
 
             using var reader = lookupCmd.ExecuteReader();
             while (reader.Read())
@@ -202,13 +203,29 @@ internal sealed class EdgeOperationsStore
         if (edgeIds.Count == 0)
             return;
 
+        var distinctIds = new List<long>(edgeIds.Count);
+        var seen = new HashSet<long>();
+        foreach (var edgeId in edgeIds)
+        {
+            if (seen.Add(edgeId))
+                distinctIds.Add(edgeId);
+        }
+
+        distinctIds.Sort();
+
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = ProjectEvidenceSql;
-        command.Parameters.AddWithValue("@edgeIds", JsonSerializer.Serialize(edgeIds));
+        var idsParam = command.Parameters.Add("@edgeIds", SqliteType.Text);
         command.Parameters.AddWithValue("@locatedOnly", locatedOnly);
         command.Parameters.AddWithValue("@keepUnlocated", keepUnlocated);
-        command.ExecuteNonQuery();
+        command.Prepare();
+
+        for (var offset = 0; offset < distinctIds.Count; offset += BatchChunkSize)
+        {
+            idsParam.Value = JsonSerializer.Serialize(distinctIds.Skip(offset).Take(BatchChunkSize));
+            command.ExecuteNonQuery();
+        }
     }
 
     private sealed class EdgeInsertSession : IDisposable
@@ -811,8 +828,7 @@ internal sealed class EdgeOperationsStore
         if (distinctTriples.Count == 0)
             return result;
 
-        var triplesJson = JsonSerializer.Serialize(
-            distinctTriples.Select(static t => new[] { t.SourceSymbolId, t.TargetSymbolId, t.Kind }));
+        distinctTriples.Sort(CompareTriplesSqliteBinary);
 
         using var command = _connection.CreateCommand();
         command.CommandText = $"""
@@ -828,27 +844,66 @@ internal sealed class EdgeOperationsStore
             WHERE e.source_document_path IS NOT NULL
             ORDER BY e.source_symbol_id, e.target_symbol_id, e.kind, {SiteOrderSql};
             """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        command.Parameters.AddWithValue("@triples", triplesJson);
+        command.Parameters.Add("@snapshotId", SqliteType.Text).Value = snapshotId;
+        var triplesParam = command.Parameters.Add("@triples", SqliteType.Text);
+        command.Prepare();
 
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
+        for (var offset = 0; offset < distinctTriples.Count; offset += BatchChunkSize)
         {
-            var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
-            if (!result.TryGetValue(key, out var list))
-            {
-                list = [];
-                result[key] = list;
-            }
+            triplesParam.Value = JsonSerializer.Serialize(
+                distinctTriples.Skip(offset).Take(BatchChunkSize)
+                    .Select(static t => new[] { t.SourceSymbolId, t.TargetSymbolId, t.Kind }));
 
-            list.Add(new EdgeSite(
-                reader.GetString(3),
-                reader.GetInt32(4),
-                reader.GetInt32(5),
-                reader.GetInt32(6),
-                reader.GetInt32(7)));
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
+                if (!result.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    result[key] = list;
+                }
+
+                list.Add(new EdgeSite(
+                    reader.GetString(3),
+                    reader.GetInt32(4),
+                    reader.GetInt32(5),
+                    reader.GetInt32(6),
+                    reader.GetInt32(7)));
+            }
         }
 
         return result;
+    }
+
+    private static int CompareTriplesSqliteBinary(
+        (string SourceSymbolId, string TargetSymbolId, string Kind) left,
+        (string SourceSymbolId, string TargetSymbolId, string Kind) right)
+    {
+        var cmp = CompareSqliteBinary(left.SourceSymbolId, right.SourceSymbolId);
+        if (cmp != 0)
+            return cmp;
+        cmp = CompareSqliteBinary(left.TargetSymbolId, right.TargetSymbolId);
+        return cmp != 0 ? cmp : CompareSqliteBinary(left.Kind, right.Kind);
+    }
+
+    private static int CompareSqliteBinary(string left, string right)
+    {
+        var leftRunes = left.EnumerateRunes();
+        var rightRunes = right.EnumerateRunes();
+        while (true)
+        {
+            var hasLeft = leftRunes.MoveNext();
+            var hasRight = rightRunes.MoveNext();
+            if (!hasLeft && !hasRight)
+                return 0;
+            if (!hasLeft)
+                return -1;
+            if (!hasRight)
+                return 1;
+            var cmp = leftRunes.Current.Value.CompareTo(rightRunes.Current.Value);
+            if (cmp != 0)
+                return cmp;
+        }
     }
 }
