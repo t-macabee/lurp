@@ -317,6 +317,23 @@ fingerprint and snapshot validation for a real tier page do not change, and
 `--max-hops=`, `--tier-limit=`, `--scope=`, `--include-generated` and
 `--completeness-detail` are not rejected with `--tier=`.
 
+### The two longest tool descriptions are shorter
+
+Every `tools/list` reply carried the full `lurp_diagnostics` description
+(1,984 characters) and the full `lurp_dead_candidates` description (1,965
+characters). Both repeats cost every client that reads the catalog.
+
+`lurp_diagnostics` now states its defaults, exclusions, ordering and paging
+in under 450 characters. `lurp_dead_candidates` now lists its statuses and
+reasons without a definition for each one, in under 800 characters. Both
+keep the parts a caller needs at once: the diagnostic defaults (Hidden
+excluded, `include_generated` false), the dead-candidate kinds, strong
+provenance grades, `include_public`/`include_generated`/`include_tests`
+flags, the one-hop rule and the exact pagination text. The long meanings
+stay where they already were: the generated suppression ladder and the
+diagnostics section of the CLI reference. No tool, parameter or output
+changes.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |

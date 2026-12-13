@@ -17,7 +17,7 @@ public sealed class DeadCandidateToolDescriptionTests
 {
     // The tool description goes into every tools/list of a client that does not defer
     // tool schemas, so it has a hard size limit (mitigation P04).
-    private const int MaxDescriptionLength = 2_000;
+    private const int MaxDescriptionLength = 799;
 
     // The status and reason vocabulary of the response contract
     // (docs/CLI_REFERENCE.md, dead-candidates section: frozen handler-enums).

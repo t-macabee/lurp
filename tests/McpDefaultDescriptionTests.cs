@@ -38,4 +38,22 @@ public sealed class McpDefaultDescriptionTests
 
         Assert.Matches($"(?<![0-9]){expected.ToString(CultureInfo.InvariantCulture)}(?![0-9])", description);
     }
+
+    [Fact]
+    public void DiagnosticsDescription_FitsTheLengthLimit_AndStatesTheDefaults()
+    {
+        var method = DocRenderers.ToolMethods(typeof(DiagnosticsTool)).Single();
+        var description = method.GetCustomAttribute<DescriptionAttribute>()!.Description;
+
+        Assert.True(
+            description.Length < 450,
+            $"the lurp_diagnostics description has {description.Length} characters; the limit is under 450");
+        Assert.Contains("analyzers_skipped", description, StringComparison.Ordinal);
+        Assert.Contains("IDE-only", description, StringComparison.Ordinal);
+        Assert.Contains("default excludes Hidden", description, StringComparison.Ordinal);
+        Assert.Contains("include_generated", description, StringComparison.Ordinal);
+        Assert.Contains("default false", description, StringComparison.Ordinal);
+        Assert.Contains("diagnostic_id", description, StringComparison.Ordinal);
+        Assert.Contains("diagnostic_count", description, StringComparison.Ordinal);
+    }
 }

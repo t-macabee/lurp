@@ -22,24 +22,9 @@ public static class DeadCandidateLadder
     /// <c>outputSchema</c> declares the response fields.
     /// </summary>
     public const string ToolDescription =
-        "List dead-code candidates for the pinned snapshot. "
-        + "A candidate is a symbol of kind Type, Method, Property, Field or Event with no incoming live edge of strong provenance (compiler_proved, framework_derived). "
-        + "status: proved_dead (no use found); uncertain_dead (only a weak edge, a convention or an outside caller can use it); unresolved (the index cannot see all uses); uncertain (shown only because of include_generated or include_tests). "
-        + "reason, in the order the rules are checked: binding_incompleteness (a binding gap such as a compiler error, or an unmodeled DI scan); "
-        + "entry_point_convention (the process entry point or its type); "
-        + "external_interface_implementation (implements or overrides a member outside the snapshot); "
-        + "public_surface (public or protected API, or internal visible to an outside assembly); "
-        + "generated_excluded (generated code); test_harness (a test-project symbol); "
-        + "possible_dispatch (strongest edge is a possible dispatch); "
-        + "framework_convention (a convention edge, or a DI, MediatR, MVC, options or record convention); "
-        + "name_candidate (strongest edge is a string-name match); "
-        + "runtime_unknown (strongest edge is a reflection target unknown until run time); "
-        + "ef_convention (an EF Core mapping uses it); serialization_convention (a serializer binds it); "
-        + "no_incoming_live_edges (no rule applies). "
-        + "By default the result excludes public-surface symbols (lift with include_public), generated symbols (include_generated) and symbols of projects that reference a test framework (include_tests). "
-        + "It always excludes compiler-synthesized members and extension-block marker types. "
-        + "Liveness is one hop: a member reached only from a dead member is not a candidate. "
-        + "For the full suppression ladder and the response fields, see the --mode=dead-candidates section of docs/CLI_REFERENCE.md. "
-        + "A page ends at limit candidates or at 40,000 bytes of text; page_end is limit or size. "
+        "Dead-code candidates (Type, Method, Property, Field, Event) with no incoming live edge of strong provenance (compiler_proved, framework_derived). "
+        + "status: proved_dead, uncertain_dead, unresolved, uncertain; reason: no_incoming_live_edges/binding_incompleteness/public_surface/ef_convention/serialization_convention/framework_convention/possible_dispatch/name_candidate/runtime_unknown/generated_excluded/test_harness/entry_point_convention/external_interface_implementation. "
+        + "Default excludes public-surface (include_public), generated (include_generated) and projects that reference a test framework (include_tests) symbols. "
+        + "Liveness is one hop. Ladder: --mode=dead-candidates in docs/CLI_REFERENCE.md. "
         + "Keyset pagination via limit/cursor ordered by symbol_id ASC; limit default 50 max 200.";
 }
