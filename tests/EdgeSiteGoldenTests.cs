@@ -298,6 +298,25 @@ public sealed class EdgeSiteGoldenTests : InMemoryTestBase
     }
 
     [Fact]
+    public async Task MayDispatchTo_DefaultInterfaceExplicitImplementation_SiteIsTheImplementation()
+    {
+        var extraction = await ExtractAsync(One("""
+            namespace N;
+            public interface IGreeter { void Greet(); }
+            public interface IPolite : IGreeter
+            {
+                void IGreeter.Greet() { }
+            }
+            """));
+
+        var greeter = extraction.ResolveId("global::N.IGreeter.Greet");
+        var edge = Assert.Single(extraction.Result.Edges,
+            e => e.Kind == "MayDispatchTo" && e.SourceSymbolId == greeter);
+        GoldenEdgeTests.AssertEdgeContract(edge, "MayDispatchTo", Provenance.CompilerProved,
+            ExtractorConstants.PolymorphismExtractor, Doc, (4, 4, 4, 29));
+    }
+
+    [Fact]
     public async Task Throws_SiteIsTheThrowStatement()
     {
         // Line 4: "    public void Fail() { throw new CustomException(); }"

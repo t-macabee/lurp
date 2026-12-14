@@ -97,4 +97,7 @@ public sealed class EdgeLocationResolver
 
     public bool IsGenerated(string? path) =>
         path != null && _generatedDocuments.Contains(new DocumentId(path));
+
+    internal EdgeLocationResolver WithDocumentIds(IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds) =>
+        new(documentIds, _generatedDocuments, WorkspaceDocumentLookup);
 }

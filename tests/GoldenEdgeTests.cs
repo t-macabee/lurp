@@ -56,7 +56,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Calls", "global::N.Calculator.Compute", "global::N.Calculator.Add");
-        AssertEdgeContract(edge, "Calls", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(edge, "Calls", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("Calls", ("global::N.Calculator.Compute", "global::N.Calculator.Add"));
     }
 
@@ -196,7 +196,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Constructs", "global::N.Factory.Create", "global::N.Widget");
-        AssertEdgeContract(edge, "Constructs", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(edge, "Constructs", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("Constructs", ("global::N.Factory.Create", "global::N.Widget"));
     }
 
@@ -342,7 +342,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Reads", "global::N.Counter.GetValue", "global::N.Counter._value");
-        AssertEdgeContract(edge, "Reads", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(edge, "Reads", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("Reads", ("global::N.Counter.GetValue", "global::N.Counter._value"));
     }
 
@@ -359,7 +359,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("Writes", "global::N.Counter.SetValue", "global::N.Counter._value");
-        AssertEdgeContract(edge, "Writes", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(edge, "Writes", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("Writes", ("global::N.Counter.SetValue", "global::N.Counter._value"));
     }
 
@@ -481,7 +481,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         var edge = Assert.Single(throws);
         Assert.Equal(extraction.ResolveId("global::N.Guard.Validate"), edge.SourceSymbolId);
         Assert.StartsWith("T:System.ArgumentNullException|", edge.TargetSymbolId);
-        AssertEdgeContract(edge, "Throws", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(edge, "Throws", Provenance.CompilerProved, "operation-shapes-v4", Doc);
     }
 
     [Fact]
@@ -694,10 +694,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         // B58: a local function is not a snapshot symbol, so its parameter and return
         // types are References edges from the enclosing member.
         var fromParameter = extraction.SingleEdge("References", "global::N.Host.M", "global::N.P");
-        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v4", Doc);
 
         var fromReturn = extraction.SingleEdge("References", "global::N.Host.M", "global::N.R");
-        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("References", ("global::N.Host.M", "global::N.P"), ("global::N.Host.M", "global::N.R"));
 
         // A local function is neither a declared symbol nor a type, so it can be neither
@@ -776,10 +776,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         // B63: a lambda names its explicitly typed parameters and its explicit return type in the
         // source, so the enclosing member is the References source for each of them.
         var fromParameter = extraction.SingleEdge("References", "global::N.Host.M", "global::N.P");
-        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(fromParameter, "References", Provenance.CompilerProved, "operation-shapes-v4", Doc);
 
         var fromReturn = extraction.SingleEdge("References", "global::N.Host.M", "global::N.R");
-        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(fromReturn, "References", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("References", ("global::N.Host.M", "global::N.P"), ("global::N.Host.M", "global::N.R"));
     }
 
@@ -866,6 +866,56 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
     }
 
     [Fact]
+    public async Task CallsEdge_GenericReceiverKeepsNamedBoundsWithSpecialConstraints()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                namespace N;
+                                                public interface IFoo { void Run(); }
+                                                public interface IBar { }
+                                                public class Base { }
+                                                public static class Use
+                                                {
+                                                    public static void RefOnly<T>(T value) where T : class, IFoo => value.Run();
+                                                    public static void ValueOnly<T>(T value) where T : struct, IFoo => value.Run();
+                                                    public static void UnmanagedOnly<T>(T value) where T : unmanaged, IFoo => value.Run();
+                                                    public static void NewOnly<T>(T value) where T : new(), IFoo => value.Run();
+                                                    public static void NotNullOnly<T>(T value) where T : notnull, IFoo => value.Run();
+                                                    public static void Two<T>(T value) where T : IFoo, IBar => value.Run();
+                                                    public static void Reversed<T>(T value) where T : IBar, IFoo => value.Run();
+                                                    public static void BaseAndInterface<T>(T value) where T : Base, IFoo => value.Run();
+                                                }
+                                                """));
+
+        var foo = extraction.ResolveId("global::N.IFoo");
+        var bar = extraction.ResolveId("global::N.IBar");
+        var @base = extraction.ResolveId("global::N.Base");
+        var run = extraction.ResolveId("global::N.IFoo.Run");
+        string Constraints(params string[] ids) =>
+            System.Text.Json.JsonSerializer.Serialize(new[] { ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() });
+
+        foreach (var method in new[] { "RefOnly", "ValueOnly", "UnmanagedOnly", "NewOnly", "NotNullOnly" })
+        {
+            var source = extraction.ResolveId($"global::N.Use.{method}<T>");
+            var edge = Assert.Single(extraction.Result.Edges, e =>
+                e.Kind == "Calls" && e.SourceSymbolId == source && e.TargetSymbolId == run);
+            Assert.Equal(Constraints(foo), edge.ReceiverTypeConstraintsJson);
+        }
+
+        foreach (var method in new[] { "Two", "Reversed" })
+        {
+            var source = extraction.ResolveId($"global::N.Use.{method}<T>");
+            var edge = Assert.Single(extraction.Result.Edges, e =>
+                e.Kind == "Calls" && e.SourceSymbolId == source && e.TargetSymbolId == run);
+            Assert.Equal(Constraints(bar, foo), edge.ReceiverTypeConstraintsJson);
+        }
+
+        var baseSource = extraction.ResolveId("global::N.Use.BaseAndInterface<T>");
+        var baseEdge = Assert.Single(extraction.Result.Edges, e =>
+            e.Kind == "Calls" && e.SourceSymbolId == baseSource && e.TargetSymbolId == run);
+        Assert.Equal(Constraints(@base, foo), baseEdge.ReceiverTypeConstraintsJson);
+    }
+
+    [Fact]
     public async Task ExtensionReceiverEdge_ReceiverTypeBindsToExtensionMethod()
     {
         var extraction = await ExtractAsync(One("""
@@ -883,10 +933,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
 
         var receiver =
             extraction.SingleEdge("ExtensionReceiver", "global::N.Target", "global::N.TargetExtensions.Extend");
-        AssertEdgeContract(receiver, "ExtensionReceiver", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(receiver, "ExtensionReceiver", Provenance.CompilerProved, "operation-shapes-v4", Doc);
 
         var call = extraction.SingleEdge("Calls", "global::N.Consumer.Use", "global::N.TargetExtensions.Extend");
-        AssertEdgeContract(call, "Calls", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(call, "Calls", Provenance.CompilerProved, "operation-shapes-v4", Doc);
         extraction.AssertEdgeSet("ExtensionReceiver", ("global::N.Target", "global::N.TargetExtensions.Extend"));
         extraction.AssertEdgeSet("Calls", ("global::N.Consumer.Use", "global::N.TargetExtensions.Extend"));
     }
@@ -901,7 +951,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("MayDispatchTo", "global::N.IService.Execute", "global::N.Service.Execute");
-        AssertEdgeContract(edge, "MayDispatchTo", Provenance.CompilerProved, "polymorphism-v3", Doc);
+        AssertEdgeContract(edge, "MayDispatchTo", Provenance.CompilerProved, "polymorphism-v4", Doc);
         extraction.AssertEdgeSet("MayDispatchTo", ("global::N.IService.Execute", "global::N.Service.Execute"));
     }
 
@@ -997,7 +1047,7 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
                                                 """));
 
         var edge = extraction.SingleEdge("StaticallyCalls", "global::N.Handler.Handle", "global::N.IRepo.Save");
-        AssertEdgeContract(edge, "StaticallyCalls", Provenance.CompilerProved, "operation-shapes-v3", Doc);
+        AssertEdgeContract(edge, "StaticallyCalls", Provenance.CompilerProved, "operation-shapes-v4", Doc);
 
         extraction.AssertEdgeSet("StaticallyCalls", ("global::N.Handler.Handle", "global::N.IRepo.Save"));
 
@@ -1543,10 +1593,63 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
     }
 
     [Fact]
-    public async Task MayDispatchToEdge_InterfaceDispatch_InheritedImplementation_GivesOneRecordPerImplementingType()
+    public async Task MayDispatchToEdge_DefaultInterfaceExplicitImplementation()
     {
-        // Base implements I.M directly at line 2: "public class Base : I { public void M() { } }" (col 24..43).
-        // Derived also implements I through Base, so InterfaceDispatchExtractor visits (I.M, Base.M) twice.
+        var extraction = await ExtractAsync(One("""
+                                                namespace N;
+                                                public interface IGreeter { void Greet(); }
+                                                public interface IPolite : IGreeter { void IGreeter.Greet() { } }
+                                                public interface IDefaultOnly { void Default() { } }
+                                                public interface IBaseMembers
+                                                {
+                                                    int Value { get; }
+                                                    event System.Action Changed;
+                                                }
+                                                public interface IDefaultMembers : IBaseMembers
+                                                {
+                                                    int IBaseMembers.Value => 1;
+                                                    event System.Action IBaseMembers.Changed { add { } remove { } }
+                                                }
+                                                public interface IStore<T> { void Put(T value); }
+                                                public interface IStringStore : IStore<string> { void IStore<string>.Put(string value) { } }
+                                                public interface IIntStore : IStore<int> { void IStore<int>.Put(int value) { } }
+                                                public interface IStaticOnly { static abstract void Make(); }
+                                                public interface IReabstract : IGreeter { void IGreeter.Greet(); }
+                                                public interface IInheritedPolite : IPolite { }
+                                                public class PoliteImpl : IInheritedPolite { }
+                                                public class OverrideImpl : IPolite { public void Greet() { } }
+                                                """));
+
+        var edges = extraction.Result.Edges.Where(e => e.Kind == "MayDispatchTo").ToList();
+        Assert.All(edges, edge => Assert.Equal(Provenance.CompilerProved, edge.Provenance));
+        string DeclId(string metadata) => Assert.Single(extraction.Result.Declarations,
+            declaration => declaration.SymbolId.Value.StartsWith(metadata + "|", StringComparison.Ordinal)).SymbolId.Value;
+        var greeter = extraction.ResolveId("global::N.IGreeter.Greet");
+        var polite = DeclId("M:N.IPolite.N#IGreeter#Greet");
+        Assert.Contains(edges, edge => edge.SourceSymbolId == greeter && edge.TargetSymbolId == polite);
+        Assert.Single(edges, edge => edge.SourceSymbolId == greeter && edge.TargetSymbolId == polite);
+        var getter = extraction.ResolveId("global::N.IBaseMembers.Value");
+        var politeValue = DeclId("P:N.IDefaultMembers.N#IBaseMembers#Value");
+        Assert.Contains(edges, edge => edge.SourceSymbolId == getter && edge.TargetSymbolId == politeValue);
+        var changed = extraction.ResolveId("global::N.IBaseMembers.Changed");
+        var politeChanged = DeclId("E:N.IDefaultMembers.N#IBaseMembers#Changed");
+        Assert.Contains(edges, edge => edge.SourceSymbolId == changed && edge.TargetSymbolId == politeChanged);
+        var put = extraction.ResolveId("global::N.IStore<T>.Put");
+        Assert.Contains(edges, edge => edge.SourceSymbolId == put &&
+            edge.TargetSymbolId == DeclId("M:N.IStringStore.N#IStore{System#String}#Put(System.String)") &&
+            edge.TypeArgumentsJson == """["string"]""");
+        Assert.Contains(edges, edge => edge.SourceSymbolId == put &&
+            edge.TargetSymbolId == DeclId("M:N.IIntStore.N#IStore{System#Int32}#Put(System.Int32)") &&
+            edge.TypeArgumentsJson == """["int"]""");
+        Assert.DoesNotContain(edges, edge => edge.SourceSymbolId == extraction.ResolveId("global::N.IDefaultOnly.Default"));
+        Assert.DoesNotContain(edges, edge => edge.SourceSymbolId == extraction.ResolveId("global::N.IStaticOnly.Make"));
+        Assert.DoesNotContain(edges, edge => edge.TargetSymbolId == DeclId("M:N.IReabstract.N#IGreeter#Greet"));
+        Assert.Contains(edges, edge => edge.SourceSymbolId == greeter && edge.TargetSymbolId == extraction.ResolveId("global::N.OverrideImpl.Greet"));
+    }
+
+    [Fact]
+    public async Task MayDispatchToEdge_InterfaceDispatch_InheritedImplementation_GivesOneRecord()
+    {
         var extraction = await ExtractAsync(One("""
             namespace N;
             public interface I { void M(); }
@@ -1556,12 +1659,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
 
         var ifaceM = extraction.ResolveId("global::N.I.M");
         var baseM = extraction.ResolveId("global::N.Base.M");
-        var edges = extraction.Result.Edges
-            .Where(e => e.Kind == "MayDispatchTo" && e.SourceSymbolId == ifaceM && e.TargetSymbolId == baseM)
-            .ToList();
+        var edge = Assert.Single(extraction.Result.Edges,
+            e => e.Kind == "MayDispatchTo" && e.SourceSymbolId == ifaceM && e.TargetSymbolId == baseM);
 
-        Assert.Equal(2, edges.Count);
-        Assert.All(edges, e => Assert.Equal(((int?)2, (int?)24, (int?)2, (int?)43),
-            (e.SourceStartLine, e.SourceStartColumn, e.SourceEndLine, e.SourceEndColumn)));
+        Assert.Equal(((int?)2, (int?)24, (int?)2, (int?)43),
+            (edge.SourceStartLine, edge.SourceStartColumn, edge.SourceEndLine, edge.SourceEndColumn));
     }
 }

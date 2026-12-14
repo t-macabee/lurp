@@ -62,7 +62,7 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
     {
         Assert.Equal(kind, edge.Kind);
         Assert.Equal(provenance, edge.Provenance);
-        Assert.Equal("reflection-v5", edge.ExtractorVersion);
+        Assert.Equal("reflection-v6", edge.ExtractorVersion);
         Assert.NotNull(edge.SourceDocumentPath);
         Assert.EndsWith(Doc, edge.SourceDocumentPath);
         Assert.Equal(sourceFqn, edge.SourceSymbolId);
@@ -517,7 +517,7 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
 
         var nameCandidate = extraction.SingleEdge("ReflectionNameCandidate", "global::N.User.Use", "global::N.Target.Run",
             Provenance.NameCandidate);
-        Assert.Equal("reflection-v5", nameCandidate.ExtractorVersion);
+        Assert.Equal("reflection-v6", nameCandidate.ExtractorVersion);
     }
 
     [Fact]
@@ -963,6 +963,63 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
     }
 
     [Fact]
+    public async Task QueryableInclude_StaticReducedAndNamedArgumentsUseBoundEntity()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using System;
+                                                using System.Linq;
+                                                using System.Linq.Expressions;
+                                                namespace Microsoft.EntityFrameworkCore
+                                                {
+                                                    public static class EntityFrameworkQueryableExtensions
+                                                    {
+                                                        public static IQueryable<T> Include<T>(this IQueryable<T> source, string navigationPropertyPath) => source;
+                                                        public static IQueryable<T> Include<T, TProperty>(this IQueryable<T> source, Expression<Func<T, TProperty>> navigationPropertyPath) => source;
+                                                    }
+                                                }
+                                                namespace N
+                                                {
+                                                    using Microsoft.EntityFrameworkCore;
+                                                    public class Another { public string Customer { get; set; } = ""; }
+                                                    public class Invoice { public string Customer { get; set; } = ""; }
+                                                    public class BaseOrder { public string BaseNav { get; set; } = ""; }
+                                                    public class Order : BaseOrder
+                                                    {
+                                                        public string Customer { get; set; } = "";
+                                                        public string Code { get; set; } = "";
+                                                    }
+                                                    public class SpecialOrder : Order { }
+                                                    public static class WrongExtensions
+                                                    {
+                                                        public static IQueryable<T> Include<T>(IQueryable<T> source, string name) => source;
+                                                    }
+                                                    public class Config
+                                                    {
+                                                        public void Reduced(IQueryable<Order> q) => q.Include("Customer");
+                                                        public void Static(IQueryable<Order> q) => EntityFrameworkQueryableExtensions.Include(q, "Customer");
+                                                        public void Qualified(IQueryable<Order> q) => EntityFrameworkQueryableExtensions.Include<Order>(q, "Code");
+                                                        public void Named(IQueryable<Order> q) =>
+                                                            EntityFrameworkQueryableExtensions.Include(navigationPropertyPath: "Customer", source: q);
+                                                        public void Inherited(IQueryable<SpecialOrder> q) => q.Include("BaseNav");
+                                                        public void Reverse(IQueryable<Invoice> q) => q.Include("Customer");
+                                                        public void Wrong(IQueryable<Order> q) => WrongExtensions.Include(q, "Customer");
+                                                        public void Lambda(IQueryable<Order> q) => q.Include(o => o.Customer);
+                                                        public void Unresolved<T>(IQueryable<T> q) => q.Include("Customer");
+                                                    }
+                                                }
+                                                """));
+
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.Config.Reduced", "global::N.Order.Customer"),
+            ("global::N.Config.Static", "global::N.Order.Customer"),
+            ("global::N.Config.Qualified", "global::N.Order.Code"),
+            ("global::N.Config.Named", "global::N.Order.Customer"),
+            ("global::N.Config.Inherited", "global::N.BaseOrder.BaseNav"),
+            ("global::N.Config.Reverse", "global::N.Invoice.Customer"));
+        Assert.DoesNotContain(extraction.Result.Edges, edge => edge.Kind == "ReflectionMemberRef");
+    }
+
+    [Fact]
     public async Task UntypedEntityBuilderSnapshot_DoesNotEmitCandidate()
     {
         var extraction = await ExtractAsync(One("""
@@ -1294,6 +1351,109 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
             ("global::N.OtherController.Literal", "global::N.HomeController.Index"),
             ("global::N.OtherController.Named", "global::N.HomeController.Index"),
             ("global::N.OtherController.UrlLiteral", "global::N.HomeController.Index"));
+    }
+
+    [Fact]
+    public async Task MvcActionName_ConcreteTargetsUseMvcControllerDiscovery()
+    {
+        var stubs = """
+            namespace Microsoft.AspNetCore.Mvc
+            {
+                public class ControllerBase
+                {
+                    public IUrlHelper Url { get; set; } = null!;
+                    public void RedirectToAction(string actionName, string controllerName) { }
+                }
+                public interface IUrlHelper { }
+                public static class UrlHelperExtensions
+                {
+                    public static string Action(this IUrlHelper helper, string action, string controller) => "";
+                }
+                public class ControllerAttribute : System.Attribute { }
+                public class NonControllerAttribute : System.Attribute { }
+            }
+            namespace N
+            {
+                using Microsoft.AspNetCore.Mvc;
+                public class PlainController { public void List() { } }
+                [Controller] public class Attributed { public void List() { } }
+                [NonController] public class ExcludedController { public void List() { } }
+                public abstract class PlainBase { public void List() { } }
+                public class InheritedController : PlainBase { }
+                public abstract class AbstractController { public void List() { } }
+                internal class InternalController { public void List() { } }
+                public class GenericController<T> { public void List() { } }
+                public class Outer { public class NestedController { public void List() { } } }
+                public class UnrelatedHost { public void List() { } }
+                public abstract class AmbientBase : ControllerBase
+                {
+                    public void Back() => RedirectToAction("List", controllerName: "");
+                }
+                public class AmbientController : AmbientBase { public void List() { } }
+                public class Caller : ControllerBase
+                {
+                    public void Use()
+                    {
+                        RedirectToAction("List", "Plain");
+                        RedirectToAction("List", "Attributed");
+                        RedirectToAction("List", "Inherited");
+                        RedirectToAction("List", "Excluded");
+                        RedirectToAction("List", "Abstract");
+                        RedirectToAction("List", "Internal");
+                        RedirectToAction("List", "Generic");
+                        RedirectToAction("List", "Nested");
+                        RedirectToAction("List", "Unrelated");
+                        Url.Action("List", "Plain");
+                    }
+                }
+            }
+            """;
+        var extraction = await ExtractAsync(One(stubs));
+
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.Caller.Use", "global::N.PlainController.List"),
+            ("global::N.Caller.Use", "global::N.Attributed.List"),
+            ("global::N.Caller.Use", "global::N.PlainBase.List"),
+            ("global::N.AmbientBase.Back", "global::N.AmbientController.List"));
+    }
+
+    [Fact]
+    public async Task PropertyChangedTargetTypedAndNamedArguments_UseBoundCreationOperation()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using System.ComponentModel;
+                                                namespace N;
+                                                public class OtherArgs { public OtherArgs(string value) { } }
+                                                public class BaseVm : INotifyPropertyChanged
+                                                {
+                                                    public event PropertyChangedEventHandler? PropertyChanged;
+                                                    public string BaseTitle { get; set; } = "";
+                                                    public void BaseRaise() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("BaseTitle"));
+                                                }
+                                                [System.Diagnostics.DebuggerDisplay("Title")]
+                                                public class Vm : BaseVm
+                                                {
+                                                    public string Title { get; set; } = "";
+                                                    public string Name { get; set; } = "";
+                                                    public string Field = "";
+                                                    public void Explicit() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Title"));
+                                                    public void TargetTyped() => PropertyChanged?.Invoke(this, new("Title"));
+                                                    public void Named() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName: "Name"));
+                                                    public void DerivedInherited() => PropertyChanged?.Invoke(this, new("BaseTitle"));
+                                                    public void NonLiteral(string name) => PropertyChanged?.Invoke(this, new(name));
+                                                    public void FieldOnly() => PropertyChanged?.Invoke(this, new("Field"));
+                                                    public void WrongType() { _ = new OtherArgs("Title"); }
+                                                    public void Unrelated() => PropertyChanged?.Invoke(this, new("Missing"));
+                                                    public void MissingTarget() { var x = new("Title"); }
+                                                }
+                                                """));
+
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.BaseVm.BaseRaise", "global::N.BaseVm.BaseTitle"),
+            ("global::N.Vm.Explicit", "global::N.Vm.Title"),
+            ("global::N.Vm.TargetTyped", "global::N.Vm.Title"),
+            ("global::N.Vm.Named", "global::N.Vm.Name"),
+            ("global::N.Vm.DerivedInherited", "global::N.BaseVm.BaseTitle"));
     }
 
     [Fact]

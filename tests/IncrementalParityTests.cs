@@ -1756,7 +1756,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         var full = await RunFullIndexAsync(_cleanRebuildDbPath);
 
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, incremental, _cleanRebuildDbPath, full);
-        var edge = Assert.Single(QueryEdges(incremental, "TestedBy", Provenance.FrameworkDerived));
+        var edge = Assert.Single(QueryEdges(incremental, "TestedBy", Provenance.Convention));
         Assert.Equal(ResolveSymbolId(incremental, "global::App.B"), edge.SourceSymbolId);
         Assert.Equal(ResolveSymbolId(incremental, "global::App.Tests.Child.T.Run"), edge.TargetSymbolId);
     }
@@ -2712,6 +2712,52 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         Assert.NotEqual(snapshotA, snapshotB);
         Assert.Equal(1L, CountTimingStepRows(snapshotB, SnapshotTimingSteps.ClosureWidened));
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+    }
+
+    [Fact]
+    public async Task ScenarioDefaultInterface_ExplicitImplementationSurvivesClassAdditionAndRemovalAcrossProjects()
+    {
+        CreateProject("Contracts", new Dictionary<string, string>
+        {
+            ["Greeter.cs"] = """
+                             namespace Contracts;
+                             public interface IGreeter { void Greet(); }
+                             """
+        });
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Polite.cs"] = """
+                            namespace App;
+                            public interface IPolite : Contracts.IGreeter { void Contracts.IGreeter.Greet() { } }
+                            """
+        }, projectReferences: ["Contracts"]);
+
+        RestoreSolution();
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        var greeterId = ResolveSymbolId(snapshotA, "global::Contracts.IGreeter.Greet");
+        var baseline = Assert.Single(QueryEdges(snapshotA, "MayDispatchTo", Provenance.CompilerProved));
+        Assert.Equal(greeterId, baseline.SourceSymbolId);
+        var politeId = baseline.TargetSymbolId;
+
+        WriteFile("App", "PoliteImpl.cs", """
+                                          namespace App;
+                                          public class PoliteImpl : IPolite { }
+                                          """);
+        var snapshotB = await RunIncrementalIndexAsync();
+        var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
+        Assert.NotEqual(snapshotA, snapshotB);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+        Assert.Contains(QueryEdges(snapshotB, "MayDispatchTo", Provenance.CompilerProved),
+            edge => edge.SourceSymbolId == greeterId && edge.TargetSymbolId == politeId);
+
+        DeleteFile("App", "PoliteImpl.cs");
+        var snapshotD = await RunIncrementalIndexAsync();
+        var removedCleanDb = Path.Combine(TestDir, "clean-removed.db");
+        var snapshotE = await RunFullIndexAsync(removedCleanDb);
+        Assert.NotEqual(snapshotB, snapshotD);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotD, removedCleanDb, snapshotE);
+        Assert.Contains(QueryEdges(snapshotD, "MayDispatchTo", Provenance.CompilerProved),
+            edge => edge.SourceSymbolId == greeterId && edge.TargetSymbolId == politeId);
     }
 
     private long CountTimingStepRows(string snapshotId, string stepName)

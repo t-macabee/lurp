@@ -74,19 +74,21 @@ internal sealed class ContextUpstreamWalk
                     covered[candidate] = depth;
         }
 
-        var tests = new Dictionary<string, (int Depth, EdgeRecord Edge)>(StringComparer.Ordinal);
-        foreach (var (id, depth) in covered.OrderBy(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal))
+        var witnesses = new List<(string TargetId, int Depth, EdgeRecord Edge)>();
+        foreach (var (id, depth) in covered)
         {
-            var outgoing = _context.GetOutgoingEdges(id)
-                .Where(edge => edge.Kind == nameof(EdgeKind.TestedBy))
-                .ToList();
-            outgoing.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
-            foreach (var edge in outgoing)
-            {
-                _context.ThrowIfCancellationRequested();
-                tests.TryAdd(edge.TargetSymbolId, (depth, edge));
-            }
+            _context.ThrowIfCancellationRequested();
+            foreach (var edge in _context.GetOutgoingEdges(id).Where(edge => edge.Kind == nameof(EdgeKind.TestedBy)))
+                witnesses.Add((edge.TargetSymbolId, depth, edge));
         }
+
+        var tests = new Dictionary<string, (int Depth, EdgeRecord Edge)>(StringComparer.Ordinal);
+        foreach (var witness in witnesses
+                     .OrderBy(item => item.Depth)
+                     .ThenByDescending(item => EdgeMerge.ProvenanceRank(item.Edge.Provenance))
+                     .ThenBy(item => item.Edge.SourceSymbolId, StringComparer.Ordinal)
+                     .ThenBy(item => item.TargetId, StringComparer.Ordinal))
+            tests.TryAdd(witness.TargetId, (witness.Depth, witness.Edge));
 
         var items = new List<CapsuleItem>();
         foreach (var (id, evidence) in tests.OrderBy(pair => pair.Value.Depth).ThenBy(pair => pair.Key, StringComparer.Ordinal))

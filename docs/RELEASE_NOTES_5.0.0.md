@@ -14,7 +14,11 @@ invalidation now follows every evidence file of an incoming edge, not only its
 projected source path. A `nameof` overload group now records every overload.
 The database schema, the CLI/MCP contract
 and the output schema do not change in these corrections.
-The corrected `nameof` rows appear on the next index run.
+The corrected `nameof` rows appear on the next index run. Extraction correctness also covers receiver bounds, test evidence, MVC controller discovery, target-typed `PropertyChangedEventArgs`, EF Core string `Include`, and explicit default interface overrides. The extractor advances to 1.17.0, so the next index run re-extracts once.
+
+## Upgrade
+
+Install 5.0.0. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
 
 ## Changes
 
@@ -560,12 +564,102 @@ loss. External targets keep their filtered-external site per invocation.
 The reflection rows change on the next index run. The database schema,
 the CLI/MCP contract and the output schema do not change.
 
+### Generic receiver bounds survive special constraints
+
+`Calls` receiver-type constraints were omitted when a type parameter also had a
+`class`, `struct`, `unmanaged`, `new()` or `notnull` constraint, so dispatch
+candidates were lost and the capsule warned that constraints were unavailable.
+Extraction now keeps the written named bounds in the existing conjunction
+format even with those special constraints, while keeping `null` for no bounds
+or an unrepresentable one. A call on such a type parameter recovers compatible
+implementations without a false missing-bound warning; special conditions still
+only widen possibilities.
+
+### TestedBy follows method groups, shared helper projects and strongest path
+
+A method group passed from a test was ignored by the test adapter, so a
+production method passed to `Assert.Throws` or a referenced test helper gave no
+`TestedBy` edge. Shared solution helper projects that reference a test framework
+were also treated with the caller's compilation, and a production type seen once
+kept `framework_derived` even when the only evidence was a type mention, a
+construction or setup. Concrete overload resolution is unchanged.
+
+The test adapter now admits `MethodGroupRef`, follows a referenced helper to its
+body, and classifies source-backed solution compilation references transitively
+by assembly identity and test framework reference. Helper bodies use their own
+compilation, semantic model, symbol identity and document resolver; only the
+owning project discovers tests. `TestedBy` is `framework_derived` for actual
+nonconstructor calls, reads or writes from test execution through ordinary
+helpers and for the proven web factory entry link, and `convention` for
+type-only references, constructions, constructor calls, mock mentions, method
+groups alone and any path through setup, fixtures, initializers or test data.
+Each type/test pair emits one edge at the strongest grade, independent of
+discovery order. Both grades remain test leads; convention edges no longer count
+as strong liveness.
+
+### Reflection controller targets use MVC discovery
+
+A named or ambient MVC action target required a `ControllerBase` base class, so
+a public `PocoController` without `ControllerBase` was missed. MVC controller
+discovery now lives in one helper shared with the ASP.NET Core adapter and the
+reflection extractor: public top-level non-generic non-abstract classes with
+`[Controller]` or the `Controller` suffix, honoring inherited `[Controller]` and
+`[NonController]`. Named and unknown-controller targets resolve concrete MVC
+controllers and then match actions in their base chains, including inherited
+application actions, without treating framework base APIs or unrelated bases as
+controllers. Actual MVC action APIs still require a `ControllerBase` ancestry
+test. A user method with the same name alone remains no sink.
+
+### Target-typed PropertyChanged constructions name the owner property
+
+A `PropertyChangedEventArgs` creation recognized only explicit object-creation
+syntax, so `new("Title")` from an event invocation gave no reflection candidate.
+Both explicit and target-typed creations now use the bound Roslyn object creation
+operation, match the literal argument by syntax and constructor parameter zero
+on `System.ComponentModel.PropertyChangedEventArgs`, and keep the existing
+owner-hierarchy property-only lookup. Named and inherited properties still
+match; an unrelated event-argument type, field, nonliteral or missing target
+type gives no candidate and cannot widen to a global match.
+
+### Static and reduced EF Core Include scope to the bound entity
+
+A static `EntityFrameworkQueryableExtensions.Include(query, "Customer")` call
+was treated as a global name lookup, so a query of `Order` could also link
+`Invoice.Customer`. String `Include` binding now uses the bound invocation and
+its constructed method's `TEntity` for both static and reduced calls, cross-
+checked against the source argument's `IQueryable` entity. Named and reordered
+arguments map by parameter. If no named entity can be resolved, no candidate is
+emitted; typed builder methods and the existing untyped design-time exclusion
+stay separate.
+
+### Explicit default interface overrides get one proved dispatch edge
+
+An interface that explicitly implements an inherited interface member with a
+default body had no `MayDispatchTo` edge without a class implementing it. The
+polymorphism extractor now adds a scoped interface declaration path for
+non-static, non-abstract methods, properties and events that carry Roslyn
+explicit interface implementations and an implementation body. It emits the
+base interface member to the explicit implementation as `compiler_proved`,
+keeping constructed interface arguments and the implementation site. Reabstractions,
+ordinary defaults with no overridden member and identity edges are excluded.
+Exact duplicate evidence with the same site and payload is written once while
+distinct generic specializations stay distinct. Class and struct mapping is
+unchanged.
+
+### Extractor identity advances once to 1.17.0
+
+`ExtractorVersion` advances from 1.16.0 to 1.17.0 with reflection-v5 to v6,
+operation-shapes-v3 to v4, polymorphism-v3 to v4 and test-v6 to v7. Structural
+shares the aggregate label. Schema 59, tool 4.4.1, CLI/MCP contract 11 and
+output schema 9 do not change. The next index run rebuilds once; old snapshots
+remain readable and pins stay until advanced or cleared.
+
 ## Versions
 
 | Component | 4.4.1 | 5.0.0 |
 | --- | --- | --- |
 | Tool | 4.4.1 | 5.0.0 |
 | Database schema | v59 | v59 |
-| Extractor | 1.16.0 | 1.16.0 |
+| Extractor | 1.16.0 | 1.17.0 |
 | CLI/MCP contract | v11 | v11 |
 | Output schema | v9 | v9 |

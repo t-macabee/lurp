@@ -1,6 +1,8 @@
+using Lurp.Adapters;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Workspace;
@@ -91,7 +93,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         {
             case InvocationExpressionSyntax invocation:
                 return TryResolveInvocationBinding(invocation, argument, semanticModel, out binding);
-            case ObjectCreationExpressionSyntax creation:
+            case BaseObjectCreationExpressionSyntax creation:
                 return TryResolvePropertyChangedBinding(argument, creation, semanticModel, out binding);
             default:
                 return false;
@@ -113,6 +115,10 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
                 call.KnownType is null ? [] : [call.KnownType], ControllersOnly: false, call.IgnoreCase);
             return true;
         }
+
+        if (semanticModel.GetOperation(invocation) is IInvocationOperation invocationOperation &&
+            TryResolveQueryableIncludeBinding(invocationOperation, argument, out binding))
+            return true;
 
         var method = semanticModel.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
         if (method is null)
@@ -148,15 +154,61 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         return true;
     }
 
+    private static bool TryResolveQueryableIncludeBinding(
+        IInvocationOperation invocation, ArgumentSyntax argument, out LiteralBinding binding)
+    {
+        binding = default;
+
+        var method = invocation.TargetMethod;
+        var definition = (method.ReducedFrom ?? method).OriginalDefinition;
+        if (definition.ContainingType?.ToDisplayString() != QueryableExtensionsType || definition.Name != "Include")
+            return false;
+
+        if (BoundArgument(invocation, argument)?.Parameter is not { Type.SpecialType: SpecialType.System_String })
+            return false;
+
+        var methodEntity = method.TypeArguments is [INamedTypeSymbol namedMethodEntity] ? namedMethodEntity : null;
+        var sourceArgument = invocation.Arguments.FirstOrDefault(static item => item.Parameter?.Name == "source");
+        if (sourceArgument is null && invocation.Arguments.Length > 0)
+            sourceArgument = invocation.Arguments[0];
+        var sourceEntity = sourceArgument is { } source ? QueryableEntity(source.Value.Type) : null;
+        if (methodEntity is not null && sourceEntity is not null &&
+            !SymbolEqualityComparer.Default.Equals(methodEntity, sourceEntity))
+            return false;
+
+        var entity = methodEntity ?? sourceEntity;
+        if (entity is null)
+            return false;
+
+        binding = LiteralBinding.InTypeHierarchy(NameTargetKind.PropertyOrField, entity);
+        return true;
+    }
+
+    private static INamedTypeSymbol? QueryableEntity(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol named &&
+            FrameworkTypes.Is(named, "System.Linq.IQueryable`1") &&
+            named.TypeArguments is [INamedTypeSymbol entity])
+            return entity;
+
+        foreach (var @interface in type?.AllInterfaces ?? [])
+        {
+            if (FrameworkTypes.Is(@interface, "System.Linq.IQueryable`1") &&
+                @interface.TypeArguments is [INamedTypeSymbol ifaceEntity])
+                return ifaceEntity;
+        }
+
+        return null;
+    }
+
     private static bool TryResolveEntityFrameworkBinding(InvocationExpressionSyntax invocation, ArgumentSyntax argument, IMethodSymbol method, SemanticModel semanticModel, out LiteralBinding binding)
     {
         binding = default;
 
         var containingTypeName = method.ContainingType?.ToDisplayString() ?? "";
-        var isQueryableInclude = method.Name == "Include" && containingTypeName == QueryableExtensionsType;
         var isBuilderMethod = EntityBuilderMethods.Contains(method.Name)
                               && containingTypeName.StartsWith(EntityBuilderTypeNamespace, StringComparison.Ordinal);
-        if (!isQueryableInclude && !isBuilderMethod)
+        if (!isBuilderMethod)
             return false;
 
         var parameter = ResolveArgumentParameter(method, argument);
@@ -207,8 +259,14 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
             return true;
         }
 
-        binding = new LiteralBinding(NameTargetKind.Method, NameScope.Global, [], ControllersOnly: true, IgnoreCase: false);
+        binding = new LiteralBinding(NameTargetKind.Method, NameScope.Hierarchy,
+            AllControllers(), ControllersOnly: true, IgnoreCase: false);
         return true;
+    }
+
+    private INamedTypeSymbol[] AllControllers()
+    {
+        return context.GetAllNamedTypes().Where(FrameworkTypes.IsMvcController).ToArray();
     }
 
     /// <summary>
@@ -256,7 +314,8 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     {
         return context.TypesBySimpleName(name + ControllerSuffix, ignoreCase: true)
             .Concat(context.TypesBySimpleName(name, ignoreCase: true))
-            .Where(type => IsControllerType(type) && string.Equals(ControllerName(type), name, StringComparison.OrdinalIgnoreCase))
+            .Where(type => FrameworkTypes.IsMvcController(type) &&
+                string.Equals(ControllerName(type), name, StringComparison.OrdinalIgnoreCase))
             .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
             .ToArray();
     }
@@ -287,14 +346,13 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         return false;
     }
 
-    private bool TryResolvePropertyChangedBinding(ArgumentSyntax argument, ObjectCreationExpressionSyntax creation, SemanticModel semanticModel, out LiteralBinding binding)
+    private bool TryResolvePropertyChangedBinding(ArgumentSyntax argument, BaseObjectCreationExpressionSyntax creation, SemanticModel semanticModel, out LiteralBinding binding)
     {
         binding = default;
 
-        if (creation.ArgumentList?.Arguments.IndexOf(argument) != 0)
-            return false;
-
-        if (semanticModel.GetTypeInfo(creation).Type?.ToDisplayString() != "System.ComponentModel.PropertyChangedEventArgs")
+        if (semanticModel.GetOperation(creation) is not IObjectCreationOperation { Constructor: { } constructor } creationOperation ||
+            constructor.ContainingType.ToDisplayString() != "System.ComponentModel.PropertyChangedEventArgs" ||
+            BoundArgument(creationOperation, argument) is not { Parameter: { Ordinal: 0 } })
             return false;
 
         var containingType = OwnerType(context.OwnerOf(creation));
@@ -303,6 +361,19 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
         binding = LiteralBinding.InTypeHierarchy(NameTargetKind.Property, containingType);
         return true;
+    }
+
+    internal static IArgumentOperation? BoundArgument(IOperation operation, ArgumentSyntax argument)
+    {
+        foreach (var argumentOperation in operation.DescendantsAndSelf().OfType<IArgumentOperation>())
+        {
+            if (argumentOperation.Syntax == argument ||
+                argumentOperation.Syntax.SyntaxTree == argument.SyntaxTree &&
+                (argumentOperation.Syntax.Span == argument.Span || argumentOperation.Syntax.Span == argument.Expression.Span))
+                return argumentOperation;
+        }
+
+        return null;
     }
 
     private bool TryResolveAttributeBinding(AttributeArgumentSyntax argument, SemanticModel semanticModel, out LiteralBinding binding)
@@ -441,9 +512,6 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     private static bool InScope(ISymbol symbol, LiteralBinding binding)
     {
-        if (binding.ControllersOnly && !IsControllerType(symbol.ContainingType))
-            return false;
-
         return binding.Scope switch
         {
             NameScope.Global => true,

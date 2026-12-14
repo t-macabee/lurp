@@ -87,6 +87,30 @@ public sealed class AdapterExtractionContext
         return compilation;
     }
 
+    internal ProjectExtractionInputs CreateCompilationInputs(Compilation compilation)
+    {
+        if (ReferenceEquals(compilation, Compilation))
+            return Inputs with { ScopeDocuments = null, Incompleteness = null };
+
+        var documentIds = new Dictionary<SyntaxTree, DocumentId>();
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            var id = LocationResolver.ResolveDocumentId(tree) ??
+                     LocationResolver.WorkspaceDocumentLookup?.Invoke(tree);
+            if (id is { } documentId)
+                documentIds[tree] = documentId;
+        }
+
+        return Inputs with
+        {
+            Compilation = compilation,
+            LocationResolver = LocationResolver.WithDocumentIds(documentIds),
+            ScopeDocuments = null,
+            Incompleteness = null,
+            SemanticModelCache = []
+        };
+    }
+
     private Compilation? FindReferencedCompilation(SyntaxTree tree)
     {
         var visited = new HashSet<Compilation>(ReferenceEqualityComparer.Instance) { Compilation };

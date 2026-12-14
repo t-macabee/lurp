@@ -1,3 +1,4 @@
+using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using DocumentId = Lurp.Workspace.DocumentId;
@@ -63,5 +64,64 @@ public sealed class ReflectionExtractorScopeTests
         Assert.Equal(2, memberRefs.Count);
         Assert.All(memberRefs, static e => Assert.Equal("In.cs", e.SourceDocumentPath));
         Assert.Equal(2, memberRefs.Select(static e => e.TargetSymbolId).Distinct(StringComparer.Ordinal).Count());
+    }
+}
+
+
+public sealed class ReflectionExtractorScopeTests_EfCore : IntegrationTestBase
+{
+    [Fact]
+    public async Task QueryableInclude_WithEfCore10_ScopesToTheBoundEntity()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                            using System.Linq;
+                            using Microsoft.EntityFrameworkCore;
+                            namespace App;
+                            public class BaseOrder { public string BaseNav { get; set; } = ""; }
+                            public class Order : BaseOrder
+                            {
+                                public int Id { get; set; }
+                                public string Customer { get; set; } = "";
+                                public string Code { get; set; } = "";
+                            }
+                            public class SpecialOrder : Order { }
+                            public class Invoice
+                            {
+                                public int Id { get; set; }
+                                public string Customer { get; set; } = "";
+                            }
+                            public static class Config
+                            {
+                                public static IQueryable<Order> Static(IQueryable<Order> q) =>
+                                    EntityFrameworkQueryableExtensions.Include(q, "Customer");
+                                public static IQueryable<Order> Reduced(IQueryable<Order> q) => q.Include("Customer");
+                                public static IQueryable<Order> Named(IQueryable<Order> q) =>
+                                    EntityFrameworkQueryableExtensions.Include(navigationPropertyPath: "Code", source: q);
+                                public static IQueryable<SpecialOrder> Inherited(IQueryable<SpecialOrder> q) => q.Include("BaseNav");
+                                public static IQueryable<Invoice> Reverse(IQueryable<Invoice> q) => q.Include("Customer");
+                                public static IQueryable<T> Unresolved<T>(IQueryable<T> q) => q.Include("Customer");
+                            }
+                            """
+        }, ["Microsoft.EntityFrameworkCore@10.0.1"]);
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshot, $"global::App.{name}");
+        var edges = QueryEdges(snapshot, "ReflectionNameCandidate", Provenance.NameCandidate)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId))
+            .Order()
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                (Id("Config.Static"), Id("Order.Customer")),
+                (Id("Config.Reduced"), Id("Order.Customer")),
+                (Id("Config.Named"), Id("Order.Code")),
+                (Id("Config.Inherited"), Id("BaseOrder.BaseNav")),
+                (Id("Config.Reverse"), Id("Invoice.Customer"))
+            }.Order(),
+            edges);
+        Assert.Empty(QueryEdges(snapshot, "ReflectionMemberRef", Provenance.CompilerProved));
     }
 }

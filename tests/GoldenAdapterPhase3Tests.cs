@@ -877,7 +877,7 @@ public sealed partial class GoldenAdapterTests
         }, ["xunit@2.9.3", "NUnit@5.0.0", "MSTest.TestFramework@4.5.2"], projectReferences: ["App"]);
         RestoreSolution();
         var snapshot = await RunFullIndexAsync(DbPath);
-        var edges = QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived);
+        var edges = QueryEdges(snapshot, "TestedBy", Provenance.Convention);
         foreach (var (model, test) in new[]
         {
             ("Member", "X.Member"), ("Class", "X.Class"), ("NUnitData", "N.Test"), ("MSTestData", "M.Test"),

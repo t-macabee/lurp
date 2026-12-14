@@ -1527,7 +1527,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
             expected.Add((Id($"App.{type}"), outer));
         }
 
-        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.Convention)
             .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order());
         var rootSetup = Id("RootSetup");
         var namespaceSetup = Id("Outer.NamespaceSetup");
@@ -1613,7 +1613,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
             (Id("App.FromXunit"), Id("Other.SharedCases.Run")),
             (Id("App.FromTUnit"), Id("Other.TUnitCases.Run"))
         };
-        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.Convention)
             .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order());
     }
 
@@ -1644,7 +1644,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshot = await RunFullIndexAsync(DbPath);
-        AssertSetupReachesTests(snapshot, ["App.Once", "App.PerTest"], ["First.Run", "Second.Run"]);
+        AssertSetupReachesTests(snapshot, ["App.Once", "App.PerTest"], ["First.Run", "Second.Run"], Provenance.Convention);
     }
 
     [Fact]
@@ -1673,7 +1673,8 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshot = await RunFullIndexAsync(DbPath);
-        AssertSetupReachesTests(snapshot, ["App.FromFixture", "Program"], ["First.Run", "Second.Run"]);
+        AssertSetupReachesTests(snapshot, ["App.FromFixture"], ["First.Run", "Second.Run"], Provenance.Convention);
+        AssertSetupReachesTests(snapshot, ["Program"], ["First.Run", "Second.Run"], Provenance.FrameworkDerived);
     }
 
     [Fact]
@@ -1698,7 +1699,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshot = await RunFullIndexAsync(DbPath);
-        AssertSetupReachesTests(snapshot, ["Program"], ["DirectAssemblyFixtureTests.Run"]);
+        AssertSetupReachesTests(snapshot, ["Program"], ["DirectAssemblyFixtureTests.Run"], Provenance.FrameworkDerived);
     }
 
     [Fact]
@@ -1746,7 +1747,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         var snapshot = await RunFullIndexAsync(DbPath);
         AssertSetupReachesTests(snapshot,
             ["App.AssemblyHook", "App.SessionHook", "App.EveryTestHook", "App.EveryClassHook",
-                "App.EveryAssemblyHook", "App.InTestClassHook"], ["First.Run", "Second.Run"]);
+                "App.EveryAssemblyHook", "App.InTestClassHook"], ["First.Run", "Second.Run"], Provenance.Convention);
     }
 
     [Fact]
@@ -1774,16 +1775,16 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshot = await RunFullIndexAsync(DbPath);
-        AssertSetupReachesTests(snapshot, ["App.ClassSetup"], ["First.Run"]);
+        AssertSetupReachesTests(snapshot, ["App.ClassSetup"], ["First.Run"], Provenance.Convention);
     }
 
-    private void AssertSetupReachesTests(string snapshot, string[] productionNames, string[] testNames)
+    private void AssertSetupReachesTests(string snapshot, string[] productionNames, string[] testNames, string provenance)
     {
         var expected = from production in productionNames
                        from test in testNames
                        select (ResolveSymbolId(snapshot, $"global::{production}"),
                            ResolveSymbolId(snapshot, $"global::{test}"));
-        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+        Assert.Equal(expected.Order(), QueryEdges(snapshot, "TestedBy", provenance)
             .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId)).Order());
     }
 
@@ -1821,7 +1822,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         RestoreSolution();
         var snapshot = await RunFullIndexAsync(DbPath);
         var production = ResolveSymbolId(snapshot, "global::App.Model");
-        var testedBy = QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived);
+        var testedBy = QueryEdges(snapshot, "TestedBy", Provenance.Convention);
         Assert.Equal(2, testedBy.Count);
         Assert.All(testedBy, edge => Assert.Equal(production, edge.SourceSymbolId));
         Assert.Contains(testedBy, edge => edge.TargetSymbolId == ResolveSymbolId(snapshot, "global::App.Tests.T.Skippable"));
@@ -1890,7 +1891,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         RestoreSolution();
         var snapshotId = await RunFullIndexAsync(DbPath);
 
-        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.Convention)
             .Select(e => (e.SourceSymbolId, e.TargetSymbolId))
             .OrderBy(e => e.SourceSymbolId, StringComparer.Ordinal)
             .ThenBy(e => e.TargetSymbolId, StringComparer.Ordinal)
@@ -1977,7 +1978,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         RestoreSolution();
         var snapshotId = await RunFullIndexAsync(DbPath);
 
-        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived);
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.Convention);
         var edge = Assert.Single(testedBy);
         Assert.Equal(ResolveSymbolId(snapshotId, "global::App.T6"), edge.SourceSymbolId);
         Assert.Equal(ResolveSymbolId(snapshotId, "global::Checks.C.Run"), edge.TargetSymbolId);
@@ -2078,31 +2079,355 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         var viaLocalId = ResolveSymbolId(snapshotId, "global::App.Tests.CoverageTests.ViaLocal");
 
         var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
-            .Select(e => (e.SourceSymbolId, e.TargetSymbolId))
+            .Concat(QueryEdges(snapshotId, "TestedBy", Provenance.Convention))
+            .Select(e => (e.SourceSymbolId, e.TargetSymbolId, e.Provenance))
             .OrderBy(e => e.SourceSymbolId, StringComparer.Ordinal)
             .ThenBy(e => e.TargetSymbolId, StringComparer.Ordinal)
             .ToList();
 
-        var expected = new (string Source, string Target)[]
+        var expected = new (string Source, string Target, string Provenance)[]
             {
-                (cId, targetNewId),
-                (dId, targetNewId),
-                (fId, targetNewId),
-                (cId, viaHelperId),
-                (dId, viaHelperId),
-                (gId, viaHelperId),
-                (cId, viaPropertyId),
-                (dId, viaPropertyId),
-                (hId, viaPropertyId),
-                (cId, viaLocalId),
-                (dId, viaLocalId),
-                (svcId, viaLocalId)
+                (cId, targetNewId, Provenance.Convention),
+                (dId, targetNewId, Provenance.Convention),
+                (fId, targetNewId, Provenance.Convention),
+                (cId, viaHelperId, Provenance.Convention),
+                (dId, viaHelperId, Provenance.Convention),
+                (gId, viaHelperId, Provenance.Convention),
+                (cId, viaPropertyId, Provenance.Convention),
+                (dId, viaPropertyId, Provenance.Convention),
+                (hId, viaPropertyId, Provenance.Convention),
+                (cId, viaLocalId, Provenance.Convention),
+                (dId, viaLocalId, Provenance.Convention),
+                (svcId, viaLocalId, Provenance.FrameworkDerived)
             }
             .OrderBy(e => e.Source, StringComparer.Ordinal)
             .ThenBy(e => e.Target, StringComparer.Ordinal)
             .ToList();
 
         Assert.Equal(expected, testedBy);
+    }
+
+    [Fact]
+    public async Task TestAdapter_MethodGroupTargets_ReachProductionAndCertifyNoExecution()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Target.cs"] = """
+                            namespace App;
+                            public class Target
+                            {
+                                public void Run() { }
+                            }
+                            public class Unrelated
+                            {
+                                public void Run() { }
+                            }
+                            """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using System;
+                           using Xunit;
+
+                           namespace App.Tests;
+
+                           public static class Helper
+                           {
+                               public static void Invoke() => new App.Target().Run();
+                           }
+
+                           public class MethodGroupTests
+                           {
+                               [Fact]
+                               public void Direct()
+                               {
+                                   Assert.Throws<InvalidOperationException>(new App.Target().Run);
+                               }
+
+                               [Fact]
+                               public void ViaHelper()
+                               {
+                                   Assert.Throws<InvalidOperationException>(Helper.Invoke);
+                               }
+
+                               [Fact]
+                               public void UnrelatedTest()
+                               {
+                               }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var target = ResolveSymbolId(snapshotId, "global::App.Target");
+        var direct = ResolveSymbolId(snapshotId, "global::App.Tests.MethodGroupTests.Direct");
+        var viaHelper = ResolveSymbolId(snapshotId, "global::App.Tests.MethodGroupTests.ViaHelper");
+
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.Convention)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId))
+            .Order()
+            .ToList();
+
+        Assert.Equal(new[] { (target, direct), (target, viaHelper) }.Order(), testedBy);
+        Assert.DoesNotContain(testedBy, pair => pair.Item1 == target && pair.Item2 == ResolveSymbolId(snapshotId, "global::App.Tests.MethodGroupTests.UnrelatedTest"));
+    }
+
+    [Fact]
+    public async Task TestAdapter_SharedSolutionHelperCompilation_ReachesProductionAndConvergesIncrementally()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Services.cs"] = """
+                              namespace App;
+                              public class RealService { public static void Touch() { } }
+                              public class SecondService { public static void Touch() { } }
+                              public class UnrelatedService { public static void Touch() { } }
+                              """
+        });
+        CreateProject("Fake.Tests", new Dictionary<string, string>
+        {
+            ["Library.cs"] = """
+                             namespace Fake.Tests;
+                             public static class LibraryService
+                             {
+                                 public static void Run() { }
+                             }
+                             """
+        }, projectReferences: ["App"]);
+        CreateProject("Helpers", new Dictionary<string, string>
+        {
+            ["Factory.cs"] = """
+                             using System.Collections.Generic;
+
+                             namespace Helpers;
+
+                             public static class Factory
+                             {
+                                 public static void Run()
+                                 {
+                                     App.RealService.Touch();
+                                     Fake.Tests.LibraryService.Run();
+                                 }
+
+                                 public static void Loop() => LoopBack();
+                                 private static void LoopBack() => Loop();
+
+                                 public static IEnumerable<object[]> Cases => [new object[] { new App.RealService() }];
+                             }
+
+                             public static class LocalService
+                             {
+                                 public static void Run() { }
+                             }
+
+                             public static class UnusedFactory
+                             {
+                                 public static void Run() => App.UnrelatedService.Touch();
+                             }
+                             """
+        }, projectReferences: ["App", "Fake.Tests"], packageReferences: ["xunit@2.9.3"]);
+        CreateProject("Tests", new Dictionary<string, string>
+        {
+            ["ServiceTests.cs"] = """
+                                  using Xunit;
+
+                                  namespace Tests;
+
+                                  public class ServiceTests
+                                  {
+                                      [Fact]
+                                      public void Direct()
+                                      {
+                                          Helpers.Factory.Run();
+                                      }
+
+                                      [Fact]
+                                      public void ViaCycle()
+                                      {
+                                          Helpers.Factory.Loop();
+                                      }
+
+                                      [Theory, MemberData(nameof(Helpers.Factory.Cases), MemberType = typeof(Helpers.Factory))]
+                                      public void ViaData(object item)
+                                      {
+                                      }
+                                  }
+                                  """
+        }, projectReferences: ["Helpers"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var realService = ResolveSymbolId(snapshotId, "global::App.RealService");
+        var secondService = ResolveSymbolId(snapshotId, "global::App.SecondService");
+        var library = ResolveSymbolId(snapshotId, "global::Fake.Tests.LibraryService");
+        var direct = ResolveSymbolId(snapshotId, "global::Tests.ServiceTests.Direct");
+        var viaCycle = ResolveSymbolId(snapshotId, "global::Tests.ServiceTests.ViaCycle");
+        var viaData = ResolveSymbolId(snapshotId, "global::Tests.ServiceTests.ViaData");
+
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(snapshotId, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Provenance))
+            .Order()
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                (realService, direct, Provenance.FrameworkDerived),
+                (library, direct, Provenance.FrameworkDerived),
+                (realService, viaData, Provenance.Convention)
+            }.Order(),
+            testedBy);
+        Assert.DoesNotContain(testedBy, pair => pair.Item2 == viaCycle);
+
+        WriteFile("Helpers", "Factory.cs", """
+                                          using System.Collections.Generic;
+
+                                          namespace Helpers;
+
+                                          public static class Factory
+                                          {
+                                              public static void Run()
+                                              {
+                                                  App.SecondService.Touch();
+                                              }
+
+                                              public static void Loop() => LoopBack();
+                                              private static void LoopBack() => Loop();
+
+                                              public static IEnumerable<object[]> Cases => [new object[] { new App.RealService() }];
+                                          }
+
+                                          public static class LocalService
+                                          {
+                                              public static void Run() { }
+                                          }
+
+                                          public static class UnusedFactory
+                                          {
+                                              public static void Run() => App.UnrelatedService.Touch();
+                                          }
+                                          """);
+        var incremental = await RunIncrementalIndexAsync();
+        var cleanDb = DbPath + ".clean";
+        var clean = await RunFullIndexAsync(cleanDb);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, incremental, cleanDb, clean);
+
+        var updated = QueryEdges(incremental, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(incremental, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Provenance))
+            .Order()
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                (secondService, direct, Provenance.FrameworkDerived),
+                (realService, viaData, Provenance.Convention)
+            }.Order(),
+            updated);
+    }
+
+    [Fact]
+    public async Task TestAdapter_StrongestPathGradesConventionSourcesAndStrongExecution()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                            namespace App;
+                            public class TypeOnly { }
+                            public class Constructed { }
+                            public class Holder { public void Get() { } }
+                            public class HelperCall { public static void Use() { } }
+                            public class Mixed { public static void Use() { } }
+                            public class DataOnly { }
+                            public class SetupOnly { }
+                            public class MethodGroupOnly { public static void Run() { } }
+                            public class RejectedData { }
+                            """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using System;
+                           using System.Collections.Generic;
+                           using Xunit;
+
+                           namespace App.Tests;
+
+                           public class SetupFixture
+                           {
+                               public SetupFixture() { _ = new App.SetupOnly(); }
+                           }
+
+                           public static class Helper
+                           {
+                               public static void Call() => App.HelperCall.Use();
+                           }
+
+                           public class CoverTests : IClassFixture<SetupFixture>
+                           {
+                               public static IEnumerable<object[]> Rows => [[new App.DataOnly()]];
+                               public IEnumerable<object[]> InstanceRows => [[new App.RejectedData()]];
+
+                               [Fact] public void TypeOnlyTest() { App.TypeOnly? value = null; _ = value; }
+                               [Fact] public void ConstructOnlyTest() { _ = new App.Constructed(); }
+                               [Fact] public void DirectGet() { _ = new App.Holder().Get(); }
+                               [Fact] public void OrdinaryHelper() { Helper.Call(); }
+                               [Fact] public void WeakThenStrong() { _ = new App.Mixed(); App.Mixed.Use(); }
+                               [Fact] public void StrongThenWeak() { App.Mixed.Use(); _ = new App.Mixed(); }
+                               [Fact] public void MethodGroupOnly() { Action action = App.MethodGroupOnly.Run; _ = action; }
+
+                               [Theory, MemberData(nameof(Rows))]
+                               public void StaticData(object _) { }
+
+                               [Theory, MemberData(nameof(InstanceRows))]
+                               public void InstanceData(object _) { }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshotId, $"global::{name}");
+        var testNames = new[]
+        {
+            "TypeOnlyTest", "ConstructOnlyTest", "DirectGet", "OrdinaryHelper", "WeakThenStrong",
+            "StrongThenWeak", "MethodGroupOnly", "StaticData", "InstanceData"
+        };
+        var testIds = testNames.Select(name => Id($"App.Tests.CoverTests.{name}")).ToHashSet(StringComparer.Ordinal);
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(snapshotId, "TestedBy", Provenance.Convention))
+            .ToList();
+
+        var strong = testedBy.Where(edge => edge.Provenance == Provenance.FrameworkDerived)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId))
+            .Order()
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                (Id("App.Holder"), Id("App.Tests.CoverTests.DirectGet")),
+                (Id("App.HelperCall"), Id("App.Tests.CoverTests.OrdinaryHelper")),
+                (Id("App.Mixed"), Id("App.Tests.CoverTests.WeakThenStrong")),
+                (Id("App.Mixed"), Id("App.Tests.CoverTests.StrongThenWeak"))
+            }.Order(),
+            strong);
+
+        Assert.Equal(testedBy.Count, testedBy.Select(e => (e.SourceSymbolId, e.TargetSymbolId)).Distinct().Count());
+        Assert.Contains(testedBy, e => e.Provenance == Provenance.Convention &&
+            e.SourceSymbolId == Id("App.TypeOnly") && e.TargetSymbolId == Id("App.Tests.CoverTests.TypeOnlyTest"));
+        Assert.Contains(testedBy, e => e.Provenance == Provenance.Convention &&
+            e.SourceSymbolId == Id("App.Constructed") && e.TargetSymbolId == Id("App.Tests.CoverTests.ConstructOnlyTest"));
+        Assert.Contains(testedBy, e => e.Provenance == Provenance.Convention &&
+            e.SourceSymbolId == Id("App.MethodGroupOnly") && e.TargetSymbolId == Id("App.Tests.CoverTests.MethodGroupOnly"));
+        Assert.Contains(testedBy, e => e.Provenance == Provenance.Convention &&
+            e.SourceSymbolId == Id("App.DataOnly") && e.TargetSymbolId == Id("App.Tests.CoverTests.StaticData"));
+        Assert.All(testIds, testId => Assert.Contains(testedBy, e =>
+            e.Provenance == Provenance.Convention &&
+            e.SourceSymbolId == Id("App.SetupOnly") && e.TargetSymbolId == testId));
+        Assert.DoesNotContain(testedBy, e => e.SourceSymbolId == Id("App.RejectedData"));
+        Assert.DoesNotContain(testedBy, e => e.SourceSymbolId == Id("App.Holder.Get"));
     }
 
     [Fact]
@@ -2159,7 +2484,7 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
         var usedReadId = ResolveSymbolId(snapshotId, "global::App.UsedFromRead");
         var testId = ResolveSymbolId(snapshotId, "global::App.Tests.PropertyTests.Run");
 
-        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.Convention)
             .Select(e => (e.SourceSymbolId, e.TargetSymbolId))
             .OrderBy(e => e.SourceSymbolId, StringComparer.Ordinal)
             .ToList();

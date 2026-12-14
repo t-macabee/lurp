@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.Text.Json;
 using EdgeKind = Lurp.Storage.EdgeKind;
 
@@ -24,9 +25,26 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
     internal List<EdgeRecord> Extract(List<INamedTypeSymbol> allTypes)
     {
         var edges = new List<EdgeRecord>();
+        var seen = new HashSet<EdgeRecord>(EdgeRecordComparer.Instance);
 
         foreach (var type in allTypes)
         {
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                foreach (var member in type.GetMembers())
+                {
+                    if (member.IsStatic || member.IsAbstract || !HasImplementation(member) ||
+                        member is not (IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation } or
+                        IPropertySymbol or IEventSymbol))
+                        continue;
+
+                    foreach (var implementedMember in ExplicitInterfaceMembers(member))
+                        EmitInterfaceDeclarationEdge(type, implementedMember, member, edges, seen);
+                }
+
+                continue;
+            }
+
             if (type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Struct)
                 continue;
 
@@ -37,14 +55,72 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
             {
                 var typeArgsJson = GetTypeArgumentsJson(iface);
 
-                foreach (var member in iface.GetMembers()) EmitInterfaceDispatchEdge(type, member, edges, typeArgsJson);
+                foreach (var member in iface.GetMembers()) EmitInterfaceDispatchEdge(type, member, edges, seen, typeArgsJson);
             }
         }
 
         return edges;
     }
 
-    private void EmitInterfaceDispatchEdge(INamedTypeSymbol type, ISymbol member, List<EdgeRecord> edges, string? typeArgumentsJson)
+    private static bool HasImplementation(ISymbol member)
+    {
+        foreach (var syntaxRef in member.DeclaringSyntaxReferences)
+        {
+            switch (syntaxRef.GetSyntax())
+            {
+                case MethodDeclarationSyntax method when method.Body != null || method.ExpressionBody != null:
+                    return true;
+                case PropertyDeclarationSyntax property when property.ExpressionBody != null:
+                    return true;
+                case IndexerDeclarationSyntax indexer when indexer.ExpressionBody != null:
+                    return true;
+                case BasePropertyDeclarationSyntax property when property.AccessorList is { } accessors &&
+                    accessors.Accessors.Any(accessor => accessor.Body != null || accessor.ExpressionBody != null):
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<ISymbol> ExplicitInterfaceMembers(ISymbol member)
+    {
+        return member switch
+        {
+            IMethodSymbol method => method.ExplicitInterfaceImplementations,
+            IPropertySymbol property => property.ExplicitInterfaceImplementations,
+            IEventSymbol @event => @event.ExplicitInterfaceImplementations,
+            _ => []
+        };
+    }
+
+    private void EmitInterfaceDeclarationEdge(
+        INamedTypeSymbol declaringInterface,
+        ISymbol implementedMember,
+        ISymbol implementingMember,
+        List<EdgeRecord> edges,
+        HashSet<EdgeRecord> seen)
+    {
+        if (implementedMember is not (IMethodSymbol or IPropertySymbol or IEventSymbol))
+            return;
+
+        var sourceId = context.MakeSymbolId(implementedMember);
+        if (sourceId == null)
+            return;
+
+        context.RecordFilteredExternal(implementedMember, context.DeclaringSyntaxOrContainingType(declaringInterface));
+
+        var targetId = context.MakeSymbolId(implementingMember);
+        if (targetId == null || targetId == sourceId)
+            return;
+
+        var typeArgumentsJson = GetTypeArgumentsJson(implementedMember.ContainingType as INamedTypeSymbol);
+        var edge = context.MakeMayDispatchEdge(sourceId, targetId, implementingMember, Provenance.CompilerProved, typeArgumentsJson);
+        if (seen.Add(edge))
+            edges.Add(edge);
+    }
+
+    private void EmitInterfaceDispatchEdge(INamedTypeSymbol type, ISymbol member, List<EdgeRecord> edges, HashSet<EdgeRecord> seen, string? typeArgumentsJson)
     {
         if (member is not IMethodSymbol and not IPropertySymbol and not IEventSymbol)
             return;
@@ -63,20 +139,63 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
         if (implMemberId == null || implMemberId == ifaceMemberId)
             return;
 
-        // S01-F15: the provenance belongs to the pair (interface member, implementation), not
-        // to the type that this loop visits, so it does not depend on the order of the types or
-        // on the extraction scope. The pair is compiler-established when the type that declares
-        // the implementing member maps the interface member to it: Roslyn proves that this member
-        // implements the interface member. When only a derived type maps the member to an
-        // inherited implementation, the pair is merely possible. Either way the edge is a
-        // structural fact about the graph, not a per-call-site claim about which implementation
-        // a call selects at runtime : composition into a call-site claim is graded separately by
-        // the capsule tier builders.
         var isDirect = SymbolEqualityComparer.Default.Equals(
             implMember.ContainingType.FindImplementationForInterfaceMember(member), implMember);
         var provenance = isDirect ? Provenance.CompilerProved : Provenance.Possible;
 
-        edges.Add(context.MakeMayDispatchEdge(ifaceMemberId, implMemberId, implMember, provenance, typeArgumentsJson));
+        var edge = context.MakeMayDispatchEdge(ifaceMemberId, implMemberId, implMember, provenance, typeArgumentsJson);
+        if (seen.Add(edge))
+            edges.Add(edge);
+    }
+
+    private sealed class EdgeRecordComparer : IEqualityComparer<EdgeRecord>
+    {
+        internal static readonly EdgeRecordComparer Instance = new();
+
+        public bool Equals(EdgeRecord? x, EdgeRecord? y)
+        {
+            if (ReferenceEquals(x, y))
+                return true;
+            if (x is null || y is null)
+                return false;
+
+            return string.Equals(x.SourceSymbolId, y.SourceSymbolId, StringComparison.Ordinal) &&
+                   string.Equals(x.TargetSymbolId, y.TargetSymbolId, StringComparison.Ordinal) &&
+                   string.Equals(x.Kind, y.Kind, StringComparison.Ordinal) &&
+                   string.Equals(x.Provenance, y.Provenance, StringComparison.Ordinal) &&
+                   string.Equals(x.ExtractorVersion, y.ExtractorVersion, StringComparison.Ordinal) &&
+                   string.Equals(x.SourceDocumentPath, y.SourceDocumentPath, StringComparison.Ordinal) &&
+                   x.SourceStartLine == y.SourceStartLine &&
+                   x.SourceStartColumn == y.SourceStartColumn &&
+                   x.SourceEndLine == y.SourceEndLine &&
+                   x.SourceEndColumn == y.SourceEndColumn &&
+                   x.IsCrossGenerated == y.IsCrossGenerated &&
+                   string.Equals(x.TypeArgumentsJson, y.TypeArgumentsJson, StringComparison.Ordinal) &&
+                   string.Equals(x.ReceiverTypeConstraintsJson, y.ReceiverTypeConstraintsJson, StringComparison.Ordinal) &&
+                   x.SourceIsBoundary == y.SourceIsBoundary &&
+                   x.TargetIsBoundary == y.TargetIsBoundary;
+        }
+
+        public int GetHashCode(EdgeRecord obj)
+        {
+            var hash = new HashCode();
+            hash.Add(obj.SourceSymbolId, StringComparer.Ordinal);
+            hash.Add(obj.TargetSymbolId, StringComparer.Ordinal);
+            hash.Add(obj.Kind, StringComparer.Ordinal);
+            hash.Add(obj.Provenance, StringComparer.Ordinal);
+            hash.Add(obj.ExtractorVersion, StringComparer.Ordinal);
+            hash.Add(obj.SourceDocumentPath, StringComparer.Ordinal);
+            hash.Add(obj.SourceStartLine);
+            hash.Add(obj.SourceStartColumn);
+            hash.Add(obj.SourceEndLine);
+            hash.Add(obj.SourceEndColumn);
+            hash.Add(obj.IsCrossGenerated);
+            hash.Add(obj.TypeArgumentsJson, StringComparer.Ordinal);
+            hash.Add(obj.ReceiverTypeConstraintsJson, StringComparer.Ordinal);
+            hash.Add(obj.SourceIsBoundary);
+            hash.Add(obj.TargetIsBoundary);
+            return hash.ToHashCode();
+        }
     }
 
     /// <summary>

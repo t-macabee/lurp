@@ -13,16 +13,7 @@ internal static class ReceiverTypeConstraints
             case IDynamicTypeSymbol:
                 return null;
             case ITypeParameterSymbol typeParameter:
-                // Persist only constraints whose complete assignability test can be
-                // replayed from the stored type graph. Special constraints need facts
-                // that the graph does not currently retain, so omitting candidates is
-                // safer than admitting an incompatible implementation.
-                if (typeParameter.HasReferenceTypeConstraint ||
-                    typeParameter.HasValueTypeConstraint ||
-                    typeParameter.HasUnmanagedTypeConstraint ||
-                    typeParameter.HasConstructorConstraint ||
-                    typeParameter.HasNotNullConstraint ||
-                    typeParameter.ConstraintTypes.IsEmpty)
+                if (typeParameter.ConstraintTypes.IsEmpty)
                     return null;
 
                 var constraintIds = new List<string>();

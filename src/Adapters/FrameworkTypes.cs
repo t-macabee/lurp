@@ -112,6 +112,31 @@ internal static class FrameworkTypes
         return (true, false);
     }
 
+    internal static bool IsMvcController(INamedTypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Class ||
+            type.ContainingType != null ||
+            type.DeclaredAccessibility != Accessibility.Public ||
+            type.IsAbstract ||
+            type.IsGenericType)
+        {
+            return false;
+        }
+
+        var hasControllerAttr = false;
+
+        foreach (var attr in GetAttributesWithInheritance(type))
+        {
+            if (Is(attr.AttributeClass, "Microsoft.AspNetCore.Mvc.NonControllerAttribute"))
+                return false;
+
+            if (Is(attr.AttributeClass, "Microsoft.AspNetCore.Mvc.ControllerAttribute"))
+                hasControllerAttr = true;
+        }
+
+        return hasControllerAttr || type.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>The declaring type of the method that <paramref name="method" /> binds (an extension in its static form).</summary>
     internal static INamedTypeSymbol? DeclaringType(IMethodSymbol method)
     {

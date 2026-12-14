@@ -23,7 +23,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
 
         foreach (var type in context.GetAllNamedTypes())
         {
-            if (!IsController(type))
+            if (!FrameworkTypes.IsMvcController(type))
                 continue;
 
             if (!context.IsSymbolInScope(type))
@@ -319,31 +319,6 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
             edges.Add(context.MakeEdge(routeSourceId, methodId, nameof(EdgeKind.RoutesTo), Provenance.FrameworkDerived, AdapterVersion, location,
                 sourceIsBoundary: true));
         }
-    }
-
-    private static bool IsController(INamedTypeSymbol type)
-    {
-        if (type.TypeKind != TypeKind.Class ||
-            type.ContainingType != null ||
-            type.DeclaredAccessibility != Accessibility.Public ||
-            type.IsAbstract ||
-            type.IsGenericType)
-        {
-            return false;
-        }
-
-        var hasControllerAttr = false;
-
-        foreach (var attr in FrameworkTypes.GetAttributesWithInheritance(type))
-        {
-            if (FrameworkTypes.Is(attr.AttributeClass, "Microsoft.AspNetCore.Mvc.NonControllerAttribute"))
-                return false;
-
-            if (FrameworkTypes.Is(attr.AttributeClass, "Microsoft.AspNetCore.Mvc.ControllerAttribute"))
-                hasControllerAttr = true;
-        }
-
-        return hasControllerAttr || type.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase);
     }
 
     // Same rule as ASP.NET Core's DefaultApplicationModelProvider.IsAction: an action is a

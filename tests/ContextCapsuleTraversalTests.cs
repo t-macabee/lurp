@@ -135,8 +135,8 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         Assert.Contains("subtype", leafCandidate.InclusionReason);
 
         var generic = Capsule(Id("Caller.CallGeneric<T>"));
-        Assert.Equal([Id("IFoo.Run")], generic.DirectCallees.Select(item => item.SymbolId));
-        Assert.Contains(generic.Uncertainties, item => item.RelationshipKind == "receiver_constraints_unavailable");
+        Assert.Equal(new[] { Id("IFoo.Run"), Id("Impl.Run"), Id("Base.Run") }.Order(), generic.DirectCallees.Select(item => item.SymbolId).Order());
+        Assert.DoesNotContain(generic.Uncertainties, item => item.RelationshipKind == "receiver_constraints_unavailable");
     }
 
     [Fact]

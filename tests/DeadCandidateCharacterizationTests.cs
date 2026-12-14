@@ -1592,9 +1592,7 @@ public static class Api { public static void Go() => Host.Run(null!); }
 
         using var store = OpenStore(DbPath);
         var page = store.GetDeadCandidatesPage(snapshotId, "Impl", null, "Method", false, false, false, 200, null);
-        var stopCandidate = Assert.Single(page.Candidates, c => c.SymbolId == defaultStop);
-        Assert.Equal(DeadCandidateStatus.ProvedDead, stopCandidate.Status);
-        Assert.Equal(DeadCandidateReason.NoIncomingLiveEdges, stopCandidate.Reason);
+        Assert.DoesNotContain(page.Candidates, c => c.SymbolId == defaultStop);
         var disposeCandidate = Assert.Single(page.Candidates, c => c.SymbolId == dispose);
         Assert.Equal(DeadCandidateStatus.UncertainDead, disposeCandidate.Status);
         Assert.Equal(DeadCandidateReason.ExternalInterfaceImplementation, disposeCandidate.Reason);

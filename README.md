@@ -188,8 +188,8 @@ Measured on 2026-12-08 with Lurp 4.4.1 (Release build from `a6859c9` with the 4.
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.16.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
-[Documentation & license](#documentation--license). `windows-latest`
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
+[Documentation & license](#documentation--license). The draft 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
 that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).

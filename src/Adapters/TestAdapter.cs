@@ -9,7 +9,7 @@ public sealed class TestAdapter : IFrameworkAdapter
 {
     internal static readonly AsyncLocal<Action<string>?> BodyRootObserver = new();
 
-    private const string AdapterVersion = "test-v6";
+    private const string AdapterVersion = "test-v7";
     private const string WebApplicationFactoryMetadataName = "Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory`1";
     private static readonly string[] NUnitOneTimeSetupAttributes = [TestFrameworks.NUnitOneTimeSetup];
     private const string TUnitBefore = "TUnit.Core.BeforeAttribute";
@@ -41,18 +41,79 @@ public sealed class TestAdapter : IFrameworkAdapter
                     observer(PathNormalizer.ToForwardSlash(node.SyntaxTree.FilePath));
             };
 
-        var bodyInputs = context.Inputs with { ScopeDocuments = null, Incompleteness = null };
-        var memberCtx = new MemberEdgeExtractionContext(bodyInputs);
-        var operationExtractor = new OperationShapeExtractor(memberCtx);
+        var readers = new Dictionary<Compilation, CompilationReader>(ReferenceEqualityComparer.Instance);
+        var readersByIdentity = new Dictionary<AssemblyIdentity, CompilationReader>();
+        var testAssemblyIdentities = new HashSet<AssemblyIdentity>();
+
+        CompilationReader GetReader(Compilation compilation)
+        {
+            if (!readers.TryGetValue(compilation, out var reader))
+            {
+                reader = new CompilationReader(context.CreateCompilationInputs(compilation));
+                readers.Add(compilation, reader);
+                readersByIdentity.Add(compilation.Assembly.Identity, reader);
+            }
+
+            return reader;
+        }
+
+        var reachable = new HashSet<Compilation>(ReferenceEqualityComparer.Instance) { context.Compilation };
+        var pending = new Queue<Compilation>();
+        pending.Enqueue(context.Compilation);
+        while (pending.TryDequeue(out var current))
+        {
+            foreach (var reference in current.References.OfType<CompilationReference>())
+            {
+                var referenced = reference.Compilation;
+                if (!reachable.Add(referenced))
+                    continue;
+
+                pending.Enqueue(referenced);
+            }
+        }
+
+        foreach (var compilation in reachable)
+        {
+            if (!context.IsSolutionAssembly(compilation.Assembly))
+                continue;
+
+            GetReader(compilation);
+            if (TestFrameworks.IsTestProjectReferenceSet(compilation.ReferencedAssemblyNames.Select(static name => name.Name)))
+                testAssemblyIdentities.Add(compilation.Assembly.Identity);
+        }
+
+        var currentReader = GetReader(context.Compilation);
         var factoryDefinition = context.Compilation.GetTypeByMetadataName(WebApplicationFactoryMetadataName);
+
+        CompilationReader ReaderFor(ISymbol symbol)
+        {
+            foreach (var reference in ExtractionUtils.DeclaringReferencesOf(symbol))
+            {
+                if (context.GetDeclaringCompilation(reference.SyntaxTree) is { } declaring &&
+                    readers.TryGetValue(declaring, out var byTree))
+                    return byTree;
+            }
+
+            if (symbol.ContainingAssembly is { } assembly &&
+                readersByIdentity.TryGetValue(assembly.Identity, out var byIdentity))
+                return byIdentity;
+
+            return currentReader;
+        }
+
+        string? GetSymbolId(ISymbol symbol)
+        {
+            return ReaderFor(symbol).Context.MakeSymbolId(symbol);
+        }
 
         IReadOnlyList<(string Kind, ISymbol Target)> GetBodyTargetsForOwner(ISymbol owner)
         {
             var list = new List<(string Kind, ISymbol Target)>();
-            operationExtractor.VisitBodyTargets(owner, (kind, target) =>
+            ReaderFor(owner).Extractor.VisitBodyTargets(owner, (kind, target) =>
             {
                 if (kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or
-                    nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or nameof(EdgeKind.References))
+                    nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or nameof(EdgeKind.References) or
+                    nameof(EdgeKind.MethodGroupRef))
                     list.Add((kind, target));
             }, onBodyRoot);
 
@@ -102,7 +163,7 @@ public sealed class TestAdapter : IFrameworkAdapter
             }
         }
 
-        var traversal = new TraversalCache(context, GetBodyTargetsForOwner, factoryDefinition);
+        var traversal = new TraversalCache(context, GetSymbolId, testAssemblyIdentities, GetBodyTargetsForOwner, factoryDefinition);
         foreach (var (method, frameworks) in tests)
         {
             if (traversal.Id(method) is not { } testMethodId)
@@ -314,11 +375,11 @@ public sealed class TestAdapter : IFrameworkAdapter
         AdapterExtractionContext context,
         List<EdgeRecord> edges)
     {
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        var queue = new Queue<(ISymbol Symbol, string Id, bool ExpandAccessors)>();
-        var accessorsExpanded = new HashSet<string>(StringComparer.Ordinal);
-        var emittedProductionIds = new HashSet<string>(StringComparer.Ordinal);
+        var bestBodyGrade = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var bestAccessorGrade = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var queue = new Queue<(ISymbol Symbol, string Id, bool NeedBody, bool NeedAccessors, bool Strong, int Depth)>();
         var setupDependencies = new HashSet<string>(StringComparer.Ordinal);
+        var productionWitnesses = new Dictionary<string, (int Depth, bool Strong)>(StringComparer.Ordinal);
 
         void RecordSetupDependency(ISymbol symbol)
         {
@@ -332,27 +393,40 @@ public sealed class TestAdapter : IFrameworkAdapter
             }
         }
 
-        void EmitTestedBy(string? productionId)
+        void AddTestedBy(string? productionId, bool strong, int depth)
         {
-            if (productionId != null && emittedProductionIds.Add(productionId))
-            {
-                edges.Add(context.MakeEdge(productionId, testMethodId,
-                    nameof(EdgeKind.TestedBy), Provenance.FrameworkDerived, AdapterVersion, location));
-            }
+            if (productionId == null)
+                return;
+
+            if (productionWitnesses.TryGetValue(productionId, out var existing))
+                productionWitnesses[productionId] = (Math.Min(existing.Depth, depth), existing.Strong || strong);
+            else
+                productionWitnesses[productionId] = (depth, strong);
         }
 
-        void EnqueueSymbol(ISymbol? symbol, bool expandAccessors = true)
+        void EnqueueSymbol(ISymbol? symbol, bool strong, int depth, bool expandAccessors = true)
         {
             if (symbol != null && traversal.Id(symbol) is { } id)
-                EnqueueNode(symbol, id, expandAccessors);
+                EnqueueNode(symbol, id, expandAccessors, strong, depth);
         }
 
-        void EnqueueNode(ISymbol symbol, string id, bool expandAccessors)
+        void EnqueueNode(ISymbol symbol, string id, bool expandAccessors, bool strong, int depth)
         {
-            var needBody = visited.Add(id);
-            var needAccessors = expandAccessors && symbol is IPropertySymbol or IEventSymbol && accessorsExpanded.Add(id);
+            var needBody = !bestBodyGrade.TryGetValue(id, out var bodyGrade) || (strong && !bodyGrade);
+            if (needBody)
+                bestBodyGrade[id] = strong;
+
+            var needAccessors = false;
+            if (expandAccessors && symbol is IPropertySymbol or IEventSymbol)
+            {
+                needAccessors = !bestAccessorGrade.TryGetValue(id, out var accessorGrade) ||
+                                (strong && !accessorGrade);
+                if (needAccessors)
+                    bestAccessorGrade[id] = strong;
+            }
+
             if (needBody || needAccessors)
-                queue.Enqueue((symbol, id, needAccessors));
+                queue.Enqueue((symbol, id, needBody, needAccessors, strong, depth));
         }
 
         void EnqueueSetup(INamedTypeSymbol startType, Func<IMethodSymbol, bool>? isSetupMethod = null,
@@ -365,30 +439,30 @@ public sealed class TestAdapter : IFrameworkAdapter
                     switch (member)
                     {
                         case IMethodSymbol { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: false, IsStatic: false }:
-                            EnqueueSymbol(member);
+                            EnqueueSymbol(member, strong: false, depth: 1);
                             break;
                         case IMethodSymbol m when isSetupMethod?.Invoke(m) == true:
-                            EnqueueSymbol(m);
+                            EnqueueSymbol(m, strong: false, depth: 1);
                             break;
                         case IFieldSymbol or IPropertySymbol when !member.IsStatic:
-                            EnqueueSymbol(member, expandAccessors: false);
+                            EnqueueSymbol(member, strong: false, depth: 1, expandAccessors: false);
                             break;
                     }
                 }
 
                 if (includeXunitInitialization)
-                    EnqueueInterfaceMethods(cur, "InitializeAsync", "Xunit.IAsyncLifetime");
+                    EnqueueInterfaceMethods(cur, "InitializeAsync", "Xunit.IAsyncLifetime", strong: false, depth: 1);
             }
         }
 
-        void EnqueueInterfaceMethods(INamedTypeSymbol type, string name, string interfaceName)
+        void EnqueueInterfaceMethods(INamedTypeSymbol type, string name, string interfaceName, bool strong, int depth)
         {
             foreach (var iface in type.AllInterfaces.Where(i => FrameworkTypes.Is(i, interfaceName)))
             foreach (var member in iface.GetMembers(name))
-                EnqueueSymbol(type.FindImplementationForInterfaceMember(member));
+                EnqueueSymbol(type.FindImplementationForInterfaceMember(member), strong, depth);
         }
 
-        EnqueueSymbol(testMethod);
+        EnqueueSymbol(testMethod, strong: true, depth: 0);
         var testType = testMethod.ContainingType;
         EnqueueSetup(testType, IsSetupMethod);
 
@@ -415,7 +489,7 @@ public sealed class TestAdapter : IFrameworkAdapter
         {
             foreach (var fixture in FixturesFor(testType, collectionDefinitions).Concat(assemblyFixtures))
             {
-                EmitTestedBy(traversal.StartedEntryPointId(fixture));
+                AddTestedBy(traversal.StartedEntryPointId(fixture), strong: true, depth: 1);
                 RecordSetupDependency(fixture);
                 EnqueueSetup(fixture);
             }
@@ -426,7 +500,7 @@ public sealed class TestAdapter : IFrameworkAdapter
             foreach (var hook in hooks)
             {
                 RecordSetupDependency(hook);
-                EnqueueSymbol(hook);
+                EnqueueSymbol(hook, strong: false, depth: 1);
             }
         }
 
@@ -442,7 +516,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                     foreach (var member in current.GetMembers(memberName).Where(m => m.IsStatic))
                     {
                         RecordSetupDependency(member);
-                        EnqueueSymbol(member);
+                        EnqueueSymbol(member, strong: false, depth: 1);
                     }
                 }
             }
@@ -450,49 +524,81 @@ public sealed class TestAdapter : IFrameworkAdapter
             {
                 RecordSetupDependency(provider);
                 EnqueueSetup(provider);
-                EnqueueInterfaceMethods(provider, "GetEnumerator", "System.Collections.IEnumerable");
-                EnqueueInterfaceMethods(provider, "GetEnumerator", "System.Collections.Generic.IEnumerable`1");
-                EnqueueInterfaceMethods(provider, "GetAsyncEnumerator", "System.Collections.Generic.IAsyncEnumerable`1");
+                EnqueueInterfaceMethods(provider, "GetEnumerator", "System.Collections.IEnumerable", strong: false, depth: 1);
+                EnqueueInterfaceMethods(provider, "GetEnumerator", "System.Collections.Generic.IEnumerable`1", strong: false, depth: 1);
+                EnqueueInterfaceMethods(provider, "GetAsyncEnumerator", "System.Collections.Generic.IAsyncEnumerable`1", strong: false, depth: 1);
             }
         }
 
         while (queue.Count > 0)
         {
-            var (current, currentId, expandAccessors) = queue.Dequeue();
+            var (current, currentId, needBody, needAccessors, strong, depth) = queue.Dequeue();
 
-            foreach (var step in traversal.BodySteps(current, currentId))
+            if (needBody)
             {
-                if (step.ProductionId != null)
-                    EmitTestedBy(step.ProductionId);
-                else
-                    EnqueueNode(step.Symbol!, step.SymbolId!, step.ExpandAccessors);
+                var ownerStrong = strong && current is not (IFieldSymbol or IPropertySymbol);
+                foreach (var step in traversal.BodySteps(current, currentId))
+                {
+                    var stepStrong = ownerStrong && step.StrongEvidence;
+                    if (step.ProductionId != null)
+                        AddTestedBy(step.ProductionId, stepStrong, depth + 1);
+                    else
+                        EnqueueNode(step.Symbol!, step.SymbolId!, step.ExpandAccessors, stepStrong, depth + 1);
+                }
             }
 
-            if (expandAccessors)
+            if (needAccessors)
             {
                 switch (current)
                 {
                     case IPropertySymbol prop:
-                        EnqueueSymbol(prop.GetMethod);
-                        EnqueueSymbol(prop.SetMethod);
+                        EnqueueSymbol(prop.GetMethod, strong, depth + 1);
+                        EnqueueSymbol(prop.SetMethod, strong, depth + 1);
                         break;
                     case IEventSymbol ev:
-                        EnqueueSymbol(ev.AddMethod);
-                        EnqueueSymbol(ev.RemoveMethod);
+                        EnqueueSymbol(ev.AddMethod, strong, depth + 1);
+                        EnqueueSymbol(ev.RemoveMethod, strong, depth + 1);
                         break;
                 }
             }
         }
+
+        foreach (var (productionId, witness) in productionWitnesses
+                     .OrderBy(pair => pair.Value.Depth)
+                     .ThenByDescending(pair => pair.Value.Strong)
+                     .ThenBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            edges.Add(context.MakeEdge(productionId, testMethodId, nameof(EdgeKind.TestedBy),
+                witness.Strong ? Provenance.FrameworkDerived : Provenance.Convention, AdapterVersion, location));
+        }
+    }
+
+    private static bool IsStrongEvidence(string? kind, ISymbol target)
+    {
+        if (kind == nameof(EdgeKind.Calls) &&
+            target is IMethodSymbol { MethodKind: MethodKind.Constructor })
+            return false;
+
+        return kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes);
     }
 
     /// <summary>
     ///     A step of one traversal node's body, in the order the walk takes it: either a production
     ///     type to link (<see cref="ProductionId" />) or a test-assembly symbol to visit.
     /// </summary>
-    private readonly record struct TraversalStep(string? ProductionId, ISymbol? Symbol, string? SymbolId, bool ExpandAccessors)
+    private readonly record struct TraversalStep(
+        string? ProductionId,
+        ISymbol? Symbol,
+        string? SymbolId,
+        bool ExpandAccessors,
+        string? EvidenceKind,
+        bool StrongEvidence)
     {
-        internal static TraversalStep Emit(string productionId) => new(productionId, null, null, false);
-        internal static TraversalStep Visit(ISymbol symbol, string id, bool expandAccessors) => new(null, symbol, id, expandAccessors);
+        internal static TraversalStep Emit(string productionId, string? evidenceKind, bool strongEvidence) =>
+            new(productionId, null, null, false, evidenceKind, strongEvidence);
+        internal static TraversalStep Visit(
+            ISymbol symbol, string id, bool expandAccessors, string? evidenceKind, bool strongEvidence) =>
+            new(null, symbol, id, expandAccessors, evidenceKind, strongEvidence);
     }
 
     /// <summary>
@@ -503,10 +609,11 @@ public sealed class TestAdapter : IFrameworkAdapter
     /// </summary>
     private sealed class TraversalCache(
         AdapterExtractionContext context,
+        Func<ISymbol, string?> getSymbolId,
+        IReadOnlySet<AssemblyIdentity> testAssemblyIdentities,
         Func<ISymbol, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
         INamedTypeSymbol? factoryDefinition)
     {
-        private readonly IAssemblySymbol _testAssembly = context.Compilation.Assembly;
         private readonly Dictionary<ISymbol, string?> _ids = new(SymbolEqualityComparer.Default);
 
         // Keyed by node ID, as the body targets are: the first symbol seen for an ID defines its body.
@@ -516,7 +623,7 @@ public sealed class TestAdapter : IFrameworkAdapter
         {
             if (!_ids.TryGetValue(symbol, out var id))
             {
-                id = context.MakeSymbolId(symbol);
+                id = getSymbolId(symbol);
                 _ids[symbol] = id;
             }
 
@@ -525,7 +632,7 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         internal bool IsInTestAssembly(ISymbol symbol)
         {
-            return SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _testAssembly);
+            return symbol.ContainingAssembly is { } assembly && testAssemblyIdentities.Contains(assembly.Identity);
         }
 
         /// <summary>The ID of a production type that a test links to, or null when it links to no edge.</summary>
@@ -556,11 +663,12 @@ public sealed class TestAdapter : IFrameworkAdapter
                     _ => targetSymbol.ContainingType
                 };
                 if (StartedEntryPointId(reachedType) is { } entryPointId)
-                    steps.Add(TraversalStep.Emit(entryPointId));
+                    steps.Add(TraversalStep.Emit(entryPointId, kind, strongEvidence: true));
 
+                var strongEvidence = IsStrongEvidence(kind, targetSymbol);
                 if (IsInTestAssembly(targetSymbol))
                 {
-                    AddVisit(steps, targetSymbol.OriginalDefinition, expandAccessors: true);
+                    AddVisit(steps, targetSymbol.OriginalDefinition, expandAccessors: true, kind, strongEvidence);
                     if (kind == nameof(EdgeKind.Constructs) && targetSymbol is INamedTypeSymbol constructedType)
                     {
                         for (var cur = constructedType; cur != null && IsInTestAssembly(cur); cur = cur.BaseType)
@@ -568,14 +676,15 @@ public sealed class TestAdapter : IFrameworkAdapter
                             foreach (var member in cur.GetMembers())
                             {
                                 if (member is (IFieldSymbol or IPropertySymbol) && !member.IsStatic)
-                                    AddVisit(steps, member, expandAccessors: false);
+                                    AddVisit(steps, member, expandAccessors: false,
+                                        kind: nameof(EdgeKind.Constructs), strongEvidence: false);
                             }
                         }
                     }
                 }
                 else if (reachedType != null && ProductionId(reachedType.OriginalDefinition) is { } productionId)
                 {
-                    steps.Add(TraversalStep.Emit(productionId));
+                    steps.Add(TraversalStep.Emit(productionId, kind, strongEvidence));
                 }
             }
 
@@ -584,10 +693,23 @@ public sealed class TestAdapter : IFrameworkAdapter
             return cached;
         }
 
-        private void AddVisit(List<TraversalStep> steps, ISymbol symbol, bool expandAccessors)
+        private void AddVisit(
+            List<TraversalStep> steps, ISymbol symbol, bool expandAccessors, string? kind, bool strongEvidence)
         {
             if (Id(symbol) is { } id)
-                steps.Add(TraversalStep.Visit(symbol, id, expandAccessors));
+                steps.Add(TraversalStep.Visit(symbol, id, expandAccessors, kind, strongEvidence));
         }
+    }
+
+    private sealed class CompilationReader
+    {
+        internal CompilationReader(ProjectExtractionInputs inputs)
+        {
+            Context = new MemberEdgeExtractionContext(inputs);
+            Extractor = new OperationShapeExtractor(Context);
+        }
+
+        internal MemberEdgeExtractionContext Context { get; }
+        internal OperationShapeExtractor Extractor { get; }
     }
 }

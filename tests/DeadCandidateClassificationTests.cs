@@ -49,6 +49,32 @@ public sealed class DeadCandidateClassificationTests
     }
 
     [Fact]
+    public void ClassifyCandidate_ConventionTestedBy_IsFrameworkConvention()
+    {
+        var cand = MakeFacts("Private");
+        var decl = MakeDecl();
+        var incoming = new List<EdgeRecord>
+        {
+            new()
+            {
+                SourceSymbolId = "prod", TargetSymbolId = "sym",
+                Kind = nameof(EdgeKind.TestedBy), Provenance = Provenance.Convention
+            }
+        };
+
+        var verdict = DeadCandidateStore.ClassifyCandidate(
+            cand, decl, incoming, false, false, false,
+            overlapsBinding: false, bindingRecords: [], projectFacts: null!,
+            factsById: [], subtreeByType: [], conventions: new());
+
+        Assert.NotNull(verdict);
+        Assert.Equal(DeadCandidateStatus.UncertainDead, verdict.Status);
+        Assert.Equal(DeadCandidateReason.FrameworkConvention, verdict.Reason);
+        Assert.Contains(Provenance.FrameworkDerived, DeadCandidateLiveness.StrongProvenance);
+        Assert.DoesNotContain(Provenance.Convention, DeadCandidateLiveness.StrongProvenance);
+    }
+
+    [Fact]
     public void GetDeadCandidatesPage_ZeroLimit_ThrowsArgumentOutOfRange()
     {
         using var conn = new SqliteConnection("Data Source=:memory:");

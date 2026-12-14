@@ -57,18 +57,23 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
         var testedBy = gate.Results
             .SelectMany(result => result.Edges)
             .Where(edge => edge.Kind == nameof(EdgeKind.TestedBy))
-            .Select(edge => (Production: edge.SourceSymbolId.Split('|')[0], Test: edge.TargetSymbolId.Split('|')[0]))
+            .Select(edge => (
+                Production: edge.SourceSymbolId.Split('|')[0],
+                Test: edge.TargetSymbolId.Split('|')[0],
+                edge.Provenance))
             .Order()
             .ToList();
 
         Assert.Equal(
             [
-                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.Add"),
-                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddFromData(System.Object)"),
-                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddSlow"),
-                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddViaHelper"),
-                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.Setup.Nested.NamespaceTests.Runs"),
-                ("T:ExtractorGate.App.ItemsController", "M:ExtractorGate.Tests.AppFactoryTests.Starts")
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.Add", Provenance.FrameworkDerived),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddFromData(System.Object)", Provenance.Convention),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddSlow", Provenance.FrameworkDerived),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.CalculatorTests.AddViaHelper", Provenance.FrameworkDerived),
+                ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.Setup.Nested.NamespaceTests.Runs", Provenance.Convention),
+                ("T:ExtractorGate.App.ItemsController", "M:ExtractorGate.Tests.AppFactoryTests.Starts", Provenance.FrameworkDerived),
+                ("T:ExtractorGate.App.MethodGroupTarget", "M:ExtractorGate.Tests.MethodGroupTests.Direct", Provenance.Convention),
+                ("T:ExtractorGate.App.MethodGroupTarget", "M:ExtractorGate.Tests.MethodGroupTests.ViaHelper", Provenance.Convention)
             ],
             testedBy);
     }
