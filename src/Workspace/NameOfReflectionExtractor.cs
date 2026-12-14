@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Workspace;
@@ -12,7 +13,7 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
 
         foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
-            if (!IsNameOfInvocation(invocation))
+            if (!IsNameOfInvocation(invocation, semanticModel))
                 continue;
 
             EmitNameOfEdge(invocation, semanticModel, edges);
@@ -21,11 +22,16 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
         return edges;
     }
 
-    private static bool IsNameOfInvocation(InvocationExpressionSyntax invocation)
+    private static bool HasNameOfSyntax(InvocationExpressionSyntax invocation)
     {
         return invocation.Expression is IdentifierNameSyntax identifier
                && identifier.Identifier.Text.Equals("nameof", StringComparison.Ordinal)
                && invocation.ArgumentList.Arguments.Count == 1;
+    }
+
+    internal static bool IsNameOfInvocation(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    {
+        return HasNameOfSyntax(invocation) && semanticModel.GetOperation(invocation) is INameOfOperation;
     }
 
     /// <summary>
@@ -33,9 +39,35 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
     ///     <c>nameof</c> is a compile-time name, not a read or a write, so every
     ///     Reads/Writes producer skips it; this extractor records the names instead.
     /// </summary>
-    internal static bool IsInsideNameOf(SyntaxNode node)
+    internal static bool IsInsideNameOf(
+        SyntaxNode node,
+        SemanticModel semanticModel,
+        Dictionary<InvocationExpressionSyntax, bool>? cache = null)
     {
-        return node.Ancestors().OfType<InvocationExpressionSyntax>().Any(IsNameOfInvocation);
+        foreach (var invocation in node.Ancestors().OfType<InvocationExpressionSyntax>())
+        {
+            if (!HasNameOfSyntax(invocation))
+                continue;
+
+            bool isNameOf;
+            if (cache != null)
+            {
+                if (!cache.TryGetValue(invocation, out isNameOf))
+                {
+                    isNameOf = semanticModel.GetOperation(invocation) is INameOfOperation;
+                    cache.Add(invocation, isNameOf);
+                }
+            }
+            else
+            {
+                isNameOf = semanticModel.GetOperation(invocation) is INameOfOperation;
+            }
+
+            if (isNameOf)
+                return true;
+        }
+
+        return false;
     }
 
     private void EmitNameOfEdge(InvocationExpressionSyntax invocation, SemanticModel semanticModel, List<EdgeRecord> edges)

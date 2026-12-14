@@ -1365,6 +1365,28 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
     }
 
     [Fact]
+    public async Task NameOfUserMethod_DoesNotSuppressTheFieldReadOrAddCompilerEvidence()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                namespace N;
+                                                public class Shadow
+                                                {
+                                                    private readonly int field = 1;
+                                                    private string nameof(int x) => "";
+                                                    public string Use() => nameof(field);
+                                                }
+                                                """));
+
+        var useId = extraction.ResolveId("global::N.Shadow.Use");
+        var edges = extraction.Result.Edges.Where(edge => edge.SourceSymbolId == useId).ToList();
+        var call = Assert.Single(edges, edge => edge.Kind == "Calls");
+        Assert.Equal("M:N.Shadow.nameof(System.Int32)", call.TargetSymbolId[..call.TargetSymbolId.IndexOf('|', StringComparison.Ordinal)]);
+        var read = Assert.Single(edges, edge => edge.Kind == "Reads");
+        Assert.Equal("F:N.Shadow.field", read.TargetSymbolId[..read.TargetSymbolId.IndexOf('|', StringComparison.Ordinal)]);
+        Assert.DoesNotContain(edges, edge => edge.Kind == "ReflectionMemberRef");
+    }
+
+    [Fact]
     public async Task NameOfChain_RecordsEveryNamedSymbolAsReflectionMemberRef()
     {
         var extraction = await ExtractAsync(One("""

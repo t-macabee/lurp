@@ -126,7 +126,8 @@ public sealed class ReverseEdgeClosureSourcePathTests : IntegrationTestBase
             ["A.cs"] = $"namespace {Project}; public class FileA {{ }}",
             ["B.cs"] = $"namespace {Project}; public class FileB {{ }}",
             ["C.cs"] = $"namespace {Project}; public class FileC {{ }}",
-            ["D.cs"] = $"namespace {Project}; public class FileD {{ }}"
+            ["OtherTarget.cs"] = $"namespace {Project}; public class OtherTarget {{ public void Hit() {{ }} }}",
+            ["D.cs"] = $"namespace {Project}; public class FileD {{ public void Call(OtherTarget t) => t.Hit(); }}"
         };
         var snapshot = await IndexFullAsync(Project, files);
         var target = ResolveSymbolId(snapshot, $"global::{Project}.Target.Hit");
@@ -180,6 +181,7 @@ public sealed class ReverseEdgeClosureSourcePathTests : IntegrationTestBase
         Assert.Equal(
             new[] { pathA, pathB, pathC }.Select(path => (caller, (string?)path)),
             pairs);
+        Assert.DoesNotContain(pairs, pair => pair.SourceDocumentPath == RelativePath("D.cs"));
 
         var projectDocuments = new Dictionary<string, IReadOnlyList<string>>
         {

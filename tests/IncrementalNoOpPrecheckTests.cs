@@ -607,24 +607,43 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task StaleExtractorVersion_DoesNotSkipWorkspaceLoad()
+    public async Task StaleProducerExtractorVersion_RebuildsAndConvergesWithCleanBuild()
     {
         Seed();
-        await RunFullIndexAsync(DbPath);
+        var originalId = await RunFullIndexAsync(DbPath);
 
         using (var connection = new SqliteConnection($"Data Source={DbPath}"))
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE edges SET extractor_version = 'reflection-v1';";
+            command.CommandText = "UPDATE edges SET extractor_version = 'declares-v1' WHERE extractor_version = 'declares-v3';";
             Assert.True(command.ExecuteNonQuery() > 0);
         }
 
-        var output = await RunIncrementalAsync();
+        using (var store = OpenStore(DbPath))
+        {
+            Assert.Equal(VersionConstants.ExtractorVersion, store.LoadSnapshotMetadata(originalId)!.ExtractorVersion);
+            Assert.True(store.HasStaleExtractorVersions(originalId));
+        }
 
+        var (rebuiltId, output) = await base.RunIndexAsync("incremental");
         Assert.DoesNotContain("Workspace load skipped", output);
+        Assert.Contains("Loading solution...", output);
         Assert.Contains("Full rebuild required", output);
         Assert.DoesNotContain("Full rebuild required: Full rebuild required:", output);
+        var freshDb = Path.Combine(TestDir, "fresh-stale-producer.db");
+        var freshId = await RunFullIndexAsync(freshDb);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, rebuiltId, freshDb, freshId);
+        using (var store = OpenStore(DbPath))
+        {
+            Assert.False(store.HasStaleExtractorVersions(rebuiltId));
+            Assert.Equal(VersionConstants.ExtractorVersion, store.LoadSnapshotMetadata(rebuiltId)!.ExtractorVersion);
+            Assert.DoesNotContain(store.GetEdges(rebuiltId), edge => edge.ExtractorVersion == "declares-v1");
+        }
+
+        var (reusedId, reusedOutput) = await base.RunIndexAsync("incremental");
+        Assert.Equal(rebuiltId, reusedId);
+        Assert.Contains("Workspace load skipped", reusedOutput);
     }
 
     [Fact]

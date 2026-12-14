@@ -174,7 +174,10 @@ public static class WorkspaceFreshness
         var membershipMismatches = CheckProjectDocumentMembership(current, stored).ToList();
         if (stored.ConfigurationHash != null && stored.ExcludedDocumentsFingerprints.Values.All(x => x != null) && current.ExcludedDocumentsFingerprints.Values.All(x => x != null) &&
             string.Equals(stored.ConfigurationHash, SnapshotIdentity.CreateConfigurationHash(current, skipAdapters, skipAnalyzers), StringComparison.Ordinal))
+        {
+            membershipMismatches.AddRange(CheckExtractorVersion(current, stored));
             return membershipMismatches;
+        }
 
         var mismatches = new List<SnapshotMismatch>();
         mismatches.AddRange(CheckWorkspaceIdentity(current, stored));

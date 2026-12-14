@@ -70,6 +70,7 @@ public sealed class ReverseEdgeClosureQueryPlanTests : IntegrationTestBase
         var edgePlan = QueryPlanFixture.Explain(connection, EdgeOperationsStore.IncomingEdgeSourcesSql, parameters);
         Assert.Equal(2, edgePlan.Count(detail =>
             detail.Contains("USING INDEX idx_edges_snapshot_target", StringComparison.Ordinal)));
+        Assert.DoesNotContain(edgePlan, detail => detail.Contains("USE TEMP B-TREE FOR DISTINCT", StringComparison.Ordinal));
         Assert.Contains(edgePlan, detail =>
             detail.StartsWith("SEARCH edges USING INDEX idx_edges_snapshot_target (snapshot_id=? AND target_symbol_id=?)", StringComparison.Ordinal));
         Assert.Contains(edgePlan, detail =>

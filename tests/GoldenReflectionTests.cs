@@ -2,6 +2,7 @@ using Lurp.Storage;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Lurp.Tests;
 
@@ -103,6 +104,21 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
         }
 
         throw new InvalidOperationException($"No nameof({argumentText}) in the probe source.");
+    }
+
+    private static (SymbolInfo Info, IOperation? Operation) InvocationBinding(string source, string invocationText)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+            .Split(Path.PathSeparator)
+            .Where(static path => !string.IsNullOrEmpty(path))
+            .Select(static path => (MetadataReference)MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create("InvocationProbe", [tree], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(node => node.ToString().Equals(invocationText, StringComparison.Ordinal));
+        return (model.GetSymbolInfo(invocation), model.GetOperation(invocation));
     }
 
     private static List<EdgeRecord> MemberRefsFrom(Extraction extraction, string sourceFqn)
@@ -257,6 +273,9 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
         Assert.Equal(
             ["F:N.C._holder", "M:N.Target.Process(System.Int32)", "M:N.Target.Process(System.String)"],
             edges.Select(e => DocIdOf(e.TargetSymbolId)).OrderBy(docId => docId, StringComparer.Ordinal).ToList());
+        var useId = extraction.ResolveId("global::N.C.Use");
+        Assert.DoesNotContain(extraction.Result.Edges,
+            edge => edge.SourceSymbolId == useId && edge.Kind is "Reads" or "Writes");
     }
 
     [Fact]
@@ -1696,5 +1715,159 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
                 ((int?)7, (int?)8, (int?)7, (int?)26)
             ],
             sites);
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_UserCallNamedNameof_IsNotANameOfOperator()
+    {
+        const string source = """
+                              namespace N;
+                              public class Shadow
+                              {
+                                  private readonly int field = 1;
+                                  private string nameof(int x) => "";
+                                  public string Use() => nameof(field);
+                              }
+                              """;
+
+        var binding = InvocationBinding(source, "nameof(field)");
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(binding.Info.Symbol);
+        Assert.Equal("nameof", method.Name);
+        Assert.Equal(OperationKind.Invocation, binding.Operation?.Kind);
+
+        var extraction = await ExtractAsync(One(source));
+        var useId = extraction.ResolveId("global::N.Shadow.Use");
+        var edges = extraction.Result.Edges.Where(edge => edge.SourceSymbolId == useId).ToList();
+        var call = Assert.Single(edges, edge => edge.Kind == "Calls");
+        Assert.Equal("M:N.Shadow.nameof(System.Int32)", DocIdOf(call.TargetSymbolId));
+        var read = Assert.Single(edges, edge => edge.Kind == "Reads");
+        Assert.Equal("F:N.Shadow.field", DocIdOf(read.TargetSymbolId));
+        Assert.DoesNotContain(edges, edge => edge.Kind == "ReflectionMemberRef");
+    }
+
+    [Fact]
+    public async Task MvcActionName_AmbientCallInPlainControllerScopesToItself()
+    {
+        const string source = """
+                              namespace Microsoft.AspNetCore.Mvc
+                              {
+                                  public interface IUrlHelper { }
+                                  public static class UrlHelperExtensions
+                                  {
+                                      public static string Action(this IUrlHelper helper, string action) => "";
+                                  }
+                              }
+                              namespace N
+                              {
+                                  using Microsoft.AspNetCore.Mvc;
+                                  public class AmbientController
+                                  {
+                                      public void List() { }
+                                      public string Use(IUrlHelper url) => url.Action("List");
+                                  }
+                                  public class StoreController { public void List() { } }
+                                  public class OtherController { public void List() { } }
+                              }
+                              """;
+
+        var extraction = await ExtractAsync(One(source));
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.AmbientController.Use", "global::N.AmbientController.List"));
+    }
+
+    [Fact]
+    public async Task MvcActionName_AbstractControllerContextSelectsEligibleControllersOnly()
+    {
+        const string source = """
+                              namespace Microsoft.AspNetCore.Mvc
+                              {
+                                  public class ControllerBase
+                                  {
+                                      public void RedirectToAction(string actionName) { }
+                                  }
+                                  public class NonControllerAttribute : System.Attribute { }
+                              }
+                              namespace N
+                              {
+                                  using Microsoft.AspNetCore.Mvc;
+                                  public abstract class ParentController : ControllerBase
+                                  {
+                                      public void Back() => RedirectToAction("Open");
+                                  }
+                                  public class GoodController : ParentController
+                                  {
+                                      public void Open() { }
+                                  }
+                                  [NonController]
+                                  public class BadController : ParentController
+                                  {
+                                      public void Open() { }
+                                  }
+                                  public class UnrelatedController : ControllerBase
+                                  {
+                                      public void Open() { }
+                                  }
+                              }
+                              """;
+
+        var extraction = await ExtractAsync(One(source));
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.ParentController.Back", "global::N.GoodController.Open"));
+    }
+
+    [Fact]
+    public async Task MvcActionName_HiddenLocalMethodsAreNotTheMvcApi()
+    {
+        const string source = """
+                              namespace Microsoft.AspNetCore.Mvc
+                              {
+                                  public class ControllerBase
+                                  {
+                                      public virtual void RedirectToAction(string actionName, string controllerName) { }
+                                      public virtual void CreatedAtAction(string actionName, string controllerName) { }
+                                      public virtual void AcceptedAtAction(string actionName, string controllerName) { }
+                                  }
+                              }
+                              namespace N
+                              {
+                                  using Microsoft.AspNetCore.Mvc;
+                                  public class HidingController : ControllerBase
+                                  {
+                                      public new string RedirectToAction(string actionName, string controllerName) => "";
+                                      public new string CreatedAtAction(string actionName, string controllerName) => "";
+                                      public new string AcceptedAtAction(string actionName, string controllerName) => "";
+                                      public string ShadowRedirect() => RedirectToAction("List", "Store");
+                                      public string ShadowCreated() => CreatedAtAction("List", "Store");
+                                      public string ShadowAccepted() => AcceptedAtAction("List", "Store");
+                                  }
+                                  public class InheritedCaller : ControllerBase
+                                  {
+                                      public void InheritedRedirect() => RedirectToAction("List", "Store");
+                                      public void InheritedCreated() => CreatedAtAction("List", "Store");
+                                      public void InheritedAccepted() => AcceptedAtAction("List", "Store");
+                                  }
+                                  public class OverrideController : ControllerBase
+                                  {
+                                      public override void RedirectToAction(string actionName, string controllerName) { }
+                                      public void OverrideCall() => RedirectToAction("List", "Store");
+                                  }
+                                  public class StoreController { public void List() { } }
+                              }
+                              """;
+
+        var extraction = await ExtractAsync(One(source));
+        extraction.AssertEdgeSet("Calls",
+            ("global::N.HidingController.ShadowRedirect", "global::N.HidingController.RedirectToAction"),
+            ("global::N.HidingController.ShadowCreated", "global::N.HidingController.CreatedAtAction"),
+            ("global::N.HidingController.ShadowAccepted", "global::N.HidingController.AcceptedAtAction"),
+            ("global::N.InheritedCaller.InheritedRedirect", "global::Microsoft.AspNetCore.Mvc.ControllerBase.RedirectToAction"),
+            ("global::N.InheritedCaller.InheritedCreated", "global::Microsoft.AspNetCore.Mvc.ControllerBase.CreatedAtAction"),
+            ("global::N.InheritedCaller.InheritedAccepted", "global::Microsoft.AspNetCore.Mvc.ControllerBase.AcceptedAtAction"),
+            ("global::N.OverrideController.OverrideCall", "global::N.OverrideController.RedirectToAction"));
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.InheritedCaller.InheritedRedirect", "global::N.StoreController.List"),
+            ("global::N.InheritedCaller.InheritedCreated", "global::N.StoreController.List"),
+            ("global::N.InheritedCaller.InheritedAccepted", "global::N.StoreController.List"),
+            ("global::N.OverrideController.OverrideCall", "global::N.StoreController.List"));
     }
 }

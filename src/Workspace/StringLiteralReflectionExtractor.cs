@@ -112,7 +112,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
             var scope = call.KnownType is null ? NameScope.Global : call.DeclaredOnly ? NameScope.Declared : call.Sink.Scope;
             binding = new LiteralBinding(call.Sink.TargetKind, scope,
-                call.KnownType is null ? [] : [call.KnownType], ControllersOnly: false, call.IgnoreCase);
+                call.KnownType is null ? [] : [call.KnownType], call.IgnoreCase);
             return true;
         }
 
@@ -248,20 +248,28 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         if (controller.HasValue && controller.Value is { Length: > 0 } controllerName)
         {
             binding = new LiteralBinding(NameTargetKind.Method, NameScope.Hierarchy,
-                ControllersNamed(controllerName), ControllersOnly: true, IgnoreCase: false);
+                ControllersNamed(controllerName), IgnoreCase: false);
             return true;
         }
 
-        if (controller.HasValue && CurrentController(invocation, semanticModel) is { } current)
-        {
-            binding = new LiteralBinding(NameTargetKind.Method, NameScope.HierarchyAndDerived,
-                [current], ControllersOnly: true, IgnoreCase: false);
-            return true;
-        }
-
+        var scopeTypes = controller.HasValue ? AmbientControllers(invocation, semanticModel) : AllControllers();
         binding = new LiteralBinding(NameTargetKind.Method, NameScope.Hierarchy,
-            AllControllers(), ControllersOnly: true, IgnoreCase: false);
+            scopeTypes, IgnoreCase: false);
         return true;
+    }
+
+    private INamedTypeSymbol[] AmbientControllers(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    {
+        var current = CurrentControllerContext(invocation, semanticModel);
+        if (current is null)
+            return AllControllers();
+
+        if (FrameworkTypes.IsMvcController(current))
+            return [current];
+
+        return AllControllers()
+            .Where(type => SelfAndBaseTypes(type).Any(scope => SameType(scope, current)))
+            .ToArray();
     }
 
     private INamedTypeSymbol[] AllControllers()
@@ -292,18 +300,25 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     }
 
     /// <summary>
-    ///     Returns the controller type for the call. A receiver typed as a framework controller
+    ///     Returns the controller context for the call. A receiver typed as a framework controller
     ///     base leaves the controller unknown. Implicit, this, and base calls use the enclosing type.
     /// </summary>
-    private INamedTypeSymbol? CurrentController(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    private INamedTypeSymbol? CurrentControllerContext(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
     {
         if (invocation.Expression is MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
-            && semanticModel.GetTypeInfo(access.Expression).Type is INamedTypeSymbol receiver
-            && IsControllerType(receiver))
-            return IsFrameworkControllerBase(receiver) ? null : receiver;
+            && semanticModel.GetTypeInfo(access.Expression).Type is INamedTypeSymbol receiver)
+        {
+            if (IsFrameworkControllerBase(receiver))
+                return null;
+            if (FrameworkTypes.IsMvcController(receiver) || IsControllerType(receiver))
+                return receiver;
+        }
 
         var containingType = OwnerType(context.OwnerOf(invocation));
-        return IsControllerType(containingType) ? containingType : null;
+        return containingType is not null &&
+               (FrameworkTypes.IsMvcController(containingType) || IsControllerType(containingType))
+            ? containingType
+            : null;
     }
 
     /// <summary>
@@ -334,7 +349,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     private static bool IsMvcActionNameMethod(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel semanticModel)
     {
-        if (MvcActionMethods.Contains(method.Name) && IsControllerType(method.ContainingType))
+        if (IsMvcControllerActionApi(method))
             return true;
 
         if (method.Name == "Action" && IsUrlHelperReceiver(invocation, semanticModel))
@@ -342,6 +357,22 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
         if (method.Name == "ActionLink" && IsHtmlHelperReceiver(invocation, method, semanticModel))
             return true;
+
+        return false;
+    }
+
+    private static bool IsMvcControllerActionApi(IMethodSymbol method)
+    {
+        for (var current = method; current is not null; current = current.OverriddenMethod)
+        {
+            var definition = current.OriginalDefinition;
+            if (!MvcActionMethods.Contains(definition.Name))
+                continue;
+
+            var containingType = definition.ContainingType?.ToDisplayString();
+            if (containingType is ControllerBaseType or ControllerType)
+                return true;
+        }
 
         return false;
     }
@@ -613,7 +644,6 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         NameTargetKind Kind,
         NameScope Scope,
         IReadOnlyList<INamedTypeSymbol> ScopeTypes,
-        bool ControllersOnly,
         bool IgnoreCase)
     {
         /// <summary>
@@ -622,6 +652,6 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         ///     PropertyChanged).
         /// </summary>
         internal static LiteralBinding InTypeHierarchy(NameTargetKind kind, params INamedTypeSymbol[] types) =>
-            new(kind, types.Length == 0 ? NameScope.Global : NameScope.Hierarchy, types, ControllersOnly: false, IgnoreCase: false);
+            new(kind, types.Length == 0 ? NameScope.Global : NameScope.Hierarchy, types, IgnoreCase: false);
     }
 }

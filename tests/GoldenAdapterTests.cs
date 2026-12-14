@@ -2431,6 +2431,255 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task TestAdapter_AccessorDirectionUsesOnlyTheSelectedAccessor()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                             namespace App;
+                             public static class ReadOnlyTarget { public static int Run() => 0; }
+                             public static class WriteOnlyTarget { public static int Run() => 0; }
+                             public static class AddTarget { public static void Run() { } }
+                             public static class RemoveTarget { public static void Run() { } }
+                             """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using System;
+                           using Xunit;
+                           using App;
+
+                           namespace App.Tests;
+
+                           public class AccessorHost
+                           {
+                               public int P
+                               {
+                                   get => ReadOnlyTarget.Run();
+                                   set => WriteOnlyTarget.Run();
+                               }
+
+                               public event Action Changed
+                               {
+                                   add => AddTarget.Run();
+                                   remove => RemoveTarget.Run();
+                               }
+                           }
+
+                           public class AccessorTests
+                           {
+                               private readonly AccessorHost _host = new();
+
+                               [Fact] public void Getter() { _ = _host.P; }
+                               [Fact] public void Setter() { _host.P = 1; }
+                               [Fact] public void Increment() { _host.P++; }
+                               [Fact] public void Subscribe() { _host.Changed += Handler; }
+                               [Fact] public void Unsubscribe() { _host.Changed -= Handler; }
+                               private static void Handler() { }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshotId, $"global::{name}");
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(snapshotId, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Provenance))
+            .Order()
+            .ToList();
+
+        var expected = new (string Source, string Target, string Provenance)[]
+            {
+                (Id("App.ReadOnlyTarget"), Id("App.Tests.AccessorTests.Getter"), Provenance.FrameworkDerived),
+                (Id("App.WriteOnlyTarget"), Id("App.Tests.AccessorTests.Setter"), Provenance.FrameworkDerived),
+                (Id("App.ReadOnlyTarget"), Id("App.Tests.AccessorTests.Increment"), Provenance.FrameworkDerived),
+                (Id("App.WriteOnlyTarget"), Id("App.Tests.AccessorTests.Increment"), Provenance.FrameworkDerived),
+                (Id("App.AddTarget"), Id("App.Tests.AccessorTests.Subscribe"), Provenance.FrameworkDerived),
+                (Id("App.RemoveTarget"), Id("App.Tests.AccessorTests.Unsubscribe"), Provenance.FrameworkDerived)
+            }
+            .Order()
+            .ToList();
+        Assert.Equal(expected, testedBy);
+    }
+
+    [Fact]
+    public async Task TestAdapter_AccessorTraversalHandlesRecursionSharedHelpersAndGradeUpgrades()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                             namespace App;
+                             public static class ReadTarget { public static int Run() => 0; }
+                             public static class WriteTarget { public static int Run() => 0; }
+                             public static class SharedTarget { public static void Run() { } }
+                             """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using Xunit;
+                           using App;
+
+                           namespace App.Tests;
+
+                           public static class Shared
+                           {
+                               public static bool Touch()
+                               {
+                                   SharedTarget.Run();
+                                   return true;
+                               }
+                           }
+
+                           public class Host
+                           {
+                               public int P
+                               {
+                                   get => Shared.Touch() ? ReadTarget.Run() : P;
+                                   set => WriteTarget.Run();
+                               }
+                           }
+
+                           public class RecursiveAndHelper
+                           {
+                               private readonly Host _host = new();
+                               [Fact] public void Getter() { _ = _host.P; }
+                           }
+
+                           public class WeakReaderThenStrongWriter
+                           {
+                               private readonly Host _host = new();
+                               public WeakReaderThenStrongWriter() { _ = _host.P; }
+                               [Fact] public void Run() { _host.P = 1; }
+                           }
+
+                           public class WeakWriterThenStrongReader
+                           {
+                               private readonly Host _host = new();
+                               public WeakWriterThenStrongReader() { _host.P = 1; }
+                               [Fact] public void Run() { _ = _host.P; }
+                           }
+
+                           public class WeakThenStrongSameAccessor
+                           {
+                               private readonly Host _host = new();
+                               public WeakThenStrongSameAccessor() { _ = _host.P; }
+                               [Fact] public void Run() { _ = _host.P; }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshotId, $"global::{name}");
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(snapshotId, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Provenance))
+            .Order()
+            .ToList();
+
+        var expected = new (string Source, string Target, string Provenance)[]
+            {
+                (Id("App.ReadTarget"), Id("App.Tests.RecursiveAndHelper.Getter"), Provenance.FrameworkDerived),
+                (Id("App.SharedTarget"), Id("App.Tests.RecursiveAndHelper.Getter"), Provenance.FrameworkDerived),
+                (Id("App.ReadTarget"), Id("App.Tests.WeakReaderThenStrongWriter.Run"), Provenance.Convention),
+                (Id("App.SharedTarget"), Id("App.Tests.WeakReaderThenStrongWriter.Run"), Provenance.Convention),
+                (Id("App.WriteTarget"), Id("App.Tests.WeakReaderThenStrongWriter.Run"), Provenance.FrameworkDerived),
+                (Id("App.WriteTarget"), Id("App.Tests.WeakWriterThenStrongReader.Run"), Provenance.Convention),
+                (Id("App.ReadTarget"), Id("App.Tests.WeakWriterThenStrongReader.Run"), Provenance.FrameworkDerived),
+                (Id("App.SharedTarget"), Id("App.Tests.WeakWriterThenStrongReader.Run"), Provenance.FrameworkDerived),
+                (Id("App.ReadTarget"), Id("App.Tests.WeakThenStrongSameAccessor.Run"), Provenance.FrameworkDerived),
+                (Id("App.SharedTarget"), Id("App.Tests.WeakThenStrongSameAccessor.Run"), Provenance.FrameworkDerived)
+            }
+            .Order()
+            .ToList();
+        Assert.Equal(expected, testedBy);
+    }
+
+    [Fact]
+    public async Task TestAdapter_ChangingATestFromReadToWriteReplacesTheStrongGetterLink()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                             namespace App;
+                             public static class ReadOnlyTarget { public static int Run() => 0; }
+                             public static class WriteOnlyTarget { public static int Run() => 0; }
+                             """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using Xunit;
+                           using App;
+
+                           namespace App.Tests;
+
+                           public class Host
+                           {
+                               public int P
+                               {
+                                   get => ReadOnlyTarget.Run();
+                                   set => WriteOnlyTarget.Run();
+                               }
+                           }
+
+                           public class PropertyTests
+                           {
+                               private readonly Host _host = new();
+                               [Fact] public void Run() { _ = _host.P; }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var runId = ResolveSymbolId(snapshot, "global::App.Tests.PropertyTests.Run");
+        var readId = ResolveSymbolId(snapshot, "global::App.ReadOnlyTarget");
+        var writeId = ResolveSymbolId(snapshot, "global::App.WriteOnlyTarget");
+        var strong = QueryEdges(snapshot, "TestedBy", Provenance.FrameworkDerived)
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId))
+            .Order()
+            .ToList();
+        Assert.Equal([(readId, runId)], strong);
+
+        WriteFile("App.Tests", "Tests.cs", """
+                                         using Xunit;
+                                         using App;
+
+                                         namespace App.Tests;
+
+                                         public class Host
+                                         {
+                                             public int P
+                                             {
+                                                 get => ReadOnlyTarget.Run();
+                                                 set => WriteOnlyTarget.Run();
+                                             }
+                                         }
+
+                                         public class PropertyTests
+                                         {
+                                             private readonly Host _host = new();
+                                             [Fact] public void Run() { _host.P = 1; }
+                                         }
+                                         """);
+        var incremental = await RunIncrementalIndexAsync();
+        var cleanDb = DbPath + ".clean";
+        var clean = await RunFullIndexAsync(cleanDb);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, incremental, cleanDb, clean);
+
+        var updated = QueryEdges(incremental, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(incremental, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId))
+            .Order()
+            .ToList();
+        Assert.Equal([(writeId, runId)], updated);
+    }
+
+    [Fact]
     public async Task TestAdapter_UncalledTestPropertyGetter_DoesNotProduceTestedBy()
     {
         CreateProject("App",

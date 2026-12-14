@@ -35,7 +35,8 @@ namespace Lurp.Workspace;
 /// </summary>
 internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext context) : IMemberEdgeExtractor
 {
-    private Action<string, ISymbol>? _onTarget;
+    private Action<string, ISymbol, AccessorAccess>? _onTarget;
+    private readonly Dictionary<InvocationExpressionSyntax, bool> _nameOfInvocations = new();
 
     List<EdgeRecord> IMemberEdgeExtractor.Extract()
     {
@@ -52,7 +53,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     ///     <paramref name="onTarget" />. The symbol is the constructed symbol of that site (for example
     ///     <c>WebApplicationFactory&lt;Program&gt;</c>), which the target ID does not hold.
     /// </summary>
-    internal void VisitBodyTargets(ISymbol owner, Action<string, ISymbol> onTarget, Action<SyntaxNode>? onBodyRoot)
+    internal void VisitBodyTargets(ISymbol owner, Action<string, ISymbol, AccessorAccess> onTarget, Action<SyntaxNode>? onBodyRoot)
     {
         var edges = new List<EdgeRecord>();
         _onTarget = onTarget;
@@ -130,7 +131,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                 // A binding that failed (missing member, overload resolution failure)
                 // or that binds at run time (dynamic) has no target the graph can name.
                 // A nameof argument is a compile-time name, not a binding.
-                case IInvalidOperation when !NameOfReflectionExtractor.IsInsideNameOf(operation.Syntax):
+                case IInvalidOperation when !NameOfReflectionExtractor.IsInsideNameOf(operation.Syntax, model, _nameOfInvocations):
                 case IDynamicInvocationOperation:
                 case IDynamicIndexerAccessOperation:
                 case IDynamicMemberReferenceOperation when operation.Parent is not IDynamicInvocationOperation:
@@ -166,17 +167,17 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                     break;
 
                 case IPropertyReferenceOperation propertyReference:
-                    AddMemberAccess(owner, ownerId, propertyReference.Property, propertyReference, edges);
+                    AddMemberAccess(owner, ownerId, propertyReference.Property, propertyReference, model, edges);
                     AddStaticReceiverReference(ownerId, operation, propertyReference.Property, model, edges);
                     break;
 
                 case IFieldReferenceOperation fieldReference:
-                    AddMemberAccess(owner, ownerId, fieldReference.Field, fieldReference, edges);
+                    AddMemberAccess(owner, ownerId, fieldReference.Field, fieldReference, model, edges);
                     AddStaticReceiverReference(ownerId, operation, fieldReference.Field, model, edges);
                     break;
 
                 case IEventReferenceOperation eventReference:
-                    AddMemberAccess(owner, ownerId, eventReference.Event, operation, edges);
+                    AddMemberAccess(owner, ownerId, eventReference.Event, operation, model, edges);
                     AddStaticReceiverReference(ownerId, operation, eventReference.Event, model, edges);
                     break;
 
@@ -277,7 +278,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                     AddTypeUses(ownerId, conversion.Type, operation.Syntax, edges);
                     break;
                 case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol indexerProperty }:
-                    AddMemberAccess(owner, ownerId, indexerProperty, operation, edges);
+                    AddMemberAccess(owner, ownerId, indexerProperty, operation, model, edges);
                     break;
             }
         }
@@ -355,14 +356,15 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string kind,
         SyntaxNode? syntax,
         List<EdgeRecord> edges,
-        string? receiverConstraintsJson = null)
+        string? receiverConstraintsJson = null,
+        AccessorAccess accessorAccess = AccessorAccess.None)
     {
         context.RecordFilteredExternal(target, syntax);
         var targetId = context.MakeSymbolId(target);
         if (targetId == null)
             return;
 
-        Emit(edges, ownerId, targetId, kind, syntax, target, receiverConstraintsJson);
+        Emit(edges, ownerId, targetId, kind, syntax, target, receiverConstraintsJson, accessorAccess: accessorAccess);
     }
 
     private void AddInvocationDependencies(
@@ -638,7 +640,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         if (property == null)
             return;
 
-        AddEdge(ownerId, property, nameof(EdgeKind.Reads), syntax, edges);
+        AddEdge(ownerId, property, nameof(EdgeKind.Reads), syntax, edges, accessorAccess: AccessorAccess.Get);
         AddDispatchMarker(ownerId, property, syntax, edges);
     }
 
@@ -647,11 +649,10 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string ownerId,
         ISymbol member,
         IOperation operation,
+        SemanticModel model,
         List<EdgeRecord> edges)
     {
-        // A nameof argument is a compile-time name, not a read
-        // (NameOfReflectionExtractor records it as ReflectionMemberRef).
-        if (NameOfReflectionExtractor.IsInsideNameOf(operation.Syntax))
+        if (NameOfReflectionExtractor.IsInsideNameOf(operation.Syntax, model, _nameOfInvocations))
             return;
 
         context.RecordFilteredExternal(member, operation.Syntax);
@@ -661,9 +662,24 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 
         var (reads, writes) = ClassifyAccess(operation, owner);
         if (reads)
-            Emit(edges, ownerId, targetId, nameof(EdgeKind.Reads), operation.Syntax, member);
+        {
+            var readAccess = member is IPropertySymbol ? AccessorAccess.Get : AccessorAccess.None;
+            Emit(edges, ownerId, targetId, nameof(EdgeKind.Reads), operation.Syntax, member,
+                accessorAccess: readAccess);
+        }
         if (writes)
-            Emit(edges, ownerId, targetId, nameof(EdgeKind.Writes), operation.Syntax, member);
+        {
+            var writeAccess = member switch
+            {
+                IPropertySymbol => AccessorAccess.Set,
+                IEventSymbol when operation.Parent is IEventAssignmentOperation eventAssignment &&
+                    ReferenceEquals(eventAssignment.EventReference, operation) =>
+                    eventAssignment.Adds ? AccessorAccess.Add : AccessorAccess.Remove,
+                _ => AccessorAccess.None
+            };
+            Emit(edges, ownerId, targetId, nameof(EdgeKind.Writes), operation.Syntax, member,
+                accessorAccess: writeAccess);
+        }
         if (RunsAccessor(operation))
             AddDispatchMarker(ownerId, member, operation.Syntax, edges);
     }
@@ -765,7 +781,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 
         var accessSyntax = operation.Syntax is InvocationExpressionSyntax invocation ? invocation.Expression : operation.Syntax;
         if (accessSyntax is not MemberAccessExpressionSyntax memberAccess ||
-            NameOfReflectionExtractor.IsInsideNameOf(memberAccess))
+            NameOfReflectionExtractor.IsInsideNameOf(memberAccess, model, _nameOfInvocations))
             return;
         if (model.GetSymbolInfo(memberAccess.Expression).Symbol is not INamedTypeSymbol receiverType)
             return;
@@ -878,6 +894,16 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     }
 
     internal enum OperationTargetKind { Call, Invocation, Interceptor, MethodGroup, Read }
+
+    [Flags]
+    internal enum AccessorAccess
+    {
+        None = 0,
+        Get = 1,
+        Set = 2,
+        Add = 4,
+        Remove = 8
+    }
 
     internal readonly record struct OperationTarget(ISymbol? Symbol, SyntaxNode Syntax, OperationTargetKind Kind);
 
@@ -1046,11 +1072,12 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         SyntaxNode? syntax,
         ISymbol targetSymbol,
         string? receiverConstraintsJson = null,
-        string provenance = Provenance.CompilerProved)
+        string provenance = Provenance.CompilerProved,
+        AccessorAccess accessorAccess = AccessorAccess.None)
     {
         if (_onTarget != null)
         {
-            _onTarget(kind, targetSymbol);
+            _onTarget(kind, targetSymbol, accessorAccess);
             return;
         }
 

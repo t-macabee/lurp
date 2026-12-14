@@ -557,12 +557,12 @@ internal sealed class EdgeOperationsStore
     ///     snapshot.
     /// </summary>
     internal const string IncomingEdgeSourcesSql = """
-        SELECT DISTINCT source_symbol_id, source_document_path
+        SELECT source_symbol_id, source_document_path
         FROM edges INDEXED BY idx_edges_snapshot_target
         WHERE snapshot_id = @snapshotId
           AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
         UNION
-        SELECT DISTINCT e.source_symbol_id, es.document_path
+        SELECT e.source_symbol_id, es.document_path
         FROM edges e INDEXED BY idx_edges_snapshot_target
         CROSS JOIN edge_sites es
         WHERE e.snapshot_id = @snapshotId

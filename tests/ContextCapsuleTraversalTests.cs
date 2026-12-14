@@ -543,6 +543,58 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task AccessorDirection_RelevantTestsFollowOnlyTheUsedAccessor()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                             namespace App;
+                             public static class ReadOnlyTarget { public static int Run() => 0; }
+                             public static class WriteOnlyTarget { public static int Run() => 0; }
+                             """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using Xunit;
+                           using App;
+
+                           namespace App.Tests;
+
+                           public class Host
+                           {
+                               public int P
+                               {
+                                   get => ReadOnlyTarget.Run();
+                                   set => WriteOnlyTarget.Run();
+                               }
+                           }
+
+                           public class PropertyTests
+                           {
+                               private readonly Host _host = new();
+                               [Fact] public void Getter() { _ = _host.P; }
+                               [Fact] public void Setter() { _host.P = 1; }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        var readTarget = ResolveSymbolId(snapshot, "global::App.ReadOnlyTarget");
+        var writeTarget = ResolveSymbolId(snapshot, "global::App.WriteOnlyTarget");
+        var getter = ResolveSymbolId(snapshot, "global::App.Tests.PropertyTests.Getter");
+        var setter = ResolveSymbolId(snapshot, "global::App.Tests.PropertyTests.Setter");
+        ContextCapsule Capsule(string anchor) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, anchor, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 2), store, store);
+
+        Assert.Equal([getter], Capsule(readTarget).RelevantTests.Select(item => item.SymbolId));
+        Assert.Equal([setter], Capsule(writeTarget).RelevantTests.Select(item => item.SymbolId));
+    }
+
+    [Fact]
     public async Task Routes_AppearOnceAtTheShallowestCallerDepth()
     {
         CreateProject("App", new Dictionary<string, string>

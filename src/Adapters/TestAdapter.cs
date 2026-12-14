@@ -106,15 +106,15 @@ public sealed class TestAdapter : IFrameworkAdapter
             return ReaderFor(symbol).Context.MakeSymbolId(symbol);
         }
 
-        IReadOnlyList<(string Kind, ISymbol Target)> GetBodyTargetsForOwner(ISymbol owner)
+        IReadOnlyList<(string Kind, ISymbol Target, OperationShapeExtractor.AccessorAccess Accessors)> GetBodyTargetsForOwner(ISymbol owner)
         {
-            var list = new List<(string Kind, ISymbol Target)>();
-            ReaderFor(owner).Extractor.VisitBodyTargets(owner, (kind, target) =>
+            var list = new List<(string Kind, ISymbol Target, OperationShapeExtractor.AccessorAccess Accessors)>();
+            ReaderFor(owner).Extractor.VisitBodyTargets(owner, (kind, target, accessors) =>
             {
                 if (kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or
                     nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or nameof(EdgeKind.References) or
                     nameof(EdgeKind.MethodGroupRef))
-                    list.Add((kind, target));
+                    list.Add((kind, target, accessors));
             }, onBodyRoot);
 
             return list;
@@ -376,8 +376,7 @@ public sealed class TestAdapter : IFrameworkAdapter
         List<EdgeRecord> edges)
     {
         var bestBodyGrade = new Dictionary<string, bool>(StringComparer.Ordinal);
-        var bestAccessorGrade = new Dictionary<string, bool>(StringComparer.Ordinal);
-        var queue = new Queue<(ISymbol Symbol, string Id, bool NeedBody, bool NeedAccessors, bool Strong, int Depth)>();
+        var queue = new Queue<(ISymbol Symbol, string Id, bool NeedBody, OperationShapeExtractor.AccessorAccess Accessors, bool Strong, int Depth)>();
         var setupDependencies = new HashSet<string>(StringComparer.Ordinal);
         var productionWitnesses = new Dictionary<string, (int Depth, bool Strong)>(StringComparer.Ordinal);
 
@@ -404,29 +403,21 @@ public sealed class TestAdapter : IFrameworkAdapter
                 productionWitnesses[productionId] = (depth, strong);
         }
 
-        void EnqueueSymbol(ISymbol? symbol, bool strong, int depth, bool expandAccessors = true)
+        void EnqueueSymbol(ISymbol? symbol, bool strong, int depth,
+            OperationShapeExtractor.AccessorAccess accessors = OperationShapeExtractor.AccessorAccess.None)
         {
             if (symbol != null && traversal.Id(symbol) is { } id)
-                EnqueueNode(symbol, id, expandAccessors, strong, depth);
+                EnqueueNode(symbol, id, accessors, strong, depth);
         }
 
-        void EnqueueNode(ISymbol symbol, string id, bool expandAccessors, bool strong, int depth)
+        void EnqueueNode(ISymbol symbol, string id, OperationShapeExtractor.AccessorAccess accessors, bool strong, int depth)
         {
             var needBody = !bestBodyGrade.TryGetValue(id, out var bodyGrade) || (strong && !bodyGrade);
             if (needBody)
                 bestBodyGrade[id] = strong;
 
-            var needAccessors = false;
-            if (expandAccessors && symbol is IPropertySymbol or IEventSymbol)
-            {
-                needAccessors = !bestAccessorGrade.TryGetValue(id, out var accessorGrade) ||
-                                (strong && !accessorGrade);
-                if (needAccessors)
-                    bestAccessorGrade[id] = strong;
-            }
-
-            if (needBody || needAccessors)
-                queue.Enqueue((symbol, id, needBody, needAccessors, strong, depth));
+            if (needBody || accessors != OperationShapeExtractor.AccessorAccess.None)
+                queue.Enqueue((symbol, id, needBody, accessors, strong, depth));
         }
 
         void EnqueueSetup(INamedTypeSymbol startType, Func<IMethodSymbol, bool>? isSetupMethod = null,
@@ -445,7 +436,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                             EnqueueSymbol(m, strong: false, depth: 1);
                             break;
                         case IFieldSymbol or IPropertySymbol when !member.IsStatic:
-                            EnqueueSymbol(member, strong: false, depth: 1, expandAccessors: false);
+                            EnqueueSymbol(member, strong: false, depth: 1);
                             break;
                     }
                 }
@@ -516,7 +507,10 @@ public sealed class TestAdapter : IFrameworkAdapter
                     foreach (var member in current.GetMembers(memberName).Where(m => m.IsStatic))
                     {
                         RecordSetupDependency(member);
-                        EnqueueSymbol(member, strong: false, depth: 1);
+                        var accessors = member is IPropertySymbol
+                            ? OperationShapeExtractor.AccessorAccess.Get | OperationShapeExtractor.AccessorAccess.Set
+                            : OperationShapeExtractor.AccessorAccess.None;
+                        EnqueueSymbol(member, strong: false, depth: 1, accessors);
                     }
                 }
             }
@@ -532,7 +526,7 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         while (queue.Count > 0)
         {
-            var (current, currentId, needBody, needAccessors, strong, depth) = queue.Dequeue();
+            var (current, currentId, needBody, accessors, strong, depth) = queue.Dequeue();
 
             if (needBody)
             {
@@ -543,21 +537,25 @@ public sealed class TestAdapter : IFrameworkAdapter
                     if (step.ProductionId != null)
                         AddTestedBy(step.ProductionId, stepStrong, depth + 1);
                     else
-                        EnqueueNode(step.Symbol!, step.SymbolId!, step.ExpandAccessors, stepStrong, depth + 1);
+                        EnqueueNode(step.Symbol!, step.SymbolId!, step.Accessors, stepStrong, depth + 1);
                 }
             }
 
-            if (needAccessors)
+            if (accessors != OperationShapeExtractor.AccessorAccess.None)
             {
                 switch (current)
                 {
                     case IPropertySymbol prop:
-                        EnqueueSymbol(prop.GetMethod, strong, depth + 1);
-                        EnqueueSymbol(prop.SetMethod, strong, depth + 1);
+                        if (accessors.HasFlag(OperationShapeExtractor.AccessorAccess.Get))
+                            EnqueueSymbol(prop.GetMethod, strong, depth + 1);
+                        if (accessors.HasFlag(OperationShapeExtractor.AccessorAccess.Set))
+                            EnqueueSymbol(prop.SetMethod, strong, depth + 1);
                         break;
                     case IEventSymbol ev:
-                        EnqueueSymbol(ev.AddMethod, strong, depth + 1);
-                        EnqueueSymbol(ev.RemoveMethod, strong, depth + 1);
+                        if (accessors.HasFlag(OperationShapeExtractor.AccessorAccess.Add))
+                            EnqueueSymbol(ev.AddMethod, strong, depth + 1);
+                        if (accessors.HasFlag(OperationShapeExtractor.AccessorAccess.Remove))
+                            EnqueueSymbol(ev.RemoveMethod, strong, depth + 1);
                         break;
                 }
             }
@@ -590,15 +588,15 @@ public sealed class TestAdapter : IFrameworkAdapter
         string? ProductionId,
         ISymbol? Symbol,
         string? SymbolId,
-        bool ExpandAccessors,
+        OperationShapeExtractor.AccessorAccess Accessors,
         string? EvidenceKind,
         bool StrongEvidence)
     {
         internal static TraversalStep Emit(string productionId, string? evidenceKind, bool strongEvidence) =>
-            new(productionId, null, null, false, evidenceKind, strongEvidence);
+            new(productionId, null, null, OperationShapeExtractor.AccessorAccess.None, evidenceKind, strongEvidence);
         internal static TraversalStep Visit(
-            ISymbol symbol, string id, bool expandAccessors, string? evidenceKind, bool strongEvidence) =>
-            new(null, symbol, id, expandAccessors, evidenceKind, strongEvidence);
+            ISymbol symbol, string id, OperationShapeExtractor.AccessorAccess accessors, string? evidenceKind, bool strongEvidence) =>
+            new(null, symbol, id, accessors, evidenceKind, strongEvidence);
     }
 
     /// <summary>
@@ -611,7 +609,7 @@ public sealed class TestAdapter : IFrameworkAdapter
         AdapterExtractionContext context,
         Func<ISymbol, string?> getSymbolId,
         IReadOnlySet<AssemblyIdentity> testAssemblyIdentities,
-        Func<ISymbol, IReadOnlyList<(string Kind, ISymbol Target)>> getBodyTargetsForOwner,
+        Func<ISymbol, IReadOnlyList<(string Kind, ISymbol Target, OperationShapeExtractor.AccessorAccess Accessors)>> getBodyTargetsForOwner,
         INamedTypeSymbol? factoryDefinition)
     {
         private readonly Dictionary<ISymbol, string?> _ids = new(SymbolEqualityComparer.Default);
@@ -654,7 +652,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                 return cached;
 
             var steps = new List<TraversalStep>();
-            foreach (var (kind, targetSymbol) in getBodyTargetsForOwner(owner))
+            foreach (var (kind, targetSymbol, accessors) in getBodyTargetsForOwner(owner))
             {
                 var reachedType = targetSymbol switch
                 {
@@ -668,7 +666,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                 var strongEvidence = IsStrongEvidence(kind, targetSymbol);
                 if (IsInTestAssembly(targetSymbol))
                 {
-                    AddVisit(steps, targetSymbol.OriginalDefinition, expandAccessors: true, kind, strongEvidence);
+                    AddVisit(steps, targetSymbol.OriginalDefinition, accessors, kind, strongEvidence);
                     if (kind == nameof(EdgeKind.Constructs) && targetSymbol is INamedTypeSymbol constructedType)
                     {
                         for (var cur = constructedType; cur != null && IsInTestAssembly(cur); cur = cur.BaseType)
@@ -676,7 +674,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                             foreach (var member in cur.GetMembers())
                             {
                                 if (member is (IFieldSymbol or IPropertySymbol) && !member.IsStatic)
-                                    AddVisit(steps, member, expandAccessors: false,
+                                    AddVisit(steps, member, OperationShapeExtractor.AccessorAccess.None,
                                         kind: nameof(EdgeKind.Constructs), strongEvidence: false);
                             }
                         }
@@ -694,10 +692,11 @@ public sealed class TestAdapter : IFrameworkAdapter
         }
 
         private void AddVisit(
-            List<TraversalStep> steps, ISymbol symbol, bool expandAccessors, string? kind, bool strongEvidence)
+            List<TraversalStep> steps, ISymbol symbol, OperationShapeExtractor.AccessorAccess accessors,
+            string? kind, bool strongEvidence)
         {
             if (Id(symbol) is { } id)
-                steps.Add(TraversalStep.Visit(symbol, id, expandAccessors, kind, strongEvidence));
+                steps.Add(TraversalStep.Visit(symbol, id, accessors, kind, strongEvidence));
         }
     }
 

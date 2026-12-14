@@ -73,7 +73,9 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
                 ("T:ExtractorGate.App.Calculator", "M:ExtractorGate.Tests.Setup.Nested.NamespaceTests.Runs", Provenance.Convention),
                 ("T:ExtractorGate.App.ItemsController", "M:ExtractorGate.Tests.AppFactoryTests.Starts", Provenance.FrameworkDerived),
                 ("T:ExtractorGate.App.MethodGroupTarget", "M:ExtractorGate.Tests.MethodGroupTests.Direct", Provenance.Convention),
-                ("T:ExtractorGate.App.MethodGroupTarget", "M:ExtractorGate.Tests.MethodGroupTests.ViaHelper", Provenance.Convention)
+                ("T:ExtractorGate.App.MethodGroupTarget", "M:ExtractorGate.Tests.MethodGroupTests.ViaHelper", Provenance.Convention),
+                ("T:ExtractorGate.App.ReadOnlyTarget", "M:ExtractorGate.Tests.AccessorTests.Getter", Provenance.FrameworkDerived),
+                ("T:ExtractorGate.App.WriteOnlyTarget", "M:ExtractorGate.Tests.AccessorTests.Setter", Provenance.FrameworkDerived)
             ],
             testedBy);
     }

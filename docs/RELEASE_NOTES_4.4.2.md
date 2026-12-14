@@ -542,7 +542,10 @@ The reverse-edge wave now reads the projected source path and every
 same batched indexed query. The null path signal, rows with no site and the
 declaration and containing-type fallbacks are unchanged. The evidence ladder,
 the database schema, the extractor version and the CLI/MCP contract do not
-change. No index run is needed.
+change. No index run is needed. The wave query keeps one `UNION` for distinct
+source/path pairs and removes the two branch-level `DISTINCT` modifiers, so
+SQLite performs no extra temp B-tree distinct work while returning the same
+rows and keeping the indexed target and site lookups.
 
 ### `nameof` records the complete overload group
 
@@ -561,8 +564,12 @@ records no proved edge. It records one classified binding-incompleteness
 site instead, so capsule warnings and dead-candidate verdicts see the
 loss. External targets keep their filtered-external site per invocation.
 
-The reflection rows change on the next index run. The database schema,
-the CLI/MCP contract and the output schema do not change.
+The semantic check also distinguishes the compiler's name operation from an
+ordinary call to a user method named `nameof`. A user call records its normal
+`Calls` edge and keeps the argument's `Reads`/`Writes`, with no
+`ReflectionMemberRef`; invalid-name diagnostics for genuine name operations are
+preserved. The reflection rows change on the next index run. The database
+schema, the CLI/MCP contract and the output schema do not change.
 
 ### Generic receiver bounds survive special constraints
 
@@ -594,8 +601,13 @@ helpers and for the proven web factory entry link, and `convention` for
 type-only references, constructions, constructor calls, mock mentions, method
 groups alone and any path through setup, fixtures, initializers or test data.
 Each type/test pair emits one edge at the strongest grade, independent of
-discovery order. Both grades remain test leads; convention edges no longer count
-as strong liveness.
+discovery order. A property read, write or compound access follows only the
+getter, setter or both selected by the recorded direction, and event
+subscribe/unsubscribe follows only the add or remove accessor; each accessor
+keeps its own best grade, a stronger path revisits that accessor, and upgrading
+one accessor never upgrades its sibling. Initializer and data-provider
+traversal stays separate. Both grades remain test leads; convention edges no
+longer count as strong liveness.
 
 ### Reflection controller targets use MVC discovery
 
@@ -604,11 +616,17 @@ a public `PocoController` without `ControllerBase` was missed. MVC controller
 discovery now lives in one helper shared with the ASP.NET Core adapter and the
 reflection extractor: public top-level non-generic non-abstract classes with
 `[Controller]` or the `Controller` suffix, honoring inherited `[Controller]` and
-`[NonController]`. Named and unknown-controller targets resolve concrete MVC
-controllers and then match actions in their base chains, including inherited
-application actions, without treating framework base APIs or unrelated bases as
-controllers. Actual MVC action APIs still require a `ControllerBase` ancestry
-test. A user method with the same name alone remains no sink.
+`[NonController]`. Named controller targets resolve concrete MVC controllers and
+match actions in their base chains. Ambient targets use the current controller
+context: a concrete MVC-discovered controller selects itself, an abstract
+`ControllerBase` subclass context selects its MVC-discovered descendants, and
+each selected controller's base chain is searched for inherited actions; an
+empty eligible set stays empty. Unknown or dynamic controller values still
+select every MVC-discovered controller. The MVC action APIs `RedirectToAction`,
+`CreatedAtAction` and `AcceptedAtAction` are sinks only when the bound method's
+original declaration or override chain belongs to the framework MVC API, so a
+locally hidden method with the same name and parameter names is an ordinary
+call with no candidate. `Calls` and `RoutesTo` stay unchanged.
 
 ### Target-typed PropertyChanged constructions name the owner property
 
@@ -652,7 +670,14 @@ unchanged.
 operation-shapes-v3 to v4, polymorphism-v3 to v4 and test-v6 to v7. Structural
 shares the aggregate label. Schema 59, CLI/MCP contract 11 and
 output schema 9 do not change. The next index run rebuilds once; old snapshots
-remain readable and pins stay until advanced or cleared.
+remain readable and pins stay until advanced or cleared. A completed snapshot
+whose aggregate extractor version or producer edge labels are stale is rebuilt
+in place even when its deterministic snapshot id matches, while a pin blocks
+that rebuild. A scratch replay from a genuine 1.16.0 build to 1.17.0 produced a
+new snapshot id, reused it unchanged, served timings for the old id, retained
+its pin, advanced the MCP session pin only with acknowledgment, exited zero with
+PASS against a clean 1.17.0 build, and kept corrected facts on the new snapshot
+alone.
 
 ## Versions
 

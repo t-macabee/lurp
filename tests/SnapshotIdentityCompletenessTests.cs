@@ -774,7 +774,7 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task ExtractorVersionBump_ForcesRebuild()
+    public async Task ExtractorVersionBump_ForcesRebuildAndConvergesWithCleanBuild()
     {
         CreateProject("P", new Dictionary<string, string>
         {
@@ -790,30 +790,51 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
         RestoreSolution();
 
         var workspaceInfoV1 = await LoadWorkspaceInfoAsync();
-        var snapshotV1 = await RunFullIndexAsync(DbPath);
+        var originalId = await RunFullIndexAsync(DbPath);
+        string? configurationHash;
+        using (var store = OpenStore(DbPath))
+            configurationHash = store.LoadSnapshotMetadata(originalId)!.ConfigurationHash;
+        Assert.NotNull(configurationHash);
 
-        // Simulates a tool upgrade between runs: the persisted manifest's
-        // extractor version is rewritten while the workspace stays identical.
         await using (var connection = TestDatabase.Open(DbPath))
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE snapshots SET extractor_version = @newVersion, configuration_hash = NULL WHERE snapshot_id = @sid;";
+            command.CommandText = "UPDATE snapshots SET extractor_version = @newVersion WHERE snapshot_id = @sid;";
             command.Parameters.AddWithValue("@newVersion", "9.9.9-bump");
-            command.Parameters.AddWithValue("@sid", snapshotV1);
+            command.Parameters.AddWithValue("@sid", originalId);
             command.ExecuteNonQuery();
         }
 
-        // The full-rebuild freshness gate must report a mismatch even though
-        // no document, TFM, reference, or option changed. Pins the existing
-        // CheckExtractorVersion comparator.
         using (var store = OpenStore(DbPath))
         {
             var storedV1 = store.LoadLatestSnapshot(workspaceInfoV1.Id.Value)
                            ?? throw new InvalidOperationException("No stored V1 snapshot manifest.");
+            Assert.Equal(configurationHash, store.LoadSnapshotMetadata(originalId)!.ConfigurationHash);
             var mismatches = WorkspaceFreshness.GetFullRebuildMismatches(
                 workspaceInfoV1, SnapshotManifest.FromStorageManifest(storedV1));
-            Assert.Contains(mismatches, m => m.Kind == MismatchKind.VersionChanged);
+            var versionMismatch = Assert.Single(mismatches);
+            Assert.Equal(MismatchKind.VersionChanged, versionMismatch.Kind);
+            Assert.Equal("Extractor version changed.", versionMismatch.Description);
+            Assert.DoesNotContain(mismatches, m => m.Description == "Configuration inputs changed.");
         }
+
+        var (rebuiltId, output) = await RunIndexAsync("incremental");
+        Assert.Contains("Loading solution...", output);
+        Assert.Contains("Full rebuild required", output);
+        var freshDb = Path.Combine(TestDir, "fresh-extractor-bump.db");
+        var freshId = await RunFullIndexAsync(freshDb);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, rebuiltId, freshDb, freshId);
+        using (var store = OpenStore(DbPath))
+        {
+            var rebuilt = store.LoadSnapshotMetadata(rebuiltId)
+                          ?? throw new InvalidOperationException("No rebuilt snapshot metadata.");
+            Assert.Equal(VersionConstants.ExtractorVersion, rebuilt.ExtractorVersion);
+            Assert.Equal(configurationHash, rebuilt.ConfigurationHash);
+        }
+
+        var (reusedId, reusedOutput) = await RunIndexAsync("incremental");
+        Assert.Equal(rebuiltId, reusedId);
+        Assert.Contains("Workspace load skipped", reusedOutput);
     }
 
     [Fact]
