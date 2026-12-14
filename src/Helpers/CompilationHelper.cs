@@ -50,9 +50,28 @@ internal static class CompilationHelper
         string projectName,
         Compilation compilation,
         List<CompilationFactExtractor.ExtractionMeasurement>? measurements,
+        EdgeLocationResolver? locations) =>
+        InCanonicalOrder(CollectCompilerDiagnostics(projectName, compilation, measurements, locations, null, null));
+
+    private static List<DiagnosticRecord> InCanonicalOrder(List<DiagnosticRecord> records) =>
+        records.OrderBy(r => r.ProjectName, StringComparer.Ordinal)
+            .ThenBy(r => r.DocumentPath, StringComparer.Ordinal)
+            .ThenBy(r => r.Id, StringComparer.Ordinal)
+            .ThenBy(r => r.StartLine)
+            .ThenBy(r => r.StartColumn)
+            .ThenBy(r => r.EndLine)
+            .ThenBy(r => r.EndColumn)
+            .ThenBy(r => r.Severity, StringComparer.Ordinal)
+            .ThenBy(r => r.Message, StringComparer.Ordinal)
+            .ToList();
+
+    private static List<DiagnosticRecord> CollectCompilerDiagnostics(
+        string projectName,
+        Compilation compilation,
+        List<CompilationFactExtractor.ExtractionMeasurement>? measurements,
         EdgeLocationResolver? locations,
-        Project? project = null,
-        string? solutionCache = null)
+        Project? project,
+        string? solutionCache)
     {
         var allocatedBefore = measurements != null ? GC.GetAllocatedBytesForCurrentThread() : 0;
         var stopwatch = measurements != null ? Stopwatch.StartNew() : null;
@@ -133,11 +152,23 @@ internal static class CompilationHelper
             ? LurpCache.ResolveSolutionCacheDir(path)
             : null;
         // Start with compiler diagnostics (covers CS8019/CS8933 etc.)
-        var results = GetCompilerDiagnostics(project.Name, compilation, measurements, locations, project, solutionCache);
+        var results = CollectCompilerDiagnostics(project.Name, compilation, measurements, locations, project, solutionCache);
 
-        if (skipAnalyzers || project.AnalyzerReferences.Count == 0)
-            return results;
+        if (!skipAnalyzers && project.AnalyzerReferences.Count != 0)
+            AddAnalyzerDiagnostics(project, compilation, logWarning, measurements, locations, solutionCache, results);
 
+        return InCanonicalOrder(results);
+    }
+
+    private static void AddAnalyzerDiagnostics(
+        Project project,
+        Compilation compilation,
+        Action<string>? logWarning,
+        List<CompilationFactExtractor.ExtractionMeasurement>? measurements,
+        EdgeLocationResolver? locations,
+        string? solutionCache,
+        List<DiagnosticRecord> results)
+    {
         var allocatedBefore = measurements != null ? GC.GetAllocatedBytesForCurrentThread() : 0;
         var stopwatch = measurements != null ? Stopwatch.StartNew() : null;
 
@@ -147,9 +178,14 @@ internal static class CompilationHelper
                 .SelectMany(r => r.GetAnalyzers(project.Language))
                 .ToImmutableArray();
             if (analyzers.Length == 0)
-                return results;
+                return;
 
-            var withAnalyzers = compilation.WithAnalyzers(analyzers, project.AnalyzerOptions);
+            var options = new CompilationWithAnalyzersOptions(
+                project.AnalyzerOptions,
+                onAnalyzerException: null,
+                concurrentAnalysis: false,
+                logAnalyzerExecutionTime: false);
+            var withAnalyzers = compilation.WithAnalyzers(analyzers, options);
             var analyzerDiags = withAnalyzers.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
             var analyzerRecords = new List<DiagnosticRecord>();
             foreach (var diag in analyzerDiags)
@@ -172,7 +208,5 @@ internal static class CompilationHelper
                     GC.GetAllocatedBytesForCurrentThread() - allocatedBefore));
             }
         }
-
-        return results;
     }
 }

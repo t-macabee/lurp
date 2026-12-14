@@ -41,6 +41,12 @@ Install 4.4.2. The extractor version moves from 1.16.0 to 1.17.0, which changes 
 
 ## Changes
 
+### Identical input now produces identical stored diagnostic rows
+
+Lurp runs analyzers sequentially and stores compiler and analyzer diagnostics
+in a fixed order. Analyzers may take longer on large solutions. Use
+`--skip-analyzers` to skip analyzers and keep compiler diagnostics.
+
 ### A hop limit of one reports `depth_bounded` for second-degree context
 
 `second_degree_context` holds callers from depth two. At `--max-hops=1` (CLI) or
