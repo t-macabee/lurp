@@ -1870,4 +1870,251 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
             ("global::N.InheritedCaller.InheritedAccepted", "global::N.StoreController.List"),
             ("global::N.OverrideController.OverrideCall", "global::N.StoreController.List"));
     }
+
+    [Fact]
+    public async Task MvcActionName_RenamedFrameworkOverridesUseFrameworkParameterRoles()
+    {
+        const string source = """
+                              using Microsoft.AspNetCore.Mvc;
+
+                              namespace N;
+
+                              [Route("store")]
+                              public class StoreController : ControllerBase
+                              {
+                                  [HttpGet("list")]
+                                  public void List() { }
+                              }
+
+                              public class OtherController : ControllerBase
+                              {
+                                  public void List() { }
+                              }
+
+                              public class RenameController : ControllerBase
+                              {
+                                  public void List() { }
+
+                                  public override RedirectToActionResult RedirectToAction(
+                                      string? destination, string? location, object? values, string? fragment)
+                                      => base.RedirectToAction(destination, location, values, fragment);
+
+                                  public override RedirectToActionResult RedirectToAction(
+                                      string? destination, object? values)
+                                      => base.RedirectToAction(destination, values);
+
+                                  public override CreatedAtActionResult CreatedAtAction(
+                                      string? destination, string? location, object? values, object? payload)
+                                      => base.CreatedAtAction(destination, location, values, payload);
+
+                                  public override AcceptedAtActionResult AcceptedAtAction(
+                                      string? destination, string? location)
+                                      => base.AcceptedAtAction(destination, location);
+
+                                  public object CallOverride() => RedirectToAction("List", "Store", null, null);
+
+                                  public object CallBase() => base.RedirectToAction("List", "Store", null, null);
+
+                                  public object CallNamedReordered()
+                                      => RedirectToAction(fragment: null, values: null, location: "Store", destination: "List");
+
+                                  public object CallEscapedLocation()
+                                      => RedirectToAction(fragment: null, values: null, @location: "Store", destination: "List");
+
+                                  public object CallEscapedDestination()
+                                      => RedirectToAction(fragment: null, values: null, location: "Store", @destination: "List");
+
+                                  public object CallCreatedOverride() => CreatedAtAction("List", "Store", null, null);
+
+                                  public object CallAcceptedOverride() => AcceptedAtAction("List", "Store");
+
+                                  public object CallRouteValuesOverride() => RedirectToAction("List", new { id = 1 });
+                              }
+
+                              public class ControllerOnlyRenameController : ControllerBase
+                              {
+                                  public override RedirectToActionResult RedirectToAction(
+                                      string? actionName, string? host, object? routeValues, string? fragment)
+                                      => base.RedirectToAction(actionName, host, routeValues, fragment);
+
+                                  public object CallPositional() => RedirectToAction("List", "Store", null, null);
+
+                                  public object CallNamedReordered()
+                                      => RedirectToAction(host: "Store", routeValues: null, fragment: null, actionName: "List");
+                              }
+                              """;
+
+        var extraction = await ExtractAsync(One(source), runAdapters: true,
+            additionalReferences: AspNetCoreMetadataReferences());
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.RenameController.CallOverride", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallBase", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallNamedReordered", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallEscapedLocation", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallEscapedDestination", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallCreatedOverride", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallAcceptedOverride", "global::N.StoreController.List"),
+            ("global::N.RenameController.CallRouteValuesOverride", "global::N.RenameController.List"),
+            ("global::N.ControllerOnlyRenameController.CallPositional", "global::N.StoreController.List"),
+            ("global::N.ControllerOnlyRenameController.CallNamedReordered", "global::N.StoreController.List"));
+        Assert.Equal(10, extraction.EdgesOf("ReflectionNameCandidate", Provenance.NameCandidate).Count);
+        extraction.AssertEdgeSet("Calls",
+            ("global::N.RenameController.CallOverride", "global::N.RenameController.RedirectToAction"),
+            ("global::N.RenameController.CallNamedReordered", "global::N.RenameController.RedirectToAction"),
+            ("global::N.RenameController.CallEscapedLocation", "global::N.RenameController.RedirectToAction"),
+            ("global::N.RenameController.CallEscapedDestination", "global::N.RenameController.RedirectToAction"),
+            ("global::N.RenameController.CallCreatedOverride", "global::N.RenameController.CreatedAtAction"),
+            ("global::N.RenameController.CallAcceptedOverride", "global::N.RenameController.AcceptedAtAction"),
+            ("global::N.RenameController.CallRouteValuesOverride", "global::N.RenameController.RedirectToAction"),
+            ("global::N.ControllerOnlyRenameController.CallPositional", "global::N.ControllerOnlyRenameController.RedirectToAction"),
+            ("global::N.ControllerOnlyRenameController.CallNamedReordered", "global::N.ControllerOnlyRenameController.RedirectToAction"));
+        var callBaseId = extraction.ResolveId("global::N.RenameController.CallBase");
+        Assert.Contains(extraction.EdgesOf("Calls"), edge => edge.SourceSymbolId == callBaseId &&
+            edge.TargetSymbolId.Contains("Microsoft.AspNetCore.Mvc.ControllerBase.RedirectToAction"));
+        var route = Assert.Single(extraction.EdgesOf("RoutesTo", Provenance.FrameworkDerived));
+        Assert.Equal("route://GET /store/list", route.SourceSymbolId);
+        Assert.Equal(extraction.ResolveId("global::N.StoreController.List"), route.TargetSymbolId);
+    }
+
+    [Fact]
+    public async Task MvcActionName_AmbientCallInPlainAbstractBaseSelectsDiscoverableDescendantsOnly()
+    {
+        const string source = """
+                              using Microsoft.AspNetCore.Mvc;
+
+                              namespace N;
+
+                              public abstract class PlainParent
+                              {
+                                  public string OpenViaUrl(IUrlHelper url) => url.Action("Open");
+                              }
+
+                              public class PlainChildController : PlainParent
+                              {
+                                  public void Open() { }
+                              }
+
+                              public class GoodController
+                              {
+                                  public void Open() { }
+                              }
+
+                              public class StoreController
+                              {
+                                  public void Open() { }
+                              }
+                              """;
+
+        var extraction = await ExtractAsync(One(source),
+            additionalReferences: AspNetCoreMetadataReferences());
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.PlainParent.OpenViaUrl", "global::N.PlainChildController.Open"));
+    }
+
+    [Fact]
+    public async Task MvcActionName_PlainAbstractBaseAmbientScopeCoversDescendantsInheritedConcreteDynamicAndUtility()
+    {
+        const string source = """
+                              using Microsoft.AspNetCore.Mvc;
+
+                              namespace N;
+
+                              public abstract class PlainParent
+                              {
+                                  public string OpenViaUrl(IUrlHelper url) => url.Action("Open");
+                                  public string InheritedViaUrl(IUrlHelper url) => url.Action("Inherited");
+                                  public void Inherited() { }
+                              }
+
+                              public class PlainChildController : PlainParent
+                              {
+                                  public void Open() { }
+                              }
+
+                              public class SecondChildController : PlainParent
+                              {
+                                  public void Open() { }
+                              }
+
+                              [NonController]
+                              public class ExcludedChildController : PlainParent
+                              {
+                                  public void Open() { }
+                              }
+
+                              public class GoodController
+                              {
+                                  public void Open() { }
+                                  public void Inherited() { }
+                              }
+
+                              public class StoreController
+                              {
+                                  public void Open() { }
+                              }
+
+                              public class ConcreteController
+                              {
+                                  public void Open() { }
+                                  public string Use(IUrlHelper url) => url.Action("Open");
+                              }
+
+                              [Route("routed")]
+                              public class RoutedController : ControllerBase
+                              {
+                                  [HttpGet("open")]
+                                  public void Open() { }
+                              }
+
+                              public class Utility
+                              {
+                                  public string Help(IUrlHelper url) => url.Action("Open");
+                                  public string Dynamic(IUrlHelper url, string controller) => url.Action("Open", controller);
+                              }
+                              """;
+
+        var extraction = await ExtractAsync(One(source), runAdapters: true,
+            additionalReferences: AspNetCoreMetadataReferences());
+        extraction.AssertEdgeSetOf("ReflectionNameCandidate", Provenance.NameCandidate,
+            ("global::N.PlainParent.OpenViaUrl", "global::N.PlainChildController.Open"),
+            ("global::N.PlainParent.OpenViaUrl", "global::N.SecondChildController.Open"),
+            ("global::N.PlainParent.InheritedViaUrl", "global::N.PlainParent.Inherited"),
+            ("global::N.ConcreteController.Use", "global::N.ConcreteController.Open"),
+            ("global::N.Utility.Help", "global::N.PlainChildController.Open"),
+            ("global::N.Utility.Help", "global::N.SecondChildController.Open"),
+            ("global::N.Utility.Help", "global::N.GoodController.Open"),
+            ("global::N.Utility.Help", "global::N.StoreController.Open"),
+            ("global::N.Utility.Help", "global::N.ConcreteController.Open"),
+            ("global::N.Utility.Help", "global::N.RoutedController.Open"),
+            ("global::N.Utility.Dynamic", "global::N.PlainChildController.Open"),
+            ("global::N.Utility.Dynamic", "global::N.SecondChildController.Open"),
+            ("global::N.Utility.Dynamic", "global::N.GoodController.Open"),
+            ("global::N.Utility.Dynamic", "global::N.StoreController.Open"),
+            ("global::N.Utility.Dynamic", "global::N.ConcreteController.Open"),
+            ("global::N.Utility.Dynamic", "global::N.RoutedController.Open"));
+        var route = Assert.Single(extraction.EdgesOf("RoutesTo", Provenance.FrameworkDerived));
+        Assert.Equal("route://GET /routed/open", route.SourceSymbolId);
+        Assert.Equal(extraction.ResolveId("global::N.RoutedController.Open"), route.TargetSymbolId);
+    }
+
+    private static MetadataReference[] AspNetCoreMetadataReferences()
+    {
+        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        var pack = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", "packs", "Microsoft.AspNetCore.App.Ref"));
+        Assert.True(Directory.Exists(pack), $"ASP.NET Core targeting pack not found at {pack}.");
+        var framework = Directory.EnumerateDirectories(pack)
+            .Select(path => (Path: path, Version: Version.TryParse(Path.GetFileName(path), out var version) ? version : null))
+            .Where(item => item.Version != null)
+            .OrderByDescending(item => item.Version)
+            .Select(item => Path.Combine(item.Path, "ref", "net10.0"))
+            .First(Directory.Exists);
+        var platformNames = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(Path.GetFileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Directory.EnumerateFiles(framework, "*.dll")
+            .Where(path => !platformNames.Contains(Path.GetFileName(path)))
+            .Select(path => MetadataReference.CreateFromFile(path))
+            .ToArray();
+    }
 }

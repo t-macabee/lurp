@@ -2680,6 +2680,111 @@ public sealed partial class GoldenAdapterTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task TestAdapter_PropertyDataProviderFollowsOnlyTheGetter()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                             namespace App;
+                             public static class Reader { public static int Run() => 0; }
+                             public static class Writer { public static int Run() => 0; }
+                             public static class ReplacementReader { public static int Run() => 0; }
+                             """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using System.Collections.Generic;
+                           using Xunit;
+                           using App;
+
+                           namespace App.Tests;
+
+                           public class DataTests
+                           {
+                               public static IEnumerable<object[]> Data
+                               {
+                                   get { yield return [Reader.Run()]; }
+                                   set => Writer.Run();
+                               }
+
+                               [Theory, MemberData(nameof(Data))]
+                               public void Theory(int value) { }
+
+                               [Fact]
+                               public void Assigns() { Data = [new object[] { 0 }]; }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+
+        RestoreSolution();
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        string Id(string name) => ResolveSymbolId(snapshotId, $"global::{name}");
+        var readerId = Id("App.Reader");
+        var writerId = Id("App.Writer");
+        var replacementId = Id("App.ReplacementReader");
+        var theoryId = Id("App.Tests.DataTests.Theory");
+        var assignsId = Id("App.Tests.DataTests.Assigns");
+
+        var testedBy = QueryEdges(snapshotId, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(snapshotId, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Provenance))
+            .Order()
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                (readerId, theoryId, Provenance.Convention),
+                (writerId, assignsId, Provenance.FrameworkDerived)
+            }.Order(),
+            testedBy);
+        Assert.Contains(
+            QueryEdges(snapshotId, "References", Provenance.FrameworkDerived),
+            edge => edge.SourceSymbolId == theoryId && edge.TargetSymbolId == Id("App.Tests.DataTests.Data"));
+
+        WriteFile("App.Tests", "Tests.cs", """
+                                         using System.Collections.Generic;
+                                         using Xunit;
+                                         using App;
+
+                                         namespace App.Tests;
+
+                                         public class DataTests
+                                         {
+                                             public static IEnumerable<object[]> Data
+                                             {
+                                                 get { yield return [ReplacementReader.Run()]; }
+                                                 set => Writer.Run();
+                                             }
+
+                                             [Theory, MemberData(nameof(Data))]
+                                             public void Theory(int value) { }
+
+                                             [Fact]
+                                             public void Assigns() { Data = [new object[] { 0 }]; }
+                                         }
+                                         """);
+        var incremental = await RunIncrementalIndexAsync();
+        var cleanDb = DbPath + ".clean";
+        var clean = await RunFullIndexAsync(cleanDb);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, incremental, cleanDb, clean);
+
+        var updated = QueryEdges(incremental, "TestedBy", Provenance.FrameworkDerived)
+            .Concat(QueryEdges(incremental, "TestedBy", Provenance.Convention))
+            .Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Provenance))
+            .Order()
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                (replacementId, theoryId, Provenance.Convention),
+                (writerId, assignsId, Provenance.FrameworkDerived)
+            }.Order(),
+            updated);
+        Assert.DoesNotContain(updated, edge => edge.SourceSymbolId == readerId);
+    }
+
+    [Fact]
     public async Task TestAdapter_UncalledTestPropertyGetter_DoesNotProduceTestedBy()
     {
         CreateProject("App",

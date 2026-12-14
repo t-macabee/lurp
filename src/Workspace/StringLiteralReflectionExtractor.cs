@@ -233,18 +233,19 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     {
         binding = default;
 
-        if (!IsMvcActionNameMethod(invocation, method, semanticModel))
+        if (!TryGetMvcActionFrameworkMethod(invocation, method, semanticModel, out var frameworkMethod))
             return false;
 
         var parameter = ResolveArgumentParameter(method, argument);
         if (parameter is null || parameter.Type.SpecialType != SpecialType.System_String)
             return false;
 
-        if (parameter.Name is not ("action" or "actionName"))
+        var frameworkParameter = CorrespondingFrameworkParameter(parameter, frameworkMethod);
+        if (frameworkParameter is null || frameworkParameter.Name is not ("action" or "actionName"))
             return false;
 
         // MVC uses the ambient controller when the controller route value is missing, null, or empty.
-        var controller = ControllerRouteValue(invocation, method, semanticModel);
+        var controller = ControllerRouteValue(invocation, method, frameworkMethod, semanticModel);
         if (controller.HasValue && controller.Value is { Length: > 0 } controllerName)
         {
             binding = new LiteralBinding(NameTargetKind.Method, NameScope.Hierarchy,
@@ -260,14 +261,15 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     private INamedTypeSymbol[] AmbientControllers(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
     {
-        var current = CurrentControllerContext(invocation, semanticModel);
+        var allControllers = AllControllers();
+        var current = CurrentControllerContext(invocation, semanticModel, allControllers);
         if (current is null)
-            return AllControllers();
+            return allControllers;
 
         if (FrameworkTypes.IsMvcController(current))
             return [current];
 
-        return AllControllers()
+        return allControllers
             .Where(type => SelfAndBaseTypes(type).Any(scope => SameType(scope, current)))
             .ToArray();
     }
@@ -282,14 +284,15 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     ///     controller argument or a constant <c>null</c>, the name when it passes a constant
     ///     string, and no value when the argument is not a constant.
     /// </summary>
-    private static Optional<string?> ControllerRouteValue(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel semanticModel)
+    private static Optional<string?> ControllerRouteValue(InvocationExpressionSyntax invocation, IMethodSymbol method, IMethodSymbol frameworkMethod, SemanticModel semanticModel)
     {
         foreach (var controllerArgument in invocation.ArgumentList.Arguments)
         {
             // The parameter name finds the argument: an overload such as
             // RedirectToAction(actionName, routeValues) puts another value at position 1.
             var parameter = ResolveArgumentParameter(method, controllerArgument);
-            if (parameter is not { Name: "controller" or "controllerName", Type.SpecialType: SpecialType.System_String })
+            var frameworkParameter = parameter is null ? null : CorrespondingFrameworkParameter(parameter, frameworkMethod);
+            if (frameworkParameter is not { Name: "controller" or "controllerName", Type.SpecialType: SpecialType.System_String })
                 continue;
 
             var constant = semanticModel.GetConstantValue(controllerArgument.Expression);
@@ -303,22 +306,28 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     ///     Returns the controller context for the call. A receiver typed as a framework controller
     ///     base leaves the controller unknown. Implicit, this, and base calls use the enclosing type.
     /// </summary>
-    private INamedTypeSymbol? CurrentControllerContext(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    private INamedTypeSymbol? CurrentControllerContext(InvocationExpressionSyntax invocation, SemanticModel semanticModel, INamedTypeSymbol[] allControllers)
     {
         if (invocation.Expression is MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
             && semanticModel.GetTypeInfo(access.Expression).Type is INamedTypeSymbol receiver)
         {
             if (IsFrameworkControllerBase(receiver))
                 return null;
-            if (FrameworkTypes.IsMvcController(receiver) || IsControllerType(receiver))
+            if (IsKnownControllerContext(receiver, allControllers))
                 return receiver;
         }
 
         var containingType = OwnerType(context.OwnerOf(invocation));
-        return containingType is not null &&
-               (FrameworkTypes.IsMvcController(containingType) || IsControllerType(containingType))
+        return containingType is not null && IsKnownControllerContext(containingType, allControllers)
             ? containingType
             : null;
+    }
+
+    private static bool IsKnownControllerContext(INamedTypeSymbol type, INamedTypeSymbol[] allControllers)
+    {
+        return FrameworkTypes.IsMvcController(type)
+               || IsControllerType(type)
+               || allControllers.Any(controller => SelfAndBaseTypes(controller).Any(scope => SameType(scope, type)));
     }
 
     /// <summary>
@@ -347,21 +356,28 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         return type.ToDisplayString() is ControllerBaseType or ControllerType;
     }
 
-    private static bool IsMvcActionNameMethod(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel semanticModel)
+    private static bool TryGetMvcActionFrameworkMethod(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel semanticModel, out IMethodSymbol frameworkMethod)
     {
-        if (IsMvcControllerActionApi(method))
+        if (TryGetFrameworkControllerAction(method, out frameworkMethod))
             return true;
 
         if (method.Name == "Action" && IsUrlHelperReceiver(invocation, semanticModel))
+        {
+            frameworkMethod = method;
             return true;
+        }
 
         if (method.Name == "ActionLink" && IsHtmlHelperReceiver(invocation, method, semanticModel))
+        {
+            frameworkMethod = method;
             return true;
+        }
 
+        frameworkMethod = method;
         return false;
     }
 
-    private static bool IsMvcControllerActionApi(IMethodSymbol method)
+    private static bool TryGetFrameworkControllerAction(IMethodSymbol method, out IMethodSymbol frameworkMethod)
     {
         for (var current = method; current is not null; current = current.OverriddenMethod)
         {
@@ -371,10 +387,19 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
             var containingType = definition.ContainingType?.ToDisplayString();
             if (containingType is ControllerBaseType or ControllerType)
+            {
+                frameworkMethod = definition;
                 return true;
+            }
         }
 
+        frameworkMethod = method;
         return false;
+    }
+
+    private static IParameterSymbol? CorrespondingFrameworkParameter(IParameterSymbol parameter, IMethodSymbol frameworkMethod)
+    {
+        return parameter.Ordinal < frameworkMethod.Parameters.Length ? frameworkMethod.Parameters[parameter.Ordinal] : null;
     }
 
     private bool TryResolvePropertyChangedBinding(ArgumentSyntax argument, BaseObjectCreationExpressionSyntax creation, SemanticModel semanticModel, out LiteralBinding binding)
@@ -572,7 +597,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     {
         if (argument.NameColon is { } nameColon)
         {
-            var name = nameColon.Name.Identifier.Text;
+            var name = nameColon.Name.Identifier.ValueText;
             return method.Parameters.FirstOrDefault(parameter => parameter.Name == name);
         }
 

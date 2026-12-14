@@ -595,6 +595,58 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task PropertyDataProvider_RelevantTestsFollowOnlyTheGetter()
+    {
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Targets.cs"] = """
+                             namespace App;
+                             public static class Reader { public static int Run() => 0; }
+                             public static class Writer { public static int Run() => 0; }
+                             """
+        });
+        CreateProject("App.Tests", new Dictionary<string, string>
+        {
+            ["Tests.cs"] = """
+                           using System.Collections.Generic;
+                           using Xunit;
+                           using App;
+
+                           namespace App.Tests;
+
+                           public class DataTests
+                           {
+                               public static IEnumerable<object[]> Data
+                               {
+                                   get { yield return [Reader.Run()]; }
+                                   set => Writer.Run();
+                               }
+
+                               [Theory, MemberData(nameof(Data))]
+                               public void Theory(int value) { }
+
+                               [Fact]
+                               public void Assigns() { Data = [new object[] { 0 }]; }
+                           }
+                           """
+        }, projectReferences: ["App"], packageReferences: ["xunit@2.9.3"]);
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        var reader = ResolveSymbolId(snapshot, "global::App.Reader");
+        var writer = ResolveSymbolId(snapshot, "global::App.Writer");
+        var theory = ResolveSymbolId(snapshot, "global::App.Tests.DataTests.Theory");
+        var assigns = ResolveSymbolId(snapshot, "global::App.Tests.DataTests.Assigns");
+        ContextCapsule Capsule(string anchor) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, anchor, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 100_000, 2), store, store);
+
+        Assert.Equal([theory], Capsule(reader).RelevantTests.Select(item => item.SymbolId));
+        Assert.Equal([assigns], Capsule(writer).RelevantTests.Select(item => item.SymbolId));
+    }
+
+    [Fact]
     public async Task Routes_AppearOnceAtTheShallowestCallerDepth()
     {
         CreateProject("App", new Dictionary<string, string>

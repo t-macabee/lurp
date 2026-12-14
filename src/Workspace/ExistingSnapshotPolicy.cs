@@ -15,6 +15,22 @@ internal enum ExistingSnapshotDisposition
 /// </summary>
 internal static class ExistingSnapshotPolicy
 {
+    internal static ExistingSnapshotDisposition ResolveDestination(
+        SqliteIndexStore store, string snapshotId, string workspaceId, string strategy, bool force, IOutputSink sink)
+    {
+        var existing = store.LoadSnapshotMetadata(snapshotId);
+        var missingInventory = existing is { GeneratedTreesIncluded: false };
+        if (missingInventory && strategy == SnapshotBuildStrategies.Incremental)
+            throw new FullRebuildRequiredException([WorkspaceFreshness.MissingGeneratedInventory]);
+
+        return Resolve(store, snapshotId, workspaceId, strategy, force, sink,
+            needsConfigurationUpgrade: existing is { ConfigurationHash: null },
+            needsGeneratedInventory: missingInventory,
+            needsExtractorUpgrade: existing is not null &&
+                (!string.Equals(existing.ExtractorVersion, VersionConstants.ExtractorVersion, StringComparison.Ordinal) ||
+                 store.HasStaleExtractorVersions(snapshotId)));
+    }
+
     internal static ExistingSnapshotDisposition Resolve(
         SqliteIndexStore store,
         string snapshotId,

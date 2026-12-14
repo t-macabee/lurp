@@ -50,7 +50,8 @@ public abstract class InMemoryTestBase : IDisposable
         string projectName = "TestProject",
         bool runAdapters = false,
         string? snapshotId = null,
-        Func<IReadOnlySet<string>?, Lurp.Adapters.IFrameworkAdapter[]>? adapterProvider = null)
+        Func<IReadOnlySet<string>?, Lurp.Adapters.IFrameworkAdapter[]>? adapterProvider = null,
+        IEnumerable<MetadataReference>? additionalReferences = null)
     {
         using var workspace = new AdhocWorkspace();
         var projectId = ProjectId.CreateNewId();
@@ -58,6 +59,10 @@ public abstract class InMemoryTestBase : IDisposable
 
         workspace.AddSolution(SolutionInfo.Create(
             solutionId, VersionStamp.Create(), Path.Combine(_tempDir, "Test.slnx")));
+
+        IEnumerable<MetadataReference> metadataReferences = _defaultReferences;
+        if (additionalReferences is not null)
+            metadataReferences = [.. _defaultReferences, .. additionalReferences];
 
         var solution = workspace.CurrentSolution
             .AddProject(ProjectInfo.Create(
@@ -69,7 +74,7 @@ public abstract class InMemoryTestBase : IDisposable
                 compilationOptions: new CSharpCompilationOptions(
                     OutputKind.DynamicallyLinkedLibrary,
                     nullableContextOptions: NullableContextOptions.Enable),
-                metadataReferences: _defaultReferences));
+                metadataReferences: metadataReferences));
 
         foreach (var (fileName, content) in files)
         {

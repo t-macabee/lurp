@@ -172,14 +172,8 @@ public static class IndexRunner
         var snapshotIdStr = snapshotId.ToString();
         var workspaceId = workspaceInfo.Id.Value;
 
-        var existing = store.LoadSnapshotMetadata(snapshotIdStr);
-        var needsConfigurationUpgrade = existing is not null && existing.ConfigurationHash is null;
-        var needsExtractorUpgrade = existing is not null &&
-            (!string.Equals(existing.ExtractorVersion, VersionConstants.ExtractorVersion, StringComparison.Ordinal) ||
-             store.HasStaleExtractorVersions(snapshotIdStr));
-        var disposition = ExistingSnapshotPolicy.Resolve(store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink,
-            needsConfigurationUpgrade, needsGeneratedInventory: existing is { GeneratedTreesIncluded: false },
-            needsExtractorUpgrade: needsExtractorUpgrade);
+        var disposition = ExistingSnapshotPolicy.ResolveDestination(
+            store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink);
         if (disposition == ExistingSnapshotDisposition.Reuse)
             return (snapshotIdStr, false);
 

@@ -96,9 +96,8 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         // the same id must not block a retry.
         var snapshotId = SnapshotIdentity.Create(workspaceInfo, skipAdapters, skipAnalyzers);
         var newSnapshotIdStr = snapshotId.ToString();
-        if (_store.LoadSnapshotMetadata(newSnapshotIdStr) is { GeneratedTreesIncluded: false })
-            throw new FullRebuildRequiredException([WorkspaceFreshness.MissingGeneratedInventory]);
-        var disposition = ExistingSnapshotPolicy.Resolve(_store, newSnapshotIdStr, workspaceInfo.Id.Value, SnapshotBuildStrategies.Incremental, force, _output);
+        var disposition = ExistingSnapshotPolicy.ResolveDestination(
+            _store, newSnapshotIdStr, workspaceInfo.Id.Value, SnapshotBuildStrategies.Incremental, force, _output);
         if (disposition == ExistingSnapshotDisposition.Reuse)
         {
             return new IncrementalResult(newSnapshotIdStr, previousSnapshotId, changedDocs.Count, 0, 0, 0, OrphanEdgeDropSummary.Empty)

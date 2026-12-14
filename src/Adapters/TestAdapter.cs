@@ -508,7 +508,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                     {
                         RecordSetupDependency(member);
                         var accessors = member is IPropertySymbol
-                            ? OperationShapeExtractor.AccessorAccess.Get | OperationShapeExtractor.AccessorAccess.Set
+                            ? OperationShapeExtractor.AccessorAccess.Get
                             : OperationShapeExtractor.AccessorAccess.None;
                         EnqueueSymbol(member, strong: false, depth: 1, accessors);
                     }
@@ -589,14 +589,13 @@ public sealed class TestAdapter : IFrameworkAdapter
         ISymbol? Symbol,
         string? SymbolId,
         OperationShapeExtractor.AccessorAccess Accessors,
-        string? EvidenceKind,
         bool StrongEvidence)
     {
-        internal static TraversalStep Emit(string productionId, string? evidenceKind, bool strongEvidence) =>
-            new(productionId, null, null, OperationShapeExtractor.AccessorAccess.None, evidenceKind, strongEvidence);
+        internal static TraversalStep Emit(string productionId, bool strongEvidence) =>
+            new(productionId, null, null, OperationShapeExtractor.AccessorAccess.None, strongEvidence);
         internal static TraversalStep Visit(
-            ISymbol symbol, string id, OperationShapeExtractor.AccessorAccess accessors, string? evidenceKind, bool strongEvidence) =>
-            new(null, symbol, id, accessors, evidenceKind, strongEvidence);
+            ISymbol symbol, string id, OperationShapeExtractor.AccessorAccess accessors, bool strongEvidence) =>
+            new(null, symbol, id, accessors, strongEvidence);
     }
 
     /// <summary>
@@ -661,12 +660,12 @@ public sealed class TestAdapter : IFrameworkAdapter
                     _ => targetSymbol.ContainingType
                 };
                 if (StartedEntryPointId(reachedType) is { } entryPointId)
-                    steps.Add(TraversalStep.Emit(entryPointId, kind, strongEvidence: true));
+                    steps.Add(TraversalStep.Emit(entryPointId, strongEvidence: true));
 
                 var strongEvidence = IsStrongEvidence(kind, targetSymbol);
                 if (IsInTestAssembly(targetSymbol))
                 {
-                    AddVisit(steps, targetSymbol.OriginalDefinition, accessors, kind, strongEvidence);
+                    AddVisit(steps, targetSymbol.OriginalDefinition, accessors, strongEvidence);
                     if (kind == nameof(EdgeKind.Constructs) && targetSymbol is INamedTypeSymbol constructedType)
                     {
                         for (var cur = constructedType; cur != null && IsInTestAssembly(cur); cur = cur.BaseType)
@@ -675,14 +674,14 @@ public sealed class TestAdapter : IFrameworkAdapter
                             {
                                 if (member is (IFieldSymbol or IPropertySymbol) && !member.IsStatic)
                                     AddVisit(steps, member, OperationShapeExtractor.AccessorAccess.None,
-                                        kind: nameof(EdgeKind.Constructs), strongEvidence: false);
+                                        strongEvidence: false);
                             }
                         }
                     }
                 }
                 else if (reachedType != null && ProductionId(reachedType.OriginalDefinition) is { } productionId)
                 {
-                    steps.Add(TraversalStep.Emit(productionId, kind, strongEvidence));
+                    steps.Add(TraversalStep.Emit(productionId, strongEvidence));
                 }
             }
 
@@ -693,10 +692,10 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         private void AddVisit(
             List<TraversalStep> steps, ISymbol symbol, OperationShapeExtractor.AccessorAccess accessors,
-            string? kind, bool strongEvidence)
+            bool strongEvidence)
         {
             if (Id(symbol) is { } id)
-                steps.Add(TraversalStep.Visit(symbol, id, accessors, kind, strongEvidence));
+                steps.Add(TraversalStep.Visit(symbol, id, accessors, strongEvidence));
         }
     }
 

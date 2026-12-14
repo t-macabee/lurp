@@ -605,9 +605,12 @@ discovery order. A property read, write or compound access follows only the
 getter, setter or both selected by the recorded direction, and event
 subscribe/unsubscribe follows only the add or remove accessor; each accessor
 keeps its own best grade, a stronger path revisits that accessor, and upgrading
-one accessor never upgrades its sibling. Initializer and data-provider
-traversal stays separate. Both grades remain test leads; convention edges no
-longer count as strong liveness.
+one accessor never upgrades its sibling. Initializer traversal stays separate.
+A property data provider reads the property, so its traversal follows only the
+getter and does not credit the setter body; field and method providers keep
+their existing reach, and a separate `References` dependency still invalidates
+the consuming test. Both grades remain test leads; convention edges no longer
+count as strong liveness.
 
 ### Reflection controller targets use MVC discovery
 
@@ -619,14 +622,21 @@ reflection extractor: public top-level non-generic non-abstract classes with
 `[NonController]`. Named controller targets resolve concrete MVC controllers and
 match actions in their base chains. Ambient targets use the current controller
 context: a concrete MVC-discovered controller selects itself, an abstract
-`ControllerBase` subclass context selects its MVC-discovered descendants, and
-each selected controller's base chain is searched for inherited actions; an
-empty eligible set stays empty. Unknown or dynamic controller values still
-select every MVC-discovered controller. The MVC action APIs `RedirectToAction`,
+`ControllerBase` subclass context selects its MVC-discovered descendants (an
+empty eligible set stays empty), and an abstract plain base type with no
+framework base class selects its MVC-discovered descendants when it has at
+least one, with each selected controller's base chain searched for inherited
+actions. A plain type with no MVC-discovered descendant stays an unknown
+context. Unknown or dynamic controller values still select every
+MVC-discovered controller. The MVC action APIs `RedirectToAction`,
 `CreatedAtAction` and `AcceptedAtAction` are sinks only when the bound method's
 original declaration or override chain belongs to the framework MVC API, so a
 locally hidden method with the same name and parameter names is an ordinary
-call with no candidate. `Calls` and `RoutesTo` stay unchanged.
+call with no candidate. A framework override maps each action and controller
+route argument through the parameter position on the matched framework
+declaration, so renamed override parameters keep both roles, and route-values
+overloads stay distinct from controller-name overloads; `CreatedAtAction` and
+`AcceptedAtAction` use the same lookup. `Calls` and `RoutesTo` stay unchanged.
 
 ### Target-typed PropertyChanged constructions name the owner property
 
@@ -672,8 +682,8 @@ shares the aggregate label. Schema 59, CLI/MCP contract 11 and
 output schema 9 do not change. The next index run rebuilds once; old snapshots
 remain readable and pins stay until advanced or cleared. A completed snapshot
 whose aggregate extractor version or producer edge labels are stale is rebuilt
-in place even when its deterministic snapshot id matches, while a pin blocks
-that rebuild. A scratch replay from a genuine 1.16.0 build to 1.17.0 produced a
+in place even when its deterministic snapshot id matches, including a
+historical snapshot selected for reuse, while a pin blocks that rebuild. A scratch replay from a genuine 1.16.0 build to 1.17.0 produced a
 new snapshot id, reused it unchanged, served timings for the old id, retained
 its pin, advanced the MCP session pin only with acknowledgment, exited zero with
 PASS against a clean 1.17.0 build, and kept corrected facts on the new snapshot
