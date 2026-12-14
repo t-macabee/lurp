@@ -1,6 +1,6 @@
-# Lurp 5.0.0 (draft)
+# Lurp 4.4.2 (draft)
 
-5.0.0 fixes the `omitted_tiers` record of `second_degree_context`, the
+4.4.2 fixes the `omitted_tiers` record of `second_degree_context`, the
 `surrounding_source` tier of a context capsule, inherited dispatch
 candidates in `direct_callees`, project-wide binding loss warnings in
 capsule uncertainties and the order in which capsule candidates are
@@ -18,7 +18,7 @@ The corrected `nameof` rows appear on the next index run. Extraction correctness
 
 ## Upgrade
 
-Install 5.0.0. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
+Install 4.4.2. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
 
 ## Changes
 
@@ -650,15 +650,15 @@ unchanged.
 
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with reflection-v5 to v6,
 operation-shapes-v3 to v4, polymorphism-v3 to v4 and test-v6 to v7. Structural
-shares the aggregate label. Schema 59, tool 4.4.1, CLI/MCP contract 11 and
+shares the aggregate label. Schema 59, CLI/MCP contract 11 and
 output schema 9 do not change. The next index run rebuilds once; old snapshots
 remain readable and pins stay until advanced or cleared.
 
 ## Versions
 
-| Component | 4.4.1 | 5.0.0 |
+| Component | 4.4.1 | 4.4.2 |
 | --- | --- | --- |
-| Tool | 4.4.1 | 5.0.0 |
+| Tool | 4.4.1 | 4.4.2 |
 | Database schema | v59 | v59 |
 | Extractor | 1.16.0 | 1.17.0 |
 | CLI/MCP contract | v11 | v11 |
