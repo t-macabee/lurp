@@ -54,12 +54,6 @@ internal sealed class TextSearchStore
             """;
     }
 
-    /// <summary>
-    ///     The exact-match count query of <see cref="SearchTextPage" />: the same
-    ///     candidate predicate as <see cref="CandidateKeysSql" />, summed over
-    ///     non-overlapping occurrences by the registered count function. One owner:
-    ///     the plan tests pin this text.
-    /// </summary>
     internal static string CountMatchesSql(bool includeGenerated, bool ignoreCase) => $"""
         SELECT COALESCE(SUM(lurp_count_occurrences(CAST(dv.content AS BLOB), CAST(@query AS BLOB), @ignoreCase)), 0)
         FROM snapshot_documents sd

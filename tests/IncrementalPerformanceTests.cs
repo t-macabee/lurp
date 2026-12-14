@@ -123,8 +123,10 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
             """);
 
         var extractedBodyPaths = new ConcurrentBag<string>();
+        var cacheHitBodyPaths = new ConcurrentBag<string>();
         string incrementalSnapshot;
         TestAdapter.BodyRootObserver.Value = path => extractedBodyPaths.Add(path);
+        TestAdapter.BodyRootCacheHitObserver.Value = path => cacheHitBodyPaths.Add(path);
         try
         {
             (incrementalSnapshot, _) = await RunIndexAsync();
@@ -132,6 +134,7 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
         finally
         {
             TestAdapter.BodyRootObserver.Value = null;
+            TestAdapter.BodyRootCacheHitObserver.Value = null;
         }
 
         var fullDbPath = Path.Combine(TestDir, "full-parity.db");
@@ -141,16 +144,18 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
         var diffs = SnapshotComparison.Compare(DbPath, incrementalSnapshot, fullDbPath, fullSnapshot);
         Assert.True(diffs.Count == 0, string.Join(Environment.NewLine, diffs));
 
-        // Reached files MUST be extracted, while none of the 50 untouched test files may be extracted.
-        Assert.Contains(extractedBodyPaths, p => p.EndsWith("/EditedTests.cs", StringComparison.Ordinal));
+        Assert.Contains(cacheHitBodyPaths, p => p.EndsWith("/EditedTests.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(extractedBodyPaths, p => p.EndsWith("/EditedTests.cs", StringComparison.Ordinal));
         Assert.Contains(extractedBodyPaths, p => p.EndsWith("/SharedHelpers.cs", StringComparison.Ordinal));
         Assert.Contains(extractedBodyPaths, p => p.EndsWith("/SharedFixture.cs", StringComparison.Ordinal));
         Assert.Contains(extractedBodyPaths, p => p.EndsWith("/SharedDataSource.cs", StringComparison.Ordinal));
         Assert.DoesNotContain(extractedBodyPaths, p => p.EndsWith("/UnreachableHelpers.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(cacheHitBodyPaths, p => p.EndsWith("/UnreachableHelpers.cs", StringComparison.Ordinal));
         for (var i = 1; i <= 50; i++)
         {
             var suffix = $"/UntouchedTest{i:D2}.cs";
             Assert.DoesNotContain(extractedBodyPaths, p => p.EndsWith(suffix, StringComparison.Ordinal));
+            Assert.DoesNotContain(cacheHitBodyPaths, p => p.EndsWith(suffix, StringComparison.Ordinal));
         }
     }
 

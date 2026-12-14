@@ -93,7 +93,7 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
 
     internal void RegisterBoundOperation(IOperation operation)
     {
-        if (operation is not (IInvocationOperation or IObjectCreationOperation))
+        if (operation.IsImplicit || operation is not (IInvocationOperation or IObjectCreationOperation))
             return;
 
         var syntax = operation.Syntax;

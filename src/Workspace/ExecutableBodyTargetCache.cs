@@ -9,7 +9,6 @@ internal sealed class ExecutableBodyTargetCache
 {
     private readonly Dictionary<Compilation, Dictionary<ISymbol, Dictionary<SyntaxNode, List<ExecutableBodyTarget>>>> _compilations =
         new(ReferenceEqualityComparer.Instance);
-    private readonly List<SyntaxNode> _rootOrder = [];
 
     internal bool IsComplete { get; set; }
 
@@ -27,14 +26,7 @@ internal sealed class ExecutableBodyTargetCache
             owners.Add(owner, roots);
         }
 
-        if (roots.TryAdd(root, []))
-            _rootOrder.Add(root);
-    }
-
-    internal void NotifyRoots(Action<SyntaxNode> notify)
-    {
-        foreach (var root in _rootOrder)
-            notify(root);
+        roots.TryAdd(root, []);
     }
 
     internal void AddTarget(

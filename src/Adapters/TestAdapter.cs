@@ -8,6 +8,7 @@ namespace Lurp.Adapters;
 public sealed class TestAdapter : IFrameworkAdapter
 {
     internal static readonly AsyncLocal<Action<string>?> BodyRootObserver = new();
+    internal static readonly AsyncLocal<Action<string>?> BodyRootCacheHitObserver = new();
 
     private const string AdapterVersion = "test-v7";
     private const string WebApplicationFactoryMetadataName = "Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory`1";
@@ -28,6 +29,13 @@ public sealed class TestAdapter : IFrameworkAdapter
     internal static void NotifyBodyRoot(SyntaxNode node)
     {
         var observer = BodyRootObserver.Value;
+        if (observer != null && !string.IsNullOrEmpty(node.SyntaxTree.FilePath))
+            observer(PathNormalizer.ToForwardSlash(node.SyntaxTree.FilePath));
+    }
+
+    internal static void NotifyBodyRootCacheHit(SyntaxNode node)
+    {
+        var observer = BodyRootCacheHitObserver.Value;
         if (observer != null && !string.IsNullOrEmpty(node.SyntaxTree.FilePath))
             observer(PathNormalizer.ToForwardSlash(node.SyntaxTree.FilePath));
     }
@@ -114,6 +122,7 @@ public sealed class TestAdapter : IFrameworkAdapter
                 if (targetCache is { IsComplete: true } &&
                     targetCache.TryGetTargets(reader.Context.Compilation, rootOwner, node, out var cached))
                 {
+                    NotifyBodyRootCacheHit(node);
                     foreach (var target in cached)
                         list.Add((target.Kind, target.Target, target.Accessors));
                     continue;
@@ -122,7 +131,8 @@ public sealed class TestAdapter : IFrameworkAdapter
                 var consumer = new OperationShapeBodyConsumer(
                     new OperationShapeExtractor(reader.Context),
                     onRoot: (_, rootNode) => NotifyBodyRoot(rootNode),
-                    onTarget: (_, _, kind, target, accessors) => list.Add((kind, target, accessors)));
+                    onTarget: (_, _, kind, target, accessors) => list.Add((kind, target, accessors)),
+                    targetOnly: true);
                 ExecutableBodyPass.DispatchRoot(reader.Context, rootOwner, node, consumer);
             }
 

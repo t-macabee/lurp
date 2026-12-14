@@ -1,20 +1,39 @@
 # Lurp 4.4.2 (draft)
 
-4.4.2 fixes the `omitted_tiers` record of `second_degree_context`, the
-`surrounding_source` tier of a context capsule, inherited dispatch
-candidates in `direct_callees`, project-wide binding loss warnings in
-capsule uncertainties and the order in which capsule candidates are
-selected. Capsule content also has one shared character cost, source cuts
-keep text intact, and the budget recovery reason is surface-neutral.
-Verification suggestions now group by test project, and capsule warnings are
-bounded inside the budget reserve. A public-surface section cut by the budget
-is now recorded as `budget_exhausted`, not as empty. The final budget pass now
-stops at the first cut that fits instead of bounding every section. Incremental
-invalidation now follows every evidence file of an incoming edge, not only its
-projected source path. A `nameof` overload group now records every overload.
-The database schema, the CLI/MCP contract
-and the output schema do not change in these corrections.
-The corrected `nameof` rows appear on the next index run. Extraction correctness also covers receiver bounds, test evidence, MVC controller discovery, target-typed `PropertyChangedEventArgs`, EF Core string `Include`, and explicit default interface overrides. The extractor advances to 1.17.0, so the next index run re-extracts once.
+4.4.2 corrects capsule assembly, MCP and storage behavior, and extraction.
+The database schema (59), the CLI/MCP contract (11) and the output schema
+(9) do not change.
+
+Capsules now record `second_degree_context` as `depth_bounded` below a hop
+limit of two, list the nested siblings of a nested type in
+`surrounding_source`, recover inherited dispatch candidates in
+`direct_callees` with the grade the evidence supports, warn about
+project-wide binding losses, and select candidates in a deterministic order
+that no longer follows stored edge order. Capsule content has one shared
+character cost, source cuts keep text intact, and budget enforcement stops
+at the first cut that fits. Verification suggestions group by test project,
+capsule warnings are bounded inside the budget reserve, and a public
+surface cut by the budget is recorded as `budget_exhausted`, not as empty.
+
+MCP and storage limit what a call returns and reuse work across calls:
+combined search now says when it cut results, read tools accept a
+`max_bytes` ceiling, index progress is bounded and polls by offset, MCP
+sessions reuse two pooled read connections and one complete diff
+computation per snapshot pair, and a rejected `lurp_refresh` acknowledgement
+no longer moves the session pin. Pin commands validate their inputs before
+they write, absent diagnostic filters read as absent, and ignored context
+argument combinations are rejected. Incremental invalidation now follows
+every evidence file of an incoming edge, not only its projected source path.
+
+Extraction records a complete `nameof` overload group instead of keeping
+only the first candidate. It also keeps receiver bounds beside special
+generic constraints, follows method groups and shared helper projects for
+test evidence, discovers MVC controllers without a `ControllerBase` base
+class, names the owner property of a target-typed `PropertyChangedEventArgs`
+construction, scopes EF Core string `Include` to the bound entity, and
+records one proved dispatch edge for an explicit default interface
+override. The extractor advances to 1.17.0, so the next index run
+re-extracts once and the corrected rows appear on the new snapshot.
 
 ## Upgrade
 

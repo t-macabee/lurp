@@ -540,6 +540,73 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
     }
 
     [Fact]
+    public async Task GetMethodLiteral_InsideCollectionInitializer_RecordsNameCandidate()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using System.Collections.Generic;
+                                                using System.Reflection;
+                                                namespace N;
+                                                public class Target { public void Run() { } }
+                                                public class User
+                                                {
+                                                    public void Use()
+                                                    {
+                                                        var list = new List<MethodInfo?> { typeof(Target).GetMethod("Run") };
+                                                    }
+                                                }
+                                                """));
+
+        var edge = extraction.SingleEdge("ReflectionNameCandidate", "global::N.User.Use", "global::N.Target.Run",
+            Provenance.NameCandidate);
+        AssertReflectionContract(edge, "ReflectionNameCandidate", Provenance.NameCandidate,
+            extraction.ResolveId("global::N.User.Use"));
+    }
+
+    [Fact]
+    public async Task GetMethodNonLiteral_InsideCollectionInitializer_RecordsTargetUnknown()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using System.Collections.Generic;
+                                                using System.Reflection;
+                                                namespace N;
+                                                public class Target { public void Run() { } }
+                                                public class User
+                                                {
+                                                    public void Use(string name)
+                                                    {
+                                                        var list = new List<MethodInfo?> { typeof(Target).GetMethod(name) };
+                                                    }
+                                                }
+                                                """));
+
+        extraction.SingleEdge("ReflectionTargetUnknown", "global::N.User.Use", "global::N.User.Use",
+            Provenance.RuntimeUnknown);
+    }
+
+    [Fact]
+    public async Task PropertyChangedConstruction_InsideCollectionInitializer_RecordsNameCandidate()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using System.Collections.Generic;
+                                                using System.ComponentModel;
+                                                namespace N;
+                                                public class Vm
+                                                {
+                                                    public string Title { get; set; } = "";
+                                                    public void Use()
+                                                    {
+                                                        var list = new List<PropertyChangedEventArgs> { new PropertyChangedEventArgs("Title") };
+                                                    }
+                                                }
+                                                """));
+
+        var edge = extraction.SingleEdge("ReflectionNameCandidate", "global::N.Vm.Use", "global::N.Vm.Title",
+            Provenance.NameCandidate);
+        AssertReflectionContract(edge, "ReflectionNameCandidate", Provenance.NameCandidate,
+            extraction.ResolveId("global::N.Vm.Use"));
+    }
+
+    [Fact]
     public async Task PropertyChangedLiteral_NamesOnlyAProperty()
     {
         var extraction = await ExtractAsync(One("""

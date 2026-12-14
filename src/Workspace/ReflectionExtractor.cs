@@ -8,6 +8,8 @@ namespace Lurp.Workspace;
 
 public sealed class ReflectionExtractor
 {
+    internal static readonly AsyncLocal<Action<SyntaxTree>?> CandidateScanObserver = new();
+
     private readonly ProjectExtractionInputs _inputs;
     private readonly ReflectionExtractionContext _context;
 
@@ -152,6 +154,7 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
     {
         internal static ReflectionCandidates Collect(SyntaxNode root)
         {
+            ReflectionExtractor.CandidateScanObserver.Value?.Invoke(root.SyntaxTree);
             var typeOfs = new List<TypeOfExpressionSyntax>();
             var invocations = new List<InvocationExpressionSyntax>();
             var literals = new List<LiteralExpressionSyntax>();

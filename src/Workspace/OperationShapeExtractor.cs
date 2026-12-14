@@ -37,6 +37,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 {
     private readonly Dictionary<InvocationExpressionSyntax, bool> _nameOfInvocations = new();
     private Action<string, ISymbol, AccessorAccess>? _bodyTargetObserver;
+    private bool _suppressEdgeConstruction;
 
     List<EdgeRecord> IMemberEdgeExtractor.Extract()
     {
@@ -59,7 +60,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
     }
 
     internal void ExtractBodyRoot(
-        ExecutableBodyRoot root, List<EdgeRecord> edges, Action<string, ISymbol, AccessorAccess>? onBodyTarget)
+        ExecutableBodyRoot root, List<EdgeRecord> edges, Action<string, ISymbol, AccessorAccess>? onBodyTarget,
+        bool targetOnly = false)
     {
         var ownerId = context.MakeSymbolId(root.Owner);
         if (ownerId == null)
@@ -69,7 +71,9 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         var model = root.Model;
 
         var previousObserver = _bodyTargetObserver;
+        var previousSuppressEdgeConstruction = _suppressEdgeConstruction;
         _bodyTargetObserver = onBodyTarget;
+        _suppressEdgeConstruction = targetOnly && onBodyTarget != null;
         try
         {
             if (node is ConstructorInitializerSyntax ctorInitializer &&
@@ -84,6 +88,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         finally
         {
             _bodyTargetObserver = previousObserver;
+            _suppressEdgeConstruction = previousSuppressEdgeConstruction;
         }
     }
 
@@ -1031,6 +1036,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         AccessorAccess accessorAccess = AccessorAccess.None)
     {
         _bodyTargetObserver?.Invoke(kind, targetSymbol, accessorAccess);
+        if (_suppressEdgeConstruction)
+            return;
         var location = syntax != null
             ? context.GetLocationInfo(syntax.GetLocation())
             : ((string? path, int? sl, int? sc, int? el, int? ec)?)null;
@@ -1045,15 +1052,18 @@ internal sealed class OperationShapeBodyConsumer : IExecutableBodyConsumer
     private readonly OperationShapeExtractor _extractor;
     private readonly Action<ISymbol, SyntaxNode>? _onRoot;
     private readonly Action<ISymbol, SyntaxNode, string, ISymbol, OperationShapeExtractor.AccessorAccess>? _onTarget;
+    private readonly bool _targetOnly;
 
     internal OperationShapeBodyConsumer(
         OperationShapeExtractor extractor,
         Action<ISymbol, SyntaxNode>? onRoot = null,
-        Action<ISymbol, SyntaxNode, string, ISymbol, OperationShapeExtractor.AccessorAccess>? onTarget = null)
+        Action<ISymbol, SyntaxNode, string, ISymbol, OperationShapeExtractor.AccessorAccess>? onTarget = null,
+        bool targetOnly = false)
     {
         _extractor = extractor;
         _onRoot = onRoot;
         _onTarget = onTarget;
+        _targetOnly = targetOnly;
     }
 
     internal List<EdgeRecord> Edges { get; } = [];
@@ -1068,7 +1078,7 @@ internal sealed class OperationShapeBodyConsumer : IExecutableBodyConsumer
         _onRoot?.Invoke(root.Owner, root.Node);
         _extractor.ExtractBodyRoot(root, Edges, _onTarget == null
             ? null
-            : (kind, target, accessors) => _onTarget(root.Owner, root.Node, kind, target, accessors));
+            : (kind, target, accessors) => _onTarget(root.Owner, root.Node, kind, target, accessors), _targetOnly);
     }
 
     public void OnComplete()

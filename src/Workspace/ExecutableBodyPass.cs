@@ -64,6 +64,11 @@ internal sealed class ExecutableBodyConsumerRegistration
     {
         Completed = true;
     }
+
+    internal void RecordFailure(Exception exception)
+    {
+        Failure ??= exception;
+    }
 }
 
 internal sealed class ExecutableBodyPass
@@ -85,17 +90,36 @@ internal sealed class ExecutableBodyPass
 
     internal void Run()
     {
-        foreach (var (owner, attribute) in ExecutableRoots.Attributes(_context))
+        var driverFailed = false;
+        try
         {
-            foreach (var registration in _registrations)
-                registration.Invoke(() => registration.Consumer.OnAttribute(owner, attribute));
+            foreach (var (owner, attribute) in ExecutableRoots.Attributes(_context))
+            {
+                foreach (var registration in _registrations)
+                    registration.Invoke(() => registration.Consumer.OnAttribute(owner, attribute));
+            }
+        }
+        catch (Exception ex) when (ex is not InvalidFileLocalDocumentException)
+        {
+            driverFailed = true;
+            RecordDriverFailure(ex);
         }
 
-        foreach (var (owner, node) in ExecutableRoots.Bodies(_context))
+        if (!driverFailed)
         {
-            var root = BuildRoot(_context, owner, node);
-            foreach (var registration in _registrations)
-                registration.Invoke(() => registration.Consumer.OnBodyRoot(root));
+            try
+            {
+                foreach (var (owner, node) in ExecutableRoots.Bodies(_context))
+                {
+                    var root = BuildRoot(_context, owner, node);
+                    foreach (var registration in _registrations)
+                        registration.Invoke(() => registration.Consumer.OnBodyRoot(root));
+                }
+            }
+            catch (Exception ex) when (ex is not InvalidFileLocalDocumentException)
+            {
+                RecordDriverFailure(ex);
+            }
         }
 
         foreach (var registration in _registrations)
@@ -106,8 +130,15 @@ internal sealed class ExecutableBodyPass
         }
     }
 
+    private void RecordDriverFailure(Exception exception)
+    {
+        foreach (var registration in _registrations)
+            registration.RecordFailure(exception);
+    }
+
     internal static ExecutableBodyRoot BuildRoot(ExtractionContextBase context, ISymbol owner, SyntaxNode node)
     {
+        CompilationFactExtractor.BodyRootTestFault.Value?.Invoke(owner, node);
         var model = context.GetOrCreateSemanticModel(node.SyntaxTree);
         var outer = ExecutableRoots.Operations(node, model).ToArray();
         var operations = new List<IOperation>();

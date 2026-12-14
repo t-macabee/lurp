@@ -9,6 +9,7 @@ namespace Lurp.Workspace;
 public static class CompilationFactExtractor
 {
     internal static readonly AsyncLocal<Action<string>?> DeclarationTestFault = new();
+    internal static readonly AsyncLocal<Action<ISymbol, SyntaxNode>?> BodyRootTestFault = new();
     /// <summary>
     ///     Shared factory for the pipeline options : one WARNING console format
     ///     (line-oriented, no padding) used by every indexing pipeline (full,
@@ -227,7 +228,6 @@ public static class CompilationFactExtractor
         if (memberStageSucceeded && testTargetCache != null)
         {
             testTargetCache.IsComplete = true;
-            testTargetCache.NotifyRoots(TestAdapter.NotifyBodyRoot);
             adapterContext.TestBodyTargetCache = testTargetCache;
         }
 
