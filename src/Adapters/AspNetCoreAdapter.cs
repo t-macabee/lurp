@@ -18,9 +18,117 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
-        var edges = new List<EdgeRecord>();
-        var annotations = new List<AnnotationRecord>();
+        var consumer = AspNetCoreAdapter.CreateBodyConsumer(context, out var getResult);
+        var pass = new ExecutableBodyPass(context.Inputs);
+        var registration = pass.Add(consumer);
+        pass.Run();
+        ExecutableBodyPass.ThrowIfFailed(registration);
+        return getResult();
+    }
 
+    internal static IExecutableBodyConsumer CreateBodyConsumer(
+        AdapterExtractionContext context, out Func<AdapterExtractionResult> getResult)
+    {
+        var consumer = new BodyConsumer(context);
+        getResult = () => consumer.Result;
+        return consumer;
+    }
+
+    private sealed class BodyConsumer : IExecutableBodyConsumer
+    {
+        private readonly AdapterExtractionContext _context;
+        private readonly List<EdgeRecord> _edges = [];
+        private readonly List<AnnotationRecord> _annotations = [];
+        private readonly List<ExecutableBodyRoot> _globalRoots = [];
+        private readonly bool _hasMiddleware;
+        private readonly bool _hasEndpoints;
+        private readonly MinimalRoutes? _routes;
+        private AdapterExtractionResult _result = new([], []);
+
+        internal BodyConsumer(AdapterExtractionContext context)
+        {
+            _context = context;
+            ExtractControllerRoutes(context, _edges, _annotations);
+            _hasMiddleware = context.Compilation.GetTypeByMetadataName(MiddlewareExtensions) != null;
+            _hasEndpoints = context.Compilation.GetTypeByMetadataName(EndpointRouteBuilder) != null;
+            if (_hasEndpoints && ReachesRoutes(context.Compilation, context))
+                _routes = new MinimalRoutes(context, _edges);
+        }
+
+        internal AdapterExtractionResult Result => _result;
+
+        public void OnAttribute(ISymbol owner, AttributeData attribute)
+        {
+        }
+
+        public void OnBodyRoot(ExecutableBodyRoot root)
+        {
+            if (!_hasMiddleware && !_hasEndpoints)
+                return;
+
+            if (root.Node is GlobalStatementSyntax)
+            {
+                _globalRoots.Add(root);
+                return;
+            }
+
+            ProcessRoots(root.Owner, [root]);
+        }
+
+        public void OnComplete()
+        {
+            if (_hasMiddleware || _hasEndpoints)
+            {
+                foreach (var ownerGroup in _globalRoots.GroupBy(root => root.Owner, SymbolEqualityComparer.Default))
+                foreach (var treeGroup in ownerGroup.GroupBy(root => root.Node.SyntaxTree))
+                    ProcessRoots(treeGroup.First().Owner, treeGroup.ToList());
+            }
+
+            _result = new AdapterExtractionResult(_edges, _annotations);
+        }
+
+        private void ProcessRoots(ISymbol owner, IReadOnlyList<ExecutableBodyRoot> roots)
+        {
+            if (_context.MakeSymbolId(owner) is not { } ownerId)
+                return;
+
+            var operations = roots.SelectMany(root => root.OuterOperations).ToArray();
+            var body = _routes == null ? null : BuildBody(owner, operations, roots);
+            if (body != null)
+                _routes!.Register(body);
+            var calls = body?.Calls ?? roots.SelectMany(root => root.Invocations);
+            foreach (var call in calls)
+            {
+                var kind = ClassifyCall(call.TargetMethod, _hasMiddleware, _hasEndpoints);
+                switch (kind)
+                {
+                    case FrameworkCall.Middleware:
+                        AddMiddlewareEdges(call, ownerId, _context, _edges);
+                        break;
+                    case FrameworkCall.AddEndpointFilter:
+                        AddActivationEdges(call.TargetMethod.TypeArguments[^1], call, ownerId, _context, _edges,
+                            type => EndpointFilterInvokers(type, _context));
+                        break;
+                }
+                if (body != null)
+                    _routes!.Record(call, body, kind);
+            }
+        }
+
+        private static MinimalRoutes.Body BuildBody(
+            ISymbol owner, IOperation[] roots, IReadOnlyList<ExecutableBodyRoot> passRoots)
+        {
+            var builder = MinimalRoutes.CreateBodyBuilder(owner, roots);
+            foreach (var passRoot in passRoots)
+            foreach (var operation in passRoot.Operations)
+                builder.Observe(operation);
+            return builder.Complete();
+        }
+    }
+
+    private static void ExtractControllerRoutes(
+        AdapterExtractionContext context, List<EdgeRecord> edges, List<AnnotationRecord> annotations)
+    {
         foreach (var type in context.GetAllNamedTypes())
         {
             if (!FrameworkTypes.IsMvcController(type))
@@ -57,69 +165,11 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
                 context.MakeSymbolId(type) is { } typeId)
                 annotations.Add(new AnnotationRecord(typeId, "framework_activation", "mvc_controller", documentPath));
         }
-
-        ExtractBodyEdges(context, edges);
-        return new AdapterExtractionResult(edges, annotations);
     }
 
     private const string MiddlewareExtensions = "Microsoft.AspNetCore.Builder.UseMiddlewareExtensions";
     private const string EndpointRouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
     private const string EndpointFilter = "Microsoft.AspNetCore.Http.IEndpointFilter";
-
-    private static void ExtractBodyEdges(AdapterExtractionContext context, List<EdgeRecord> edges)
-    {
-        var hasMiddleware = context.Compilation.GetTypeByMetadataName(MiddlewareExtensions) != null;
-        var hasEndpoints = context.Compilation.GetTypeByMetadataName(EndpointRouteBuilder) != null;
-        if (!hasMiddleware && !hasEndpoints)
-            return;
-
-        var routes = hasEndpoints && ReachesRoutes(context.Compilation, context)
-            ? new MinimalRoutes(context, edges) : null;
-        foreach (var (owner, roots) in BodyGroups(context))
-        {
-            if (context.MakeSymbolId(owner) is not { } ownerId)
-                continue;
-
-            var operations = roots.SelectMany(node =>
-                ExecutableRoots.Operations(node, context.GetSemanticModel(node.SyntaxTree))).ToArray();
-            var body = routes == null ? null : MinimalRoutes.CreateBody(owner, operations);
-            if (body != null)
-                routes!.Register(body);
-            var calls = body?.Calls ?? operations.SelectMany(root => root.DescendantsAndSelf()).OfType<IInvocationOperation>();
-            foreach (var call in calls)
-            {
-                var kind = ClassifyCall(call.TargetMethod, hasMiddleware, hasEndpoints);
-                switch (kind)
-                {
-                    case FrameworkCall.Middleware:
-                        AddMiddlewareEdges(call, ownerId, context, edges);
-                        break;
-                    case FrameworkCall.AddEndpointFilter:
-                        AddActivationEdges(call.TargetMethod.TypeArguments[^1], call, ownerId, context, edges,
-                            type => EndpointFilterInvokers(type, context));
-                        break;
-                }
-                if (body != null)
-                    routes!.Record(call, body, kind);
-            }
-        }
-    }
-
-    private static IEnumerable<(ISymbol Owner, IEnumerable<SyntaxNode> Roots)> BodyGroups(AdapterExtractionContext context)
-    {
-        var globalStatements = new List<(ISymbol Owner, SyntaxNode Node)>();
-        foreach (var (owner, node) in context.Bodies())
-        {
-            if (node is GlobalStatementSyntax)
-                globalStatements.Add((owner, node));
-            else
-                yield return (owner, new[] { node });
-        }
-
-        foreach (var ownerGroup in globalStatements.GroupBy(body => body.Owner, SymbolEqualityComparer.Default))
-        foreach (var treeGroup in ownerGroup.GroupBy(body => body.Node.SyntaxTree))
-            yield return (treeGroup.First().Owner, treeGroup.Select(body => body.Node));
-    }
 
     private enum FrameworkCall
     {

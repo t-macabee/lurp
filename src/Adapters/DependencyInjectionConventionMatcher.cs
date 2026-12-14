@@ -99,7 +99,7 @@ internal static class DependencyInjectionConventionMatcher
         if (call == null || !IsScrutor(call, AssemblySelectorType) || StaticAssemblies(call) is not { } assemblies)
             return null;
 
-        if (WithoutImplicitConversions(call.Instance) is not IParameterReferenceOperation reference ||
+        if (ExtractionUtils.WithoutImplicitConversions(call.Instance) is not IParameterReferenceOperation reference ||
             !SymbolEqualityComparer.Default.Equals(reference.Parameter, selector))
             return null;
 
@@ -161,7 +161,7 @@ internal static class DependencyInjectionConventionMatcher
                 var assemblies = new List<IAssemblySymbol>();
                 foreach (var element in initializer.ElementValues)
                 {
-                    if (WithoutImplicitConversions(element) is not ITypeOfOperation { TypeOperand: { TypeKind: not TypeKind.Error, ContainingAssembly: { } elementAssembly } })
+                    if (ExtractionUtils.WithoutImplicitConversions(element) is not ITypeOfOperation { TypeOperand: { TypeKind: not TypeKind.Error, ContainingAssembly: { } elementAssembly } })
                         return null;
                     if (!assemblies.Contains(elementAssembly, SymbolEqualityComparer.Default))
                         assemblies.Add(elementAssembly);
@@ -180,19 +180,12 @@ internal static class DependencyInjectionConventionMatcher
 
     private static IInvocationOperation? Receiver(IInvocationOperation invocation)
     {
-        return WithoutImplicitConversions(invocation.Instance) as IInvocationOperation;
+        return ExtractionUtils.WithoutImplicitConversions(invocation.Instance) as IInvocationOperation;
     }
 
     private static IOperation? Argument(IInvocationOperation invocation, string parameterName)
     {
         return invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == parameterName)?.Value;
-    }
-
-    private static IOperation? WithoutImplicitConversions(IOperation? value)
-    {
-        while (value is IConversionOperation { IsImplicit: true } conversion)
-            value = conversion.Operand;
-        return value;
     }
 
     /// <summary>The number of type arguments of <paramref name="type" /> and of its containing types (the run-time arity).</summary>

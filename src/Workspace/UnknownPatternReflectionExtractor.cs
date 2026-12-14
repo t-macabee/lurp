@@ -7,14 +7,13 @@ namespace Lurp.Workspace;
 
 internal sealed class UnknownPatternReflectionExtractor(ReflectionExtractionContext context)
 {
-    internal List<EdgeRecord> Extract(SyntaxNode root, SemanticModel semanticModel)
+    internal List<EdgeRecord> Extract(IReadOnlyList<InvocationExpressionSyntax> invocations, SemanticModel semanticModel)
     {
         var edges = new List<EdgeRecord>();
 
-        foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        foreach (var invocation in invocations)
         {
-            var sink = ReflectionSinkPatterns.Resolve(invocation, semanticModel);
-            if (sink == null)
+            if (ReflectionSinkPatterns.Resolve(context.InvocationOperation(invocation, semanticModel)) == null)
                 continue;
 
             var sourceId = context.OwnerIdOf(invocation);

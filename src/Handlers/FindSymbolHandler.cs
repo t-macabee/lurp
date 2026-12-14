@@ -21,20 +21,7 @@ internal static class FindSymbolHandler
 
             var locations = store.GetDeclarationLocations(info.SymbolId.Value, snapshotId, includeGenerated: true);
 
-            var payload = new
-            {
-                symbol_id = info.SymbolId.Value,
-                doc_comment_id = info.SymbolId.DocCommentId,
-                assembly_identity = info.SymbolId.AssemblyIdentity,
-                kind = info.Kind.ToString(),
-                fully_qualified_name = info.FullyQualifiedName,
-                metadata = SymbolMetadata.Parse(info.MetadataJson, info.SymbolId.Value),
-                declaration_count = info.DeclarationCount,
-                is_partial = info.IsPartial,
-                snapshot_id = snapshotId,
-                freshness = FreshnessJson.Cheap(freshness),
-                locations
-            };
+            var payload = SurfacePayloads.SymbolMetadata(info, locations, snapshotId, freshness);
 
             JsonObject? node = null;
             JsonObject? meta = null;

@@ -1,4 +1,7 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Lurp.Workspace;
@@ -81,6 +84,55 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
     }
 
     private Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>>? _rootsByTree;
+    private Dictionary<SyntaxTree, Dictionary<(SyntaxKind Kind, TextSpan Span), IOperation>>? _boundOperations;
+
+    internal void SetRootIndex(Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>> index)
+    {
+        _rootsByTree = index;
+    }
+
+    internal void RegisterBoundOperation(IOperation operation)
+    {
+        if (operation is not (IInvocationOperation or IObjectCreationOperation))
+            return;
+
+        var syntax = operation.Syntax;
+        _boundOperations ??= new Dictionary<SyntaxTree, Dictionary<(SyntaxKind Kind, TextSpan Span), IOperation>>(ReferenceEqualityComparer.Instance);
+        if (!_boundOperations.TryGetValue(syntax.SyntaxTree, out var operations))
+        {
+            operations = new Dictionary<(SyntaxKind Kind, TextSpan Span), IOperation>();
+            _boundOperations.Add(syntax.SyntaxTree, operations);
+        }
+
+        operations.TryAdd((syntax.Kind(), syntax.Span), operation);
+    }
+
+    internal IInvocationOperation? InvocationOperation(InvocationExpressionSyntax syntax, SemanticModel semanticModel)
+    {
+        return TryGetBoundOperation(syntax, out var operation)
+            ? operation as IInvocationOperation
+            : semanticModel.GetOperation(syntax) as IInvocationOperation;
+    }
+
+    internal IObjectCreationOperation? CreationOperation(BaseObjectCreationExpressionSyntax syntax, SemanticModel semanticModel)
+    {
+        return TryGetBoundOperation(syntax, out var operation)
+            ? operation as IObjectCreationOperation
+            : semanticModel.GetOperation(syntax) as IObjectCreationOperation;
+    }
+
+    internal void ClearBoundOperations(SyntaxTree tree)
+    {
+        _boundOperations?.Remove(tree);
+    }
+
+    private bool TryGetBoundOperation(SyntaxNode syntax, out IOperation? operation)
+    {
+        operation = null;
+        return _boundOperations != null &&
+               _boundOperations.TryGetValue(syntax.SyntaxTree, out var operations) &&
+               operations.TryGetValue((syntax.Kind(), syntax.Span), out operation);
+    }
 
     /// <summary>
     ///     D20: the member that runs <paramref name="node" />, by the one owner rule of
@@ -89,8 +141,7 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
     /// </summary>
     internal ISymbol? OwnerOf(SyntaxNode node)
     {
-        _rootsByTree ??= BuildRootIndex();
-        if (!_rootsByTree.TryGetValue(node.SyntaxTree, out var roots))
+        if (_rootsByTree == null || !_rootsByTree.TryGetValue(node.SyntaxTree, out var roots))
             return null;
 
         ISymbol? owner = null;
@@ -112,28 +163,4 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
         return OwnerOf(node) is { } owner ? MakeSymbolId(owner) : null;
     }
 
-    private Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>> BuildRootIndex()
-    {
-        var index = new Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>>();
-        foreach (var (owner, node) in ExecutableRoots.Bodies(this))
-            Add(node.SyntaxTree, node.Span, owner);
-        foreach (var (owner, attribute) in ExecutableRoots.Attributes(this))
-        {
-            if (attribute.ApplicationSyntaxReference is { } application && IsInScope(application.SyntaxTree))
-                Add(application.SyntaxTree, application.Span, owner);
-        }
-
-        return index;
-
-        void Add(SyntaxTree tree, TextSpan span, ISymbol owner)
-        {
-            if (!index.TryGetValue(tree, out var roots))
-            {
-                roots = [];
-                index.Add(tree, roots);
-            }
-
-            roots.Add((span, owner));
-        }
-    }
 }

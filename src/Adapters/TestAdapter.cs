@@ -25,21 +25,19 @@ public sealed class TestAdapter : IFrameworkAdapter
     public string Version => AdapterVersion;
     public string Description => "Production-to-test tested-by edges";
 
+    internal static void NotifyBodyRoot(SyntaxNode node)
+    {
+        var observer = BodyRootObserver.Value;
+        if (observer != null && !string.IsNullOrEmpty(node.SyntaxTree.FilePath))
+            observer(PathNormalizer.ToForwardSlash(node.SyntaxTree.FilePath));
+    }
+
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
         var edges = new List<EdgeRecord>();
 
         if (!IsTestProject(context.Compilation))
             return edges;
-
-        var observer = BodyRootObserver.Value;
-        Action<SyntaxNode>? onBodyRoot = observer == null
-            ? null
-            : node =>
-            {
-                if (!string.IsNullOrEmpty(node.SyntaxTree.FilePath))
-                    observer(PathNormalizer.ToForwardSlash(node.SyntaxTree.FilePath));
-            };
 
         var readers = new Dictionary<Compilation, CompilationReader>(ReferenceEqualityComparer.Instance);
         var readersByIdentity = new Dictionary<AssemblyIdentity, CompilationReader>();
@@ -108,14 +106,25 @@ public sealed class TestAdapter : IFrameworkAdapter
 
         IReadOnlyList<(string Kind, ISymbol Target, OperationShapeExtractor.AccessorAccess Accessors)> GetBodyTargetsForOwner(ISymbol owner)
         {
+            var reader = ReaderFor(owner);
             var list = new List<(string Kind, ISymbol Target, OperationShapeExtractor.AccessorAccess Accessors)>();
-            ReaderFor(owner).Extractor.VisitBodyTargets(owner, (kind, target, accessors) =>
+            var targetCache = context.TestBodyTargetCache;
+            foreach (var (rootOwner, node) in ExecutableRoots.BodiesForOwner(reader.Context, owner))
             {
-                if (kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or
-                    nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or nameof(EdgeKind.References) or
-                    nameof(EdgeKind.MethodGroupRef))
-                    list.Add((kind, target, accessors));
-            }, onBodyRoot);
+                if (targetCache is { IsComplete: true } &&
+                    targetCache.TryGetTargets(reader.Context.Compilation, rootOwner, node, out var cached))
+                {
+                    foreach (var target in cached)
+                        list.Add((target.Kind, target.Target, target.Accessors));
+                    continue;
+                }
+
+                var consumer = new OperationShapeBodyConsumer(
+                    new OperationShapeExtractor(reader.Context),
+                    onRoot: (_, rootNode) => NotifyBodyRoot(rootNode),
+                    onTarget: (_, _, kind, target, accessors) => list.Add((kind, target, accessors)));
+                ExecutableBodyPass.DispatchRoot(reader.Context, rootOwner, node, consumer);
+            }
 
             return list;
         }
@@ -704,10 +713,8 @@ public sealed class TestAdapter : IFrameworkAdapter
         internal CompilationReader(ProjectExtractionInputs inputs)
         {
             Context = new MemberEdgeExtractionContext(inputs);
-            Extractor = new OperationShapeExtractor(Context);
         }
 
         internal MemberEdgeExtractionContext Context { get; }
-        internal OperationShapeExtractor Extractor { get; }
     }
 }

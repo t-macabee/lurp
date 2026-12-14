@@ -35,96 +35,67 @@ namespace Lurp.Workspace;
 /// </summary>
 internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext context) : IMemberEdgeExtractor
 {
-    private Action<string, ISymbol, AccessorAccess>? _onTarget;
     private readonly Dictionary<InvocationExpressionSyntax, bool> _nameOfInvocations = new();
+    private Action<string, ISymbol, AccessorAccess>? _bodyTargetObserver;
 
     List<EdgeRecord> IMemberEdgeExtractor.Extract()
     {
-        var edges = new List<EdgeRecord>();
-
-        ExtractAttributeConstructions(edges);
-        ExtractBodyEdges(edges);
-
-        return edges;
+        var consumer = new OperationShapeBodyConsumer(this);
+        var pass = new ExecutableBodyPass(context.Inputs);
+        var registration = pass.Add(consumer);
+        pass.Run();
+        ExecutableBodyPass.ThrowIfFailed(registration);
+        return consumer.Edges;
     }
 
-    /// <summary>
-    ///     Walks the bodies of one owner and gives each site's edge kind and bound target symbol to
-    ///     <paramref name="onTarget" />. The symbol is the constructed symbol of that site (for example
-    ///     <c>WebApplicationFactory&lt;Program&gt;</c>), which the target ID does not hold.
-    /// </summary>
-    internal void VisitBodyTargets(ISymbol owner, Action<string, ISymbol, AccessorAccess> onTarget, Action<SyntaxNode>? onBodyRoot)
-    {
-        var edges = new List<EdgeRecord>();
-        _onTarget = onTarget;
-        try
-        {
-            foreach (var (rootOwner, node) in ExecutableRoots.BodiesForOwner(context, owner))
-            {
-                onBodyRoot?.Invoke(node);
-                ExtractBodyRoot(rootOwner, node, edges);
-            }
-        }
-        finally
-        {
-            _onTarget = null;
-        }
-    }
-
-    private void ExtractBodyEdges(List<EdgeRecord> edges)
-    {
-        foreach (var (owner, node) in ExecutableRoots.Bodies(context))
-            ExtractBodyRoot(owner, node, edges);
-    }
-
-    private void ExtractBodyRoot(ISymbol owner, SyntaxNode node, List<EdgeRecord> edges)
+    internal void ExtractAttribute(ISymbol owner, AttributeData attribute, List<EdgeRecord> edges)
     {
         var ownerId = context.MakeSymbolId(owner);
         if (ownerId == null)
             return;
 
-        var model = context.GetOrCreateSemanticModel(node.SyntaxTree);
+        var syntax = context.DeclaringSyntaxOrContainingType(owner);
+        ExtractAttribute(owner, attribute, ownerId, syntax, edges);
+    }
 
-        if (node is ConstructorInitializerSyntax ctorInitializer &&
-            model.GetSymbolInfo(ctorInitializer).Symbol is IMethodSymbol initializerTarget)
-            AddCall(ownerId, initializerTarget, ctorInitializer, edges);
-
-        if (node is PrimaryConstructorBaseTypeSyntax primaryBase)
-            AddPrimaryBaseConstructor(ownerId, primaryBase, model, edges);
-
-        var operation = model.GetOperation(node);
-        if (operation != null)
-        {
-            Walk(operation, owner, ownerId, model, edges);
+    internal void ExtractBodyRoot(
+        ExecutableBodyRoot root, List<EdgeRecord> edges, Action<string, ISymbol, AccessorAccess>? onBodyTarget)
+    {
+        var ownerId = context.MakeSymbolId(root.Owner);
+        if (ownerId == null)
             return;
-        }
 
-        // Some nodes do not expose a single root operation on every Roslyn
-        // version (e.g. a primary-constructor base list). Walk the top-level
-        // operations of the descendant expressions without re-walking nested ones.
-        var walked = new HashSet<IOperation>();
-        foreach (var child in node.DescendantNodesAndSelf())
+        var node = root.Node;
+        var model = root.Model;
+
+        var previousObserver = _bodyTargetObserver;
+        _bodyTargetObserver = onBodyTarget;
+        try
         {
-            var childOperation = model.GetOperation(child);
-            if (childOperation != null && walked.Add(childOperation) &&
-                (childOperation.Parent == null || !walked.Contains(childOperation.Parent)))
-            {
-                foreach (var descendant in childOperation.DescendantsAndSelf())
-                    walked.Add(descendant);
-                Walk(childOperation, owner, ownerId, model, edges);
-            }
+            if (node is ConstructorInitializerSyntax ctorInitializer &&
+                model.GetSymbolInfo(ctorInitializer).Symbol is IMethodSymbol initializerTarget)
+                AddCall(ownerId, initializerTarget, ctorInitializer, edges);
+
+            if (node is PrimaryConstructorBaseTypeSyntax primaryBase)
+                AddPrimaryBaseConstructor(ownerId, primaryBase, model, edges);
+
+            Walk(root.Operations, root.Owner, ownerId, model, edges);
+        }
+        finally
+        {
+            _bodyTargetObserver = previousObserver;
         }
     }
 
     private void Walk(
-        IOperation root,
+        IEnumerable<IOperation> operations,
         ISymbol owner,
         string ownerId,
         SemanticModel model,
         List<EdgeRecord> edges)
     {
         var targets = new List<OperationTarget>();
-        foreach (var operation in root.DescendantsAndSelf())
+        foreach (var operation in operations)
         {
             switch (operation)
             {
@@ -297,19 +268,6 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             AddEdge(ownerId, used, nameof(EdgeKind.References), syntax, edges);
     }
 
-    private void ExtractAttributeConstructions(List<EdgeRecord> edges)
-    {
-        foreach (var (owner, attribute) in ExecutableRoots.Attributes(context))
-        {
-            var ownerId = context.MakeSymbolId(owner);
-            if (ownerId == null)
-                continue;
-
-            var syntax = context.DeclaringSyntaxOrContainingType(owner);
-            ExtractAttribute(owner, attribute, ownerId, syntax, edges);
-        }
-    }
-
     private void ExtractAttribute(
         ISymbol owner,
         AttributeData attribute,
@@ -340,7 +298,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             foreach (var argument in argumentList.Arguments)
             {
                 if (model.GetOperation(argument.Expression) is { } argumentOperation)
-                    Walk(argumentOperation, owner, sourceId, model, edges);
+                    Walk(argumentOperation.DescendantsAndSelf(), owner, sourceId, model, edges);
             }
         }
     }
@@ -504,9 +462,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             invocation.Arguments[0].Syntax is ArgumentSyntax)
             return;
 
-        var receiver = invocation.Arguments[0].Value;
-        while (receiver is IConversionOperation { IsImplicit: true } conversion)
-            receiver = conversion.Operand;
+        var receiver = ExtractionUtils.WithoutImplicitConversions(invocation.Arguments[0].Value);
         if (receiver.Type is not INamedTypeSymbol receiverType)
             return;
 
@@ -590,8 +546,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         SyntaxNode throwSyntax,
         List<EdgeRecord> edges)
     {
-        while (thrown is IConversionOperation { IsImplicit: true } conversion)
-            thrown = conversion.Operand;
+        thrown = ExtractionUtils.WithoutImplicitConversions(thrown);
         if (thrown.Type is not INamedTypeSymbol { TypeKind: not TypeKind.Error } exceptionType)
             return;
 
@@ -1075,17 +1030,48 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string provenance = Provenance.CompilerProved,
         AccessorAccess accessorAccess = AccessorAccess.None)
     {
-        if (_onTarget != null)
-        {
-            _onTarget(kind, targetSymbol, accessorAccess);
-            return;
-        }
-
+        _bodyTargetObserver?.Invoke(kind, targetSymbol, accessorAccess);
         var location = syntax != null
             ? context.GetLocationInfo(syntax.GetLocation())
             : ((string? path, int? sl, int? sc, int? el, int? ec)?)null;
         edges.Add(context.MakeEdge(
             sourceId, targetId, kind, ExtractorConstants.OperationShapesExtractor, location, provenance,
             receiverTypeConstraintsJson: receiverConstraintsJson));
+    }
+}
+
+internal sealed class OperationShapeBodyConsumer : IExecutableBodyConsumer
+{
+    private readonly OperationShapeExtractor _extractor;
+    private readonly Action<ISymbol, SyntaxNode>? _onRoot;
+    private readonly Action<ISymbol, SyntaxNode, string, ISymbol, OperationShapeExtractor.AccessorAccess>? _onTarget;
+
+    internal OperationShapeBodyConsumer(
+        OperationShapeExtractor extractor,
+        Action<ISymbol, SyntaxNode>? onRoot = null,
+        Action<ISymbol, SyntaxNode, string, ISymbol, OperationShapeExtractor.AccessorAccess>? onTarget = null)
+    {
+        _extractor = extractor;
+        _onRoot = onRoot;
+        _onTarget = onTarget;
+    }
+
+    internal List<EdgeRecord> Edges { get; } = [];
+
+    public void OnAttribute(ISymbol owner, AttributeData attribute)
+    {
+        _extractor.ExtractAttribute(owner, attribute, Edges);
+    }
+
+    public void OnBodyRoot(ExecutableBodyRoot root)
+    {
+        _onRoot?.Invoke(root.Owner, root.Node);
+        _extractor.ExtractBodyRoot(root, Edges, _onTarget == null
+            ? null
+            : (kind, target, accessors) => _onTarget(root.Owner, root.Node, kind, target, accessors));
+    }
+
+    public void OnComplete()
+    {
     }
 }

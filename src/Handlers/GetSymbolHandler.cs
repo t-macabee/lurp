@@ -73,20 +73,8 @@ internal static class GetSymbolHandler
 
         var locations = store.GetDeclarationLocations(symbolArg, snapshotId, includeGenerated: true);
 
-        var json = JsonSerializer.Serialize(new
-        {
-            symbol_id = info!.SymbolId.Value,
-            doc_comment_id = info.SymbolId.DocCommentId,
-            assembly_identity = info.SymbolId.AssemblyIdentity,
-            kind = info.Kind.ToString(),
-            fully_qualified_name = info.FullyQualifiedName,
-            metadata = SymbolMetadata.Parse(info.MetadataJson, info.SymbolId.Value),
-            declaration_count = info.DeclarationCount,
-            is_partial = info.IsPartial,
-            snapshot_id = snapshotId,
-            freshness = FreshnessJson.Cheap(freshness),
-            locations
-        }, HandlerBootstrap.IndentedJson);
+        var payload = SurfacePayloads.SymbolMetadata(info!, locations, snapshotId, freshness);
+        var json = JsonSerializer.Serialize(payload, HandlerBootstrap.IndentedJson);
 
         output.WriteLine(json);
     }

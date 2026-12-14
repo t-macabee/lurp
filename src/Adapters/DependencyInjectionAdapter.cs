@@ -37,29 +37,52 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
-        var edges = new List<EdgeRecord>();
-        var annotations = new List<AnnotationRecord>();
+        var consumer = CreateBodyConsumer(context, out var getResult);
+        var pass = new ExecutableBodyPass(context.Inputs);
+        var registration = pass.Add(consumer);
+        pass.Run();
+        ExecutableBodyPass.ThrowIfFailed(registration);
+        return getResult();
+    }
 
-        // No IServiceCollection type: no call of the project can bind to a registration API.
-        if (context.Compilation.GetTypesByMetadataName(ServiceCollectionType).IsEmpty)
-            return edges;
+    internal IExecutableBodyConsumer CreateBodyConsumer(
+        AdapterExtractionContext context, out Func<AdapterExtractionResult> getResult)
+    {
+        var consumer = new BodyConsumer(context, Version);
+        getResult = () => consumer.Result;
+        return consumer;
+    }
 
-        foreach (var (owner, node) in context.Bodies())
+    private sealed class BodyConsumer(AdapterExtractionContext context, string version) : IExecutableBodyConsumer
+    {
+        private readonly List<EdgeRecord> _edges = [];
+        private readonly List<AnnotationRecord> _annotations = [];
+        private readonly bool _enabled =
+            !context.Compilation.GetTypesByMetadataName(ServiceCollectionType).IsEmpty;
+
+        internal AdapterExtractionResult Result => new(_edges, _annotations);
+
+        public void OnAttribute(ISymbol owner, AttributeData attribute)
         {
-            var ownerId = context.MakeSymbolId(owner);
-            if (ownerId == null)
-                continue;
-
-            var call = new RegistrationCall(context, Version, edges, ownerId, annotations);
-            var model = context.GetSemanticModel(node.SyntaxTree);
-            foreach (var root in ExecutableRoots.Operations(node, model))
-            {
-                foreach (var invocation in root.DescendantsAndSelf().OfType<IInvocationOperation>())
-                    ReadInvocation(invocation, call);
-            }
         }
 
-        return new AdapterExtractionResult(edges, annotations);
+        public void OnBodyRoot(ExecutableBodyRoot root)
+        {
+            if (!_enabled)
+                return;
+
+            var ownerId = context.MakeSymbolId(root.Owner);
+            if (ownerId == null)
+                return;
+
+            var call = new RegistrationCall(context, version, _edges, ownerId, _annotations);
+            foreach (var invocation in root.Invocations)
+                ReadInvocation(invocation, call);
+        }
+
+        public void OnComplete()
+        {
+        }
     }
 
     private static void ReadInvocation(IInvocationOperation invocation, RegistrationCall call)
@@ -250,7 +273,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
     /// </summary>
     private static void ReadDescriptor(IOperation? value, Location location, RegistrationCall call)
     {
-        switch (WithoutImplicitConversions(value))
+        switch (ExtractionUtils.WithoutImplicitConversions(value))
         {
             case IInvocationOperation { TargetMethod.IsStatic: true } factory when FrameworkTypes.Is(factory.TargetMethod.ContainingType, ServiceDescriptorType):
                 ReadRegistration(factory.TargetMethod, factory.Arguments, location, call);
@@ -366,13 +389,6 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         return arguments.FirstOrDefault(argument => argument.Parameter?.Name == parameterName)?.Value;
     }
 
-    private static IOperation? WithoutImplicitConversions(IOperation? value)
-    {
-        while (value is IConversionOperation { IsImplicit: true } conversion)
-            value = conversion.Operand;
-        return value;
-    }
-
     private static ITypeSymbol? KnownType(ITypeSymbol? type)
     {
         return type is null or { TypeKind: TypeKind.Error or TypeKind.TypeParameter } ? null : type;
@@ -381,7 +397,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
     /// <summary>The type of a <c>typeof(T)</c> argument; null for any other <c>Type</c> value (D26).</summary>
     private static ITypeSymbol? TypeOfOperand(IOperation value)
     {
-        return WithoutImplicitConversions(value) is ITypeOfOperation typeOf ? KnownType(typeOf.TypeOperand) : null;
+        return ExtractionUtils.WithoutImplicitConversions(value) is ITypeOfOperation typeOf ? KnownType(typeOf.TypeOperand) : null;
     }
 
     /// <summary>
@@ -391,7 +407,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
     /// </summary>
     private static ITypeSymbol? InstanceType(IOperation value)
     {
-        return WithoutImplicitConversions(value)?.Type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } type
+        return ExtractionUtils.WithoutImplicitConversions(value)?.Type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } type
             ? type
             : null;
     }

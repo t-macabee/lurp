@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Lurp.Workspace;
 
@@ -10,6 +12,22 @@ namespace Lurp.Workspace;
 /// </summary>
 internal static class ExtractionUtils
 {
+    [return: NotNullIfNotNull(nameof(operation))]
+    internal static IOperation? WithoutImplicitConversions(IOperation? operation)
+    {
+        while (operation is IConversionOperation { IsImplicit: true } conversion)
+            operation = conversion.Operand;
+        return operation;
+    }
+
+    [return: NotNullIfNotNull(nameof(operation))]
+    internal static IOperation? WithoutConversions(IOperation? operation)
+    {
+        while (operation is IConversionOperation conversion)
+            operation = conversion.Operand;
+        return operation;
+    }
+
     /// <summary>
     ///     Every named type declared directly under <paramref name="ns" />, recursing
     ///     into child namespaces but not into nested types. Used only by the two

@@ -65,85 +65,108 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
-        var edges = new List<EdgeRecord>();
-        var annotations = new List<AnnotationRecord>();
-        var callbackInterfaces = StjCallbackInterfaces
-            .Select(context.Compilation.GetTypeByMetadataName)
-            .OfType<INamedTypeSymbol>()
-            .ToList();
+        var consumer = CreateBodyConsumer(context, out var getResult);
+        var pass = new ExecutableBodyPass(context.Inputs);
+        var registration = pass.Add(consumer);
+        pass.Run();
+        ExecutableBodyPass.ThrowIfFailed(registration);
+        return getResult();
+    }
 
-        foreach (var type in context.GetAllNamedTypes())
+    internal IExecutableBodyConsumer CreateBodyConsumer(
+        AdapterExtractionContext context, out Func<AdapterExtractionResult> getResult)
+    {
+        var consumer = new BodyConsumer(context, Version);
+        getResult = () => consumer.Result;
+        return consumer;
+    }
+
+    private sealed class BodyConsumer : IExecutableBodyConsumer
+    {
+        private readonly AdapterExtractionContext _context;
+        private readonly List<EdgeRecord> _edges = [];
+        private readonly List<AnnotationRecord> _annotations = [];
+        private readonly Dictionary<(INamedTypeSymbol Type, BindDirection Direction), IReadOnlyCollection<string>> _boundMembers =
+            new(BoundTypeComparer.Instance);
+        private readonly bool _enabled;
+        private AdapterExtractionResult _result = new([], []);
+
+        internal BodyConsumer(AdapterExtractionContext context, string version)
         {
-            if (!context.IsSymbolInScope(type))
-                continue;
+            _context = context;
+            var callbackInterfaces = StjCallbackInterfaces
+                .Select(context.Compilation.GetTypeByMetadataName)
+                .OfType<INamedTypeSymbol>()
+                .ToList();
 
-            ExtractJsonSerializable(type, context, edges);
-            ExtractInterfaceCallbacks(type, callbackInterfaces, context, annotations);
-
-            var hasDataContract = HasAttribute(type, DataContractAttribute);
-            foreach (var member in type.GetMembers())
+            foreach (var type in context.GetAllNamedTypes())
             {
-                if (!context.IsSymbolInScope(member))
+                if (!context.IsSymbolInScope(type))
                     continue;
 
-                switch (member)
+                ExtractJsonSerializable(type, context, _edges, version);
+                ExtractInterfaceCallbacks(type, callbackInterfaces, context, _annotations);
+
+                var hasDataContract = HasAttribute(type, DataContractAttribute);
+                foreach (var member in type.GetMembers())
                 {
-                    case IPropertySymbol or IFieldSymbol { IsImplicitlyDeclared: false }:
-                        ExtractMemberContracts(member, hasDataContract, context, annotations);
-                        break;
-                    case IMethodSymbol { IsImplicitlyDeclared: false } method:
-                        ExtractMethodContract(method, context, annotations);
-                        break;
+                    if (!context.IsSymbolInScope(member))
+                        continue;
+
+                    switch (member)
+                    {
+                        case IPropertySymbol or IFieldSymbol { IsImplicitlyDeclared: false }:
+                            ExtractMemberContracts(member, hasDataContract, context, _annotations);
+                            break;
+                        case IMethodSymbol { IsImplicitlyDeclared: false } method:
+                            ExtractMethodContract(method, context, _annotations);
+                            break;
+                    }
                 }
+            }
+
+            _enabled = ImplicitEntryPointTypes.Any(name => !context.Compilation.GetTypesByMetadataName(name).IsEmpty);
+        }
+
+        internal AdapterExtractionResult Result => _result;
+
+        public void OnAttribute(ISymbol owner, AttributeData attribute)
+        {
+        }
+
+        public void OnBodyRoot(ExecutableBodyRoot root)
+        {
+            if (!_enabled)
+                return;
+
+            foreach (var invocation in root.Invocations)
+            {
+                if (ClassifyEntryPoint(invocation.TargetMethod) is not { } direction)
+                    continue;
+
+                var memberIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var boundType in BoundTypes(invocation))
+                {
+                    if (ElementType(boundType) is INamedTypeSymbol named && _context.IsSolutionSymbol(named))
+                        memberIds.UnionWith(BoundMembers(named, direction, _context, _boundMembers));
+                }
+
+                if (memberIds.Count == 0)
+                    continue;
+
+                var documentPath = _context.LocationResolver.Resolve(invocation.Syntax.GetLocation()).path;
+                if (documentPath == null)
+                    continue;
+
+                var contract = direction == BindDirection.Read ? ImplicitReadContract : ImplicitWriteContract;
+                foreach (var memberId in memberIds)
+                    _annotations.Add(new AnnotationRecord(memberId, SerializationContract, contract, documentPath));
             }
         }
 
-        ExtractImplicitContracts(context, annotations);
-
-        return new AdapterExtractionResult(edges, Deduplicate(annotations));
-    }
-
-    /// <summary>
-    ///     A serializer binds the public members of the type that a known entry point reads or writes,
-    ///     without an attribute. Each call site records the bind direction on every bound member
-    ///     of a solution type, nested solution types included. The fact carries the call-site
-    ///     document, so incremental retirement follows the call, not the type declaration.
-    /// </summary>
-    private static void ExtractImplicitContracts(AdapterExtractionContext context, List<AnnotationRecord> annotations)
-    {
-        if (!ImplicitEntryPointTypes.Any(name => !context.Compilation.GetTypesByMetadataName(name).IsEmpty))
-            return;
-
-        var boundMembers = new Dictionary<(INamedTypeSymbol Type, BindDirection Direction), IReadOnlyCollection<string>>(BoundTypeComparer.Instance);
-        foreach (var (_, node) in context.Bodies())
+        public void OnComplete()
         {
-            var model = context.GetSemanticModel(node.SyntaxTree);
-            foreach (var root in ExecutableRoots.Operations(node, model))
-            {
-                foreach (var invocation in root.DescendantsAndSelf().OfType<IInvocationOperation>())
-                {
-                    if (ClassifyEntryPoint(invocation.TargetMethod) is not { } direction)
-                        continue;
-
-                    var memberIds = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var boundType in BoundTypes(invocation))
-                    {
-                        if (ElementType(boundType) is INamedTypeSymbol named && context.IsSolutionSymbol(named))
-                            memberIds.UnionWith(BoundMembers(named, direction, context, boundMembers));
-                    }
-
-                    if (memberIds.Count == 0)
-                        continue;
-
-                    var documentPath = context.LocationResolver.Resolve(invocation.Syntax.GetLocation()).path;
-                    if (documentPath == null)
-                        continue;
-
-                    var contract = direction == BindDirection.Read ? ImplicitReadContract : ImplicitWriteContract;
-                    foreach (var memberId in memberIds)
-                        annotations.Add(new AnnotationRecord(memberId, SerializationContract, contract, documentPath));
-                }
-            }
+            _result = new AdapterExtractionResult(_edges, Deduplicate(_annotations));
         }
     }
 
@@ -185,9 +208,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
             if (argument.Parameter is not { } parameter)
                 continue;
 
-            var value = argument.Value;
-            while (value is IConversionOperation conversion)
-                value = conversion.Operand;
+            var value = ExtractionUtils.WithoutConversions(argument.Value);
 
             if (value is ITypeOfOperation typeOf)
                 yield return typeOf.TypeOperand;
@@ -407,7 +428,8 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         return results;
     }
 
-    private void ExtractJsonSerializable(INamedTypeSymbol type, AdapterExtractionContext context, List<EdgeRecord> edges)
+    private static void ExtractJsonSerializable(
+        INamedTypeSymbol type, AdapterExtractionContext context, List<EdgeRecord> edges, string version)
     {
         var sourceId = context.MakeSymbolId(type);
         if (sourceId == null)
@@ -434,7 +456,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                 if (targetId != null)
                 {
                     edges.Add(context.MakeEdge(sourceId, targetId, nameof(EdgeKind.References),
-                        Provenance.FrameworkDerived, Version, location));
+                        Provenance.FrameworkDerived, version, location));
                 }
             }
         }

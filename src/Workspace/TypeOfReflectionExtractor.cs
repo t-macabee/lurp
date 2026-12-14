@@ -6,11 +6,11 @@ namespace Lurp.Workspace;
 
 internal sealed class TypeOfReflectionExtractor(ReflectionExtractionContext context)
 {
-    internal List<EdgeRecord> Extract(SyntaxNode root, SemanticModel semanticModel)
+    internal List<EdgeRecord> Extract(IReadOnlyList<TypeOfExpressionSyntax> typeOfExpressions, SemanticModel semanticModel)
     {
         var edges = new List<EdgeRecord>();
 
-        foreach (var typeOfExpr in root.DescendantNodes().OfType<TypeOfExpressionSyntax>())
+        foreach (var typeOfExpr in typeOfExpressions)
         {
             var typeInfo = semanticModel.GetTypeInfo(typeOfExpr.Type);
             if (typeInfo.Type == null)

@@ -44,6 +44,8 @@ public sealed class AdapterExtractionContext
 
     internal string AssemblyIdentity => _workspace.AssemblyIdentity;
 
+    internal ExecutableBodyTargetCache? TestBodyTargetCache { get; set; }
+
     public SemanticModel GetSemanticModel(SyntaxTree tree)
     {
         return _workspace.GetOrCreateSemanticModel(tree);
@@ -175,12 +177,6 @@ public sealed class AdapterExtractionContext
     internal string? MakeSymbolId(ISymbol symbol)
     {
         return _workspace.MakeSymbolId(symbol);
-    }
-
-    /// <summary>The code roots in scope, each with its D8 owner (<see cref="ExecutableRoots.Bodies" />).</summary>
-    internal IEnumerable<(ISymbol Owner, SyntaxNode Node)> Bodies()
-    {
-        return ExecutableRoots.Bodies(_workspace);
     }
 
     /// <summary>The one adapter edge maker (S02-F19).</summary>

@@ -100,9 +100,9 @@ internal static class ReflectionSinkPatterns
     /// <summary>
     ///     The reflection sink that <paramref name="invocation" /> calls, if there is one.
     /// </summary>
-    internal static ReflectionSinkCall? Resolve(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    internal static ReflectionSinkCall? Resolve(IInvocationOperation? operation)
     {
-        if (semanticModel.GetOperation(invocation) is not IInvocationOperation operation)
+        if (operation == null)
             return null;
 
         var method = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod;
@@ -156,8 +156,7 @@ internal static class ReflectionSinkPatterns
 
     private static INamedTypeSymbol? KnownType(IOperation? operation, bool followGetTypeInfo)
     {
-        while (operation is IConversionOperation conversion)
-            operation = conversion.Operand;
+        operation = ExtractionUtils.WithoutConversions(operation);
 
         return operation switch
         {

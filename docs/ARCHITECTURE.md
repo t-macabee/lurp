@@ -188,7 +188,18 @@ parameter: the delegate type). The arguments of a primary-constructor base list
 belong to the primary constructor. An attribute argument belongs to the
 attributed member (a type attribute: the type; a parameter or return-value
 attribute: its method). The top-level statements belong to the entry point. All
-extractors read one list of these roots (`ExecutableRoots`). No extractor drops an
+extractors read one list of these roots (`ExecutableRoots`). Each project
+extraction runs one `ExecutableBodyPass` over the roots and attributes and gives
+its enabled consumers one ordered operation stream: the member-body extractor,
+the reflection owner index and operation cache, and the framework body collectors
+for routing, dependency injection and serialization. Test coverage reads the
+target pairs collected during member emission for roots in scope and walks only
+missing reachable helper roots through the same driver in target-only mode.
+Reflection scans each in-scope syntax tree once for `typeof`, invocation and
+string candidates, processes them in type, nameof, string and unknown order per
+tree, and reuses the pass's bound invocation and creation arguments. A consumer
+failure is isolated, its partial result is discarded, and its failure is recorded
+at the original stage. No extractor drops an
 edge from a member to itself; the readers (dead candidates, capsules) ignore such
 an edge. The `mapping` list of
 [call-shapes.golden.json](../tests/Fixtures/GroundTruth/CallShapes/call-shapes.golden.json)

@@ -231,17 +231,11 @@ internal static class ContextHandler
         output.WriteLine($"  delivery tokens: ~{capsule.EstimatedArtifactTokens}  (estimated_artifact_tokens: whole emitted file; size the context window from this)");
         output.WriteLine($"  truncated: {capsule.Truncated}");
 
-        foreach (var (name, count) in new (string, int)[]
-                 {
-                     ("contracts", capsule.Contracts.Count),
-                     ("direct_callees", capsule.DirectCallees.Count),
-                     ("direct_callers", capsule.DirectCallers.Count),
-                     ("registered_implementations", capsule.RegisteredImplementations.Count),
-                     ("relevant_tests", capsule.RelevantTests.Count),
-                     ("second_degree_context", capsule.SecondDegreeContext.Count),
-                     ("surrounding_source", capsule.SurroundingSource.Count)
-                 })
+        foreach (var name in ContextAssembler.TierNames)
+        {
+            var count = ContextAssembler.GetTierItems(capsule, name)?.Count ?? 0;
             output.WriteLine($"  {name,-28} {count}");
+        }
 
         output.WriteLine($"  incoming_witness_paths: {capsule.IncomingPaths.Count}  outgoing_witness_paths: {capsule.OutgoingPaths.Count}  uncertainties: {capsule.Uncertainties.Count}");
 

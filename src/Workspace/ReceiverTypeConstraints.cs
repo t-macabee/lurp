@@ -41,7 +41,7 @@ internal static class ReceiverTypeConstraints
         {
             return JsonSerializer.Deserialize<List<List<string>>>(json)?
                 .Where(static alternative => alternative.Count > 0 && alternative.All(static id => !string.IsNullOrWhiteSpace(id)))
-                .Select(static alternative => alternative.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal).ToList())
+                .Select(CanonicalSetJson.Normalize)
                 .ToList() ?? [];
         }
         catch (JsonException)
@@ -52,11 +52,6 @@ internal static class ReceiverTypeConstraints
 
     private static string Serialize(IEnumerable<IEnumerable<string>> alternatives)
     {
-        var canonical = alternatives
-            .Select(static alternative => alternative.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal).ToList())
-            .Where(static alternative => alternative.Count > 0)
-            .OrderBy(static alternative => string.Join("\n", alternative), StringComparer.Ordinal)
-            .ToList();
-        return JsonSerializer.Serialize(canonical);
+        return EdgeMerge.SerializeTypeArguments(alternatives);
     }
 }

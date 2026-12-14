@@ -81,18 +81,18 @@ internal sealed class UncertaintyDetector
         return view.SuggestedVerification;
     }
 
-    private static ContextCapsule ScopeView(ContextCapsule capsule) => new(capsule.Anchor)
+    private static ContextCapsule ScopeView(ContextCapsule capsule)
     {
-        Contracts = capsule.Contracts,
-        DirectCallees = capsule.DirectCallees,
-        DirectCallers = capsule.DirectCallers,
-        RegisteredImplementations = capsule.RegisteredImplementations,
-        RelevantTests = capsule.RelevantTests,
-        SecondDegreeContext = capsule.SecondDegreeContext,
-        SurroundingSource = capsule.SurroundingSource,
-        IncomingPaths = capsule.IncomingPaths,
-        OutgoingPaths = capsule.OutgoingPaths
-    };
+        var view = new ContextCapsule(capsule.Anchor)
+        {
+            IncomingPaths = capsule.IncomingPaths,
+            OutgoingPaths = capsule.OutgoingPaths
+        };
+        foreach (var name in ContextAssembler.TierNames)
+            if (ContextAssembler.GetTierItems(capsule, name) is { } items)
+                ContextAssembler.AddTierToCapsule(view, name, items);
+        return view;
+    }
 
     private void SortUncertaintiesFrom(ContextCapsule capsule, int start, Action collect)
     {
@@ -145,13 +145,8 @@ internal sealed class UncertaintyDetector
     {
         var neighborhood = new HashSet<string> { _symbolId.Value };
 
-        AddSymbolIds(neighborhood, capsule.Contracts);
-        AddSymbolIds(neighborhood, capsule.DirectCallees);
-        AddSymbolIds(neighborhood, capsule.DirectCallers);
-        AddSymbolIds(neighborhood, capsule.RegisteredImplementations);
-        AddSymbolIds(neighborhood, capsule.RelevantTests);
-        AddSymbolIds(neighborhood, capsule.SecondDegreeContext);
-        AddSymbolIds(neighborhood, capsule.SurroundingSource);
+        foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
+            neighborhood.Add(item.SymbolId);
 
         var anchorEdges = StoredIncomingEdges(_symbolId.Value)
             .Concat(StoredOutgoingEdges(_symbolId.Value))
@@ -164,12 +159,6 @@ internal sealed class UncertaintyDetector
         }
 
         return neighborhood;
-    }
-
-    private static void AddSymbolIds(HashSet<string> neighborhood, IEnumerable<CapsuleItem> items)
-    {
-        foreach (var item in items)
-            neighborhood.Add(item.SymbolId);
     }
 
     private static void AddRelationUncertainty(
@@ -227,7 +216,7 @@ internal sealed class UncertaintyDetector
             {
                 if (edge.Kind != nameof(EdgeKind.MayDispatchTo))
                     continue;
-                if (edge.Provenance is Provenance.CompilerProved or Provenance.FrameworkDerived)
+                if (edge.Provenance == Provenance.CompilerProved)
                     continue;
 
                 AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.DispatchCandidate(edge.TargetSymbolId, edge.Provenance));
@@ -368,24 +357,13 @@ internal sealed class UncertaintyDetector
         var paths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var location in _declarationStore.GetDeclarationLocations(_symbolId.Value, _snapshotId, _includeGenerated))
             paths.Add(location.DocumentPath);
-        AddItemDocumentPaths(paths, capsule.Contracts);
-        AddItemDocumentPaths(paths, capsule.DirectCallees);
-        AddItemDocumentPaths(paths, capsule.DirectCallers);
-        AddItemDocumentPaths(paths, capsule.RegisteredImplementations);
-        AddItemDocumentPaths(paths, capsule.RelevantTests);
-        AddItemDocumentPaths(paths, capsule.SecondDegreeContext);
-        AddItemDocumentPaths(paths, capsule.SurroundingSource);
+        foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
+            if (item.DocumentPath != null)
+                paths.Add(item.DocumentPath);
         foreach (var hop in capsule.IncomingPaths.Concat(capsule.OutgoingPaths).SelectMany(static path => path.Hops))
             if (hop.SourceDocument != null)
                 paths.Add(hop.SourceDocument);
         return paths;
-    }
-
-    private static void AddItemDocumentPaths(HashSet<string> paths, IEnumerable<CapsuleItem> items)
-    {
-        foreach (var item in items)
-            if (item.DocumentPath != null)
-                paths.Add(item.DocumentPath);
     }
 
     private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood)
@@ -518,7 +496,7 @@ internal sealed class UncertaintyDetector
             return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Id, right.Id);
         });
 
-        var matchedProjects = AllCapsuleItems(capsule)
+        var matchedProjects = ContextAssembler.EnumerateTierItems(capsule)
             .Select(MatchProjectKey)
             .Where(static key => key != null)
             .Distinct(ProjectFacts.AssemblyNameComparer)
@@ -599,17 +577,6 @@ internal sealed class UncertaintyDetector
                && parsed.DocCommentId.StartsWith("T:", StringComparison.Ordinal)
             ? SymbolId.WithoutFileLocalSuffix(parsed.DocCommentId.AsSpan("T:".Length)).ToString()
             : classId;
-    }
-
-    private static IEnumerable<CapsuleItem> AllCapsuleItems(ContextCapsule capsule)
-    {
-        return capsule.Contracts
-            .Concat(capsule.DirectCallees)
-            .Concat(capsule.DirectCallers)
-            .Concat(capsule.RegisteredImplementations)
-            .Concat(capsule.RelevantTests)
-            .Concat(capsule.SecondDegreeContext)
-            .Concat(capsule.SurroundingSource);
     }
 
     private string? MatchProjectKey(CapsuleItem item)

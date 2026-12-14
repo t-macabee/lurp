@@ -492,86 +492,71 @@ internal sealed class ContextAssembler
     public static ContextCapsule ResolveAndAssemble(IEdgeStore edgeStore, IDeclarationStore declarationStore, ContextLookup lookup, ContextAssemblyOptions options, IBindingIncompletenessStore? bindingIncompletenessStore = null,
         SqliteIndexStore? snapshotStore = null, ISemanticDiffStore? semanticDiffStore = null, CancellationToken cancellationToken = default)
     {
+        SymbolId resolvedSymbolId;
         if (!string.IsNullOrEmpty(lookup.SymbolArg))
         {
-            var symbolId = SymbolId.Parse(lookup.SymbolArg!);
-            var assembler = new ContextAssembler
-            {
-                EdgeStore = edgeStore,
-                DeclarationStore = declarationStore,
-                BindingIncompletenessStore = bindingIncompletenessStore,
-                SnapshotStore = snapshotStore,
-                SemanticDiffStore = semanticDiffStore,
-                SnapshotId = lookup.SnapshotId,
-                SymbolId = symbolId,
-                Intent = options.Intent,
-                Budget = ResolveBudget(options.Budget, symbolId),
-                MaxHops = options.MaxHops,
-                IncludeGenerated = options.IncludeGenerated,
-                Scope = options.Scope,
-                AffectedProjects = options.AffectedProjects ?? [],
-                IncludeCompletenessDetail = options.IncludeCompletenessDetail,
-                DeliveryFormat = options.DeliveryFormat
-            };
-            return assembler.Assemble(cancellationToken);
+            resolvedSymbolId = SymbolId.Parse(lookup.SymbolArg!);
         }
-
-        var resolvedId = declarationStore.NavigateToLocation(lookup.FileArg!, lookup.LineNumber!.Value, lookup.SnapshotId, options.IncludeGenerated)?.SymbolId;
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (resolvedId == null)
+        else
         {
-            var gapBudget = ResolveBudget(options.Budget, null);
-            // A gap capsule is a real capsule and obeys the same finalization
-            // contract as any other. In particular its tiers are NOT bare `[]`:
-            // under the capsule's own empty/unresolved semantics a bare `[]`
-            // asserts a proved absence, and nothing was proved here : the anchor
-            // itself could not be resolved. Every tier is therefore reason-coded
-            // "unresolved", the snapshot that was consulted is recorded, the
-            // anchor carries no evidence grade (it asserts the absence of a
-            // symbol, so "compiler_proved" would be a false claim), and the
-            // budget enforcer settles estimated_tokens the same way it does
-            // everywhere else.
-            var gapAnchor = new CapsuleAnchor(
-                $"file://{lookup.FileArg}:{lookup.LineNumber}",
-                $"<no symbol at {lookup.FileArg}:{lookup.LineNumber}>",
-                "gap",
-                string.Empty)
+            var resolvedId = declarationStore.NavigateToLocation(lookup.FileArg!, lookup.LineNumber!.Value, lookup.SnapshotId, options.IncludeGenerated)?.SymbolId;
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (resolvedId == null)
             {
-                SnapshotId = lookup.SnapshotId,
-                Intent = options.Intent.ToString().ToLowerInvariant(),
-                MaxHops = options.MaxHops,
-                Provenance = string.Empty
-            };
+                var gapBudget = ResolveBudget(options.Budget, null);
+                // A gap capsule is a real capsule and obeys the same finalization
+                // contract as any other. In particular its tiers are NOT bare `[]`:
+                // under the capsule's own empty/unresolved semantics a bare `[]`
+                // asserts a proved absence, and nothing was proved here : the anchor
+                // itself could not be resolved. Every tier is therefore reason-coded
+                // "unresolved", the snapshot that was consulted is recorded, the
+                // anchor carries no evidence grade (it asserts the absence of a
+                // symbol, so "compiler_proved" would be a false claim), and the
+                // budget enforcer settles estimated_tokens the same way it does
+                // everywhere else.
+                var gapAnchor = new CapsuleAnchor(
+                    $"file://{lookup.FileArg}:{lookup.LineNumber}",
+                    $"<no symbol at {lookup.FileArg}:{lookup.LineNumber}>",
+                    "gap",
+                    string.Empty)
+                {
+                    SnapshotId = lookup.SnapshotId,
+                    Intent = options.Intent.ToString().ToLowerInvariant(),
+                    MaxHops = options.MaxHops,
+                    Provenance = string.Empty
+                };
 
-            var gapCapsule = new ContextCapsule(gapAnchor)
-            {
-                Budget = gapBudget
-            };
+                var gapCapsule = new ContextCapsule(gapAnchor)
+                {
+                    Budget = gapBudget
+                };
 
-            foreach (var tierName in TierNames)
-                gapCapsule.OmittedTiers.Add(new TruncationEntry(tierName, "unresolved"));
+                foreach (var tierName in TierNames)
+                    gapCapsule.OmittedTiers.Add(new TruncationEntry(tierName, "unresolved"));
 
-            gapCapsule.InclusionReasons["omitted_tiers_unresolved"] =
-                "No symbol resolved at the requested location, so every tier is marked "
-                + "'unresolved': the relation could not be observed. It is NOT evidence that "
-                + "no such relation exists. Only tiers marked 'empty' are a proved absence.";
+                gapCapsule.InclusionReasons["omitted_tiers_unresolved"] =
+                    "No symbol resolved at the requested location, so every tier is marked "
+                    + "'unresolved': the relation could not be observed. It is NOT evidence that "
+                    + "no such relation exists. Only tiers marked 'empty' are a proved absence.";
 
-            gapCapsule.Uncertainties.Add(new UncertaintyEntry(
-                [gapAnchor.SymbolId],
-                "location_gap",
-                $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index."));
-            CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500), cancellationToken);
+                gapCapsule.Uncertainties.Add(new UncertaintyEntry(
+                    [gapAnchor.SymbolId],
+                    "location_gap",
+                    $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index."));
+                CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500), cancellationToken);
 
-            CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames, cancellationToken: cancellationToken);
+                CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames, cancellationToken: cancellationToken);
 
-            CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat, cancellationToken);
+                CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat, cancellationToken);
 
-            return gapCapsule;
+                return gapCapsule;
+            }
+
+            resolvedSymbolId = SymbolId.Parse(resolvedId);
         }
 
-        var resolvedSymbolId = SymbolId.Parse(resolvedId);
-        var resolvedAssembler = new ContextAssembler
+        var assembler = new ContextAssembler
         {
             EdgeStore = edgeStore,
             DeclarationStore = declarationStore,
@@ -589,7 +574,7 @@ internal sealed class ContextAssembler
             IncludeCompletenessDetail = options.IncludeCompletenessDetail,
             DeliveryFormat = options.DeliveryFormat
         };
-        return resolvedAssembler.Assemble(cancellationToken);
+        return assembler.Assemble(cancellationToken);
     }
 
     private static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>

@@ -201,13 +201,10 @@ public static class EdgeMerge
                 {
                     if (element.ValueKind != JsonValueKind.Array)
                         continue;
-                    var variant = element.EnumerateArray()
+                    var variant = CanonicalSetJson.Normalize(element.EnumerateArray()
                         .Select(static e => e.GetString())
                         .Where(static s => s != null && !string.IsNullOrWhiteSpace(s))
-                        .Cast<string>()
-                        .Distinct(StringComparer.Ordinal)
-                        .OrderBy(static s => s, StringComparer.Ordinal)
-                        .ToList();
+                        .Cast<string>());
                     if (variant.Count > 0)
                         result.Add(variant);
                 }
@@ -216,13 +213,10 @@ public static class EdgeMerge
             }
 
             {
-                var variant = root.EnumerateArray()
+                var variant = CanonicalSetJson.Normalize(root.EnumerateArray()
                     .Select(static e => e.GetString())
                     .Where(static s => s != null && !string.IsNullOrWhiteSpace(s))
-                    .Cast<string>()
-                    .Distinct(StringComparer.Ordinal)
-                    .OrderBy(static s => s, StringComparer.Ordinal)
-                    .ToList();
+                    .Cast<string>());
                 return variant.Count == 0 ? [] : [variant];
             }
         }
@@ -234,12 +228,7 @@ public static class EdgeMerge
 
     public static string SerializeTypeArguments(IEnumerable<IEnumerable<string>> variants)
     {
-        var canonical = variants
-            .Select(static variant => variant.Distinct(StringComparer.Ordinal).OrderBy(static s => s, StringComparer.Ordinal).ToList())
-            .Where(static variant => variant.Count > 0)
-            .OrderBy(static variant => string.Join("\n", variant), StringComparer.Ordinal)
-            .ToList();
-        return JsonSerializer.Serialize(canonical);
+        return CanonicalSetJson.Serialize(variants);
     }
 
     public static int ProvenanceRank(string? provenance)

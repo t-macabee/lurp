@@ -44,40 +44,55 @@ public sealed partial class AspNetCoreAdapter
             public HashSet<IFieldSymbol> Fields { get; } = new(SymbolEqualityComparer.Default);
         }
 
-        public static Body CreateBody(ISymbol owner, IOperation[] roots)
+        public static BodyBuilder CreateBodyBuilder(ISymbol owner, IOperation[] roots)
         {
-            // A C# 14 extension method body uses the block member's parameters.
-            var declaredMethod = roots.OfType<IMethodBodyOperation>()
-                .Select(root => root.SemanticModel?.GetDeclaredSymbol(root.Syntax))
-                .OfType<IMethodSymbol>().FirstOrDefault();
-            var body = new Body(declaredMethod ?? owner, roots);
-            var writes = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
-            foreach (var operation in roots.SelectMany(root => root.DescendantsAndSelf()))
+            return new BodyBuilder(owner, roots);
+        }
+
+        public sealed class BodyBuilder
+        {
+            private readonly ISymbol _owner;
+            private readonly Body _body;
+            private readonly HashSet<ILocalSymbol> _writes = new(SymbolEqualityComparer.Default);
+
+            internal BodyBuilder(ISymbol owner, IOperation[] roots)
+            {
+                _owner = owner;
+                var declaredMethod = roots.OfType<IMethodBodyOperation>()
+                    .Select(root => root.SemanticModel?.GetDeclaredSymbol(root.Syntax))
+                    .OfType<IMethodSymbol>().FirstOrDefault();
+                _body = new Body(declaredMethod ?? owner, roots);
+            }
+
+            public void Observe(IOperation operation)
             {
                 switch (operation)
                 {
                     case IVariableDeclaratorOperation { Initializer.Value: { } initializer } local:
-                        body.Initializers[local.Symbol] = initializer;
+                        _body.Initializers[local.Symbol] = initializer;
                         break;
-                    case ILocalReferenceOperation local when OperationShapeExtractor.ClassifyAccess(local, owner).Writes:
-                        writes.Add(local.Local);
+                    case ILocalReferenceOperation local when OperationShapeExtractor.ClassifyAccess(local, _owner).Writes:
+                        _writes.Add(local.Local);
                         break;
                     case IInvocationOperation call:
-                        body.Calls.Add(call);
+                        _body.Calls.Add(call);
                         if (Kind(call) == FrameworkCall.UseEndpoints &&
                             UnwrapHandler(Argument(call, 1)) is IAnonymousFunctionOperation lambda)
-                            body.EndpointParameters.Add(lambda.Symbol.Parameters[0].OriginalDefinition);
+                            _body.EndpointParameters.Add(lambda.Symbol.Parameters[0].OriginalDefinition);
                         break;
                     case ILocalFunctionOperation localFunction:
                         foreach (var parameter in localFunction.Symbol.Parameters)
-                            body.LocalFunctionParameters.Add(parameter.OriginalDefinition);
+                            _body.LocalFunctionParameters.Add(parameter.OriginalDefinition);
                         break;
                 }
             }
 
-            foreach (var local in writes)
-                body.Initializers.Remove(local);
-            return body;
+            public Body Complete()
+            {
+                foreach (var local in _writes)
+                    _body.Initializers.Remove(local);
+                return _body;
+            }
         }
 
         // Reuse a main-walk body only when it holds the method's own body. Another root of the
@@ -128,11 +143,9 @@ public sealed partial class AspNetCoreAdapter
         {
             while (true)
             {
+                operation = ExtractionUtils.WithoutConversions(operation);
                 switch (operation)
                 {
-                    case IConversionOperation conversion:
-                        operation = conversion.Operand;
-                        break;
                     case IParenthesizedOperation parenthesized:
                         operation = parenthesized.Operand;
                         break;
@@ -368,7 +381,10 @@ public sealed partial class AspNetCoreAdapter
                     continue;
 
                 var owner = model.GetDeclaredSymbol(syntax) as IMethodSymbol ?? implementation;
-                body = CreateBody(owner, [executable]);
+                var builder = CreateBodyBuilder(owner, [executable]);
+                foreach (var operation in executable.DescendantsAndSelf())
+                    builder.Observe(operation);
+                body = builder.Complete();
                 BuiltBodyProbe.Value?.Invoke(owner);
                 break;
             }

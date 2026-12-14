@@ -478,8 +478,18 @@ public sealed class ImpactReachabilityResult
 
         return leaves
             .OrderBy(path => path.TotalSteps)
-            .ThenBy(ImpactPaging.PathKey, StringComparer.Ordinal)
+            .ThenBy(PathKey, StringComparer.Ordinal)
             .ToList();
+    }
+
+    private static string PathKey(ImpactPath path)
+    {
+        if (path.Hops.Count == 0)
+            return string.Empty;
+
+        var first = path.Hops[0];
+        var chain = string.Join('>', path.Hops.Select(static hop => $"{hop.SourceSymbolId}-{hop.EdgeKind}->{hop.TargetSymbolId}"));
+        return $"{first.SourceSymbolId}\u0001{first.TargetSymbolId}\u0001{first.EdgeKind}\u0001{path.TotalSteps:D4}\u0001{chain}";
     }
 
 }

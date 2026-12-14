@@ -366,13 +366,7 @@ internal static class CapsuleBudgetEnforcer
     private static long MeasureChars(ContextCapsule capsule)
     {
         var chars = SourceChars(capsule.Anchor.Source);
-        chars += SectionSourceChars(capsule.Contracts);
-        chars += SectionSourceChars(capsule.DirectCallees);
-        chars += SectionSourceChars(capsule.DirectCallers);
-        chars += SectionSourceChars(capsule.RegisteredImplementations);
-        chars += SectionSourceChars(capsule.RelevantTests);
-        chars += SectionSourceChars(capsule.SecondDegreeContext);
-        chars += SectionSourceChars(capsule.SurroundingSource);
+        chars += ContextAssembler.EnumerateTierItems(capsule).Sum(static item => (long)ContextAssembler.ItemChars(item));
         chars += SerializedChars(capsule.AffectedPublicSurfaces);
         chars += SerializedChars(capsule.IncomingPaths);
         chars += SerializedChars(capsule.OutgoingPaths);
@@ -429,11 +423,6 @@ internal static class CapsuleBudgetEnforcer
     private static long SourceChars(string? text)
     {
         return (text ?? string.Empty).Length;
-    }
-
-    private static long SectionSourceChars(IEnumerable<CapsuleItem> items)
-    {
-        return items.Sum(static item => (long)ContextAssembler.ItemChars(item));
     }
 
     private static long SerializedChars<T>(T value)

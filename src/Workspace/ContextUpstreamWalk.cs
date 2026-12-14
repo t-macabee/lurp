@@ -35,8 +35,7 @@ internal sealed class ContextUpstreamWalk
             bool? direct = null;
             if (witness.Dispatch is { } dispatch)
             {
-                var grades = witness.HasFrameworkEdge ? new[] { Provenance.FrameworkDerived } : Array.Empty<string>();
-                provenance = DispatchClaimProvenance.Compose(grades, dispatch.Provenance);
+                provenance = witness.HasFrameworkEdge ? Provenance.FrameworkDerived : Provenance.Possible;
                 reason = $"This dependency uses a {edge.Kind} edge ({edge.Provenance}). "
                          + $"The route to the anchor includes a MayDispatchTo edge ({dispatch.Provenance}). The runtime target can vary.";
                 relationship = CapsuleRelationship.IndirectDispatchCandidate;
@@ -134,7 +133,7 @@ internal sealed class ContextUpstreamWalk
                             continue;
 
                         var witness = new Witness(visit.SymbolId, edge, isDispatch ? edge : prior?.Dispatch,
-                            edge.Provenance == Provenance.FrameworkDerived || prior?.HasFrameworkEdge == true);
+                            (!isDispatch && edge.Provenance == Provenance.FrameworkDerived) || prior?.HasFrameworkEdge == true);
                         KeepBest(next, nextVisit, witness);
                     }
                     else if (IsFrameworkEntry(edge) && !excluded.Contains(source) && !seenCallers.Contains(source))

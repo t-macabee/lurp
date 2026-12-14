@@ -17,19 +17,31 @@ internal sealed record ProjectExtractionInputs(
     IReadOnlySet<AssemblyIdentity>? SolutionAssemblyIdentities = null);
 
 /// <summary>The members that every workspace extraction context shares.</summary>
-internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
+internal abstract class ExtractionContextBase
 {
-    internal Compilation Compilation { get; } = inputs.Compilation;
-    internal string SnapshotId { get; } = inputs.SnapshotId;
-    internal string AssemblyIdentity { get; } = inputs.Compilation.Assembly.Identity.GetDisplayName();
-    internal IReadOnlySet<DocumentId>? ScopeDocuments { get; } = inputs.ScopeDocuments;
-    internal BindingIncompletenessCollector? Incompleteness { get; } = inputs.Incompleteness;
-    internal EdgeLocationResolver LocationResolver { get; } = inputs.LocationResolver;
+    protected ExtractionContextBase(ProjectExtractionInputs inputs)
+    {
+        Inputs = inputs;
+        Compilation = inputs.Compilation;
+        SnapshotId = inputs.SnapshotId;
+        AssemblyIdentity = inputs.Compilation.Assembly.Identity.GetDisplayName();
+        ScopeDocuments = inputs.ScopeDocuments;
+        Incompleteness = inputs.Incompleteness;
+        LocationResolver = inputs.LocationResolver;
+    }
+
+    internal ProjectExtractionInputs Inputs { get; }
+    internal Compilation Compilation { get; }
+    internal string SnapshotId { get; }
+    internal string AssemblyIdentity { get; }
+    internal IReadOnlySet<DocumentId>? ScopeDocuments { get; }
+    internal BindingIncompletenessCollector? Incompleteness { get; }
+    internal EdgeLocationResolver LocationResolver { get; }
 
     internal bool IsSolutionAssembly(IAssemblySymbol assembly)
     {
         return assembly.Identity.Equals(Compilation.Assembly.Identity) ||
-               inputs.SolutionAssemblyIdentities?.Contains(assembly.Identity) == true;
+               Inputs.SolutionAssemblyIdentities?.Contains(assembly.Identity) == true;
     }
 
     internal bool IsOutsideSolution(ISymbol symbol)
@@ -113,11 +125,11 @@ internal abstract class ExtractionContextBase(ProjectExtractionInputs inputs)
 
     internal SemanticModel GetOrCreateSemanticModel(SyntaxTree syntaxTree)
     {
-        if (inputs.SemanticModelCache.TryGetValue(syntaxTree, out var model))
+        if (Inputs.SemanticModelCache.TryGetValue(syntaxTree, out var model))
             return model;
 
         model = Compilation.GetSemanticModel(syntaxTree);
-        inputs.SemanticModelCache[syntaxTree] = model;
+        Inputs.SemanticModelCache[syntaxTree] = model;
         return model;
     }
 

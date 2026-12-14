@@ -7,11 +7,11 @@ namespace Lurp.Workspace;
 
 internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext context)
 {
-    internal List<EdgeRecord> Extract(SyntaxNode root, SemanticModel semanticModel)
+    internal List<EdgeRecord> Extract(IReadOnlyList<InvocationExpressionSyntax> invocations, SemanticModel semanticModel)
     {
         var edges = new List<EdgeRecord>();
 
-        foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        foreach (var invocation in invocations)
         {
             if (!IsNameOfInvocation(invocation, semanticModel))
                 continue;

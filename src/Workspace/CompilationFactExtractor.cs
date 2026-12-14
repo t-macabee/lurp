@@ -2,6 +2,7 @@ using Lurp.Adapters;
 using Lurp.Helpers;
 using Microsoft.CodeAnalysis;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 
 namespace Lurp.Workspace;
 
@@ -137,15 +138,117 @@ public static class CompilationFactExtractor
             () => Measure("StructuralEdge", measurements, symbolExtractor.ExtractEdges),
             []);
 
+        var adapters = adapterProvider(skipAdapters);
+        var adapterContext = new AdapterExtractionContext(inputs);
+        var testTargetCache = adapters.Any(static adapter => adapter is TestAdapter) &&
+            TestFrameworks.IsTestProjectReferenceSet(compilation.ReferencedAssemblyNames.Select(static name => name.Name))
+            ? new ExecutableBodyTargetCache()
+            : null;
+
         var memberEdgeExtractor = new MemberEdgeExtractor(inputs);
+        var memberEdges = new List<EdgeRecord>();
+        Exception? memberFailure = null;
+        var memberNonBodySucceeded = true;
+        try
+        {
+            memberEdges.AddRange(memberEdgeExtractor.ExtractNonBody());
+        }
+        catch (Exception ex) when (ex is not InvalidFileLocalDocumentException)
+        {
+            memberNonBodySucceeded = false;
+            memberFailure = ex;
+        }
+
+        IExecutableBodyConsumer? reflectionConsumer = null;
+        Func<ReflectionExtractionOutput>? reflectionResult = null;
+        Exception? reflectionFailure = null;
+        try
+        {
+            var reflectionExtractor = new ReflectionExtractor(inputs);
+            reflectionConsumer = reflectionExtractor.CreateBodyConsumer(out reflectionResult);
+        }
+        catch (Exception ex)
+        {
+            reflectionFailure = ex;
+        }
+
+        var streamedStates = new Dictionary<IFrameworkAdapter, StreamedAdapterState>();
+        foreach (var adapter in adapters)
+        {
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            var stopwatch = Stopwatch.StartNew();
+            IExecutableBodyConsumer? consumer = null;
+            Func<AdapterExtractionResult>? getResult = null;
+            Exception? setupFailure = null;
+            try
+            {
+                consumer = CreateStreamedConsumer(adapter, adapterContext, out getResult);
+            }
+            catch (Exception ex)
+            {
+                setupFailure = ex;
+            }
+
+            stopwatch.Stop();
+            if (consumer != null || setupFailure != null)
+            {
+                streamedStates.Add(adapter, new StreamedAdapterState(
+                    consumer, getResult, setupFailure, stopwatch.ElapsedMilliseconds,
+                    GC.GetAllocatedBytesForCurrentThread() - allocatedBefore));
+            }
+        }
+
+        var pass = new ExecutableBodyPass(inputs);
+        OperationShapeBodyConsumer? operationShapeConsumer = null;
+        ExecutableBodyConsumerRegistration? operationShapeRegistration = null;
+        if (memberNonBodySucceeded)
+        {
+            operationShapeConsumer = new OperationShapeBodyConsumer(
+                memberEdgeExtractor.OperationShape,
+                onRoot: testTargetCache == null ? null : (owner, node) => testTargetCache.ObserveRoot(compilation, owner, node),
+                onTarget: testTargetCache == null ? null : (owner, node, kind, target, accessors) =>
+                    testTargetCache.AddTarget(compilation, owner, node, kind, target, accessors));
+            operationShapeRegistration = pass.Add(operationShapeConsumer, "OperationShapeExtractor");
+        }
+
+        ExecutableBodyConsumerRegistration? reflectionRegistration = reflectionConsumer == null
+            ? null
+            : pass.Add(reflectionConsumer);
+        foreach (var adapter in adapters)
+        {
+            if (streamedStates.TryGetValue(adapter, out var state) && state.Consumer != null)
+                state.Registration = pass.Add(state.Consumer);
+        }
+
+        pass.Run();
+
+        var memberStageSucceeded = memberNonBodySucceeded &&
+            operationShapeRegistration is { Failure: null, Completed: true };
+        if (memberStageSucceeded && testTargetCache != null)
+        {
+            testTargetCache.IsComplete = true;
+            testTargetCache.NotifyRoots(TestAdapter.NotifyBodyRoot);
+            adapterContext.TestBodyTargetCache = testTargetCache;
+        }
 
         RunStage(
             ctx, "MemberEdge", null, logWarning,
             msg => $"Member edge extraction failed for project '{projectName}': {msg}",
             () =>
             {
-                edges.AddRange(memberEdgeExtractor.ExtractAll());
+                if (memberFailure != null)
+                    ExceptionDispatchInfo.Capture(memberFailure).Throw();
+                if (operationShapeRegistration?.Failure is { } operationFailure)
+                    ExceptionDispatchInfo.Capture(operationFailure).Throw();
+                if (operationShapeConsumer == null || operationShapeRegistration == null)
+                    throw new InvalidOperationException("Operation shape extraction did not run.");
+                edges.AddRange(memberEdges);
+                edges.AddRange(operationShapeConsumer.Edges);
                 measurements.AddRange(memberEdgeExtractor.Measurements);
+                measurements.Add(new ExtractionMeasurement(
+                    "OperationShapeExtractor",
+                    operationShapeRegistration.ElapsedMilliseconds,
+                    operationShapeRegistration.AllocatedBytes));
             });
 
         RunStage(
@@ -158,33 +261,100 @@ public static class CompilationFactExtractor
             msg => $"Reflection extraction failed: {msg}",
             () =>
             {
-                var reflectionExtractor = new ReflectionExtractor(inputs);
-                edges.AddRange(reflectionExtractor.Extract());
-                measurements.AddRange(reflectionExtractor.Measurements);
+                if (reflectionFailure != null)
+                    ExceptionDispatchInfo.Capture(reflectionFailure).Throw();
+                if (reflectionRegistration?.Failure is { } reflectionStageFailure)
+                    ExceptionDispatchInfo.Capture(reflectionStageFailure).Throw();
+                var output = reflectionResult!();
+                edges.AddRange(output.Edges);
+                measurements.AddRange(output.Measurements);
             });
-
-        var adapters = adapterProvider(skipAdapters);
-
-        var adapterContext = new AdapterExtractionContext(inputs);
 
         var annotations = new List<AnnotationRecord>();
 
         foreach (var adapter in adapters)
-            RunStage(
-                ctx, "Adapter", adapter.Name, logWarning,
-                msg => $"Adapter '{adapter.Name}' failed: {msg}",
-                () => Measure(adapter.GetType().Name, measurements, () =>
-                {
-                    var result = adapter.Extract(adapterContext);
-                    edges.AddRange(result.Edges);
-                    annotations.AddRange(result.Annotations);
-                }));
+        {
+            if (streamedStates.TryGetValue(adapter, out var state))
+            {
+                RunStage(
+                    ctx, "Adapter", adapter.Name, logWarning,
+                    msg => $"Adapter '{adapter.Name}' failed: {msg}",
+                    () =>
+                    {
+                        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+                        var stopwatch = Stopwatch.StartNew();
+                        try
+                        {
+                            if (state.SetupFailure != null)
+                                ExceptionDispatchInfo.Capture(state.SetupFailure).Throw();
+                            if (state.Registration?.Failure is { } adapterFailure)
+                                ExceptionDispatchInfo.Capture(adapterFailure).Throw();
+                            var result = state.GetResult!();
+                            edges.AddRange(result.Edges);
+                            annotations.AddRange(result.Annotations);
+                        }
+                        finally
+                        {
+                            stopwatch.Stop();
+                            measurements.Add(new ExtractionMeasurement(
+                                adapter.GetType().Name,
+                                state.SetupElapsedMilliseconds +
+                                (state.Registration?.ElapsedMilliseconds ?? 0) +
+                                stopwatch.ElapsedMilliseconds,
+                                state.SetupAllocatedBytes +
+                                (state.Registration?.AllocatedBytes ?? 0) +
+                                GC.GetAllocatedBytesForCurrentThread() - allocatedBefore));
+                        }
+                    });
+            }
+            else
+            {
+                RunStage(
+                    ctx, "Adapter", adapter.Name, logWarning,
+                    msg => $"Adapter '{adapter.Name}' failed: {msg}",
+                    () => Measure(adapter.GetType().Name, measurements, () =>
+                    {
+                        var result = adapter.Extract(adapterContext);
+                        edges.AddRange(result.Edges);
+                        annotations.AddRange(result.Annotations);
+                    }));
+            }
+        }
 
         var diagnostics = project != null
             ? CompilationHelper.GetDiagnostics(project, compilation, logWarning, measurements, options?.SkipAnalyzers ?? false, locations)
             : CompilationHelper.GetCompilerDiagnostics(projectName, compilation, measurements, locations);
 
         return new ExtractionResult(declarations, edges, diagnostics, [.. incompleteness.ToRecords()], measurements, annotations, failures);
+    }
+
+    private static IExecutableBodyConsumer? CreateStreamedConsumer(
+        IFrameworkAdapter adapter, AdapterExtractionContext context, out Func<AdapterExtractionResult>? getResult)
+    {
+        switch (adapter)
+        {
+            case DependencyInjectionAdapter dependencyInjection:
+                return dependencyInjection.CreateBodyConsumer(context, out getResult);
+            case SerializationAdapter serialization:
+                return serialization.CreateBodyConsumer(context, out getResult);
+            case AspNetCoreAdapter:
+                return AspNetCoreAdapter.CreateBodyConsumer(context, out getResult);
+            default:
+                getResult = null;
+                return null;
+        }
+    }
+
+    private sealed class StreamedAdapterState(
+        IExecutableBodyConsumer? consumer, Func<AdapterExtractionResult>? getResult, Exception? setupFailure,
+        long setupElapsedMilliseconds, long setupAllocatedBytes)
+    {
+        internal IExecutableBodyConsumer? Consumer { get; } = consumer;
+        internal Func<AdapterExtractionResult>? GetResult { get; } = getResult;
+        internal Exception? SetupFailure { get; } = setupFailure;
+        internal long SetupElapsedMilliseconds { get; } = setupElapsedMilliseconds;
+        internal long SetupAllocatedBytes { get; } = setupAllocatedBytes;
+        internal ExecutableBodyConsumerRegistration? Registration { get; set; }
     }
 
     private static T Measure<T>(string name, List<ExtractionMeasurement> measurements, Func<T> action)

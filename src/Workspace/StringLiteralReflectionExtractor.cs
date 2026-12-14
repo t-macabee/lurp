@@ -28,15 +28,12 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         "RedirectToAction", "CreatedAtAction", "AcceptedAtAction"
     };
 
-    internal List<EdgeRecord> Extract(SyntaxNode root, SemanticModel semanticModel)
+    internal List<EdgeRecord> Extract(IReadOnlyList<LiteralExpressionSyntax> literals, SemanticModel semanticModel)
     {
         var edges = new List<EdgeRecord>();
 
-        foreach (var literal in root.DescendantNodes().OfType<LiteralExpressionSyntax>())
+        foreach (var literal in literals)
         {
-            if (!literal.IsKind(SyntaxKind.StringLiteralExpression))
-                continue;
-
             // D17: a literal is a candidate only when a sink binds it and it equals a declared
             // name in the sink's scope. There is no length cutoff and no noise filter: a string
             // that is not an identifier never equals a declared name.
@@ -104,8 +101,10 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     {
         binding = default;
 
+        var invocationOperation = context.InvocationOperation(invocation, semanticModel);
+
         // D36, D143: a runtime name-binding API binds only its name argument.
-        if (ReflectionSinkPatterns.Resolve(invocation, semanticModel) is { } call)
+        if (ReflectionSinkPatterns.Resolve(invocationOperation) is { } call)
         {
             if (call.Sink.TargetKind == NameTargetKind.None || !ReferenceEquals(call.NameArgument, argument))
                 return false;
@@ -116,7 +115,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
             return true;
         }
 
-        if (semanticModel.GetOperation(invocation) is IInvocationOperation invocationOperation &&
+        if (invocationOperation != null &&
             TryResolveQueryableIncludeBinding(invocationOperation, argument, out binding))
             return true;
 
@@ -406,7 +405,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     {
         binding = default;
 
-        if (semanticModel.GetOperation(creation) is not IObjectCreationOperation { Constructor: { } constructor } creationOperation ||
+        if (context.CreationOperation(creation, semanticModel) is not IObjectCreationOperation { Constructor: { } constructor } creationOperation ||
             constructor.ContainingType.ToDisplayString() != "System.ComponentModel.PropertyChangedEventArgs" ||
             BoundArgument(creationOperation, argument) is not { Parameter: { Ordinal: 0 } })
             return false;
@@ -421,15 +420,31 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     internal static IArgumentOperation? BoundArgument(IOperation operation, ArgumentSyntax argument)
     {
-        foreach (var argumentOperation in operation.DescendantsAndSelf().OfType<IArgumentOperation>())
+        var arguments = operation switch
         {
-            if (argumentOperation.Syntax == argument ||
-                argumentOperation.Syntax.SyntaxTree == argument.SyntaxTree &&
-                (argumentOperation.Syntax.Span == argument.Span || argumentOperation.Syntax.Span == argument.Expression.Span))
-                return argumentOperation;
+            IInvocationOperation invocation => invocation.Arguments,
+            IObjectCreationOperation creation => creation.Arguments,
+            _ => default
+        };
+
+        if (!arguments.IsDefault)
+        {
+            foreach (var argumentOperation in arguments)
+                if (Matches(argumentOperation.Syntax, argument))
+                    return argumentOperation;
+            return null;
         }
 
+        foreach (var argumentOperation in operation.DescendantsAndSelf().OfType<IArgumentOperation>())
+            if (Matches(argumentOperation.Syntax, argument))
+                return argumentOperation;
+
         return null;
+
+        static bool Matches(SyntaxNode syntax, ArgumentSyntax argument) =>
+            syntax == argument ||
+            syntax.SyntaxTree == argument.SyntaxTree &&
+            (syntax.Span == argument.Span || syntax.Span == argument.Expression.Span);
     }
 
     private bool TryResolveAttributeBinding(AttributeArgumentSyntax argument, SemanticModel semanticModel, out LiteralBinding binding)

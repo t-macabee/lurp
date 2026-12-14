@@ -1045,9 +1045,8 @@ public sealed class EfCoreAdapter : IFrameworkAdapter
     {
         while (true)
         {
-            if (op is IConversionOperation conversion)
-                op = conversion.Operand;
-            else if (op is IDelegateCreationOperation delegateCreation)
+            op = ExtractionUtils.WithoutConversions(op);
+            if (op is IDelegateCreationOperation delegateCreation)
                 op = delegateCreation.Target;
             else
                 return op;
