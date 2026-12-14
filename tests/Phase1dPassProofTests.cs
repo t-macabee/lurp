@@ -28,6 +28,7 @@ public sealed class Phase1dPassProofTests : InMemoryTestBase
     private sealed class CountingConsumer : IExecutableBodyConsumer
     {
         internal List<(string Owner, int Start, int Length, int Operations, int Invocations)> Roots { get; } = [];
+        internal List<ExecutableBodyRoot> RootInstances { get; } = [];
         internal List<(string Owner, string? Attribute)> Attributes { get; } = [];
         internal List<IOperation> AllOperations { get; } = [];
         internal bool Completed { get; private set; }
@@ -38,6 +39,7 @@ public sealed class Phase1dPassProofTests : InMemoryTestBase
         public void OnBodyRoot(ExecutableBodyRoot root)
         {
             Roots.Add((root.Owner.Name, root.Node.Span.Start, root.Node.Span.Length, root.Operations.Count, root.Invocations.Count));
+            RootInstances.Add(root);
             AllOperations.AddRange(root.Operations);
         }
 
@@ -99,6 +101,9 @@ public sealed class Phase1dPassProofTests : InMemoryTestBase
         Assert.Equal(first.AllOperations.Count,
             first.AllOperations.Distinct(ReferenceEqualityComparer.Instance).Count());
         Assert.Equal(first.AllOperations.Count, second.AllOperations.Count);
+        Assert.Equal(first.RootInstances.Count, second.RootInstances.Count);
+        for (var i = 0; i < first.RootInstances.Count; i++)
+            Assert.Same(first.RootInstances[i], second.RootInstances[i]);
         Assert.Equal(new List<(string, string?)> { ("A", "ObsoleteAttribute") }, first.Attributes);
         Assert.Equal(first.Attributes, second.Attributes);
     }
