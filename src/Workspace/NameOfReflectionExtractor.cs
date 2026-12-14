@@ -46,17 +46,20 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
 
         var argument = invocation.ArgumentList.Arguments[0].Expression;
         var symbolInfo = semanticModel.GetSymbolInfo(argument);
-        var resolvedSymbol = symbolInfo.Symbol ?? symbolInfo.CandidateSymbols.FirstOrDefault();
+        var targets = TargetsOf(symbolInfo);
 
-        if (resolvedSymbol is not { CanBeReferencedByName: true })
+        if (targets.Count == 0)
         {
-            if (resolvedSymbol == null)
-                context.RecordUnresolvedBinding(symbolInfo, argument, semanticModel);
+            context.RecordUnresolvedBinding(symbolInfo, argument, semanticModel);
             return;
         }
 
-        context.RecordFilteredExternal(resolvedSymbol, argument);
-        AddEdge(sourceId, resolvedSymbol, invocation, edges);
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in targets)
+        {
+            context.RecordFilteredExternal(target, argument);
+            AddEdge(sourceId, target, invocation, edges, emitted);
+        }
 
         // R147: a nameof names every symbol in its chain at compile time. The
         // argument's own symbol is emitted above; the receivers of its member access
@@ -69,8 +72,17 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
                 continue;
 
             context.RecordFilteredExternal(receiverSymbol, receiver);
-            AddEdge(sourceId, receiverSymbol, invocation, edges);
+            AddEdge(sourceId, receiverSymbol, invocation, edges, emitted);
         }
+    }
+
+    private static List<ISymbol> TargetsOf(SymbolInfo symbolInfo)
+    {
+        if (symbolInfo.Symbol is { CanBeReferencedByName: true } symbol)
+            return [symbol];
+        if (symbolInfo.Symbol == null && symbolInfo.CandidateReason == CandidateReason.MemberGroup)
+            return symbolInfo.CandidateSymbols.Where(static candidate => candidate.CanBeReferencedByName).ToList();
+        return [];
     }
 
     private static ExpressionSyntax? ReceiverOf(ExpressionSyntax expression)
@@ -78,10 +90,10 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
         return expression is MemberAccessExpressionSyntax memberAccess ? memberAccess.Expression : null;
     }
 
-    private void AddEdge(string sourceId, ISymbol targetSymbol, InvocationExpressionSyntax invocation, List<EdgeRecord> edges)
+    private void AddEdge(string sourceId, ISymbol targetSymbol, InvocationExpressionSyntax invocation, List<EdgeRecord> edges, HashSet<string> emitted)
     {
         var targetId = context.MakeSymbolId(targetSymbol);
-        if (targetId == null)
+        if (targetId == null || !emitted.Add(targetId))
             return;
 
         var loc = context.GetLocationInfo(invocation.GetLocation());

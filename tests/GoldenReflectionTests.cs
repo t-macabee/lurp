@@ -1,4 +1,7 @@
 using Lurp.Storage;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Lurp.Tests;
 
@@ -80,6 +83,38 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
             e => e.Kind == "ReflectionNameCandidate" && e.SourceSymbolId == sourceId && e.TargetSymbolId == targetId);
     }
 
+    private static SymbolInfo NameOfArgument(string source, string argumentText)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+            .Split(Path.PathSeparator)
+            .Where(static path => !string.IsNullOrEmpty(path))
+            .Select(static path => (MetadataReference)MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create("NameOfProbe", [tree], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            if (invocation.Expression is IdentifierNameSyntax identifier
+                && identifier.Identifier.Text.Equals("nameof", StringComparison.Ordinal)
+                && invocation.ArgumentList.Arguments.Count == 1
+                && invocation.ArgumentList.Arguments[0].Expression.ToString().Equals(argumentText, StringComparison.Ordinal))
+                return model.GetSymbolInfo(invocation.ArgumentList.Arguments[0].Expression);
+        }
+
+        throw new InvalidOperationException($"No nameof({argumentText}) in the probe source.");
+    }
+
+    private static List<EdgeRecord> MemberRefsFrom(Extraction extraction, string sourceFqn)
+    {
+        var sourceId = extraction.ResolveId(sourceFqn);
+        return extraction.Result.Edges
+            .Where(e => e.Kind == "ReflectionMemberRef" && e.SourceSymbolId == sourceId)
+            .ToList();
+    }
+
+    private static string DocIdOf(string symbolId) => symbolId[..symbolId.IndexOf('|', StringComparison.Ordinal)];
+
     [Fact]
     public async Task ReflectionTypeRef_TypeofExpression()
     {
@@ -143,6 +178,200 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
         var edge = extraction.SingleEdge("ReflectionMemberRef", "global::N.User.Use", "global::N.Target.Name");
         AssertReflectionContract(edge, "ReflectionMemberRef", Provenance.CompilerProved,
             extraction.ResolveId("global::N.User.Use"));
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_NameOfOverloadGroup_GivesEveryOverloadRegardlessOfOrder()
+    {
+        string[] sources =
+        [
+            """
+            namespace N;
+            public class C
+            {
+                public void Process(int value) { }
+                public void Process(string value) { }
+                public string Use() => nameof(Process);
+            }
+            """,
+            """
+            namespace N;
+            public class C
+            {
+                public void Process(string value) { }
+                public void Process(int value) { }
+                public string Use() => nameof(Process);
+            }
+            """
+        ];
+
+        foreach (var source in sources)
+        {
+            var info = NameOfArgument(source, "Process");
+            Assert.Equal(CandidateReason.MemberGroup, info.CandidateReason);
+            Assert.Null(info.Symbol);
+            Assert.Equal(2, info.CandidateSymbols.Length);
+
+            var extraction = await ExtractAsync(One(source));
+            var edges = MemberRefsFrom(extraction, "global::N.C.Use");
+            Assert.Equal(2, edges.Count);
+            Assert.Equal(
+                ["M:N.C.Process(System.Int32)", "M:N.C.Process(System.String)"],
+                edges.Select(e => DocIdOf(e.TargetSymbolId)).OrderBy(docId => docId, StringComparer.Ordinal).ToList());
+            Assert.All(edges, edge => AssertReflectionContract(edge, "ReflectionMemberRef", Provenance.CompilerProved,
+                extraction.ResolveId("global::N.C.Use")));
+            Assert.DoesNotContain(extraction.Result.BindingIncompleteness,
+                r => r.DocumentPath?.EndsWith(Doc, StringComparison.Ordinal) == true &&
+                     r.Reason is BindingIncompletenessReason.AmbiguousOverload
+                         or BindingIncompletenessReason.CompilerError
+                         or BindingIncompletenessReason.UnresolvedMetadata
+                         or BindingIncompletenessReason.UnsupportedSyntax);
+        }
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_NameOfOverloadGroup_ReceiverChainCountedOnce()
+    {
+        const string source = """
+                              namespace N;
+                              public class Target
+                              {
+                                  public void Process(int value) { }
+                                  public void Process(string value) { }
+                              }
+                              public class C
+                              {
+                                  private readonly Target _holder = new();
+                                  public string Use() => nameof(_holder.Process);
+                              }
+                              """;
+
+        var info = NameOfArgument(source, "_holder.Process");
+        Assert.Equal(CandidateReason.MemberGroup, info.CandidateReason);
+        Assert.Null(info.Symbol);
+        Assert.Equal(2, info.CandidateSymbols.Length);
+
+        var extraction = await ExtractAsync(One(source));
+        var edges = MemberRefsFrom(extraction, "global::N.C.Use");
+        Assert.Equal(3, edges.Count);
+        Assert.Equal(
+            ["F:N.C._holder", "M:N.Target.Process(System.Int32)", "M:N.Target.Process(System.String)"],
+            edges.Select(e => DocIdOf(e.TargetSymbolId)).OrderBy(docId => docId, StringComparer.Ordinal).ToList());
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_NameOfAmbiguousImport_RecordsOneSiteAndNoProvedEdge()
+    {
+        const string source = """
+                              namespace A { public class Shared { } }
+                              namespace B { public class Shared { } }
+                              namespace N
+                              {
+                                  using A;
+                                  using B;
+                                  public class C { public string Use() => nameof(Shared); }
+                              }
+                              """;
+
+        var info = NameOfArgument(source, "Shared");
+        Assert.Equal(CandidateReason.Ambiguous, info.CandidateReason);
+        Assert.Null(info.Symbol);
+        Assert.Equal(2, info.CandidateSymbols.Length);
+
+        var extraction = await ExtractAsync(One(source));
+        Assert.Empty(MemberRefsFrom(extraction, "global::N.C.Use"));
+
+        var record = Assert.Single(extraction.Result.BindingIncompleteness,
+            r => r.DocumentPath?.EndsWith(Doc, StringComparison.Ordinal) == true &&
+                 r.Reason == BindingIncompletenessReason.AmbiguousOverload);
+        Assert.Equal(1, record.Count);
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_NameOfMissingMember_RecordsOneSiteAndNoProvedEdge()
+    {
+        const string source = """
+                              namespace N;
+                              public class C { public string Use() => nameof(Missing); }
+                              """;
+
+        var info = NameOfArgument(source, "Missing");
+        Assert.Null(info.Symbol);
+        Assert.Empty(info.CandidateSymbols);
+
+        var extraction = await ExtractAsync(One(source));
+        Assert.Empty(MemberRefsFrom(extraction, "global::N.C.Use"));
+
+        var record = Assert.Single(extraction.Result.BindingIncompleteness,
+            r => r.DocumentPath?.EndsWith(Doc, StringComparison.Ordinal) == true &&
+                 r.Reason == BindingIncompletenessReason.CompilerError);
+        Assert.Equal(1, record.Count);
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_NameOfSingleAndExternalMembers_AndNonNameOfCall()
+    {
+        const string source = """
+                              using System;
+                              namespace N;
+                              public class C
+                              {
+                                  public void Process(int value) { }
+                                  public void Single() { }
+                                  public string UseSingle() => nameof(Single);
+                                  public string UseExternal() => nameof(DateTime.Now);
+                                  public void CallOnly() => Process(1);
+                              }
+                              """;
+
+        var singleInfo = NameOfArgument(source, "Single");
+        Assert.Equal(CandidateReason.MemberGroup, singleInfo.CandidateReason);
+        Assert.Null(singleInfo.Symbol);
+        Assert.Single(singleInfo.CandidateSymbols);
+        Assert.NotNull(NameOfArgument(source, "DateTime.Now").Symbol);
+
+        var extraction = await ExtractAsync(One(source));
+
+        var single = extraction.SingleEdge("ReflectionMemberRef", "global::N.C.UseSingle", "global::N.C.Single");
+        AssertReflectionContract(single, "ReflectionMemberRef", Provenance.CompilerProved,
+            extraction.ResolveId("global::N.C.UseSingle"));
+
+        var external = MemberRefsFrom(extraction, "global::N.C.UseExternal");
+        var externalEdge = Assert.Single(external);
+        Assert.Equal(Provenance.CompilerProved, externalEdge.Provenance);
+        var filtered = Assert.Single(extraction.Result.BindingIncompleteness,
+            r => r.DocumentPath?.EndsWith(Doc, StringComparison.Ordinal) == true &&
+                 r.Reason == BindingIncompletenessReason.FilteredExternal);
+        Assert.True(filtered.Count >= 1, $"expected a filtered_external site, found {filtered.Count}");
+
+        Assert.Empty(MemberRefsFrom(extraction, "global::N.C.CallOnly"));
+    }
+
+    [Fact]
+    public async Task ReflectionMemberRef_NameOfExternalOverloadGroup_GivesEveryCandidateOnce()
+    {
+        const string source = """
+                              using System;
+                              namespace N;
+                              public class C { public string Use() => nameof(String.Concat); }
+                              """;
+
+        var info = NameOfArgument(source, "String.Concat");
+        Assert.Equal(CandidateReason.MemberGroup, info.CandidateReason);
+        Assert.Null(info.Symbol);
+        Assert.True(info.CandidateSymbols.Length > 2,
+            $"expected an external overload group, found {info.CandidateSymbols.Length} candidates");
+
+        var extraction = await ExtractAsync(One(source));
+        var edges = MemberRefsFrom(extraction, "global::N.C.Use");
+        Assert.Equal(info.CandidateSymbols.Length, edges.Count);
+        Assert.Equal(edges.Count, edges.Select(e => e.TargetSymbolId).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(edges, edge => Assert.Equal(Provenance.CompilerProved, edge.Provenance));
+
+        var filtered = Assert.Single(extraction.Result.BindingIncompleteness,
+            r => r.DocumentPath?.EndsWith(Doc, StringComparison.Ordinal) == true &&
+                 r.Reason == BindingIncompletenessReason.FilteredExternal);
+        Assert.True(filtered.Count >= 1, $"expected a filtered_external site, found {filtered.Count}");
     }
 
     [Fact]

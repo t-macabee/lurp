@@ -11,9 +11,10 @@ bounded inside the budget reserve. A public-surface section cut by the budget
 is now recorded as `budget_exhausted`, not as empty. The final budget pass now
 stops at the first cut that fits instead of bounding every section. Incremental
 invalidation now follows every evidence file of an incoming edge, not only its
-projected source path. The extractor, the database schema, the CLI/MCP contract
+projected source path. A `nameof` overload group now records every overload.
+The database schema, the CLI/MCP contract
 and the output schema do not change in these corrections.
-No index run is needed.
+The corrected `nameof` rows appear on the next index run.
 
 ## Changes
 
@@ -538,6 +539,26 @@ same batched indexed query. The null path signal, rows with no site and the
 declaration and containing-type fallbacks are unchanged. The evidence ladder,
 the database schema, the extractor version and the CLI/MCP contract do not
 change. No index run is needed.
+
+### `nameof` records the complete overload group
+
+A `nameof` argument that names an overloaded member has no single symbol.
+The compiler returns the whole member group. Extraction kept only the
+first candidate and recorded it as `compiler_proved`, so the other
+overloads had no incoming `ReflectionMemberRef` from that site and could
+look unused. An ambiguous imported name took the same path: one candidate
+became a proved edge although the compiler had rejected the name.
+
+Extraction now uses the resolved symbol when the compiler gives one. For a
+member group it records every referenceable candidate once at the
+`nameof` site, with the field, property and event receivers of the
+argument recorded once as before. An ambiguous, failed or missing binding
+records no proved edge. It records one classified binding-incompleteness
+site instead, so capsule warnings and dead-candidate verdicts see the
+loss. External targets keep their filtered-external site per invocation.
+
+The reflection rows change on the next index run. The database schema,
+the CLI/MCP contract and the output schema do not change.
 
 ## Versions
 

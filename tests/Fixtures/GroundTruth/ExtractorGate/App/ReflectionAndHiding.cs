@@ -22,6 +22,15 @@ public static class ReflectionShapes
     public static Type ShapeType => typeof(Calculator);
 }
 
+public static class OverloadNameShapes
+{
+    public static void Process(int value) { }
+
+    public static void Process(string value) { }
+
+    public static string ProcessName() => nameof(Process);
+}
+
 // S01-F17: a member hides a member that its type inherits through a base type that does not declare it.
 public class PassThroughShape : BaseShape { }
 
