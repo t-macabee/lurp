@@ -117,7 +117,11 @@ full and incremental pipelines follow the same rule.
 
 Incremental indexing (`IncrementalIndexer.RunIncrementalAsync`) re-extracts the
 changed documents, every part of the types that they declare, and the documents
-that hold an edge into them (the reverse-edge closure); when a changed document
+that hold any evidence of an edge into them (the reverse-edge closure): an edge
+contributes its projected source document path and every path of its evidence
+sites, including sites of weaker provenance, and an edge with no stored path
+falls back to the non-generated declaration of its source symbol and then to
+that symbol's containing type; when a changed document
 changes anything outside member bodies (Roslyn top-level equivalence), or a
 document is added or deleted, the run re-extracts every document of that
 project and of every project that depends on it, and creates a new snapshot when

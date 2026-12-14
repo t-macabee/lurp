@@ -1372,6 +1372,76 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             });
     }
 
+    [Fact]
+    public async Task Scenario_MultiSiteRegistersEdge_BodyOnlyEditBelowFallbackMatchesCleanRebuild()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Contracts.cs"] = "namespace TestProject; public interface IClock { void Tick(); }",
+            ["SystemClock.cs"] = "namespace TestProject; public class SystemClock : IClock { public void Tick() { } }",
+            ["A.cs"] = """
+                       using Microsoft.Extensions.DependencyInjection;
+
+                       namespace TestProject;
+
+                       public static class StartupA
+                       {
+                           public static void Register(IServiceCollection services) =>
+                               services.AddSingleton<IClock, SystemClock>();
+                       }
+                       """,
+            ["B.cs"] = """
+                       using Microsoft.Extensions.DependencyInjection;
+
+                       namespace TestProject;
+
+                       public static class StartupB
+                       {
+                           public static void Register(IServiceCollection services) =>
+                               services.AddSingleton<IClock, SystemClock>();
+                       }
+                       """,
+            ["C.cs"] = """
+                       using Microsoft.Extensions.DependencyInjection;
+                       using Scrutor;
+
+                       namespace TestProject;
+
+                       public static class StartupC
+                       {
+                           public static void Register(IServiceCollection services)
+                           {
+                               services.Scan(scan => scan.FromAssemblyOf<IClock>().AddClasses().AsImplementedInterfaces());
+                           }
+                       }
+                       """,
+            ["D.cs"] = "namespace TestProject; public class Unrelated { public void Ping() { } }"
+        }, packageReferences: ["Scrutor@4.2.2", "Microsoft.Extensions.DependencyInjection.Abstractions@9.0.0"]);
+        RestoreSolution();
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        var clock = ResolveSymbolId(snapshotA, "global::TestProject.IClock");
+        var systemClock = ResolveSymbolId(snapshotA, "global::TestProject.SystemClock");
+        var sitesBefore = SnapshotAssertions.ReadEdgeSites(DbPath, snapshotA)
+            .Where(site => site.SourceSymbolId == clock && site.TargetSymbolId == systemClock &&
+                           site.Kind == nameof(EdgeKind.Registers))
+            .Select(site => site.DocumentPath)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(["src/TestProject/A.cs", "src/TestProject/B.cs", "src/TestProject/C.cs"], sitesBefore);
+
+        WriteFile("TestProject", "SystemClock.cs",
+            "namespace TestProject; public class SystemClock : IClock { public void Tick() { _ = 0; } }");
+
+        var snapshotB = await RunIncrementalIndexAsync();
+        Assert.Equal(0L, CountTimingStepRows(snapshotB, SnapshotTimingSteps.ClosureWidened));
+        Assert.Equal(0L, CountTimingStepRows(snapshotB, SnapshotTimingSteps.ClosureFallback));
+        Assert.Equal(1L, CountTimingStepRows(snapshotB, SnapshotTimingSteps.ClosureNarrowed));
+        var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        Assert.NotEqual(snapshotA, snapshotB);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+    }
+
     /// <summary>
     ///     ASP.NET Core adapter: changing a controller route attribute must delete
     ///     the old RoutesTo edge (with its synthetic route:// source node) and

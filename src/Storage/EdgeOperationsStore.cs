@@ -549,17 +549,25 @@ internal sealed class EdgeOperationsStore
     }
 
     /// <summary>
-    ///     The distinct source of every incoming edge of the target IDs: the source symbol ID and the
-    ///     stored source document path. One query for a whole reverse-closure wave; the caller reads
-    ///     the rows as a set, so the query has no order. INDEXED BY: without planner statistics,
-    ///     SQLite prefers <c>ux_edges_relation (snapshot_id=?)</c> with a bloom filter on the
-    ///     target list, which reads every edge of the snapshot.
+    ///     The distinct source symbol ID and document path of every incoming edge evidence of the
+    ///     target IDs: the projected edge path and each site path of every grade. One query for a
+    ///     whole reverse-closure wave; the caller reads the rows as a set, so the query has no order.
+    ///     INDEXED BY: without planner statistics, SQLite prefers <c>ux_edges_relation
+    ///     (snapshot_id=?)</c> with a bloom filter on the target list, which reads every edge of the
+    ///     snapshot.
     /// </summary>
     internal const string IncomingEdgeSourcesSql = """
         SELECT DISTINCT source_symbol_id, source_document_path
         FROM edges INDEXED BY idx_edges_snapshot_target
         WHERE snapshot_id = @snapshotId
-          AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds));
+          AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
+        UNION
+        SELECT DISTINCT e.source_symbol_id, es.document_path
+        FROM edges e INDEXED BY idx_edges_snapshot_target
+        CROSS JOIN edge_sites es
+        WHERE e.snapshot_id = @snapshotId
+          AND e.target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
+          AND es.edge_id = e.edge_id;
         """;
 
     internal List<(string SourceSymbolId, string? SourceDocumentPath)> GetIncomingEdgeSources(

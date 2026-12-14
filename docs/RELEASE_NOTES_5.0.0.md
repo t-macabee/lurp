@@ -9,9 +9,10 @@ keep text intact, and the budget recovery reason is surface-neutral.
 Verification suggestions now group by test project, and capsule warnings are
 bounded inside the budget reserve. A public-surface section cut by the budget
 is now recorded as `budget_exhausted`, not as empty. The final budget pass now
-stops at the first cut that fits instead of bounding every section. The extractor, the
-database schema, the CLI/MCP contract and the output schema do not change in
-these corrections.
+stops at the first cut that fits instead of bounding every section. Incremental
+invalidation now follows every evidence file of an incoming edge, not only its
+projected source path. The extractor, the database schema, the CLI/MCP contract
+and the output schema do not change in these corrections.
 No index run is needed.
 
 ## Changes
@@ -522,6 +523,21 @@ Existing page caps and trimming run first, so a byte-trimmed page is charged
 at its final size. The CLI is unchanged. No index run is needed, and the
 database schema, the CLI/MCP contract and the output schema stay at v59, v11
 and v9.
+
+### Incremental invalidation follows every evidence file of an edge
+
+When a document changed, incremental indexing re-extracted the documents that
+held an incoming edge into it. It took only the one document path projected
+onto the edge row, so an edge with evidence sites in several files kept its
+other site files out of the re-extraction scope. The closure could therefore
+leave stale evidence in a file whose site had a weaker provenance.
+
+The reverse-edge wave now reads the projected source path and every
+`edge_sites` path of each matching edge, across all provenance grades, in the
+same batched indexed query. The null path signal, rows with no site and the
+declaration and containing-type fallbacks are unchanged. The evidence ladder,
+the database schema, the extractor version and the CLI/MCP contract do not
+change. No index run is needed.
 
 ## Versions
 
