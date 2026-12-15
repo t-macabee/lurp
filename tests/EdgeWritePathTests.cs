@@ -276,9 +276,6 @@ public sealed class EdgeWritePathTests : IDisposable
         Assert.Equal(["R1", "R2"], allConstraints);
     }
 
-    // ARCH-006 regression: PruneSnapshotGraphNodes must drop synthetic/route nodes
-    // that CopyEdgesToSnapshot carried forward but which no longer have any edge or
-    // declaration in this snapshot, while keeping nodes that are still edge endpoints.
     [Fact]
     public void PruneSnapshotGraphNodes_RemovesUnreferenced_KeepsEdgeEndpoints()
     {
@@ -394,79 +391,82 @@ public sealed class EdgeWritePathTests : IDisposable
         using var store = OpenStore();
         const string declared = "T:Ns.Foo|asm1";
         SaveSnapshotSymbol(declared);
-        store.SaveEdges(SnapshotId,
-        [
+        var edges = new[]
+        {
             MakeEdge(declared, missing, "References"),
             MakeEdge(missing, declared, "References")
-        ]);
+        };
 
-        var summary = store.DeleteOrphanEdges(SnapshotId, []);
+        var batch = store.FilterIndexEdges(SnapshotId, edges, new HashSet<string>());
+        store.SaveFilteredEdges(SnapshotId, batch);
 
-        Assert.Equal(2, summary.Total);
-        Assert.Equal(0, summary.CompilerSynthesized);
-        Assert.Equal(2, summary.Other);
+        Assert.Equal(2, batch.Dropped.Total);
+        Assert.Equal(0, batch.Dropped.CompilerSynthesized);
+        Assert.Equal(2, batch.Dropped.Other);
+        Assert.Empty(store.GetEdges(SnapshotId));
     }
 
     [Fact]
-    public void DeleteOrphanEdges_ExternalAssemblyEndpoint_ClassifiedExternal()
+    public void FilterIndexEdges_ExternalAssemblyEndpoint_ClassifiedExternal()
     {
         using var store = OpenStore();
         SaveSnapshotSymbol("T:Ns.Foo|asm1");
 
-        store.SaveEdges(SnapshotId,
+        var batch = store.FilterIndexEdges(SnapshotId,
         [
             MakeEdge("T:Ns.Foo|asm1", "T:System.Console|System.Console", "Calls")
-        ]);
+        ], new HashSet<string>());
+        store.SaveFilteredEdges(SnapshotId, batch);
 
-        var summary = store.DeleteOrphanEdges(SnapshotId, []);
-
-        Assert.Equal(1, summary.Total);
-        Assert.Equal(1, summary.External);
-        Assert.Equal(0, summary.CompilerSynthesized);
-        Assert.Equal(0, summary.Other);
+        Assert.Equal(1, batch.Dropped.Total);
+        Assert.Equal(1, batch.Dropped.External);
+        Assert.Equal(0, batch.Dropped.CompilerSynthesized);
+        Assert.Equal(0, batch.Dropped.Other);
+        Assert.Empty(store.GetEdges(SnapshotId));
     }
 
     [Fact]
-    public void DeleteOrphanEdges_InScopeEndpointMissing_ClassifiedOther()
+    public void FilterIndexEdges_InScopeEndpointMissing_ClassifiedOther()
     {
         using var store = OpenStore();
         SaveSnapshotSymbol("T:Ns.Foo|asm1");
 
-        store.SaveEdges(SnapshotId,
+        var batch = store.FilterIndexEdges(SnapshotId,
         [
             MakeEdge("T:Ns.Foo|asm1", "T:Ns.Vanished|asm1", "Calls")
-        ]);
+        ], new HashSet<string>());
+        store.SaveFilteredEdges(SnapshotId, batch);
 
-        var summary = store.DeleteOrphanEdges(SnapshotId, []);
-
-        Assert.Equal(1, summary.Total);
-        Assert.Equal(0, summary.External);
-        Assert.Equal(0, summary.CompilerSynthesized);
-        Assert.Equal(1, summary.Other);
+        Assert.Equal(1, batch.Dropped.Total);
+        Assert.Equal(0, batch.Dropped.External);
+        Assert.Equal(0, batch.Dropped.CompilerSynthesized);
+        Assert.Equal(1, batch.Dropped.Other);
+        Assert.Empty(store.GetEdges(SnapshotId));
     }
 
     [Fact]
-    public void DeleteOrphanEdges_TotalEqualsSumOfBuckets()
+    public void FilterIndexEdges_TotalEqualsSumOfBuckets()
     {
         using var store = OpenStore();
         SaveSnapshotSymbol("T:Ns.Foo|asm1");
 
-        store.SaveEdges(SnapshotId,
+        var batch = store.FilterIndexEdges(SnapshotId,
         [
             MakeEdge("T:Ns.Foo|asm1", "T:Ns.<>c__DisplayClass0_0|asm1", "Calls"),
             MakeEdge("T:Ns.Foo|asm1", "T:System.Console|System.Console", "Calls"),
             MakeEdge("T:Ns.Foo|asm1", "T:Ns.ExcludedGen|asm1", "Calls"),
             MakeEdge("T:Ns.Foo|asm1", "T:Ns.Vanished|asm1", "Calls")
-        ]);
+        ], new HashSet<string> { "T:Ns.ExcludedGen|asm1" });
+        store.SaveFilteredEdges(SnapshotId, batch);
 
-        var summary = store.DeleteOrphanEdges(SnapshotId, ["T:Ns.ExcludedGen|asm1"]);
-
+        var summary = batch.Dropped;
         Assert.Equal(4, summary.Total);
         Assert.Equal(1, summary.External);
         Assert.Equal(1, summary.CompilerSynthesized);
         Assert.Equal(1, summary.ExcludedDocument);
         Assert.Equal(1, summary.Other);
         Assert.Equal(summary.Total, summary.External + summary.CompilerSynthesized + summary.ExcludedDocument + summary.Other);
+        Assert.Empty(store.GetEdges(SnapshotId));
     }
 
     private static List<(string Doc, int Sl, int Sc, int El, int Ec)> ReadSites(
@@ -525,6 +525,73 @@ public sealed class EdgeWritePathTests : IDisposable
             SourceEndLine = el,
             SourceEndColumn = ec
         };
+    }
+
+    private void PrepareDestination(SqliteIndexStore store, string destinationId, IReadOnlyCollection<string> scopePaths,
+        string declarationDocumentPath = "src/Test.cs")
+    {
+        var paths = scopePaths.Concat([declarationDocumentPath]).Distinct(StringComparer.Ordinal).ToList();
+        var docs = paths.Select(path => new DocumentVersion(Encoding.UTF8.GetBytes("namespace Test; class C {}\n"))
+        {
+            DocumentId = path,
+            FilePath = path,
+            ContentHash = "hash-" + path,
+            Encoding = "utf-8",
+            LineStarts = "[0]",
+            IsGenerated = false,
+            Origin = DocumentOrigins.Source
+        }).ToList();
+        store.SaveSnapshot(new SnapshotRow
+        {
+            SnapshotId = destinationId,
+            WorkspaceId = WorkspaceId,
+            GitRoot = "gitroot",
+            SolutionPath = "solution.sln",
+            CreatedAtUtc = DateTime.UtcNow,
+            Documents = docs
+        });
+        var versionByPath = docs.ToDictionary(d => d.FilePath, d => d.DocumentId + ":" + d.ContentHash, StringComparer.Ordinal);
+        var symbols = store.GetEdges(SnapshotId)
+            .SelectMany(edge => new[] { edge.SourceSymbolId, edge.TargetSymbolId })
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        using var connection = new SqliteConnection($"Data Source={_dbPath}");
+        connection.Open();
+        foreach (var doc in docs)
+        {
+            using var docCmd = connection.CreateCommand();
+            docCmd.CommandText = "INSERT OR IGNORE INTO snapshot_documents (snapshot_id, document_version_id) VALUES (@snapshotId, @versionId);";
+            docCmd.Parameters.AddWithValue("@snapshotId", SnapshotId);
+            docCmd.Parameters.AddWithValue("@versionId", versionByPath[doc.FilePath]);
+            docCmd.ExecuteNonQuery();
+        }
+
+        var declarationVersionId = versionByPath[declarationDocumentPath];
+        foreach (var symbol in symbols)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT OR IGNORE INTO symbols (symbol_id, doc_comment_id, assembly_identity, kind) VALUES (@id, @id, 'Asm', 'Type');
+                INSERT OR IGNORE INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json) VALUES (@old, @id, @id, @id, NULL);
+                INSERT OR IGNORE INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json) VALUES (@dest, @id, @id, @id, NULL);
+                INSERT OR IGNORE INTO declarations (symbol_id, document_version_id, full_start, full_end, signature_start, signature_end, body_start, body_end, name_start, name_end, is_partial)
+                VALUES (@id, @dv, 0, 1, 0, 1, 0, 1, 0, 1, 0);
+                INSERT OR IGNORE INTO snapshot_declarations (snapshot_id, declaration_id)
+                SELECT @old, declaration_id FROM declarations
+                WHERE symbol_id = @id AND document_version_id = @dv AND full_start = 0 AND full_end = 1;
+                INSERT OR IGNORE INTO snapshot_declarations (snapshot_id, declaration_id)
+                SELECT @dest, declaration_id FROM declarations
+                WHERE symbol_id = @id AND document_version_id = @dv AND full_start = 0 AND full_end = 1;
+                """;
+            command.Parameters.AddWithValue("@id", symbol);
+            command.Parameters.AddWithValue("@old", SnapshotId);
+            command.Parameters.AddWithValue("@dest", destinationId);
+            command.Parameters.AddWithValue("@dv", declarationVersionId);
+            command.ExecuteNonQuery();
+        }
+
+        store.PrepareIncrementalSnapshot(SnapshotId, destinationId, [], scopePaths, [], [], new HashSet<string>(), false,
+            CancellationToken.None);
     }
 
     [Fact]
@@ -639,30 +706,21 @@ public sealed class EdgeWritePathTests : IDisposable
     public void EdgeSites_FollowTheirEdge()
     {
         using var store = OpenStore();
-        store.SaveSnapshot(new SnapshotRow
-        {
-            SnapshotId = "s2",
-            WorkspaceId = WorkspaceId,
-            GitRoot = "gitroot",
-            SolutionPath = "solution.sln",
-            CreatedAtUtc = DateTime.UtcNow
-        });
-
         store.SaveEdges(SnapshotId,
         [
             MakeSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "src/A.cs", 2, 0, 2, 5),
-            MakeSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "src/A.cs", 8, 0, 8, 5)
+            MakeSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "src/A.cs", 8, 0, 8, 5),
+            MakeSiteEdge("keep", "tgt", "Calls", Provenance.CompilerProved, "b.cs", 1, 0, 1, 5)
         ]);
 
-        store.CopyEdgesToSnapshot(SnapshotId, "s2");
-        Assert.Equal(2, ReadSites(store, "s2", "src", "tgt", "Calls").Count);
-
-        store.DeleteFactsByDocumentPaths("s2", ["src/A.cs"]);
-        Assert.Empty(ReadSites(store, "s2", "src", "tgt", "Calls"));
+        PrepareDestination(store, "s2", ["src/A.cs"]);
         Assert.Equal(2, ReadSites(store, SnapshotId, "src", "tgt", "Calls").Count);
+        Assert.Equal([("b.cs", 1, 0, 1, 5)], ReadSites(store, "s2", "keep", "tgt", "Calls"));
+        Assert.Empty(ReadSites(store, "s2", "src", "tgt", "Calls"));
 
         store.DeleteSnapshotData(SnapshotId);
-        Assert.Equal(0L, CountAllEdgeSites());
+        Assert.Equal(1L, CountAllEdgeSites());
+        Assert.Equal([("b.cs", 1, 0, 1, 5)], ReadSites(store, "s2", "keep", "tgt", "Calls"));
     }
 
     [Fact]
@@ -675,12 +733,13 @@ public sealed class EdgeWritePathTests : IDisposable
             MakeSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "b.cs", 2, 3, 4, 6)
         ]);
 
-        store.DeleteFactsByDocumentPaths(SnapshotId, ["a.cs"]);
+        PrepareDestination(store, "s2", ["a.cs"]);
 
-        var edge = Assert.Single(store.GetEdges(SnapshotId));
+        var edge = Assert.Single(store.GetEdges("s2"));
         Assert.Equal("b.cs", edge.SourceDocumentPath);
         Assert.Equal((2, 3, 4, 6), (edge.SourceStartLine, edge.SourceStartColumn, edge.SourceEndLine, edge.SourceEndColumn));
-        Assert.Equal([("b.cs", 2, 3, 4, 6)], ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
+        Assert.Equal([("b.cs", 2, 3, 4, 6)], ReadSites(store, "s2", "src", "tgt", "Calls"));
+        Assert.Equal([("a.cs", 1, 0, 1, 5), ("b.cs", 2, 3, 4, 6)], ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
     }
 
     [Fact]
@@ -697,18 +756,16 @@ public sealed class EdgeWritePathTests : IDisposable
         AssertWinner(store, SnapshotId, Provenance.FrameworkDerived, "fw-1", false, "a.cs", 1);
         Assert.Equal([("a.cs", 1, 0, 1, 5)], ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
 
-        store.SaveEdges(SnapshotId, records);
+        PrepareDestination(store, "s2", ["a.cs"]);
 
+        AssertWinner(store, "s2", Provenance.Convention, "cv-1", true, "b.cs", 2);
+        Assert.Equal([("b.cs", 2, 0, 2, 5)], ReadSites(store, "s2", "src", "tgt", "Calls"));
         AssertWinner(store, SnapshotId, Provenance.FrameworkDerived, "fw-1", false, "a.cs", 1);
 
-        store.DeleteFactsByDocumentPaths(SnapshotId, ["a.cs"]);
+        PrepareDestination(store, "s3", ["a.cs", "b.cs"]);
 
-        AssertWinner(store, SnapshotId, Provenance.Convention, "cv-1", true, "b.cs", 2);
-        Assert.Equal([("b.cs", 2, 0, 2, 5)], ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
-
-        store.DeleteFactsByDocumentPaths(SnapshotId, ["b.cs"]);
-
-        Assert.Empty(store.GetEdges(SnapshotId));
+        Assert.Empty(store.GetEdges("s3"));
+        Assert.Equal([("a.cs", 1, 0, 1, 5)], ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
     }
 
     [Theory]
@@ -760,19 +817,16 @@ public sealed class EdgeWritePathTests : IDisposable
         AssertWinner(store, SnapshotId, Provenance.CompilerProved, "u-1", false, null, null);
         Assert.Empty(ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
 
-        store.DeleteEdgesWithNullDocumentPathForSymbols(SnapshotId, ["src"]);
+        PrepareDestination(store, "s2", ["src/Test.cs"], "src/Test.cs");
 
-        AssertWinner(store, SnapshotId, Provenance.Convention, "cv-1", false, "b.cs", 2);
-        Assert.Equal([("b.cs", 2, 0, 2, 5)], ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
-
-        store.SaveEdges(SnapshotId, [unlocated]);
-
+        AssertWinner(store, "s2", Provenance.Convention, "cv-1", false, "b.cs", 2);
+        Assert.Equal([("b.cs", 2, 0, 2, 5)], ReadSites(store, "s2", "src", "tgt", "Calls"));
         AssertWinner(store, SnapshotId, Provenance.CompilerProved, "u-1", false, null, null);
-        Assert.Empty(ReadSites(store, SnapshotId, "src", "tgt", "Calls"));
 
-        store.DeleteFactsByDocumentPaths(SnapshotId, ["b.cs"]);
+        PrepareDestination(store, "s3", ["b.cs"]);
 
-        AssertWinner(store, SnapshotId, Provenance.CompilerProved, "u-1", false, null, null);
+        AssertWinner(store, "s3", Provenance.CompilerProved, "u-1", false, null, null);
+        Assert.Empty(ReadSites(store, "s3", "src", "tgt", "Calls"));
     }
 
     [Fact]
@@ -810,14 +864,15 @@ public sealed class EdgeWritePathTests : IDisposable
         store.SaveEdges(SnapshotId,
         [
             MakeSiteEdge("changed", "tgt", "Calls", Provenance.CompilerProved, "a.cs", 1, 0, 1, 5),
-            MakeSiteEdge("unchanged", "tgt", "Calls", Provenance.CompilerProved, "b.cs", null, null, null, null)
+            MakeSiteEdge("unchanged", "tgt", "Calls", Provenance.CompilerProved, "b.cs", 2, 0, 2, 5)
         ]);
 
-        store.DeleteFactsByDocumentPaths(SnapshotId, ["a.cs"]);
+        PrepareDestination(store, "s2", ["a.cs"]);
 
-        var edge = Assert.Single(store.GetEdges(SnapshotId));
+        var edge = Assert.Single(store.GetEdges("s2"));
         Assert.Equal("unchanged", edge.SourceSymbolId);
         Assert.Equal("b.cs", edge.SourceDocumentPath);
+        Assert.Equal(2, store.GetEdges(SnapshotId).Count);
     }
 
     [Fact]
@@ -832,14 +887,15 @@ public sealed class EdgeWritePathTests : IDisposable
         store.SaveEdges(SnapshotId,
             [MakeSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, supplementary, 1, 0, 1, 5)]);
 
-        // In ordinal order the first UTF-16 code unit D800 sorts before E000.
         Assert.Equal(supplementary, Assert.Single(store.GetEdges(SnapshotId)).SourceDocumentPath);
 
         store.SaveEdges(SnapshotId,
             [MakeSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "a.cs", 1, 0, 1, 5)]);
-        store.DeleteFactsByDocumentPaths(SnapshotId, ["a.cs"]);
 
-        Assert.Equal(supplementary, Assert.Single(store.GetEdges(SnapshotId)).SourceDocumentPath);
+        PrepareDestination(store, "s2", ["a.cs"]);
+
+        Assert.Equal(supplementary, Assert.Single(store.GetEdges("s2")).SourceDocumentPath);
+        Assert.Equal("a.cs", Assert.Single(store.GetEdges(SnapshotId)).SourceDocumentPath);
     }
 
     [Fact]

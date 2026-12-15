@@ -14,7 +14,6 @@ public sealed class OrphanEdgeClassifierTests : IDisposable
 {
     private const string WorkspaceId = "w1";
     private const string FilteredSnapshot = "s-filtered";
-    private const string DeletedSnapshot = "s-deleted";
 
     private static readonly HashSet<string> InScope = ["asm1"];
     private static readonly HashSet<string> NoExclusions = [];
@@ -105,7 +104,6 @@ public sealed class OrphanEdgeClassifierTests : IDisposable
         Assert.Equal([b], ReadGraphNodes(FilteredSnapshot));
         Assert.Single(store.GetEdgeSites(FilteredSnapshot, [(a, b, "Calls")])[(a, b, "Calls")]);
 
-        AssertEqualsDeletePath(store, edges, batch.Dropped);
     }
 
     [Fact]
@@ -131,20 +129,8 @@ public sealed class OrphanEdgeClassifierTests : IDisposable
         Assert.Equal([(a, a, "References")], ReadEdges(FilteredSnapshot));
         Assert.Empty(ReadGraphNodes(FilteredSnapshot));
 
-        AssertEqualsDeletePath(store, edges, batch.Dropped);
     }
 
-    // The former full-index path: write every relation, delete the orphans, prune the nodes.
-    private void AssertEqualsDeletePath(SqliteIndexStore store, IReadOnlyList<EdgeRecord> edges, OrphanEdgeDropSummary filtered)
-    {
-        store.SaveEdges(DeletedSnapshot, edges);
-        var deleted = store.DeleteOrphanEdges(DeletedSnapshot, []);
-        store.PruneSnapshotGraphNodes(DeletedSnapshot);
-
-        Assert.Equal(filtered, deleted);
-        Assert.Equal(ReadEdges(FilteredSnapshot), ReadEdges(DeletedSnapshot));
-        Assert.Equal(ReadGraphNodes(FilteredSnapshot), ReadGraphNodes(DeletedSnapshot));
-    }
 
     private SqliteIndexStore OpenStore()
     {
@@ -152,18 +138,15 @@ public sealed class OrphanEdgeClassifierTests : IDisposable
         store.Open();
         store.RunMigrations();
         store.SaveWorkspace(WorkspaceId, "gitroot", "solution.sln");
-        foreach (var snapshotId in new[] { FilteredSnapshot, DeletedSnapshot })
+        store.SaveSnapshot(new SnapshotRow
         {
-            store.SaveSnapshot(new SnapshotRow
-            {
-                SnapshotId = snapshotId,
-                WorkspaceId = WorkspaceId,
-                GitRoot = "gitroot",
-                SolutionPath = "solution.sln",
-                CreatedAtUtc = DateTime.UtcNow
-            });
-            SaveSnapshotSymbol(snapshotId, "T:Ns.A|asm1");
-        }
+            SnapshotId = FilteredSnapshot,
+            WorkspaceId = WorkspaceId,
+            GitRoot = "gitroot",
+            SolutionPath = "solution.sln",
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        SaveSnapshotSymbol(FilteredSnapshot, "T:Ns.A|asm1");
 
         return store;
     }

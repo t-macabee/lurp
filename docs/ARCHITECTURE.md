@@ -103,8 +103,8 @@ WorkspaceLoader.LoadAsync
   → IndexRunner.RunFullIndexAsync
       → CompilationFactExtractor.ExtractAll (per project)
           → symbol/declaration/edge/extractors + framework adapters
-      → EdgeOperationsStore.FilterFullIndexEdges (collapse, provenance-ranked; drop orphan relations)
-      → EdgeOperationsStore.SaveFilteredEdges (write the remaining relations)
+      → EdgeOperationsStore.FilterIndexEdges (shared collapse, boundary membership and orphan classification)
+      → EdgeOperationsStore.SaveFilteredEdges (write the remaining relations once)
       → SemanticDiffStep (compare against previous snapshot)
       → SqliteIndexStore.CompleteIndex (mark the snapshot complete)
 ```
@@ -139,6 +139,20 @@ project and of every project that depends on it, and creates a new snapshot when
 content changes; it never mutates an existing snapshot. When nothing changed, the
 existing snapshot is reused via content-addressed dedup and becomes the latest
 snapshot of the workspace.
+
+The incremental writer extracts and saves declarations first, then prepares the
+destination snapshot in one SQLite transaction: it copies only surviving
+declaration links, linked symbol metadata, target frameworks, unaffected
+diagnostics, annotations, binding-incompleteness rows, unchanged full-text rows,
+and eligible old edges with their retained sites, while pruning symbols whose
+last declaration link was removed in the scope. The same shared
+`FilterIndexEdges` / `OrphanEdgeClassifier` decision filters replacement
+relations and carried relations whose endpoints lost their last declaration,
+and only the surviving replacement batch is written afterward in one
+transaction. Timing ownership stays explicit: copy work is charged to
+`stale_data_removal`, symbol pruning and scope computation to `change_scope`,
+collapse and classification to `orphan_edge_cleanup`, and extraction plus
+replacement writes to `re_extraction`.
 
 Declarations are one record per distinct span: a `partial` type declared in two
 documents yields two declaration records of a snapshot with one symbol id, and the

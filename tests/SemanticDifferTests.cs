@@ -1529,12 +1529,6 @@ public sealed class SemanticDifferTests : IDisposable
         public List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false) =>
             inner.GetDeclarationLocations(symbolId, snapshotId, includeGenerated);
 
-        public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) =>
-            inner.CopySnapshotDeclarations(fromSnapshotId, toSnapshotId);
-
-        public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
-            inner.DeleteSnapshotDeclarationsByDocumentVersionIds(snapshotId, documentVersionIds);
-
         public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
             inner.GetSymbolIdsByDocumentVersionIds(snapshotId, documentVersionIds);
 
@@ -1615,12 +1609,6 @@ public sealed class SemanticDifferTests : IDisposable
             _declarationLocationCalls[symbolId] = _declarationLocationCalls.GetValueOrDefault(symbolId) + 1;
             return inner.GetDeclarationLocations(symbolId, snapshotId, includeGenerated);
         }
-
-        public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) =>
-            inner.CopySnapshotDeclarations(fromSnapshotId, toSnapshotId);
-
-        public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
-            inner.DeleteSnapshotDeclarationsByDocumentVersionIds(snapshotId, documentVersionIds);
 
         public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
             inner.GetSymbolIdsByDocumentVersionIds(snapshotId, documentVersionIds);

@@ -297,7 +297,7 @@ public static class IndexRunner
             cancellationToken.ThrowIfCancellationRequested();
             store.SaveExcludedSymbols(buildSnapshotId, excludedByProject);
             var excludedSymbolIds = excludedByProject.Values.SelectMany(static symbols => symbols).ToHashSet(StringComparer.Ordinal);
-            var edgeBatch = store.FilterFullIndexEdges(buildSnapshotId, allEdges, excludedSymbolIds);
+            var edgeBatch = store.FilterIndexEdges(buildSnapshotId, allEdges, excludedSymbolIds);
             swOrphans.Stop();
             swExtract.Start();
 

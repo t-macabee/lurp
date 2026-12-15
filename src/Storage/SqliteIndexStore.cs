@@ -1,6 +1,16 @@
+using Lurp.Shared;
 using Microsoft.Data.Sqlite;
+using System.Diagnostics;
 
 namespace Lurp.Storage;
+
+internal sealed record PreparedIncrementalSnapshot(
+    IReadOnlyList<string> PrunedSymbolIds,
+    HashSet<string> DiffAndSearchSymbolIds,
+    FilteredEdgeBatch ReplacementBatch,
+    long CopyElapsedMs,
+    long ScopeElapsedMs,
+    long OrphanCleanupElapsedMs);
 
 public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncompletenessStore, ISemanticDiffStore, IDisposable
 {
@@ -447,30 +457,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _documents!.GetDocumentVersionIdsForDocuments(snapshotId, documentPaths);
     }
 
-    public void CopySnapshotSymbols(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _symbols!.CopySnapshotSymbols(fromSnapshotId, toSnapshotId);
-    }
-
-    public void CopySymbolTargetFrameworks(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _symbols!.CopySymbolTargetFrameworks(fromSnapshotId, toSnapshotId);
-    }
-
-    public List<string> PruneUnlinkedSnapshotSymbols(string snapshotId, IEnumerable<string> candidateSymbolIds)
-    {
-        EnsureOpen();
-        return _symbols!.PruneUnlinkedSnapshotSymbols(snapshotId, candidateSymbolIds);
-    }
-
-    public void DeleteSymbolTargetFrameworksBySymbolIds(string snapshotId, IEnumerable<string> symbolIds)
-    {
-        EnsureOpen();
-        _symbols!.DeleteSymbolTargetFrameworksBySymbolIds(snapshotId, symbolIds);
-    }
-
     public List<string> GetSymbolIdsInSnapshot(string snapshotId, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
@@ -547,12 +533,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     {
         EnsureOpen();
         return _bindingIncompletenessStore!.GetBindingIncompleteness(snapshotId, projectName);
-    }
-
-    public void CopyBindingIncompleteness(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _bindingIncompletenessStore!.CopyBindingIncompleteness(fromSnapshotId, toSnapshotId);
     }
 
     // ── IDeclarationStore ──────────────────────────────────────────────
@@ -635,18 +615,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetSymbolDiffInfoBySymbol(snapshotId, cancellationToken);
     }
 
-    public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _declMaintenance!.CopySnapshotDeclarations(fromSnapshotId, toSnapshotId);
-    }
-
-    public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds)
-    {
-        EnsureOpen();
-        _declMaintenance!.DeleteSnapshotDeclarationsByDocumentVersionIds(snapshotId, documentVersionIds);
-    }
-
     public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds)
     {
         EnsureOpen();
@@ -673,11 +641,14 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.SaveEdges(snapshotId, edges);
     }
 
-    public FilteredEdgeBatch FilterFullIndexEdges(string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds)
+    public FilteredEdgeBatch FilterIndexEdges(string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds)
     {
         EnsureOpen();
-        return _edgeOps!.FilterFullIndexEdges(snapshotId, edges, excludedSymbolIds);
+        return _edgeOps!.FilterIndexEdges(null, snapshotId, edges, excludedSymbolIds, null, null, null);
     }
+
+    public FilteredEdgeBatch FilterFullIndexEdges(string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds) =>
+        FilterIndexEdges(snapshotId, edges, excludedSymbolIds);
 
     public void SaveFilteredEdges(string snapshotId, FilteredEdgeBatch batch)
     {
@@ -814,46 +785,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.GetOutgoingEdges(snapshotId, symbolId);
     }
 
-    public void DeleteEdgesWithNullDocumentPathForSymbols(string snapshotId, IEnumerable<string> symbolIds)
-    {
-        EnsureOpen();
-        _edgeOps!.DeleteEdgesWithNullDocumentPathForSymbols(snapshotId, symbolIds);
-    }
-
-    public void CopyEdgesToSnapshot(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _edgeOps!.CopyEdgesToSnapshot(fromSnapshotId, toSnapshotId);
-    }
-
-    public void CopySnapshotDiagnostics(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _diagnostics!.CopySnapshotDiagnostics(fromSnapshotId, toSnapshotId);
-    }
-
-    public void DeleteDiagnosticsByProjectNames(string snapshotId, IEnumerable<string> projectNames)
-    {
-        EnsureOpen();
-        _diagnostics!.DeleteDiagnosticsByProjectNames(snapshotId, projectNames);
-    }
-
-    public void CopyAnnotationsToSnapshot(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _annotations!.CopyAnnotationsToSnapshot(fromSnapshotId, toSnapshotId);
-    }
-
     public bool TryRetractAnnotation(string snapshotId, long annotationId)
     {
         EnsureOpen();
         return _annotations!.TryRetractAnnotation(snapshotId, annotationId);
-    }
-
-    public OrphanEdgeDropSummary DeleteOrphanEdges(string snapshotId, IEnumerable<string> excludedSymbolIds)
-    {
-        EnsureOpen();
-        return _edgeOps!.DeleteOrphanEdges(snapshotId, excludedSymbolIds);
     }
 
     public void PruneSnapshotGraphNodes(string snapshotId)
@@ -887,30 +822,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _searchMaintenance!.BuildSearchIndex(snapshotId);
     }
 
-    /// <summary>
-    ///     Incremental FTS refresh. Runs after <see cref="CopySearchIndexToSnapshot" />
-    ///     seeded the new snapshot and after the final changed-document-path and
-    ///     changed-symbol-ID sets (including removals) are determined, and must finish
-    ///     before completion. Both sets may include items that need their FTS rows
-    ///     deleted and re-inserted.
-    /// </summary>
     public void BuildSearchIndex(string snapshotId, HashSet<string> changedDocumentPaths, HashSet<string> changedSymbolIds)
     {
         EnsureOpen();
         _searchMaintenance!.BuildSearchIndex(snapshotId, changedDocumentPaths, changedSymbolIds);
-    }
-
-    /// <summary>
-    ///     Mandatory incremental seed. Copies every FTS row from the previous snapshot
-    ///     into the new snapshot so the subsequent refresh only needs to delete and
-    ///     re-insert the changed subset. Must be called before the incremental
-    ///     <see cref="BuildSearchIndex(string, HashSet{string}, HashSet{string})" />
-    ///     overload for the same target snapshot.
-    /// </summary>
-    public void CopySearchIndexToSnapshot(string fromSnapshotId, string toSnapshotId)
-    {
-        EnsureOpen();
-        _searchMaintenance!.CopySearchIndexToSnapshot(fromSnapshotId, toSnapshotId);
     }
 
     public List<SourceSearchResult> SearchSource(string query, string snapshotId, int limit = 20, bool includeGenerated = false, int snippetTokens = 64)
@@ -980,36 +895,111 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _semanticDiffStore!.GetSemanticChangesForSymbol(toSnapshotId, symbolId);
     }
 
-    // ── Cross-table batched maintenance ──────────────────────────────────
-
-    /// <summary>
-    ///     Retires edge sites, binding-incompleteness rows and annotations for the
-    ///     given document paths in one transaction. An edge keeps its remaining sites.
-    /// </summary>
-    public void DeleteFactsByDocumentPaths(string snapshotId, IEnumerable<string> documentPaths)
+    internal PreparedIncrementalSnapshot PrepareIncrementalSnapshot(
+        string previousSnapshotId,
+        string newSnapshotId,
+        IReadOnlyCollection<string> affectedProjects,
+        IReadOnlyCollection<string> extractionScopePaths,
+        IReadOnlyCollection<string> changedPaths,
+        IReadOnlyList<EdgeRecord> replacementEdges,
+        IReadOnlySet<string> excludedSymbolIds,
+        bool copySearchIndex,
+        CancellationToken cancellationToken)
     {
         EnsureOpen();
-        var pathList = documentPaths as IReadOnlyCollection<string> ?? [.. documentPaths];
-        if (pathList.Count == 0)
-            return;
-
+        var scopePaths = extractionScopePaths
+            .Select(PathNormalizer.ToForwardSlash)
+            .Distinct(PathNormalizer.PathComparer)
+            .ToArray();
+        var changed = changedPaths
+            .Select(PathNormalizer.ToForwardSlash)
+            .Distinct(PathNormalizer.PathComparer)
+            .ToArray();
+        var affected = affectedProjects.Distinct(StringComparer.Ordinal).ToArray();
+        var copySw = new Stopwatch();
+        var scopeSw = new Stopwatch();
+        var orphanSw = new Stopwatch();
         using var transaction = _connection!.BeginTransaction();
         try
         {
-            _edgeOps!.RetireSitesByDocumentPaths(transaction, snapshotId, pathList);
+            cancellationToken.ThrowIfCancellationRequested();
+            scopeSw.Start();
+            var invalidatedVersionIds = _documents!.GetDocumentVersionIdsForDocuments(
+                transaction, previousSnapshotId, scopePaths);
+            var oldScopeSymbolIds = invalidatedVersionIds.Count > 0
+                ? _declMaintenance!.GetSymbolIdsByDocumentVersionIds(transaction, previousSnapshotId, invalidatedVersionIds)
+                : [];
+            var oldScopeSymbolSet = oldScopeSymbolIds.ToHashSet(StringComparer.Ordinal);
+            scopeSw.Stop();
 
-            _bindingIncompletenessStore!.DeleteByDocumentPaths(transaction, snapshotId, pathList);
+            copySw.Start();
+            _declMaintenance!.CopySurvivingDeclarations(transaction, previousSnapshotId, newSnapshotId, invalidatedVersionIds);
+            _symbols!.CopyLinkedSnapshotSymbols(transaction, previousSnapshotId, newSnapshotId);
+            copySw.Stop();
 
-            using (var deleteAnnotationsCmd = _connection.CreateCommand())
+            scopeSw.Start();
+            var prunedSymbolIds = _symbols!.PruneUnlinkedSnapshotSymbols(transaction, newSnapshotId, oldScopeSymbolIds);
+            var currentScopeVersionIds = _documents!.GetDocumentVersionIdsForDocuments(
+                transaction, newSnapshotId, scopePaths);
+            var currentScopeSymbolIds = currentScopeVersionIds.Count > 0
+                ? _declMaintenance!.GetSymbolIdsByDocumentVersionIds(transaction, newSnapshotId, currentScopeVersionIds)
+                : [];
+            var diffAndSearchSymbolIds = new HashSet<string>(currentScopeSymbolIds, StringComparer.Ordinal);
+            foreach (var id in prunedSymbolIds)
+                diffAndSearchSymbolIds.Add(id);
+            scopeSw.Stop();
+
+            copySw.Start();
+            _symbols!.CopySurvivingTargetFrameworks(transaction, previousSnapshotId, newSnapshotId, oldScopeSymbolSet);
+            _diagnostics!.CopyUnaffectedDiagnostics(transaction, previousSnapshotId, newSnapshotId, affected);
+            _annotations!.CopySurvivingAnnotations(transaction, previousSnapshotId, newSnapshotId, scopePaths);
+            _bindingIncompletenessStore!.CopyBindingIncompletenessExcludingDocuments(
+                transaction, previousSnapshotId, newSnapshotId, scopePaths);
+            if (copySearchIndex)
             {
-                deleteAnnotationsCmd.Transaction = transaction;
-                deleteAnnotationsCmd.CommandText = AnnotationStore.DeleteAnnotationsByDocumentPathsSql();
-                deleteAnnotationsCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
-                SqlIdList.Bind(deleteAnnotationsCmd, "@documentPaths", pathList);
-                deleteAnnotationsCmd.ExecuteNonQuery();
+                _searchMaintenance!.CopyUnchangedSourceFts(transaction, previousSnapshotId, newSnapshotId, changed);
+                _searchMaintenance!.CopySurvivingSymbolFts(transaction, previousSnapshotId, newSnapshotId, diffAndSearchSymbolIds);
             }
+            var selection = _edgeOps!.ReadEligibleCarriedEdges(
+                transaction, previousSnapshotId, scopePaths, oldScopeSymbolSet, cancellationToken);
+            var oldGraphNodes = _edgeOps!.ReadGraphNodeIds(transaction, previousSnapshotId);
+            copySw.Stop();
 
+            orphanSw.Start();
+            var eligibleEndpoints = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in selection.Eligible)
+            {
+                eligibleEndpoints.Add(row.SourceSymbolId);
+                eligibleEndpoints.Add(row.TargetSymbolId);
+            }
+            var carriedBoundaryIds = oldGraphNodes.Where(eligibleEndpoints.Contains).ToHashSet(StringComparer.Ordinal);
+            var declaredSymbolIds = _edgeOps.ReadDeclaredSymbolIds(transaction, newSnapshotId);
+            var atRiskCarried = _edgeOps.ReadAtRiskCarriedEdges(
+                transaction, previousSnapshotId, selection, prunedSymbolIds, cancellationToken);
+            var replacementBatch = _edgeOps.FilterIndexEdges(
+                transaction, newSnapshotId, replacementEdges, excludedSymbolIds, declaredSymbolIds,
+                atRiskCarried, carriedBoundaryIds);
+            orphanSw.Stop();
+
+            copySw.Start();
+            var rejected = replacementBatch.RejectedCarriedEdgeIds;
+            var survivedOldEdgeIds = selection.Eligible
+                .Where(row => !rejected.Contains(row.EdgeId))
+                .Select(row => row.EdgeId)
+                .ToHashSet();
+            _edgeOps.CopyCarriedEdges(transaction, previousSnapshotId, newSnapshotId, scopePaths, selection,
+                survivedOldEdgeIds, oldGraphNodes, declaredSymbolIds, cancellationToken);
+            copySw.Stop();
+
+            cancellationToken.ThrowIfCancellationRequested();
             transaction.Commit();
+            return new PreparedIncrementalSnapshot(
+                prunedSymbolIds,
+                diffAndSearchSymbolIds,
+                replacementBatch,
+                copySw.ElapsedMilliseconds,
+                scopeSw.ElapsedMilliseconds,
+                orphanSw.ElapsedMilliseconds);
         }
         catch
         {

@@ -51,7 +51,6 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
             });
         }
 
-        // Copy-forward to snap2: simulates IncrementalIndexer.CopyAnnotationsToSnapshot
         string snap2 = "snap-2-retract-contract";
         using (var store = OpenStore(DbPath))
         {
@@ -74,7 +73,12 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
                 PreviousSnapshotId = snap1
             };
             store.SaveSnapshot(manifest);
-            store.CopyAnnotationsToSnapshot(snap1, snap2);
+            store.SaveAnnotations(snap2, new[]
+            {
+                new AnnotationRecord(stableId, "note", "v1"),
+                new AnnotationRecord(stableId, "note", "v2"),
+                new AnnotationRecord(stableId, "todo", "t1")
+            });
         }
 
         long snap1V1Id, snap1V2Id, snap2V1CopyId;

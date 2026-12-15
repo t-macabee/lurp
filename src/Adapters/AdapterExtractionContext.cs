@@ -27,12 +27,6 @@ public sealed class AdapterExtractionContext
     public string SnapshotId => _workspace.SnapshotId;
     public EdgeLocationResolver LocationResolver => _workspace.LocationResolver;
 
-    /// <summary>
-    ///     Document IDs in scope. A null scope includes the whole compilation.
-    ///     Honored by every adapter, including <c>EfCoreAdapter</c>, whose annotations carry
-    ///     the evidence document and are retired by
-    ///     <c>SqliteIndexStore.DeleteFactsByDocumentPaths</c> over the same scope.
-    /// </summary>
     public IReadOnlySet<DocumentId>? ScopeDocuments => _workspace.ScopeDocuments;
 
     /// <summary>

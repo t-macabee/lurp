@@ -81,34 +81,24 @@ SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extrac
         return result;
     }
 
-    public void CopyBindingIncompleteness(string fromSnapshotId, string toSnapshotId)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO binding_incompleteness
-                (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version)
-            SELECT @toSnapshotId, project_name, document_path, reason, occurrence_count, extractor_version
-            FROM binding_incompleteness WHERE snapshot_id = @fromSnapshotId;
-            """;
-        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        command.ExecuteNonQuery();
-    }
-
-    internal const string DeleteByDocumentPathsSql = """
-        DELETE FROM binding_incompleteness
-        WHERE snapshot_id = @snapshotId
-          AND document_path IN (SELECT value FROM json_each(@documentPaths));
+    internal static string CopyBindingIncompletenessExcludingDocumentsSql() => """
+        INSERT INTO binding_incompleteness
+            (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version)
+        SELECT @toSnapshotId, project_name, document_path, reason, occurrence_count, extractor_version
+        FROM binding_incompleteness
+        WHERE snapshot_id = @fromSnapshotId
+          AND document_path NOT IN (SELECT value FROM json_each(@scopeDocumentPaths));
         """;
 
-    internal void DeleteByDocumentPaths(
-        SqliteTransaction transaction, string snapshotId, IReadOnlyCollection<string> documentPaths)
+    internal void CopyBindingIncompletenessExcludingDocuments(SqliteTransaction transaction,
+        string fromSnapshotId, string toSnapshotId, IReadOnlyCollection<string> scopeDocumentPaths)
     {
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = DeleteByDocumentPathsSql;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        SqlIdList.Bind(command, "@documentPaths", documentPaths);
+        command.CommandText = CopyBindingIncompletenessExcludingDocumentsSql();
+        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@scopeDocumentPaths", scopeDocumentPaths);
         command.ExecuteNonQuery();
     }
 }

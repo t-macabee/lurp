@@ -10,14 +10,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
     private readonly IOutputSink _output = output ?? ConsoleOutputSink.Instance;
     private readonly SqliteIndexStore _store = store ?? throw new ArgumentNullException(nameof(store));
 
-    // Incremental indexing strategy:
-    //   1. Find source changes. Refresh generated documents in their projects and dependents.
-    //   2. Compute the one extraction scope (changed documents, reverse-edge closure, type parts, and any D43 declaration-level wide set) and identify affected projects.
-    //   3. Load compilations only for affected projects (skip unchanged ones).
-    //   4. Create a new snapshot manifest, copy forward edges/diagnostics/symbols/annotations from the previous snapshot.
-    //   5. Remove stale data (edges, annotations, binding-incompleteness, declarations, TFMs, diagnostics) for the extraction scope.
-    //   6. Re-extract declarations, edges, diagnostics, annotations and binding-incompleteness in one pass over the extraction scope.
-    //   7. Prune removed symbols, clean up orphan edges and graph nodes, rebuild FTS5, persist semantic diff, and complete the snapshot.
     public Task<IncrementalResult> RunIncrementalAsync(Solution solution, WorkspaceInfo workspaceInfo,
         SnapshotRow previousManifest, long solutionLoadMs = 0, CancellationToken cancellationToken = default) =>
         RunIncrementalAsync(solution, workspaceInfo, previousManifest, buildInputs: null, solutionLoadMs, cancellationToken);
@@ -206,10 +198,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             sw4.Stop();
             timings.Add(new SnapshotTimingRow("manifest_creation", sw4.ElapsedMilliseconds));
 
-            // Step 5: Stale-Data Removal
-            cancellationToken.ThrowIfCancellationRequested();
-            var sw5 = Stopwatch.StartNew();
-
             unrestoredProjects ??= solution.FilePath is { } solutionPath
                 ? WorkspaceLoadGate.GetUnrestoredProjectNames(solution, solutionPath, _output, cancellationToken)
                 : [];
@@ -234,49 +222,16 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
                 }
             }
 
-            var pruneCandidates = PrepareSnapshotData(previousSnapshotId, buildSnapshotId, affectedProjects, extractionScopePaths, copySearchIndex: !isRebuild);
-            sw5.Stop();
-            timings.Add(new SnapshotTimingRow("stale_data_removal", sw5.ElapsedMilliseconds));
-
-            // Step 6: Re-extraction
             cancellationToken.ThrowIfCancellationRequested();
-            var sw6 = Stopwatch.StartNew();
-            (totalDeclarations, totalEdges, totalDiagnostics) =
-                ExtractReplacementFacts(workspaceInfo, buildSnapshotId, affectedCompilations, extractionScope);
-            sw6.Stop();
-            timings.Add(new SnapshotTimingRow("re_extraction", sw6.ElapsedMilliseconds));
+            var swExtract = Stopwatch.StartNew();
+            var extracted = ExtractReplacementFacts(workspaceInfo, buildSnapshotId, affectedCompilations, extractionScope);
+            swExtract.Stop();
+            totalDeclarations = extracted.TotalDeclarations;
+            totalEdges = extracted.TotalEdges;
+            totalDiagnostics = extracted.TotalDiagnostics;
 
-            // Step 6b: Prune symbols that were in the scope documents' old versions
-            // and no longer have any declaration linked in the new snapshot.
-            var swScope = Stopwatch.StartNew();
-            cancellationToken.ThrowIfCancellationRequested();
-            var prunedSymbolIds = _store.PruneUnlinkedSnapshotSymbols(buildSnapshotId, pruneCandidates);
-            if (prunedSymbolIds.Count > 0)
-                _output.WriteLine($"Pruned {prunedSymbolIds.Count} removed symbols.");
-
-            // Compute the set of symbol IDs that need their FTS entries refreshed and
-            // semantic diff evaluated: all symbols currently declared in the extraction
-            // scope after re-extraction, plus any symbols that were pruned.
-            var diffAndSearchSymbolIds = ComputeChangedSymbolIds(buildSnapshotId, extractionScopePaths);
-            foreach (var id in prunedSymbolIds)
-                diffAndSearchSymbolIds.Add(id);
-
-            // Build the change scope once so downstream phases share the same sets.
-            var changeScope = new IncrementalChangeScope(
-                changedPaths,
-                diffAndSearchSymbolIds);
-
-            var finalizationContext = new SnapshotFinalizationContext(
-                new SnapshotPair(previousSnapshotId, buildSnapshotId),
-                changeScope);
-
-            swScope.Stop();
-            timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.ChangeScope, swScope.ElapsedMilliseconds));
-
-            // Step 7: Orphan cleanup + FTS Rebuild + Diff + Complete
             cancellationToken.ThrowIfCancellationRequested();
             var previousExcluded = _store.LoadExcludedSymbolsByProject(previousSnapshotId);
-            // A name shared by several projects has one stored bucket and fingerprint, so it is never reused.
             var sharedNames = solution.Projects.GroupBy(static p => p.Name, StringComparer.Ordinal)
                 .Where(static g => g.Count() > 1)
                 .Select(static g => g.Key)
@@ -300,7 +255,39 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             }
             _store.SaveExcludedSymbols(buildSnapshotId, excludedByProject);
             var excludedSymbolIds = excludedByProject.Values.SelectMany(static symbols => symbols).ToHashSet(StringComparer.Ordinal);
-            orphanEdgesDropped = FinalizeSnapshot(finalizationContext, excludedSymbolIds, timings, isRebuild ? newSnapshotIdStr : null, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var prepared = PrepareSnapshotData(
+                previousSnapshotId,
+                buildSnapshotId,
+                affectedProjects,
+                extractionScopePaths,
+                changedPaths,
+                extracted.RawEdges,
+                excludedSymbolIds,
+                copySearchIndex: !isRebuild,
+                cancellationToken);
+            timings.Add(new SnapshotTimingRow("stale_data_removal", prepared.CopyElapsedMs));
+            timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.ChangeScope, prepared.ScopeElapsedMs));
+            if (prepared.PrunedSymbolIds.Count > 0)
+                _output.WriteLine($"Pruned {prepared.PrunedSymbolIds.Count} removed symbols.");
+
+            swExtract.Start();
+            cancellationToken.ThrowIfCancellationRequested();
+            _store.SaveFilteredEdges(buildSnapshotId, prepared.ReplacementBatch);
+            SaveStagedFacts(buildSnapshotId, extracted);
+            swExtract.Stop();
+            timings.Add(new SnapshotTimingRow("re_extraction", swExtract.ElapsedMilliseconds));
+
+            var changeScope = new IncrementalChangeScope(
+                changedPaths,
+                prepared.DiffAndSearchSymbolIds);
+            var finalizationContext = new SnapshotFinalizationContext(
+                new SnapshotPair(previousSnapshotId, buildSnapshotId),
+                changeScope);
+            orphanEdgesDropped = prepared.ReplacementBatch.Dropped;
+            FinalizeSnapshot(finalizationContext, prepared.OrphanCleanupElapsedMs, timings,
+                isRebuild ? newSnapshotIdStr : null, cancellationToken);
         }
         catch (FullRebuildRequiredException)
         {
@@ -385,60 +372,52 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         return result;
     }
 
-    private List<string> PrepareSnapshotData(string previousSnapshotId, string newSnapshotIdStr, HashSet<string> affectedProjects, HashSet<string> extractionScopePaths, bool copySearchIndex)
+    private PreparedIncrementalSnapshot PrepareSnapshotData(
+        string previousSnapshotId,
+        string newSnapshotIdStr,
+        HashSet<string> affectedProjects,
+        HashSet<string> extractionScopePaths,
+        IReadOnlySet<string> changedPaths,
+        IReadOnlyList<EdgeRecord> rawEdges,
+        IReadOnlySet<string> excludedSymbolIds,
+        bool copySearchIndex,
+        CancellationToken cancellationToken)
     {
         _output.Write("Preparing snapshot data (copy forward, remove stale)... ");
-
-        _store.CopyEdgesToSnapshot(previousSnapshotId, newSnapshotIdStr);
-        _store.CopySnapshotDiagnostics(previousSnapshotId, newSnapshotIdStr);
-        _store.CopyAnnotationsToSnapshot(previousSnapshotId, newSnapshotIdStr);
-        _store.CopyBindingIncompleteness(previousSnapshotId, newSnapshotIdStr);
-
-        // Retire facts for the documents in the extraction scope.
-        // Documents outside the scope keep their copied edge sites.
-        if (extractionScopePaths.Count > 0)
-            _store.DeleteFactsByDocumentPaths(newSnapshotIdStr, extractionScopePaths);
-
-        // Null-path edges (from symbols with no DeclaringSyntaxReferences, e.g. an
-        // implicit default constructor) can't be scoped to a document by path, so we
-        // scope the delete to symbols declared in the extraction-scope documents
-        // rather than the whole affected assembly : re-extraction is scoped the same
-        // way, so an unchanged document elsewhere in the assembly must keep its
-        // copied-forward null-path edges intact.
-        var invalidatedOldVersionIds = _store.GetDocumentVersionIdsForDocuments(previousSnapshotId, extractionScopePaths);
-        List<string> changedSymbolIds = invalidatedOldVersionIds.Count > 0
-            ? _store.GetSymbolIdsByDocumentVersionIds(previousSnapshotId, invalidatedOldVersionIds)
-            : [];
-        if (invalidatedOldVersionIds.Count > 0)
-            _store.DeleteEdgesWithNullDocumentPathForSymbols(newSnapshotIdStr, changedSymbolIds);
-
-        _store.CopySnapshotSymbols(previousSnapshotId, newSnapshotIdStr);
-        _store.CopySnapshotDeclarations(previousSnapshotId, newSnapshotIdStr);
-        if (invalidatedOldVersionIds.Count > 0)
-            _store.DeleteSnapshotDeclarationsByDocumentVersionIds(newSnapshotIdStr, invalidatedOldVersionIds);
-        _store.CopySymbolTargetFrameworks(previousSnapshotId, newSnapshotIdStr);
-
-        // The TFM copy above is a union: a symbol re-extracted in this run must
-        // not keep TFM rows the current sources no longer declare, so its rows
-        // are removed here and written back by the extraction.
-        _store.DeleteSymbolTargetFrameworksBySymbolIds(newSnapshotIdStr, changedSymbolIds);
-
-        // A fresh incremental snapshot refreshes only the changed FTS rows.
-        // A staged replacement instead builds FTS during promotion.
-        if (copySearchIndex)
-            _store.CopySearchIndexToSnapshot(previousSnapshotId, newSnapshotIdStr);
-        _store.DeleteDiagnosticsByProjectNames(newSnapshotIdStr, affectedProjects);
-
+        var prepared = _store.PrepareIncrementalSnapshot(
+            previousSnapshotId,
+            newSnapshotIdStr,
+            affectedProjects,
+            extractionScopePaths,
+            changedPaths,
+            rawEdges,
+            excludedSymbolIds,
+            copySearchIndex,
+            cancellationToken);
         _output.WriteLine("done.");
-        return changedSymbolIds;
+        return prepared;
     }
 
-    private (int Declarations, int Edges, int Diagnostics) ExtractReplacementFacts(
+    private void SaveStagedFacts(string newSnapshotIdStr, ExtractedFacts facts)
+    {
+        if (facts.Diagnostics.Count > 0)
+            _store.SaveDiagnostics(newSnapshotIdStr, facts.Diagnostics);
+        if (facts.BindingIncompleteness.Count > 0)
+            _store.SaveBindingIncompleteness(newSnapshotIdStr, facts.BindingIncompleteness);
+        if (facts.Annotations.Count > 0)
+            _store.SaveAnnotations(newSnapshotIdStr, facts.Annotations);
+    }
+
+    private ExtractedFacts ExtractReplacementFacts(
         WorkspaceInfo workspaceInfo, string newSnapshotIdStr, Dictionary<ProjectId, (Project Project, Compilation Compilation)> affectedCompilations,
         IReadOnlySet<DocumentId> extractionScope)
     {
         _output.WriteLine("Extracting replacement facts for affected projects...");
         int totalDecl = 0, totalEdge = 0, totalDiag = 0;
+        var rawEdges = new List<EdgeRecord>();
+        var diagnostics = new List<DiagnosticRecord>();
+        var bindingIncompleteness = new List<BindingIncompletenessRecord>();
+        var annotations = new List<AnnotationRecord>();
 
         foreach (var (project, compilation) in affectedCompilations.Values)
         {
@@ -472,58 +451,46 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
 
             _store.SaveDeclarations(newSnapshotIdStr, result.Declarations);
             totalDecl += result.Declarations.Count;
-            totalEdge += _store.SaveEdges(newSnapshotIdStr, result.Edges);
-            _store.SaveDiagnostics(newSnapshotIdStr, result.Diagnostics);
+            var projectEdgeKeys = new HashSet<(string SourceSymbolId, string TargetSymbolId, string Kind)>();
+            foreach (var edge in result.Edges)
+            {
+                projectEdgeKeys.Add((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind));
+                rawEdges.Add(edge);
+            }
+            totalEdge += projectEdgeKeys.Count;
+            diagnostics.AddRange(result.Diagnostics);
             totalDiag += result.Diagnostics.Count;
+            bindingIncompleteness.AddRange(ScopeToDocuments(result.BindingIncompleteness, r => r.DocumentPath, extractionScope));
+            annotations.AddRange(ScopeToDocuments(result.Annotations, a => a.DocumentPath, extractionScope));
 
-            // Lockstep invariant: save binding-incompleteness only for documents
-            // in the extraction scope (the same set the delete cleared). Records
-            // for out-of-scope documents carry forward their copied-forward
-            // values unchanged.
-            var scopedBi = ScopeToDocuments(result.BindingIncompleteness, r => r.DocumentPath, extractionScope);
-            _store.SaveBindingIncompleteness(newSnapshotIdStr, scopedBi);
-            var scopedAnnotations = ScopeToDocuments(result.Annotations, a => a.DocumentPath, extractionScope);
-            if (scopedAnnotations.Count > 0)
-                _store.SaveAnnotations(newSnapshotIdStr, scopedAnnotations);
             foreach (var measurement in result.Measurements.Where(_ => verbose))
                 _output.WriteErrorLine($"    [measure] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
 
             _output.WriteLine($"{result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
         }
 
-        return (totalDecl, totalEdge, totalDiag);
+        return new ExtractedFacts(totalDecl, totalEdge, totalDiag, rawEdges, diagnostics, bindingIncompleteness, annotations);
     }
 
-    private OrphanEdgeDropSummary FinalizeSnapshot(
+    private void FinalizeSnapshot(
         SnapshotFinalizationContext context,
-        IReadOnlyCollection<string> excludedSymbolIds,
+        long preparedOrphanCleanupMs,
         List<SnapshotTimingRow> timings,
         string? rebuildTargetId,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Remove edges targeting symbols not declared in this snapshot
         var swOrphans = Stopwatch.StartNew();
-        cancellationToken.ThrowIfCancellationRequested();
-        var orphanEdgesDropped = _store.DeleteOrphanEdges(context.Snapshots.ToSnapshotId, excludedSymbolIds);
-
-        // Drop stale synthetic/route graph nodes carried forward by
-        // CopyEdgesToSnapshot that no longer have any edge or declaration in this
-        // snapshot. Without this they linger in snapshot_graph_nodes and keep
-        // masking genuinely orphaned edges in DeleteOrphanEdges (ARCH-006).
         cancellationToken.ThrowIfCancellationRequested();
         _store.PruneSnapshotGraphNodes(context.Snapshots.ToSnapshotId);
         swOrphans.Stop();
-        timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.OrphanEdgeCleanup, swOrphans.ElapsedMilliseconds));
+        timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.OrphanEdgeCleanup,
+            preparedOrphanCleanupMs + swOrphans.ElapsedMilliseconds));
 
         if (rebuildTargetId is null)
             RebuildSearchIndex(context, timings);
 
-        // Semantic diff persistence — skipped when the caller passed
-        // --skip-diff. Only --mode=diff (which recomputes live) and --mode=impact's
-        // semantic-causes annotation (which degrades to an empty list when absent)
-        // consume this; a run that needs neither shouldn't pay for it.
         cancellationToken.ThrowIfCancellationRequested();
         (string FromSnapshotId, IReadOnlyList<SemanticChange> Changes)? pendingChanges = null;
         if (!skipDiff)
@@ -537,7 +504,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
                     _store, _output, fromSnapshotId, toSnapshotId, rebuildTargetId, changedSymbolIds, timings));
         }
 
-        // Completion must be last : all preceding phases must succeed.
         cancellationToken.ThrowIfCancellationRequested();
         if (rebuildTargetId is null)
         {
@@ -555,7 +521,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         }
 
         IndexFinalization.RefreshPlannerStatistics(_store, _output, timings);
-        return orphanEdgesDropped;
     }
 
     private void RebuildSearchIndex(SnapshotFinalizationContext context, List<SnapshotTimingRow> timings)
@@ -570,23 +535,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         _output.WriteLine("done.");
         sw.Stop();
         timings.Add(new SnapshotTimingRow(SnapshotTimingSteps.FtsBuild, sw.ElapsedMilliseconds));
-    }
-
-    private HashSet<string> ComputeChangedSymbolIds(string snapshotId, HashSet<string> changedPaths)
-    {
-        if (changedPaths.Count == 0)
-            return [];
-
-        var pathToVersion = _store.GetDocumentVersionIdsByPath(snapshotId);
-        var versionIds = new HashSet<string>(
-            changedPaths
-                .Where(pathToVersion.ContainsKey)
-                .Select(p => pathToVersion[p]));
-
-        if (versionIds.Count == 0)
-            return [];
-
-        return [.. _store.GetSymbolIdsByDocumentVersionIds(snapshotId, versionIds)];
     }
 
     private static HashSet<string> GetProjectDocumentPaths(WorkspaceInfo workspaceInfo, HashSet<string> projectNames) =>
@@ -702,6 +650,15 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
     private sealed record IncrementalChangeScope(
         IReadOnlySet<string> ChangedPaths,
         IReadOnlySet<string> DiffAndSearchSymbolIds);
+
+    private sealed record ExtractedFacts(
+        int TotalDeclarations,
+        int TotalEdges,
+        int TotalDiagnostics,
+        IReadOnlyList<EdgeRecord> RawEdges,
+        IReadOnlyList<DiagnosticRecord> Diagnostics,
+        IReadOnlyList<BindingIncompletenessRecord> BindingIncompleteness,
+        IReadOnlyList<AnnotationRecord> Annotations);
 
     private sealed record SnapshotFinalizationContext(
         SnapshotPair Snapshots,

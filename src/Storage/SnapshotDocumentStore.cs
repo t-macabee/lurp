@@ -124,16 +124,36 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
             return [];
 
         using var command = _connection.CreateCommand();
-        command.CommandText = """
-            SELECT dv.document_version_id
-            FROM snapshot_documents sd
-            JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
-            JOIN documents d ON d.document_id = dv.document_id
-            WHERE sd.snapshot_id = @snapshotId
-              AND d.relative_path IN (SELECT value FROM json_each(@documentPaths));
-            """;
+        command.CommandText = DocumentVersionIdsForDocumentsSql();
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         SqlIdList.Bind(command, "@documentPaths", pathList);
+        var results = new List<string>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            results.Add(reader.GetString(0));
+        return results;
+    }
+
+    internal static string DocumentVersionIdsForDocumentsSql() => """
+        SELECT dv.document_version_id
+        FROM snapshot_documents sd
+        JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
+        JOIN documents d ON d.document_id = dv.document_id
+        WHERE sd.snapshot_id = @snapshotId
+          AND d.relative_path IN (SELECT value FROM json_each(@documentPaths));
+        """;
+
+    internal List<string> GetDocumentVersionIdsForDocuments(SqliteTransaction transaction, string snapshotId,
+        IReadOnlyCollection<string> documentPaths)
+    {
+        if (documentPaths.Count == 0)
+            return [];
+
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = DocumentVersionIdsForDocumentsSql();
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@documentPaths", documentPaths);
         var results = new List<string>();
         using var reader = command.ExecuteReader();
         while (reader.Read())

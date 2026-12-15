@@ -1318,11 +1318,6 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
 
     public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default) => [];
 
-    public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) => throw new NotSupportedException();
-
-    public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
-        throw new NotSupportedException();
-
     public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
         throw new NotSupportedException();
 

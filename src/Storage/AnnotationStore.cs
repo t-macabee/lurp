@@ -248,18 +248,29 @@ internal sealed class AnnotationStore
         return where;
     }
 
-    public void CopyAnnotationsToSnapshot(string fromSnapshotId, string toSnapshotId)
+    internal static string CopySurvivingAnnotationsSql() => """
+        INSERT INTO annotations (snapshot_id, symbol_id, kind, value, document_path)
+        SELECT @toSnapshotId, a.symbol_id, a.kind, a.value, a.document_path
+        FROM annotations a
+        WHERE a.snapshot_id = @fromSnapshotId
+          AND (a.document_path IS NULL
+               OR a.document_path NOT IN (SELECT value FROM json_each(@scopeDocumentPaths)))
+          AND EXISTS (
+              SELECT 1 FROM snapshot_symbols ss
+              WHERE ss.snapshot_id = @toSnapshotId AND ss.symbol_id = a.symbol_id
+          )
+        ORDER BY a.annotation_id;
+        """;
+
+    internal void CopySurvivingAnnotations(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId,
+        IReadOnlyCollection<string> scopeDocumentPaths)
     {
         using var command = _connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO annotations (snapshot_id, symbol_id, kind, value, document_path)
-            SELECT @toSnapshotId, symbol_id, kind, value, document_path
-            FROM annotations
-            WHERE snapshot_id = @fromSnapshotId
-            ORDER BY annotation_id;
-            """;
+        command.Transaction = transaction;
+        command.CommandText = CopySurvivingAnnotationsSql();
         command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
         command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@scopeDocumentPaths", scopeDocumentPaths);
         command.ExecuteNonQuery();
     }
 
@@ -279,9 +290,4 @@ internal sealed class AnnotationStore
         command.ExecuteNonQuery();
     }
 
-    internal static string DeleteAnnotationsByDocumentPathsSql() => """
-        DELETE FROM annotations
-        WHERE snapshot_id = @snapshotId
-          AND document_path IN (SELECT value FROM json_each(@documentPaths));
-        """;
 }

@@ -437,38 +437,25 @@ internal sealed class DiagnosticStore
         return GeneratedFilePaths.IsGenerated(forward) || BuildOutputPaths.IsBuildOutputPath(forward);
     }
 
-    public void CopySnapshotDiagnostics(string fromSnapshotId, string toSnapshotId)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message,start_line, start_column, end_line, end_column)
-            SELECT @toSnapshotId, project_name, document_path, severity, id, message,
-                   start_line, start_column, end_line, end_column
-            FROM diagnostics
-            WHERE snapshot_id = @fromSnapshotId;
-            """;
-        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        command.ExecuteNonQuery();
-    }
-
-    // The unary + lets the project list drive idx_diagnostics_project instead of idx_diagnostics_snapshot_id.
-    internal static string DeleteDiagnosticsByProjectNamesSql() => """
-        DELETE FROM diagnostics
-        WHERE +snapshot_id = @snapshotId
-          AND project_name IN (SELECT value FROM json_each(@projectNames));
+    internal static string CopyUnaffectedDiagnosticsSql() => """
+        INSERT INTO diagnostics (snapshot_id, project_name, document_path, severity, id, message, start_line, start_column, end_line, end_column)
+        SELECT @toSnapshotId, project_name, document_path, severity, id, message,
+               start_line, start_column, end_line, end_column
+        FROM diagnostics
+        WHERE snapshot_id = @fromSnapshotId
+          AND project_name NOT IN (SELECT value FROM json_each(@affectedProjectNames))
+        ORDER BY diagnostic_id;
         """;
 
-    public void DeleteDiagnosticsByProjectNames(string snapshotId, IEnumerable<string> projectNames)
+    internal void CopyUnaffectedDiagnostics(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId,
+        IReadOnlyCollection<string> affectedProjectNames)
     {
-        var nameList = projectNames as IReadOnlyCollection<string> ?? [.. projectNames];
-        if (nameList.Count == 0)
-            return;
-
         using var command = _connection.CreateCommand();
-        command.CommandText = DeleteDiagnosticsByProjectNamesSql();
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        SqlIdList.Bind(command, "@projectNames", nameList);
+        command.Transaction = transaction;
+        command.CommandText = CopyUnaffectedDiagnosticsSql();
+        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@affectedProjectNames", affectedProjectNames);
         command.ExecuteNonQuery();
     }
 }

@@ -16,7 +16,16 @@ public sealed record FilteredEdgeBatch(
     IReadOnlyList<EdgeRecord> Survivors,
     IReadOnlyList<string> GraphNodeIds,
     int RelationsAfterDedup,
-    OrphanEdgeDropSummary Dropped);
+    OrphanEdgeDropSummary Dropped)
+{
+    internal IReadOnlySet<long> RejectedCarriedEdgeIds { get; init; } = new HashSet<long>();
+}
+
+internal readonly record struct CarriedEdgeKey(
+    long EdgeId,
+    string SourceSymbolId,
+    string TargetSymbolId,
+    string Kind);
 
 /// <summary>
 ///     The one set of rules that sorts an orphan relation (an endpoint that is not a valid
@@ -99,13 +108,25 @@ public static class OrphanEdgeClassifier
     ///     declared symbols, in order of first use.
     /// </summary>
     public static FilteredEdgeBatch Filter(
-        IReadOnlyList<EdgeRecord> collapsed, IReadOnlySet<string> declaredSymbolIds, IReadOnlySet<string> excludedSymbolIds)
+        IReadOnlyList<EdgeRecord> collapsed, IReadOnlySet<string> declaredSymbolIds, IReadOnlySet<string> excludedSymbolIds) =>
+        Filter(collapsed, declaredSymbolIds, excludedSymbolIds, [], null);
+
+    internal static FilteredEdgeBatch Filter(
+        IReadOnlyList<EdgeRecord> collapsed,
+        IReadOnlySet<string> declaredSymbolIds,
+        IReadOnlySet<string> excludedSymbolIds,
+        IReadOnlyList<CarriedEdgeKey> carriedEdges,
+        IReadOnlySet<string>? carriedBoundaryIds)
     {
         var boundaryIds = new HashSet<string>(StringComparer.Ordinal);
+        if (carriedBoundaryIds != null)
+            foreach (var id in carriedBoundaryIds)
+                if (!excludedSymbolIds.Contains(id))
+                    boundaryIds.Add(id);
         foreach (var edge in collapsed)
         {
-            if (edge.SourceIsBoundary) boundaryIds.Add(edge.SourceSymbolId);
-            if (edge.TargetIsBoundary) boundaryIds.Add(edge.TargetSymbolId);
+            if (edge.SourceIsBoundary && !excludedSymbolIds.Contains(edge.SourceSymbolId)) boundaryIds.Add(edge.SourceSymbolId);
+            if (edge.TargetIsBoundary && !excludedSymbolIds.Contains(edge.TargetSymbolId)) boundaryIds.Add(edge.TargetSymbolId);
         }
 
         HashSet<string>? inScopeAssemblies = null;
@@ -113,24 +134,61 @@ public static class OrphanEdgeClassifier
         var graphNodeIds = new List<string>();
         var writtenNodeIds = new HashSet<string>(StringComparer.Ordinal);
         var buckets = new List<OrphanEdgeBucket>();
+        var rejectedCarriedEdgeIds = new HashSet<long>();
+        var classified = new Dictionary<(string, string, string), (bool Valid, OrphanEdgeBucket Bucket)>();
         foreach (var edge in collapsed)
         {
+            var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
             var sourceInvalid = !IsValid(edge.SourceSymbolId);
             var targetInvalid = !IsValid(edge.TargetSymbolId);
             if (sourceInvalid || targetInvalid)
             {
                 inScopeAssemblies ??= InScopeAssemblies(declaredSymbolIds);
-                buckets.Add(Classify(edge.SourceSymbolId, sourceInvalid, edge.TargetSymbolId, targetInvalid,
-                    inScopeAssemblies, excludedSymbolIds));
+                var bucket = Classify(edge.SourceSymbolId, sourceInvalid, edge.TargetSymbolId, targetInvalid,
+                    inScopeAssemblies, excludedSymbolIds);
+                classified[key] = (false, bucket);
+                buckets.Add(bucket);
                 continue;
             }
 
+            classified[key] = (true, default);
             survivors.Add(edge);
             AddGraphNode(edge.SourceSymbolId);
             AddGraphNode(edge.TargetSymbolId);
         }
 
-        return new FilteredEdgeBatch(survivors, graphNodeIds, collapsed.Count, Summarize(buckets));
+        foreach (var carried in carriedEdges)
+        {
+            var key = (carried.SourceSymbolId, carried.TargetSymbolId, carried.Kind);
+            if (classified.TryGetValue(key, out var decision))
+            {
+                if (!decision.Valid)
+                    rejectedCarriedEdgeIds.Add(carried.EdgeId);
+                continue;
+            }
+
+            var sourceInvalid = !IsValid(carried.SourceSymbolId);
+            var targetInvalid = !IsValid(carried.TargetSymbolId);
+            if (sourceInvalid || targetInvalid)
+            {
+                inScopeAssemblies ??= InScopeAssemblies(declaredSymbolIds);
+                var bucket = Classify(carried.SourceSymbolId, sourceInvalid, carried.TargetSymbolId, targetInvalid,
+                    inScopeAssemblies, excludedSymbolIds);
+                classified[key] = (false, bucket);
+                rejectedCarriedEdgeIds.Add(carried.EdgeId);
+                buckets.Add(bucket);
+                continue;
+            }
+
+            classified[key] = (true, default);
+            AddGraphNode(carried.SourceSymbolId);
+            AddGraphNode(carried.TargetSymbolId);
+        }
+
+        return new FilteredEdgeBatch(survivors, graphNodeIds, collapsed.Count, Summarize(buckets))
+        {
+            RejectedCarriedEdgeIds = rejectedCarriedEdgeIds
+        };
 
         bool IsValid(string id) => declaredSymbolIds.Contains(id) || boundaryIds.Contains(id);
 

@@ -970,18 +970,6 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
     }
 
-    /// <summary>
-    ///     R6 end-to-end (GAP 2(c)): a null-path (doc-less) <c>extractor_failure</c>
-    ///     binding-incompleteness row seeded into a full-rebuild snapshot must carry
-    ///     forward byte-identically through an incremental pass over a changed
-    ///     in-scope document. The null bucket's stored <c>document_path</c> is
-    ///     <c>""</c> — never in the extraction scope, so no document-scoped delete
-    ///     can retire it — and the scoped re-extraction save drops null-path rows
-    ///     (EXCLUDE-AND-CARRY-FORWARD), so the only way the row lands in the new
-    ///     snapshot is the verbatim <c>CopyBindingIncompleteness</c>. This promotes
-    ///     the R6 null-bucket guarantee from the predicate-level
-    ///     <see cref="BindingIncompletenessScopingTests" /> pin to end-to-end.
-    /// </summary>
     [Fact]
     public async Task ScenarioR6_NullPathExtractorFailure_CarriesForwardAcrossIncremental()
     {

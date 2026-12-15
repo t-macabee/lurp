@@ -4,6 +4,23 @@ using System.Text.Json;
 
 namespace Lurp.Storage;
 
+internal sealed record CarriedEdgeRow(
+    long EdgeId,
+    string SourceSymbolId,
+    string TargetSymbolId,
+    string Kind,
+    string? SourceDocumentPath,
+    int TotalSites,
+    int RetainedSites);
+
+internal sealed class CarriedEdgeSelection
+{
+    internal List<CarriedEdgeRow> Eligible { get; } = [];
+    internal Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), CarriedEdgeRow> ByKey { get; } = new();
+    internal List<long> ProjectLocatedEdgeIds { get; } = [];
+    internal List<long> ProjectUnlocatedEdgeIds { get; } = [];
+}
+
 internal sealed class EdgeOperationsStore
 {
     private const string SiteOrderSql =
@@ -57,17 +74,24 @@ internal sealed class EdgeOperationsStore
         return collapsed.Count;
     }
 
-    /// <summary>
-    ///     Collapses a full-index batch (D6) and drops its orphan relations before any row is
-    ///     written. The declared symbols are read from the snapshot, so call this after every
-    ///     declaration of the run is saved.
-    /// </summary>
     public FilteredEdgeBatch FilterFullIndexEdges(
-        string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds)
+        string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds) =>
+        FilterIndexEdges(null, snapshotId, edges, excludedSymbolIds, null, null, null);
+
+    internal FilteredEdgeBatch FilterIndexEdges(
+        SqliteTransaction? transaction,
+        string snapshotId,
+        IEnumerable<EdgeRecord> edges,
+        IReadOnlySet<string> excludedSymbolIds,
+        IReadOnlySet<string>? declaredSymbolIds,
+        IReadOnlyList<CarriedEdgeKey>? carriedEdges,
+        IReadOnlySet<string>? carriedBoundaryIds)
     {
         ArgumentNullException.ThrowIfNull(excludedSymbolIds);
         var collapsed = EdgeMerge.CollapseBatch(edges);
-        return OrphanEdgeClassifier.Filter(collapsed, ReadDeclaredSymbolIds(snapshotId), excludedSymbolIds);
+        var declared = declaredSymbolIds ?? ReadDeclaredSymbolIds(transaction, snapshotId);
+        return OrphanEdgeClassifier.Filter(collapsed, declared, excludedSymbolIds,
+            carriedEdges ?? [], carriedBoundaryIds);
     }
 
     /// <summary>Writes the surviving relations, their sites and their graph nodes in one transaction.</summary>
@@ -86,10 +110,16 @@ internal sealed class EdgeOperationsStore
         }
     }
 
-    private HashSet<string> ReadDeclaredSymbolIds(string snapshotId)
+    internal HashSet<string> ReadDeclaredSymbolIds(SqliteTransaction? transaction, string snapshotId)
     {
         using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = @snapshotId;";
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT symbol_id
+            FROM snapshot_symbols
+            WHERE snapshot_id = @snapshotId
+            ORDER BY symbol_id;
+            """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         using var reader = command.ExecuteReader();
@@ -197,7 +227,7 @@ internal sealed class EdgeOperationsStore
         return existing;
     }
 
-    private void ProjectEvidence(SqliteTransaction transaction, IReadOnlyCollection<long> edgeIds,
+    private void ProjectEvidence(SqliteTransaction transaction, List<long> edgeIds,
         bool keepUnlocated, bool locatedOnly = false)
     {
         if (edgeIds.Count == 0)
@@ -512,10 +542,15 @@ internal sealed class EdgeOperationsStore
         ORDER BY edge_id;
         """;
 
-    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
+    public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default) =>
+        GetEdgesTouchingSymbols(null, snapshotId, symbolIds, cancellationToken);
+
+    internal List<EdgeRecord> GetEdgesTouchingSymbols(SqliteTransaction? transaction, string snapshotId,
+        IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = EdgesTouchingSymbolsSql();
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         SqlIdList.Bind(command, "@symbolIds", symbolIds);
@@ -617,185 +652,242 @@ internal sealed class EdgeOperationsStore
         return ReadEdgeRecords(command);
     }
 
-    // Read the path list first so SQLite seeks by document even on a small database.
-    internal const string DeleteSitesByDocumentPathsSql = """
-        DELETE FROM edge_sites
-        WHERE rowid IN (
-            SELECT edge_sites.rowid
-            FROM json_each(@documentPaths) AS paths
-            CROSS JOIN edge_sites INDEXED BY idx_edge_sites_document
-            WHERE edge_sites.document_path = paths.value
-              AND EXISTS (
-                  SELECT 1 FROM edges
-                  WHERE edge_id = edge_sites.edge_id AND snapshot_id = @snapshotId
-              )
-        )
-        RETURNING edge_id;
+    internal static string CarriedEdgeCandidatesSql => """
+        SELECT e.edge_id, e.source_symbol_id, e.target_symbol_id, e.kind, e.source_document_path,
+               COUNT(es.edge_id) AS total_sites,
+               COALESCE(SUM(CASE WHEN es.edge_id IS NOT NULL
+                                  AND es.document_path NOT IN (SELECT value FROM json_each(@scopeDocumentPaths))
+                                 THEN 1 ELSE 0 END), 0) AS retained_sites
+        FROM edges e
+        LEFT JOIN edge_sites es ON es.edge_id = e.edge_id
+        WHERE e.snapshot_id = @fromSnapshotId
+        GROUP BY e.edge_id
+        ORDER BY e.edge_id;
         """;
 
-    internal const string DeleteAffectedEdgesWithoutSitesSql = """
-        DELETE FROM edges
-        WHERE edge_id IN (SELECT value FROM json_each(@edgeIds))
-          AND source_document_path IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM edge_sites WHERE edge_id = edges.edge_id);
+    internal static string ReadGraphNodeIdsSql => """
+        SELECT node_id
+        FROM snapshot_graph_nodes
+        WHERE snapshot_id = @snapshotId
+        ORDER BY rowid;
         """;
 
-    internal void RetireSitesByDocumentPaths(
-        SqliteTransaction transaction, string snapshotId, IReadOnlyCollection<string> documentPaths)
+    internal const string CopyCarriedEdgesSql = """
+        INSERT INTO edges (snapshot_id, source_symbol_id, target_symbol_id, kind, provenance, extractor_version,
+                           source_document_path, source_start_line, source_start_column, source_end_line,
+                           source_end_column, is_cross_generated, type_arguments_json, receiver_type_constraints_json)
+        SELECT @toSnapshotId, e.source_symbol_id, e.target_symbol_id, e.kind, e.provenance, e.extractor_version,
+               e.source_document_path, e.source_start_line, e.source_start_column, e.source_end_line,
+               e.source_end_column, e.is_cross_generated, e.type_arguments_json, e.receiver_type_constraints_json
+        FROM json_each(@oldEdgeIds) j
+        CROSS JOIN edges e ON e.edge_id = j.value
+        WHERE e.snapshot_id = @fromSnapshotId
+        ORDER BY e.edge_id;
+        """;
+
+    internal const string CopyCarriedEdgeSitesSql = """
+        INSERT OR IGNORE INTO edge_sites (edge_id, provenance, document_path, start_line, start_column,
+                                          end_line, end_column, extractor_version, is_cross_generated)
+        SELECT new_e.edge_id, es.provenance, es.document_path, es.start_line, es.start_column,
+               es.end_line, es.end_column, es.extractor_version, es.is_cross_generated
+        FROM edges old_e
+        JOIN edge_sites es ON es.edge_id = old_e.edge_id
+        JOIN edges new_e ON new_e.snapshot_id = @toSnapshotId
+            AND new_e.source_symbol_id = old_e.source_symbol_id
+            AND new_e.target_symbol_id = old_e.target_symbol_id
+            AND new_e.kind = old_e.kind
+        WHERE old_e.snapshot_id = @fromSnapshotId
+          AND old_e.edge_id IN (SELECT value FROM json_each(@oldEdgeIds))
+          AND es.document_path NOT IN (SELECT value FROM json_each(@scopeDocumentPaths));
+        """;
+
+    internal static string CarriedEdgeIdMapSql => """
+        SELECT old_e.edge_id, new_e.edge_id
+        FROM json_each(@oldEdgeIds) j
+        CROSS JOIN edges old_e ON old_e.edge_id = j.value
+        JOIN edges new_e ON new_e.snapshot_id = @toSnapshotId
+            AND new_e.source_symbol_id = old_e.source_symbol_id
+            AND new_e.target_symbol_id = old_e.target_symbol_id
+            AND new_e.kind = old_e.kind
+        WHERE old_e.snapshot_id = @fromSnapshotId;
+        """;
+
+    internal const string CopyCarriedGraphNodesSql = """
+        INSERT OR IGNORE INTO snapshot_graph_nodes (snapshot_id, node_id)
+        SELECT @toSnapshotId, value
+        FROM json_each(@nodeIds);
+        """;
+
+    internal CarriedEdgeSelection ReadEligibleCarriedEdges(SqliteTransaction transaction, string fromSnapshotId,
+        IReadOnlyCollection<string> scopeDocumentPaths, IReadOnlySet<string> changedOldSymbolIds,
+        CancellationToken cancellationToken)
+    {
+        var selection = new CarriedEdgeSelection();
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = CarriedEdgeCandidatesSql;
+        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+        SqlIdList.Bind(command, "@scopeDocumentPaths", scopeDocumentPaths);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = new CarriedEdgeRow(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                Convert.ToInt32(reader.GetInt64(5), CultureInfo.InvariantCulture),
+                Convert.ToInt32(reader.GetInt64(6), CultureInfo.InvariantCulture));
+            var unlocated = row.SourceDocumentPath == null;
+            var hasRetained = row.RetainedSites > 0;
+            var changedSource = changedOldSymbolIds.Contains(row.SourceSymbolId);
+            if (unlocated)
+            {
+                if (!hasRetained && changedSource)
+                    continue;
+            }
+            else if (!hasRetained)
+            {
+                continue;
+            }
+
+            selection.Eligible.Add(row);
+            selection.ByKey[(row.SourceSymbolId, row.TargetSymbolId, row.Kind)] = row;
+            if (!unlocated && row.TotalSites > row.RetainedSites)
+                selection.ProjectLocatedEdgeIds.Add(row.EdgeId);
+            else if (unlocated && hasRetained && changedSource)
+                selection.ProjectUnlocatedEdgeIds.Add(row.EdgeId);
+        }
+
+        return selection;
+    }
+
+    internal List<string> ReadGraphNodeIds(SqliteTransaction transaction, string snapshotId)
     {
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = DeleteSitesByDocumentPathsSql;
+        command.CommandText = ReadGraphNodeIdsSql;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        SqlIdList.Bind(command, "@documentPaths", documentPaths);
-
-        var affectedEdges = new HashSet<long>();
-        using (var reader = command.ExecuteReader())
-        {
-            while (reader.Read())
-                affectedEdges.Add(reader.GetInt64(0));
-        }
-
-        if (affectedEdges.Count == 0)
-            return;
-
-        command.Parameters.Clear();
-        command.Parameters.AddWithValue("@edgeIds", JsonSerializer.Serialize(affectedEdges));
-        command.CommandText = DeleteAffectedEdgesWithoutSitesSql;
-        command.ExecuteNonQuery();
-
-        ProjectEvidence(transaction, affectedEdges, keepUnlocated: false, locatedOnly: true);
+        var nodes = new List<string>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            nodes.Add(reader.GetString(0));
+        return nodes;
     }
 
-    public void DeleteEdgesWithNullDocumentPathForSymbols(string snapshotId, IEnumerable<string> symbolIds)
+    internal List<CarriedEdgeKey> ReadAtRiskCarriedEdges(SqliteTransaction transaction, string fromSnapshotId,
+        CarriedEdgeSelection selection, IReadOnlyCollection<string> prunedSymbolIds, CancellationToken cancellationToken)
     {
-        var idList = symbolIds as IReadOnlyCollection<string> ?? [.. symbolIds];
-        if (idList.Count == 0)
+        if (prunedSymbolIds.Count == 0)
+            return [];
+
+        var touching = GetEdgesTouchingSymbols(transaction, fromSnapshotId, prunedSymbolIds, cancellationToken);
+        var seen = new HashSet<(string SourceSymbolId, string TargetSymbolId, string Kind)>();
+        var result = new List<CarriedEdgeKey>();
+        foreach (var edge in touching)
+        {
+            var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
+            if (selection.ByKey.TryGetValue(key, out var row) && seen.Add(key))
+                result.Add(new CarriedEdgeKey(row.EdgeId, row.SourceSymbolId, row.TargetSymbolId, row.Kind));
+        }
+
+        return result;
+    }
+
+    internal void CopyCarriedEdges(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId,
+        IReadOnlyCollection<string> scopeDocumentPaths, CarriedEdgeSelection selection,
+        IReadOnlySet<long> survivedOldEdgeIds, IReadOnlyCollection<string> oldGraphNodeIds,
+        IReadOnlySet<string> declaredSymbolIds, CancellationToken cancellationToken)
+    {
+        if (survivedOldEdgeIds.Count == 0)
             return;
 
-        using var transaction = _connection.BeginTransaction();
+        cancellationToken.ThrowIfCancellationRequested();
+        var survivedSorted = selection.Eligible
+            .Where(row => survivedOldEdgeIds.Contains(row.EdgeId))
+            .Select(row => row.EdgeId)
+            .ToList();
+
+        using (var copy = _connection.CreateCommand())
+        {
+            copy.Transaction = transaction;
+            copy.CommandText = CopyCarriedEdgesSql;
+            copy.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+            copy.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+            copy.Parameters.AddWithValue("@oldEdgeIds", JsonSerializer.Serialize(survivedSorted));
+            copy.ExecuteNonQuery();
+        }
+
+        using (var sites = _connection.CreateCommand())
+        {
+            sites.Transaction = transaction;
+            sites.CommandText = CopyCarriedEdgeSitesSql;
+            sites.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+            sites.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+            sites.Parameters.AddWithValue("@oldEdgeIds", JsonSerializer.Serialize(survivedSorted));
+            SqlIdList.Bind(sites, "@scopeDocumentPaths", scopeDocumentPaths);
+            sites.ExecuteNonQuery();
+        }
+
+        var projectLocated = selection.ProjectLocatedEdgeIds.Where(survivedOldEdgeIds.Contains).ToList();
+        var projectUnlocated = selection.ProjectUnlocatedEdgeIds.Where(survivedOldEdgeIds.Contains).ToList();
+        if (projectLocated.Count > 0 || projectUnlocated.Count > 0)
+        {
+            var mapping = ReadNewEdgeIdMap(transaction, fromSnapshotId, toSnapshotId,
+                projectLocated.Concat(projectUnlocated).Distinct().ToList(), cancellationToken);
+            var locatedNewIds = projectLocated.Where(mapping.ContainsKey).Select(id => mapping[id]).ToList();
+            var unlocatedNewIds = projectUnlocated.Where(mapping.ContainsKey).Select(id => mapping[id]).ToList();
+            ProjectEvidence(transaction, locatedNewIds, keepUnlocated: false, locatedOnly: true);
+            ProjectEvidence(transaction, unlocatedNewIds, keepUnlocated: false, locatedOnly: false);
+        }
+
+        var endpoints = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in selection.Eligible)
+        {
+            if (!survivedOldEdgeIds.Contains(row.EdgeId))
+                continue;
+            endpoints.Add(row.SourceSymbolId);
+            endpoints.Add(row.TargetSymbolId);
+        }
+
+        var nodeIds = oldGraphNodeIds
+            .Where(node => endpoints.Contains(node) && !declaredSymbolIds.Contains(node))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (nodeIds.Count > 0)
+        {
+            using var nodes = _connection.CreateCommand();
+            nodes.Transaction = transaction;
+            nodes.CommandText = CopyCarriedGraphNodesSql;
+            nodes.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+            SqlIdList.Bind(nodes, "@nodeIds", nodeIds);
+            nodes.ExecuteNonQuery();
+        }
+    }
+
+    private Dictionary<long, long> ReadNewEdgeIdMap(SqliteTransaction transaction, string fromSnapshotId,
+        string toSnapshotId, List<long> oldEdgeIds, CancellationToken cancellationToken)
+    {
+        var map = new Dictionary<long, long>();
+        if (oldEdgeIds.Count == 0)
+            return map;
+
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            SELECT edge_id FROM edges
-            WHERE snapshot_id = @snapshotId
-              AND source_document_path IS NULL
-              AND source_symbol_id IN (SELECT value FROM json_each(@symbolIds));
-            """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        SqlIdList.Bind(command, "@symbolIds", idList);
-
-        var affectedEdges = new List<long>();
-        using (var reader = command.ExecuteReader())
-        {
-            while (reader.Read())
-                affectedEdges.Add(reader.GetInt64(0));
-        }
-
-        ProjectEvidence(transaction, affectedEdges, keepUnlocated: false);
-
-        command.CommandText = """
-            DELETE FROM edges
-            WHERE edge_id IN (SELECT value FROM json_each(@edgeIds))
-              AND source_document_path IS NULL;
-            """;
-        command.Parameters.Clear();
-        command.Parameters.AddWithValue("@edgeIds", JsonSerializer.Serialize(affectedEdges));
-        command.ExecuteNonQuery();
-        transaction.Commit();
-    }
-
-    public void CopyEdgesToSnapshot(string fromSnapshotId, string toSnapshotId)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO edges (snapshot_id, source_symbol_id, target_symbol_id, kind, provenance,extractor_version, source_document_path,source_start_line, source_start_column,source_end_line, source_end_column, is_cross_generated, type_arguments_json, receiver_type_constraints_json)
-            SELECT @toSnapshotId, source_symbol_id, target_symbol_id, kind, provenance,
-                   extractor_version, source_document_path,
-                   source_start_line, source_start_column,
-                   source_end_line, source_end_column,
-                   is_cross_generated, type_arguments_json, receiver_type_constraints_json
-            FROM edges
-            WHERE snapshot_id = @fromSnapshotId;
-            """;
+        command.CommandText = CarriedEdgeIdMapSql;
         command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
         command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        command.ExecuteNonQuery();
-
-        using var siteCmd = _connection.CreateCommand();
-        siteCmd.CommandText = """
-            INSERT OR IGNORE INTO edge_sites (edge_id, provenance, document_path, start_line, start_column, end_line, end_column,
-                                             extractor_version, is_cross_generated)
-            SELECT new_e.edge_id, es.provenance, es.document_path, es.start_line, es.start_column, es.end_line, es.end_column,
-                   es.extractor_version, es.is_cross_generated
-            FROM edge_sites es
-            JOIN edges old_e ON old_e.edge_id = es.edge_id
-            JOIN edges new_e ON new_e.snapshot_id = @toSnapshotId
-                AND new_e.source_symbol_id = old_e.source_symbol_id
-                AND new_e.target_symbol_id = old_e.target_symbol_id
-                AND new_e.kind = old_e.kind
-            WHERE old_e.snapshot_id = @fromSnapshotId;
-            """;
-        siteCmd.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        siteCmd.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        siteCmd.ExecuteNonQuery();
-
-        using var memberCmd = _connection.CreateCommand();
-        memberCmd.CommandText = """
-            INSERT OR IGNORE INTO snapshot_graph_nodes (snapshot_id, node_id)
-            SELECT @toSnapshotId, node_id
-            FROM snapshot_graph_nodes
-            WHERE snapshot_id = @fromSnapshotId;
-            """;
-        memberCmd.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        memberCmd.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        memberCmd.ExecuteNonQuery();
-    }
-
-    /// <summary>
-    ///     Deletes the relations of the snapshot with an endpoint that is neither a declared
-    ///     symbol nor a graph node, and sorts them with <see cref="OrphanEdgeClassifier" />.
-    ///     The incremental index needs this net for copied-forward relations; a full index
-    ///     filters its batch before it writes (<see cref="FilterFullIndexEdges" />).
-    /// </summary>
-    public OrphanEdgeDropSummary DeleteOrphanEdges(string snapshotId, IEnumerable<string> excludedSymbolIds)
-    {
-        ArgumentNullException.ThrowIfNull(excludedSymbolIds);
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
-            WITH valid_ids(id) AS (
-                SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = @snapshotId
-                UNION
-                SELECT node_id FROM snapshot_graph_nodes WHERE snapshot_id = @snapshotId
-            )
-            DELETE FROM edges
-            WHERE snapshot_id = @snapshotId
-              AND (
-                  source_symbol_id NOT IN (SELECT id FROM valid_ids)
-                  OR target_symbol_id NOT IN (SELECT id FROM valid_ids)
-              )
-            RETURNING
-                source_symbol_id,
-                target_symbol_id,
-                source_symbol_id NOT IN (SELECT id FROM valid_ids),
-                target_symbol_id NOT IN (SELECT id FROM valid_ids);
-            """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-
-        var deleted = new List<(string Source, bool SourceInvalid, string Target, bool TargetInvalid)>();
-        using (var reader = command.ExecuteReader())
+        command.Parameters.AddWithValue("@oldEdgeIds", JsonSerializer.Serialize(oldEdgeIds));
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
         {
-            while (reader.Read())
-                deleted.Add((reader.GetString(0), reader.GetBoolean(2), reader.GetString(1), reader.GetBoolean(3)));
+            cancellationToken.ThrowIfCancellationRequested();
+            map[reader.GetInt64(0)] = reader.GetInt64(1);
         }
-
-        if (deleted.Count == 0)
-            return OrphanEdgeDropSummary.Empty;
-
-        var inScopeAssemblies = OrphanEdgeClassifier.InScopeAssemblies(ReadDeclaredSymbolIds(snapshotId));
-        var excluded = excludedSymbolIds.ToHashSet(StringComparer.Ordinal);
-        return OrphanEdgeClassifier.Summarize(deleted.Select(row => OrphanEdgeClassifier.Classify(
-            row.Source, row.SourceInvalid, row.Target, row.TargetInvalid, inScopeAssemblies, excluded)));
+        return map;
     }
 
     public void PruneSnapshotGraphNodes(string snapshotId)

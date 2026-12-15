@@ -641,6 +641,25 @@ source/path pairs and removes the two branch-level `DISTINCT` modifiers, so
 SQLite performs no extra temp B-tree distinct work while returning the same
 rows and keeping the indexed target and site lookups.
 
+### Incremental indexing copies only surviving facts and filters replacements once
+
+Incremental indexing previously copied every previous fact into the new snapshot
+and then deleted the stale rows, wrote replacement edges project by project, and
+removed orphan edges after the write. A removed symbol could therefore still
+have its edges and sites inserted and deleted in the same run. The writer now
+extracts affected projects first, then copies only surviving declarations,
+symbols, target frameworks, diagnostics, annotations, binding-incompleteness
+rows, full-text rows and edge sites in one transaction. It prunes symbols whose
+last declaration link disappeared, asks the shared edge filter for one decision
+over replacement relations and carried relations with pruned endpoints, and
+writes the surviving replacement batch in one transaction afterward. The full
+and incremental writers share the same collapse, boundary membership and orphan
+classification, and the timing rows keep copy work in `stale_data_removal`,
+pruning and scope in `change_scope`, collapse and classification in
+`orphan_edge_cleanup`, and extraction and replacement writes in `re_extraction`.
+The database schema, extractor version, CLI/MCP contract and output schema stay
+at v59, v1.17.0, v11 and v9.
+
 ### Incremental indexing verification uses a pinned archive and matched full builds
 
 The eNoteV2 eleven-cycle verification script now separates correctness from

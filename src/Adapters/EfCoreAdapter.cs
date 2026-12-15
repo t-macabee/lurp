@@ -19,15 +19,6 @@ public sealed class EfCoreAdapter : IFrameworkAdapter
     public string Version => "efcore-v4";
     public string Description => "Entity Framework Core edges (DbSets, entity mappings)";
 
-    /// <remarks>
-    ///     Honors <see cref="AdapterExtractionContext.ScopeDocuments" /> like the other
-    ///     five adapters: each walk is guarded by the declaring scope of the type it is
-    ///     anchored to (the <c>DbContext</c> or <c>IEntityTypeConfiguration&lt;T&gt;</c>
-    ///     class). Annotations carry the evidence document of the walk that produced
-    ///     them, and <c>SqliteIndexStore.DeleteFactsByDocumentPaths</c> retires
-    ///     copied-forward rows over exactly the extraction scope, so extraction and
-    ///     deletion narrow in lockstep.
-    /// </remarks>
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
         var allTypes = context.GetAllNamedTypes().ToList();

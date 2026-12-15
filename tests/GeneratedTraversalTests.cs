@@ -936,12 +936,6 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
         public Dictionary<string, SymbolDiffInfo> GetSymbolDiffInfoBySymbol(string snapshotId, CancellationToken cancellationToken = default) =>
             inner.GetSymbolDiffInfoBySymbol(snapshotId, cancellationToken);
 
-        public void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId) =>
-            inner.CopySnapshotDeclarations(fromSnapshotId, toSnapshotId);
-
-        public void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
-            inner.DeleteSnapshotDeclarationsByDocumentVersionIds(snapshotId, documentVersionIds);
-
         public List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds) =>
             inner.GetSymbolIdsByDocumentVersionIds(snapshotId, documentVersionIds);
 

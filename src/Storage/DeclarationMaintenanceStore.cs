@@ -7,56 +7,28 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
 {
     private readonly SqliteConnection _connection = connection ?? throw new ArgumentNullException(nameof(connection));
 
-    internal void CopySnapshotDeclarations(string fromSnapshotId, string toSnapshotId)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
-            INSERT OR IGNORE INTO snapshot_declarations (snapshot_id, declaration_id)
-            SELECT @toSnapshotId, sd_link.declaration_id
-            FROM snapshot_declarations sd_link
-            JOIN declarations d ON d.declaration_id = sd_link.declaration_id
-            JOIN snapshot_documents sdoc
-              ON sdoc.snapshot_id = @toSnapshotId
-             AND sdoc.document_version_id = d.document_version_id
-            WHERE sd_link.snapshot_id = @fromSnapshotId;
-            """;
-        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        command.ExecuteNonQuery();
-    }
-
-    internal const string DeleteSnapshotDeclarationsByDocumentVersionIdsSql = """
-        DELETE FROM snapshot_declarations
-        WHERE snapshot_id = @snapshotId
-          AND declaration_id IN (
-              SELECT d.declaration_id
-              FROM declarations d
-              WHERE d.document_version_id IN (SELECT value FROM json_each(@documentVersionIds))
-          );
+    internal static string CopySurvivingDeclarationsSql() => """
+        INSERT OR IGNORE INTO snapshot_declarations (snapshot_id, declaration_id)
+        SELECT @toSnapshotId, sd_link.declaration_id
+        FROM snapshot_declarations sd_link
+        JOIN declarations d ON d.declaration_id = sd_link.declaration_id
+        JOIN snapshot_documents sdoc
+          ON sdoc.snapshot_id = @toSnapshotId
+         AND sdoc.document_version_id = d.document_version_id
+        WHERE sd_link.snapshot_id = @fromSnapshotId
+          AND d.document_version_id NOT IN (SELECT value FROM json_each(@invalidatedDocumentVersionIds));
         """;
 
-    internal void DeleteSnapshotDeclarationsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds)
+    internal void CopySurvivingDeclarations(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId,
+        IReadOnlyCollection<string> invalidatedDocumentVersionIds)
     {
-        var idList = documentVersionIds as IReadOnlyCollection<string> ?? [.. documentVersionIds];
-        if (idList.Count == 0)
-            return;
-
-        using var transaction = _connection.BeginTransaction();
-        try
-        {
-            using var command = _connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = DeleteSnapshotDeclarationsByDocumentVersionIdsSql;
-            command.Parameters.AddWithValue("@snapshotId", snapshotId);
-            SqlIdList.Bind(command, "@documentVersionIds", idList);
-            command.ExecuteNonQuery();
-            transaction.Commit();
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = CopySurvivingDeclarationsSql();
+        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@invalidatedDocumentVersionIds", invalidatedDocumentVersionIds);
+        command.ExecuteNonQuery();
     }
 
     // CROSS JOIN pins declarations as the outer table: the JSON list has no row estimate, so the
@@ -70,6 +42,24 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
           AND ss.snapshot_id = @snapshotId
           AND d.document_version_id IN (SELECT value FROM json_each(@documentVersionIds));
         """;
+
+    internal List<string> GetSymbolIdsByDocumentVersionIds(SqliteTransaction transaction, string snapshotId,
+        IReadOnlyCollection<string> documentVersionIds)
+    {
+        if (documentVersionIds.Count == 0)
+            return [];
+
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = SymbolIdsByDocumentVersionIdsSql();
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@documentVersionIds", documentVersionIds);
+        var results = new List<string>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            results.Add(reader.GetString(0));
+        return results;
+    }
 
     internal List<string> GetSymbolIdsByDocumentVersionIds(string snapshotId, IEnumerable<string> documentVersionIds)
     {

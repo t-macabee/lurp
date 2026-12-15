@@ -7,119 +7,102 @@ internal sealed class SnapshotSymbolStore(SqliteConnection connection)
 {
     private readonly SqliteConnection _connection = connection ?? throw new ArgumentNullException(nameof(connection));
 
-    internal void CopySnapshotSymbols(string fromSnapshotId, string toSnapshotId)
+    internal void CopyLinkedSnapshotSymbols(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId)
     {
         using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json)
-            SELECT @toSnapshotId, symbol_id, fqn, bare_fqn, metadata_json
-            FROM snapshot_symbols
-            WHERE snapshot_id = @fromSnapshotId
-            ON CONFLICT(snapshot_id, symbol_id) DO UPDATE SET
-                fqn = excluded.fqn,
-                bare_fqn = excluded.bare_fqn,
-                metadata_json = excluded.metadata_json;
+            SELECT @toSnapshotId, ss.symbol_id, ss.fqn, ss.bare_fqn, ss.metadata_json
+            FROM snapshot_symbols ss
+            WHERE ss.snapshot_id = @fromSnapshotId
+              AND NOT EXISTS (
+                  SELECT 1 FROM snapshot_symbols existing
+                  WHERE existing.snapshot_id = @toSnapshotId AND existing.symbol_id = ss.symbol_id
+              )
+              AND EXISTS (
+                  SELECT 1
+                  FROM snapshot_declarations sdecl
+                  JOIN declarations d ON d.declaration_id = sdecl.declaration_id
+                  WHERE sdecl.snapshot_id = @toSnapshotId AND d.symbol_id = ss.symbol_id
+              );
             """;
         command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
         command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
         command.ExecuteNonQuery();
     }
 
-    internal void CopySymbolTargetFrameworks(string fromSnapshotId, string toSnapshotId)
+    internal void CopySurvivingTargetFrameworks(SqliteTransaction transaction, string fromSnapshotId,
+        string toSnapshotId, IReadOnlyCollection<string> changedOldSymbolIds)
     {
         using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT OR IGNORE INTO symbol_target_frameworks (snapshot_id, symbol_id, tfm)
-            SELECT @toSnapshotId, symbol_id, tfm
-            FROM symbol_target_frameworks
-            WHERE snapshot_id = @fromSnapshotId;
+            SELECT @toSnapshotId, tfm.symbol_id, tfm.tfm
+            FROM symbol_target_frameworks tfm
+            WHERE tfm.snapshot_id = @fromSnapshotId
+              AND tfm.symbol_id NOT IN (SELECT value FROM json_each(@changedOldSymbolIds))
+              AND EXISTS (
+                  SELECT 1 FROM snapshot_symbols ss
+                  WHERE ss.snapshot_id = @toSnapshotId AND ss.symbol_id = tfm.symbol_id
+              );
             """;
         command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
         command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@changedOldSymbolIds", changedOldSymbolIds);
         command.ExecuteNonQuery();
     }
 
-    internal List<string> PruneUnlinkedSnapshotSymbols(string snapshotId, IEnumerable<string> candidateSymbolIds)
+    internal List<string> PruneUnlinkedSnapshotSymbols(SqliteTransaction transaction, string snapshotId,
+        IReadOnlyCollection<string> candidateSymbolIds)
     {
-        var idList = candidateSymbolIds as IReadOnlyCollection<string> ?? [.. candidateSymbolIds];
-        if (idList.Count == 0)
+        if (candidateSymbolIds.Count == 0)
             return [];
 
-        using var transaction = _connection.BeginTransaction();
-        try
+        var removedIds = new List<string>();
+        using (var selectCmd = _connection.CreateCommand())
         {
-            var removedIds = new List<string>();
-            using (var selectCmd = _connection.CreateCommand())
-            {
-                selectCmd.Transaction = transaction;
-                selectCmd.CommandText = $"""
-                    SELECT DISTINCT c.value
-                    FROM json_each(@candidateIds) c
-                    WHERE NOT EXISTS (
-                        SELECT 1
-                        FROM declarations d
-                        {SnapshotDeclarationLink.Join("d", "sdecl")}
-                        WHERE d.symbol_id = c.value
-                    );
-                    """;
-                selectCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
-                SqlIdList.Bind(selectCmd, "@candidateIds", idList);
+            selectCmd.Transaction = transaction;
+            selectCmd.CommandText = $"""
+                SELECT DISTINCT c.value
+                FROM json_each(@candidateIds) c
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM declarations d
+                    {SnapshotDeclarationLink.Join("d", "sdecl")}
+                    WHERE d.symbol_id = c.value
+                );
+                """;
+            selectCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
+            SqlIdList.Bind(selectCmd, "@candidateIds", candidateSymbolIds);
 
-                using var reader = selectCmd.ExecuteReader();
-                while (reader.Read())
-                    removedIds.Add(reader.GetString(0));
-            }
+            using var reader = selectCmd.ExecuteReader();
+            while (reader.Read())
+                removedIds.Add(reader.GetString(0));
+        }
 
-            if (removedIds.Count > 0)
-            {
-                using var deleteCmd = _connection.CreateCommand();
-                deleteCmd.Transaction = transaction;
-                deleteCmd.CommandText = """
-                    DELETE FROM snapshot_symbols
-                    WHERE snapshot_id = @snapshotId
-                      AND symbol_id IN (SELECT value FROM json_each(@symbolIds));
-                    """;
-                deleteCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
-                SqlIdList.Bind(deleteCmd, "@symbolIds", removedIds);
-                deleteCmd.ExecuteNonQuery();
-
-                DeleteTargetFrameworkRows(deleteCmd, snapshotId, removedIds);
-            }
-
-            transaction.Commit();
+        if (removedIds.Count == 0)
             return removedIds;
-        }
-        catch
+
+        using (var deleteCmd = _connection.CreateCommand())
         {
-            transaction.Rollback();
-            throw;
+            deleteCmd.Transaction = transaction;
+            deleteCmd.CommandText = """
+                DELETE FROM snapshot_symbols
+                WHERE snapshot_id = @snapshotId
+                  AND symbol_id IN (SELECT value FROM json_each(@symbolIds));
+                """;
+            deleteCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
+            SqlIdList.Bind(deleteCmd, "@symbolIds", removedIds);
+            deleteCmd.ExecuteNonQuery();
+
+            DeleteTargetFrameworkRows(deleteCmd, snapshotId, removedIds);
         }
+
+        return removedIds;
     }
 
-    internal void DeleteSymbolTargetFrameworksBySymbolIds(string snapshotId, IEnumerable<string> symbolIds)
-    {
-        var idList = symbolIds as IReadOnlyCollection<string> ?? [.. symbolIds];
-        if (idList.Count == 0)
-            return;
-
-        using var transaction = _connection.BeginTransaction();
-        try
-        {
-            using var command = _connection.CreateCommand();
-            command.Transaction = transaction;
-
-            DeleteTargetFrameworkRows(command, snapshotId, idList);
-            transaction.Commit();
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
-    }
-
-    // The one symbol_target_frameworks delete text. It binds its own parameters
-    // (@snapshotId and one JSON array of symbol ids), so both callers run it as-is.
     private static void DeleteTargetFrameworkRows(SqliteCommand command, string snapshotId, IReadOnlyCollection<string> idList)
     {
         command.Parameters.Clear();

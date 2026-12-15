@@ -50,8 +50,17 @@ public sealed class QueryIndexPlanTests : IntegrationTestBase
             ["@snapshotId"] = snapshotId,
             ["@documentVersionIds"] = documentVersionIdsJson
         };
-        AssertSearchesDeclarationsByDocumentVersion(QueryPlanFixture.Explain(
-            connection, DeclarationMaintenanceStore.DeleteSnapshotDeclarationsByDocumentVersionIdsSql, declarationParameters));
+        var declarationCopyPlan = QueryPlanFixture.Explain(
+            connection, DeclarationMaintenanceStore.CopySurvivingDeclarationsSql(),
+            new Dictionary<string, object>
+            {
+                ["@fromSnapshotId"] = snapshotId,
+                ["@toSnapshotId"] = snapshotId,
+                ["@invalidatedDocumentVersionIds"] = documentVersionIdsJson
+            });
+        Assert.Contains(declarationCopyPlan, detail => detail.StartsWith("SEARCH sd_link USING", StringComparison.Ordinal));
+        Assert.Contains(declarationCopyPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal));
+        Assert.DoesNotContain(declarationCopyPlan, detail => detail.StartsWith("SCAN d ", StringComparison.Ordinal));
         AssertSearchesDeclarationsByDocumentVersion(QueryPlanFixture.Explain(
             connection, DeclarationMaintenanceStore.SymbolIdsByDocumentVersionIdsSql(), declarationParameters));
 

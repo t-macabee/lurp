@@ -49,48 +49,53 @@ internal sealed class SearchIndexMaintenance
             """;
         command.ExecuteNonQuery();
 
-        InsertSymbolRows(_connection, snapshotId);
+        InsertSymbolRows(_connection, snapshotId, null, transaction);
     }
 
-    /// <summary>Seeds the new snapshot's FTS rows from the previous snapshot; see <see cref="SqliteIndexStore.CopySearchIndexToSnapshot" />.</summary>
-    public void CopySearchIndexToSnapshot(string fromSnapshotId, string toSnapshotId)
+    internal void CopyUnchangedSourceFts(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId,
+        IReadOnlyCollection<string> changedDocumentPaths)
     {
-        using var transaction = _connection.BeginTransaction();
-        try
-        {
-            using var command = _connection.CreateCommand();
-            command.Transaction = transaction;
-
-            command.CommandText = """
-                INSERT INTO source_fts (document_path, content, snapshot_id, document_version_id)
-                SELECT document_path, content, @toSnapshotId, document_version_id
-                FROM source_fts
-                WHERE snapshot_id = @fromSnapshotId;
-                """;
-            command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-            command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-            command.ExecuteNonQuery();
-
-            command.CommandText = """
-                INSERT INTO symbol_fts (simple_name, name_tokens, container_tokens, fqn, doc_comment_id, kind,
-                                        kind_rank, is_test, symbol_id, snapshot_id)
-                SELECT simple_name, name_tokens, container_tokens, fqn, doc_comment_id, kind,
-                       kind_rank, is_test, symbol_id, @toSnapshotId
-                FROM symbol_fts
-                WHERE snapshot_id = @fromSnapshotId;
-                """;
-            command.ExecuteNonQuery();
-
-            transaction.Commit();
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO source_fts (document_path, content, snapshot_id, document_version_id)
+            SELECT document_path, content, @toSnapshotId, document_version_id
+            FROM source_fts
+            WHERE snapshot_id = @fromSnapshotId
+              AND document_path NOT IN (SELECT value FROM json_each(@changedDocumentPaths))
+            ORDER BY rowid;
+            """;
+        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@changedDocumentPaths", changedDocumentPaths);
+        command.ExecuteNonQuery();
     }
 
-    /// <summary>Incremental FTS refresh for one snapshot; see <see cref="SqliteIndexStore.BuildSearchIndex(string, HashSet{string}, HashSet{string})" />.</summary>
+    internal void CopySurvivingSymbolFts(SqliteTransaction transaction, string fromSnapshotId, string toSnapshotId,
+        IReadOnlyCollection<string> changedSymbolIds)
+    {
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO symbol_fts (simple_name, name_tokens, container_tokens, fqn, doc_comment_id, kind,
+                                    kind_rank, is_test, symbol_id, snapshot_id)
+            SELECT simple_name, name_tokens, container_tokens, fqn, doc_comment_id, kind,
+                   kind_rank, is_test, symbol_id, @toSnapshotId
+            FROM symbol_fts
+            WHERE snapshot_id = @fromSnapshotId
+              AND symbol_id NOT IN (SELECT value FROM json_each(@changedSymbolIds))
+              AND EXISTS (
+                  SELECT 1 FROM snapshot_symbols ss
+                  WHERE ss.snapshot_id = @toSnapshotId AND ss.symbol_id = symbol_fts.symbol_id
+              )
+            ORDER BY rowid;
+            """;
+        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
+        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
+        SqlIdList.Bind(command, "@changedSymbolIds", changedSymbolIds);
+        command.ExecuteNonQuery();
+    }
+
     public void BuildSearchIndex(string snapshotId, HashSet<string> changedDocumentPaths, HashSet<string> changedSymbolIds)
     {
         if (changedDocumentPaths.Count == 0 && changedSymbolIds.Count == 0)
@@ -102,34 +107,6 @@ internal sealed class SearchIndexMaintenance
             using var command = _connection.CreateCommand();
             command.Transaction = transaction;
 
-            // Delete FTS rows for changed documents/symbols (after copy-forward, only the stale ones)
-            if (changedDocumentPaths.Count > 0)
-            {
-                command.CommandText = """
-                    DELETE FROM source_fts
-                    WHERE snapshot_id = @snapshotId
-                      AND document_path IN (SELECT value FROM json_each(@documentPaths));
-                    """;
-                command.Parameters.AddWithValue("@snapshotId", snapshotId);
-                SqlIdList.Bind(command, "@documentPaths", changedDocumentPaths);
-                command.ExecuteNonQuery();
-                command.Parameters.Clear();
-            }
-
-            if (changedSymbolIds.Count > 0)
-            {
-                command.CommandText = """
-                    DELETE FROM symbol_fts
-                    WHERE snapshot_id = @snapshotId
-                      AND symbol_id IN (SELECT value FROM json_each(@symbolIds));
-                    """;
-                command.Parameters.AddWithValue("@snapshotId", snapshotId);
-                SqlIdList.Bind(command, "@symbolIds", changedSymbolIds);
-                command.ExecuteNonQuery();
-                command.Parameters.Clear();
-            }
-
-            // Re-insert only for changed documents
             if (changedDocumentPaths.Count > 0)
             {
                 command.CommandText = """
@@ -149,7 +126,7 @@ internal sealed class SearchIndexMaintenance
             }
 
             if (changedSymbolIds.Count > 0)
-                InsertSymbolRows(_connection, snapshotId, changedSymbolIds);
+                InsertSymbolRows(_connection, snapshotId, changedSymbolIds, transaction);
 
             transaction.Commit();
         }
@@ -160,11 +137,14 @@ internal sealed class SearchIndexMaintenance
         }
     }
 
-    internal static void InsertSymbolRows(SqliteConnection connection, string snapshotId, HashSet<string>? changedSymbolIds = null)
+    internal static void InsertSymbolRows(SqliteConnection connection, string snapshotId, HashSet<string>? changedSymbolIds = null,
+        SqliteTransaction? transaction = null)
     {
         var projects = ProjectFacts.Load(connection, snapshotId);
         var isTestByAssembly = new Dictionary<string, bool>(StringComparer.Ordinal);
         using var select = connection.CreateCommand();
+        if (transaction is not null)
+            select.Transaction = transaction;
         select.CommandText = """
             SELECT s.symbol_id, ss.fqn, s.doc_comment_id, s.kind, s.assembly_identity, ss.metadata_json
             FROM snapshot_symbols ss
@@ -179,6 +159,8 @@ internal sealed class SearchIndexMaintenance
         }
 
         using var insert = connection.CreateCommand();
+        if (transaction is not null)
+            insert.Transaction = transaction;
         insert.CommandText = """
             INSERT INTO symbol_fts (simple_name, name_tokens, container_tokens, fqn, doc_comment_id, kind,
                                     kind_rank, is_test, symbol_id, snapshot_id)

@@ -37,18 +37,31 @@ public sealed class MaintenanceQueryPlanTests : IntegrationTestBase
         Assert.Matches(@"^(SEARCH|SCAN) d ", symbolIdPlan[0]);
         Assert.DoesNotContain(symbolIdPlan, detail => detail.Contains("snapshot_symbols USING COVERING INDEX sqlite_autoindex_snapshot_symbols_1 (snapshot_id=?)", StringComparison.Ordinal));
 
-        var siteDeletePlan = QueryPlanFixture.Explain(
+        var siteCopyPlan = QueryPlanFixture.Explain(
             connection,
-            Lurp.Storage.EdgeOperationsStore.DeleteSitesByDocumentPathsSql,
-            new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@documentPaths"] = ListJson });
-        Assert.Contains(siteDeletePlan, detail => detail.Contains("idx_edge_sites_document", StringComparison.Ordinal));
-        Assert.DoesNotContain(siteDeletePlan, detail => detail.StartsWith("SCAN edge_sites", StringComparison.Ordinal));
+            EdgeOperationsStore.CopyCarriedEdgeSitesSql,
+            new Dictionary<string, object>
+            {
+                ["@fromSnapshotId"] = snapshotId,
+                ["@toSnapshotId"] = snapshotId,
+                ["@oldEdgeIds"] = "[1]",
+                ["@scopeDocumentPaths"] = ListJson
+            });
+        Assert.Contains(siteCopyPlan, detail =>
+            detail.StartsWith("SEARCH es USING", StringComparison.Ordinal) &&
+            detail.Contains("(edge_id=?)", StringComparison.Ordinal));
+        Assert.DoesNotContain(siteCopyPlan, detail => detail.StartsWith("SCAN es", StringComparison.Ordinal));
 
-        var edgeDeletePlan = QueryPlanFixture.Explain(
+        var edgeCopyPlan = QueryPlanFixture.Explain(
             connection,
-            Lurp.Storage.EdgeOperationsStore.DeleteAffectedEdgesWithoutSitesSql,
-            new Dictionary<string, object> { ["@edgeIds"] = "[1]" });
-        Assert.Contains(edgeDeletePlan, detail => detail.StartsWith("SEARCH edges USING INTEGER PRIMARY KEY", StringComparison.Ordinal));
+            EdgeOperationsStore.CopyCarriedEdgesSql,
+            new Dictionary<string, object>
+            {
+                ["@fromSnapshotId"] = snapshotId,
+                ["@toSnapshotId"] = snapshotId,
+                ["@oldEdgeIds"] = "[1]"
+            });
+        Assert.Contains(edgeCopyPlan, detail => detail.StartsWith("SEARCH e USING INTEGER PRIMARY KEY", StringComparison.Ordinal));
 
         _ = new EdgeOperationsStore(connection);
         var projectionPlan = QueryPlanFixture.Explain(connection, EdgeOperationsStore.ProjectEvidenceSql,
@@ -60,19 +73,27 @@ public sealed class MaintenanceQueryPlanTests : IntegrationTestBase
 
         var diagnosticsPlan = QueryPlanFixture.Explain(
             connection,
-            Lurp.Storage.DiagnosticStore.DeleteDiagnosticsByProjectNamesSql(),
-            new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@projectNames"] = ListJson });
-        Assert.DoesNotContain(diagnosticsPlan, detail => detail.Contains("idx_diagnostics_snapshot_id", StringComparison.Ordinal));
+            Lurp.Storage.DiagnosticStore.CopyUnaffectedDiagnosticsSql(),
+            new Dictionary<string, object>
+            {
+                ["@fromSnapshotId"] = snapshotId,
+                ["@toSnapshotId"] = snapshotId,
+                ["@affectedProjectNames"] = ListJson
+            });
+        Assert.Contains(diagnosticsPlan, detail => detail.Contains("idx_diagnostics_snapshot_id", StringComparison.Ordinal));
 
-        // The incremental fact retirement deletes by (snapshot_id, document_path) for every project.
-        // Without an index that leads with that pair, SQLite reads every row of the snapshot.
         var bindingPlan = QueryPlanFixture.Explain(
             connection,
-            Lurp.Storage.BindingIncompletenessStore.DeleteByDocumentPathsSql,
-            new Dictionary<string, object> { ["@snapshotId"] = snapshotId, ["@documentPaths"] = ListJson });
+            Lurp.Storage.BindingIncompletenessStore.CopyBindingIncompletenessExcludingDocumentsSql(),
+            new Dictionary<string, object>
+            {
+                ["@fromSnapshotId"] = snapshotId,
+                ["@toSnapshotId"] = snapshotId,
+                ["@scopeDocumentPaths"] = ListJson
+            });
         Assert.Contains(bindingPlan, detail =>
             detail.StartsWith("SEARCH binding_incompleteness USING", StringComparison.Ordinal) &&
-            detail.Contains("idx_binding_incompleteness_snapshot_document (snapshot_id=? AND document_path=?)", StringComparison.Ordinal));
+            detail.Contains("idx_binding_incompleteness_snapshot_document", StringComparison.Ordinal));
         Assert.DoesNotContain(bindingPlan, detail => detail.StartsWith("SCAN binding_incompleteness", StringComparison.Ordinal));
     }
 }
