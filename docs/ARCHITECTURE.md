@@ -259,10 +259,13 @@ for the refusal and migration rules.
 
 `ImpactReachability` answers "what can this change reach?". It runs a
 level-by-level BFS from the anchor's depth-zero seeds with visits keyed by
-`(symbol, access)`, so a property or event can be reached once per access mode
-without repeating a symbol's paths. The seeds are the anchor plus, for a
-downstream traversal, the members of a type anchor when `Declares` is excluded
-and the accessors of a property or event anchor. For each reached symbol it records the
+`(symbol, access, dispatch arrival)`, so a property or event can be reached once
+per access mode and a dispatch-only arrival stays distinct from an ordinary one
+without repeating a symbol's paths. The seeds are the anchor plus the members
+of a type anchor — upstream always, and downstream when `Declares` is excluded —
+and the accessors of a property or event anchor in both directions; a selected
+incoming `Declares` edge on the type itself still counts as an ordinary hop to
+its container. For each reached symbol it records the
 depth, one witness path, a shortest-path count (the number of shortest symbol routes;
 parallel edges between two symbols count once, saturating at `long.MaxValue`)
 and a frontier flag. Edges are sorted by neighbor ID, kind,
@@ -289,8 +292,11 @@ A capsule delivers each piece of source once: `affected_public_surfaces` holds r
 Trim order (first dropped to last dropped): incoming paths are bounded to their first three whole paths, then outgoing paths to their first three, then `semantic_causes` to ten, checking the fit after each bound and stopping at the first fit; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first, again checking the fit after each cap; then `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` (tail entries first), and discretionary `uncertainties` (tail entries first; a leading `location_gap` is never trimmed); then tier items drop one tail item at a time from the lowest-priority tier up; then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget). Dependent content is finalized before every fit check: constraints, warnings and verification suggestions are recomputed for the surviving scope when a cut changes membership, public-surface references are rebuilt from surviving holders, and the recovery reason is restamped and counted. When only mandatory framing, the recovery reason, an unresolved explanation and required gap evidence remain, the estimate reports that irreducible floor honestly instead of claiming the budget.
 
 Incoming and outgoing capsule paths use the default impact filter, which excludes
-`Declares`, `Contains` and `TestedBy`. The caller and test tiers share a walk from
-the anchor and its effective members; the hop kinds, dispatch hops, route sources
+`Declares`, `Contains` and `TestedBy`. The caller and test tiers share the same
+upstream walk from the anchor and its effective members. Framework entry points
+are ordinary hops in that walk: traversal continues past a `Handles` or
+`RoutesTo` source, and a dispatch source is coverage for test discovery, never
+a caller item itself. The hop kinds, dispatch hops, route sources
 and tier ordering are in
 [Paths, topology and tier order](CLI_REFERENCE.md#paths-topology-and-tier-order).
 An empty tier is checked for binding loss in the anchor documents for contracts,

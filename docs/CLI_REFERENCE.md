@@ -445,7 +445,7 @@ Also accepts the shared [read-command options](#read-command-options).
 
 Every response carries `symbols`: the reached symbols, each with its depth, `shortest_path_count`, a `frontier` flag and a deterministic `witness_path` from the anchor. `witness_path` is `{total_steps, hop_indexes}`: `hop_indexes` names the path's hops, first hop first, as indexes into the page's `hops` table. `hops` lists each hop of the page's witness paths once, keyed by source, target and edge kind, in order of first use. For each hop, `site_count` gives the total number of sites at the edge's highest provenance. `sites` lists up to the first 20 of those sites in source order. `groups` buckets those symbols by the first hop of their witness path, computed over *all* symbols before the page is cut. The first page carries at most 50 groups, and later pages carry none; `group_count_total` and `groups_truncated` describe the full set. Equal groups sort by the first-hop neighbor id: the target downstream, the source upstream. `semantic_causes` sits at the top level because it depends only on the anchor. `shortest_path_count` counts shortest symbol routes: parallel edges between two symbols (such as `Calls` and `StaticallyCalls` on a static call site) count once.
 
-When a downstream traversal excludes `Declares`, the members of a type anchor are additional starting points at depth zero. A property or event anchor always adds its accessors as depth-zero starting points, whatever the edge-kind set. A witness can start at one of those points. For property and event accesses, a witness can cross to an accessor body while keeping the recorded endpoints and source location of each edge.
+When an upstream traversal runs, the members of a type anchor are additional starting points at depth zero, whatever the edge-kind set — even when `Declares` is selected; the type's own incoming `Declares` edge then still counts as an ordinary hop to its container. When a downstream traversal excludes `Declares`, the members of a type anchor are likewise depth-zero starting points. A property or event anchor always adds its accessors as depth-zero starting points in both directions, whatever the edge-kind set. A witness can start at one of those points. For property and event accesses, a witness can cross to an accessor body while keeping the recorded endpoints and source location of each edge.
 
 Top-level fields: `snapshot_id`, `freshness`, `symbol_id`, `direction`, `max_depth`, `symbol_count_total` (reached symbols on all pages; the anchor is not included), `frontier_count` (reached symbols at `--max-depth` that have followable edges beyond their witness path), `offset`, `group_count_total`, `groups_truncated`, `groups`, `semantic_causes`, `semantic_causes_truncated`, `truncated` (`null`, or `{reason,returned,total,remaining,cursor}` with `reason` `limit` or `size`), `hops` and `symbols`. Symbols come in depth order, then symbol ID, and the cursor pages over that order. A cursor from a 1.x or 4.1.0 build is rejected.
 
@@ -496,7 +496,7 @@ The top-level JSON records `snapshot_id`, `tool_version`, and `output_schema_ver
 
 `incoming_paths` and `outgoing_paths` hold **witness paths**, not every simple path. Lurp keeps a deterministic witness for each symbol reached within `--max-hops`. A property or event can be expanded through different accessors when the traversal reaches it through different access modes. A capsule emits the witness path of each reached symbol that no other emitted path passes through, so no emitted path is a prefix of another. A path that ends at `--max-hops` with followable edges beyond it carries `truncated: true` and `truncation_reason: "max depth reached"`. For each hop, `site_count` gives the total number of sites at the edge's highest provenance. `sites` lists up to the first 20 of those sites in source order. Over the budget, incoming paths are bounded to the first three whole paths first, then outgoing paths likewise, checking the fit after each bound and stopping at the first fit; a bound that fits leaves the other direction's paths untouched. A bounded direction drops the rest (`summarized`). It never cuts a path.
 
-Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. Outgoing paths start from the anchor and, for a type, property or event, its depth-zero members or accessors.
+Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. Outgoing paths start from the anchor and, for a type, property or event, its depth-zero members or accessors. Incoming paths start from the same depth-zero points, so a type anchor's incoming paths include its members' callers.
 
 `topology.current` reports the reach before the budget trim: `incoming_symbol_count` and `outgoing_symbol_count` (reached symbols), `incoming_witness_path_count` and `outgoing_witness_path_count` (witness paths), and `total_hop_count` (hops over those witness paths). `--output=summary` prints the trimmed counts as `incoming_witness_paths` / `outgoing_witness_paths`.
 
@@ -504,8 +504,11 @@ Both path directions use the default impact filter, which excludes `Declares`, `
 
 `direct_callers` contains callers and framework entry points (`RoutesTo`, `Handles`) at depth one.
 `second_degree_context` contains callers from depth two through `--max-hops`.
-Calls, constructions, method-group references, reads and writes count at each hop, and a
-framework entry point is kept at every hop it is found.
+Calls, constructions, method-group references, reads and writes count at each hop. Framework
+entry points are hops like any other: traversal continues past a `Handles` or `RoutesTo`
+source, so the code that constructs the handled request and the route that reaches the
+action appear at their own depths, and dispatch evidence stays on the route through
+those later hops.
 A `RoutesTo` source is a Route item: it has no source text or declaration location, and its
 `route://` id is not a stored symbol, so `--symbol=` rejects it. A route ID can contain `?` for a part that Lurp cannot read.
 Access through an interface or virtual method, property or event adds a dispatch

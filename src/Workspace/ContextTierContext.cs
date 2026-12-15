@@ -43,7 +43,9 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     // are synthesized and member multiplicity is preserved.
     internal IReadOnlyList<string> EffectiveSymbolIds => field ??= ComputeEffectiveSymbolIds();
 
-    internal ContextUpstreamWalk Upstream => field ??= new ContextUpstreamWalk(this);
+    internal ContextUpstreamProjection Upstream => field ??= new ContextUpstreamProjection(this);
+
+    internal TraversalGraph TraversalGraph => field ??= new TraversalGraph(this);
 
     internal List<EdgeRecord> GetIncomingEdges(string id)
     {
@@ -328,25 +330,8 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         return false;
     }
 
-    private List<string> ComputeEffectiveSymbolIds()
-    {
-        var ids = new List<string> { SymbolId.Value };
-        IEnumerable<string> members;
-        if (SymbolId.IsType)
-            members = GetOutgoingEdges(SymbolId.Value)
-                .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
-                .Select(edge => edge.TargetSymbolId);
-        else if (SymbolId.DocCommentId is [('P' or 'E'), ':', ..])
-            members = GetAccessors(SymbolId.Value).Select(accessor => accessor.SymbolId);
-        else
-            return ids;
-
-        ids.AddRange(members
-            .Where(id => id != SymbolId.Value)
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal));
-        return ids;
-    }
+    private List<string> ComputeEffectiveSymbolIds() =>
+        SeedResolver.ResolveSeeds(TraversalGraph, SymbolId.Value, ImpactDirection.Upstream, null, CancellationToken).ToList();
 
     internal CapsuleItem? BuildCapsuleItem(string symbolId, string edgeKind, string provenance, string? inclusionReason = null,
         string? relationship = null, bool? direct = null)

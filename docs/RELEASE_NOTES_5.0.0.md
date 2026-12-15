@@ -13,7 +13,9 @@ that no longer follows stored edge order. Capsule content has one shared
 character cost, source cuts keep text intact, and budget enforcement stops
 at the first cut that fits. Verification suggestions group by test project,
 capsule warnings are bounded inside the budget reserve, and a public
-surface cut by the budget is recorded as `budget_exhausted`, not as empty.
+surface cut by the budget is recorded as `budget_exhausted`, not as empty. Upstream
+impact from a type now starts from its members, and the caller tiers now continue
+through framework handler and route edges instead of stopping at them.
 
 MCP and storage limit what a call returns and reuse work across calls:
 combined search now says when it cut results, read tools accept a
@@ -40,6 +42,22 @@ re-extracts once and the corrected rows appear on the new snapshot.
 Install 5.0.0. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
 
 ## Changes
+
+### Upstream impact from a type starts from its members, and caller tiers continue through framework entry points
+
+Impact and the capsule caller tiers now share one traversal. An upstream search
+from a type anchor starts from the type's members as well as the type, so the
+members' callers are reached at depth one; with `Declares` selected, the type's
+incoming `Declares` edge still counts as an ordinary hop to its container. A
+property or event anchor likewise starts from its accessors in both directions.
+In the caller tiers, `Handles` and `RoutesTo` edges now cost one hop and
+traversal continues past them: the action that constructs a handled request and
+the route that reaches it appear at their own depths, and a route through a
+dispatch hop keeps its indirect evidence through those later hops. A dispatch
+source itself stays out of the caller lists but still counts as coverage for
+`relevant_tests`. Start paging fresh after upgrading: corrected membership can
+move symbols across pages, so an older cursor offset can refer to different
+members.
 
 ### Identical input now produces identical stored diagnostic rows
 
