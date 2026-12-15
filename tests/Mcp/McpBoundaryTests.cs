@@ -734,9 +734,11 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         Assert.NotSame(before, CaptureSync(session));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DatabaseDeletion_FailsNextRead_AndRecoveryUsesAFreshStore()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Windows refuses to delete a database file an open session holds.");
+
         await IndexAsync();
         await using var session = CreateSession();
         var search = new SearchTool(session);

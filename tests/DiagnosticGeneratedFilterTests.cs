@@ -252,7 +252,7 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
             continuedEmpty.GetProperty("diagnostics").GetRawText());
     }
 
-    private string SeedMatrix()
+    private (string BadPath, string WindowsPlainPath) SeedMatrix()
     {
         using var conn = TestDatabase.Open(_dbPath);
         InsertDoc(conn, "src/Linked.cs", "public class Linked { }\n", "doc-linked", "ver-linked-a", isGenerated: false);
@@ -264,6 +264,12 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         var outsidePath = Path.Combine(outsideDir, "Out.cs");
         var outsideGenPath = Path.Combine(outsideDir, "ModelSnapshot.cs");
         var badPath = Path.Combine(_gitRoot, "src", "Bad\0.cs");
+        var windowsPlainPath = OperatingSystem.IsWindows()
+            ? Path.GetPathRoot(_gitRoot) + @"repo\src\Win.cs"
+            : @"C:\repo\src\Win.cs";
+        var windowsGeneratedPath = OperatingSystem.IsWindows()
+            ? Path.GetPathRoot(_gitRoot) + @"repo\src\Win.g.cs"
+            : @"C:\repo\src\Win.g.cs";
 
         InsertDiagEx(conn, Path.Combine(_gitRoot, "src", "A.cs"), "Hidden", "CS0168", "m01-hidden-linked");
         InsertDiagEx(conn, "src/Linked.cs", "Warning", "CS0168", "m02-relative-linked");
@@ -272,15 +278,15 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         InsertDiagEx(conn, Path.Combine(_gitRoot, "src", "Linked.cs"), "Warning", "CS0168", "m05-absolute-linked");
         InsertDiagEx(conn, outsidePath, "Warning", "CS0168", "m06-absolute-outside");
         InsertDiagEx(conn, outsideGenPath, "Warning", "CS0168", "m07-outside-generated-name");
-        InsertDiagEx(conn, @"C:\repo\src\Win.cs", "Warning", "CS0168", "m08-windows-plain");
-        InsertDiagEx(conn, @"C:\repo\src\Win.g.cs", "Warning", "CS0168", "m09-windows-generated");
+        InsertDiagEx(conn, windowsPlainPath, "Warning", "CS0168", "m08-windows-plain");
+        InsertDiagEx(conn, windowsGeneratedPath, "Warning", "CS0168", "m09-windows-generated");
         InsertDiagEx(conn, "src/Dup.cs", "Warning", "CS0168", "m10-dup-any-generated");
         InsertDiagEx(conn, "src/obj/Thing.cs", "Warning", "CS0168", "m11-relative-build-output");
         InsertDiagEx(conn, Path.Combine(_gitRoot, "src", "Dup.cs"), "Warning", "CS0168", "m12-absolute-dup-generated");
         InsertDiagEx(conn, "src/Linked.cs", "Error", "CS7777", "m13-other-project", project: "Other");
         InsertDiagEx(conn, "", "Warning", "CS0168", "m14-empty-path");
         InsertDiagEx(conn, badPath, "Warning", "CS0168", "m15-failed-conversion");
-        return badPath;
+        return (badPath, windowsPlainPath);
     }
 
     private static List<string> Messages(DiagnosticsPage page) =>
@@ -289,7 +295,10 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
     [Fact]
     public void PagedDiagnostics_MatrixPreservesOrderTotalsAndMembership()
     {
-        var badPath = SeedMatrix();
+        var (badPath, windowsPlainPath) = SeedMatrix();
+        var expectedWindowsPlainNormalized = OperatingSystem.IsWindows()
+            ? Path.GetRelativePath(_gitRoot, windowsPlainPath).Replace('\\', '/')
+            : windowsPlainPath;
 
         string[] expectedDefault =
             ["diag in A", "diag in Gone", "m02-relative-linked", "m04-pathless", "m05-absolute-linked",
@@ -369,7 +378,7 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         Assert.False(byMessage["m14-empty-path"].InSnapshot);
         Assert.Equal(badPath, byMessage["m15-failed-conversion"].NormalizedDocumentPath);
         Assert.False(byMessage["m15-failed-conversion"].InSnapshot);
-        Assert.Equal(@"C:\repo\src\Win.cs", byMessage["m08-windows-plain"].NormalizedDocumentPath);
+        Assert.Equal(expectedWindowsPlainNormalized, byMessage["m08-windows-plain"].NormalizedDocumentPath);
         Assert.False(byMessage["m08-windows-plain"].InSnapshot);
         Assert.True(byMessage["m02-relative-linked"].InSnapshot);
         Assert.Equal("src/Linked.cs", byMessage["m02-relative-linked"].NormalizedDocumentPath);
@@ -390,7 +399,7 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         Assert.All(documentPage.Items, item => Assert.True(item.InSnapshot));
 
         var windowsDocumentPage = _store.GetDiagnosticsPage(
-            SnapshotId, projectName: null, documentPath: @"C:\repo\src\Win.cs", severity: null,
+            SnapshotId, projectName: null, documentPath: expectedWindowsPlainNormalized, severity: null,
             excludeHidden: true, id: null, limit: 50, cursor: null, includeGenerated: false);
         Assert.Equal(["m08-windows-plain"], Messages(windowsDocumentPage));
 
