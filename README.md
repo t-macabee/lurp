@@ -189,7 +189,7 @@ Measured on 2026-12-08 with Lurp 4.4.1 (Release build from `a6859c9` with the 4.
 ## Status & roadmap
 
 Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
-[Documentation & license](#documentation--license). The draft 4.4.2 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
+[Documentation & license](#documentation--license). The draft 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
 that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
@@ -209,7 +209,7 @@ Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explic
 
 ### Release notes
 
-- [RELEASE_NOTES_4.4.2.md](docs/RELEASE_NOTES_4.4.2.md) (draft)
+- [RELEASE_NOTES_5.0.0.md](docs/RELEASE_NOTES_5.0.0.md) (draft)
 - [RELEASE_NOTES_4.4.1.md](docs/RELEASE_NOTES_4.4.1.md): a capsule tier cut to a prefix stays `budget_exhausted` when its item source is also cut, the per-item source cap includes the truncation marker, and the CLI reference states the order of each capsule tier; no index run is needed.
 - [RELEASE_NOTES_4.4.0.md](docs/RELEASE_NOTES_4.4.0.md): bounded pages for impact and context tiers, an impact hop table, capsule source shown once, compact MCP tool text, no orphan edges after a full index, new query indexes, faster incremental indexes and a smaller package (CLI/MCP contract 11). Run an index after the upgrade: an incremental index is enough.
 - [RELEASE_NOTES_4.3.0.md](docs/RELEASE_NOTES_4.3.0.md): Razor and MSBuild-written generated code indexed, serializer-bound members and declared constructor activation in dead-candidates, Minimal API group prefixes from extension blocks, MVC action scope, `TestedBy` through `WebApplicationFactory` and shared test setup, and a null `navigate` target in the CLI (CLI/MCP contract 10). Run one full index after the upgrade.

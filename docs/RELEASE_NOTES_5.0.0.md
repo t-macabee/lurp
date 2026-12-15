@@ -1,6 +1,6 @@
-# Lurp 4.4.2 (draft)
+# Lurp 5.0.0 (draft)
 
-4.4.2 corrects capsule assembly, MCP and storage behavior, and extraction.
+5.0.0 corrects capsule assembly, MCP and storage behavior, and extraction.
 The database schema (59), the CLI/MCP contract (11) and the output schema
 (9) do not change.
 
@@ -37,7 +37,7 @@ re-extracts once and the corrected rows appear on the new snapshot.
 
 ## Upgrade
 
-Install 4.4.2. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
+Install 5.0.0. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
 
 ## Changes
 
@@ -716,9 +716,9 @@ alone.
 
 ## Versions
 
-| Component | 4.4.1 | 4.4.2 |
+| Component | 4.4.1 | 5.0.0 |
 | --- | --- | --- |
-| Tool | 4.4.1 | 4.4.2 |
+| Tool | 4.4.1 | 5.0.0 |
 | Database schema | v59 | v59 |
 | Extractor | 1.16.0 | 1.17.0 |
 | CLI/MCP contract | v11 | v11 |
