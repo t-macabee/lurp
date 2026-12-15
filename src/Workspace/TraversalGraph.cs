@@ -8,6 +8,7 @@ internal sealed class TraversalGraph
     private readonly Func<string, List<(string SymbolId, string AccessorKind)>> _accessors;
     private readonly Func<string, JsonElement?> _metadata;
     private readonly Dictionary<(ImpactDirection Direction, string SymbolId), List<EdgeRecord>> _edgeCache = [];
+    private readonly Dictionary<string, JsonElement?> _metadataCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>>? _accessorCache;
     private readonly Dictionary<string, bool> _generatedOnly = new(StringComparer.Ordinal);
     private readonly IDeclarationStore? _declarations;
@@ -70,7 +71,8 @@ internal sealed class TraversalGraph
         return edges;
     }
 
-    internal void PrepareLevel(IEnumerable<string> parentIds, ImpactDirection direction, CancellationToken token)
+    internal void PrepareLevel(IEnumerable<(string SymbolId, MemberAccess Access)> parents,
+        ImpactDirection direction, CancellationToken token)
     {
         if (IncludeGenerated)
             return;
@@ -90,17 +92,36 @@ internal sealed class TraversalGraph
                 visibleIds.Add(NeighborOf(edge, direction));
         }
 
-        foreach (var parentId in parentIds.Distinct(StringComparer.Ordinal))
+        var accessById = new Dictionary<string, MemberAccess>(StringComparer.Ordinal);
+        var parentOrder = new List<string>();
+        foreach (var (symbolId, access) in parents)
+        {
+            if (!accessById.TryGetValue(symbolId, out var existing))
+            {
+                parentOrder.Add(symbolId);
+                accessById[symbolId] = access;
+            }
+            else
+            {
+                accessById[symbolId] = existing | access;
+            }
+        }
+
+        foreach (var parentId in parentOrder)
         {
             Raw(parentId);
             if (direction == ImpactDirection.Downstream)
             {
                 if (SymbolId.DocCommentIdOf(parentId) is not [('P' or 'E'), ':', ..])
                     continue;
-                foreach (var (accessorId, _) in GetAccessors(parentId, token))
+                var access = accessById[parentId];
+                if (access == MemberAccess.None)
+                    continue;
+                foreach (var (accessorId, role) in GetAccessors(parentId, token))
                 {
                     visibleIds.Add(accessorId);
-                    Raw(accessorId);
+                    if (MatchingAccess(access, role) != MemberAccess.None)
+                        Raw(accessorId);
                 }
             }
             else if (GetAccessorInfo(parentId, token) is { } accessor)
@@ -137,7 +158,6 @@ internal sealed class TraversalGraph
         EnsureGeneratedOnly([symbolId], token);
         return _generatedOnly[symbolId];
     }
-
 
     private void EnsureGeneratedOnly(IEnumerable<string> symbolIds, CancellationToken token)
     {
@@ -245,7 +265,7 @@ internal sealed class TraversalGraph
         if (!HasDeclarations || SymbolId.DocCommentIdOf(symbolId) is not ['M', ':', ..])
             return null;
 
-        var metadata = _metadata(symbolId);
+        var metadata = GetMetadata(symbolId);
         var role = SymbolMetadata.GetString(metadata, SymbolMetadataKeys.AccessorKind);
         var associatedDocId = SymbolMetadata.GetString(metadata, SymbolMetadataKeys.AssociatedSymbol);
         if (role == null || associatedDocId == null || !SymbolId.TryParse(symbolId, out var parsed))
@@ -263,7 +283,14 @@ internal sealed class TraversalGraph
 
         return source.DocCommentId == accessor.AssociatedDocId ||
                (source.DocCommentId is ['M', ':', ..] &&
-                SymbolMetadata.GetString(_metadata(sourceId), SymbolMetadataKeys.AssociatedSymbol) == accessor.AssociatedDocId);
+                SymbolMetadata.GetString(GetMetadata(sourceId), SymbolMetadataKeys.AssociatedSymbol) == accessor.AssociatedDocId);
+    }
+
+    private JsonElement? GetMetadata(string symbolId)
+    {
+        if (!_metadataCache.TryGetValue(symbolId, out var metadata))
+            _metadataCache[symbolId] = metadata = _metadata(symbolId);
+        return metadata;
     }
 
     internal bool IsFamilySource(string sourceId, string associatedId, CancellationToken token) =>

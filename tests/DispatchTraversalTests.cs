@@ -427,6 +427,10 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         Assert.DoesNotContain("CallAlternatives.Count", callees, StringComparison.Ordinal);
         Assert.DoesNotContain("ReadSupplied", callees, StringComparison.Ordinal);
         Assert.DoesNotContain("WriteSupplied", callees, StringComparison.Ordinal);
+        Assert.DoesNotContain("FindSupportExpansion", walk, StringComparison.Ordinal);
+        var legalExpansionsCount = walk.Split("LegalExpansions(", StringSplitOptions.None).Length - 1;
+        Assert.True(legalExpansionsCount <= 3,
+            $"Expected at most 3 occurrences of LegalExpansions(, found {legalExpansionsCount}.");
     }
 
     [Fact]
@@ -883,6 +887,57 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         var upstreamProved = Trace(ChainEdges(Provenance.CompilerProved, Provenance.Possible), chainDeclarations,
             leafV, ImpactDirection.Upstream, 4, defaultKinds);
         Assert.DoesNotContain(upstreamProved.Symbols, symbol => symbol.SymbolId == chainCaller);
+    }
+
+    [Fact]
+    public void SupportEdgePerImplementation()
+    {
+        var baseType = Id("T:Ns.Base");
+        var midType = Id("T:Ns.Mid");
+        var otherType = Id("T:Ns.Other");
+        var mid2Type = Id("T:Ns.Mid2");
+        var baseV = Id("M:Ns.Base.V");
+        var midV = Id("M:Ns.Mid.V");
+        var mid2V = Id("M:Ns.Mid2.V");
+        var baseP = Id("P:Ns.Base.P");
+        var midP = Id("P:Ns.Mid.P");
+        var x = Id("M:Ns.X.Run");
+        var declarations = Decls(baseType, midType, otherType, mid2Type, baseV, midV, mid2V, baseP, midP, x);
+        var defaultKinds = ImpactReachability.DefaultTraversalKinds;
+        var edges = new List<EdgeRecord>
+        {
+            E(baseType, baseV, nameof(EdgeKind.Declares)),
+            E(midType, midV, nameof(EdgeKind.Declares)),
+            E(baseType, baseP, nameof(EdgeKind.Declares)),
+            E(midType, midP, nameof(EdgeKind.Declares)),
+            E(midType, baseType, nameof(EdgeKind.Inherits)),
+            E(otherType, baseType, nameof(EdgeKind.Inherits)),
+            E(baseV, midV, nameof(EdgeKind.MayDispatchTo)),
+            E(baseP, midP, nameof(EdgeKind.MayDispatchTo)),
+            E(mid2Type, mid2V, nameof(EdgeKind.Declares)),
+            E(mid2Type, baseType, nameof(EdgeKind.Inherits)),
+            E(baseV, mid2V, nameof(EdgeKind.MayDispatchTo)),
+            E(x, baseV, nameof(EdgeKind.Calls), receiver: Constraints([midType])),
+            E(x, baseV, nameof(EdgeKind.StaticallyCalls)),
+            E(x, baseV, nameof(EdgeKind.MethodGroupRef))
+        };
+
+        foreach (var ordered in new[] { edges, edges.AsEnumerable().Reverse().ToList() })
+        {
+            var downstream = Trace(ordered, declarations, x, ImpactDirection.Downstream, 3, defaultKinds);
+            Assert.Equal(1, Depth(downstream, baseV));
+            Assert.Equal(1L, Count(downstream, baseV));
+            Assert.Equal(2, Depth(downstream, midV));
+            Assert.Equal(1L, Count(downstream, midV));
+            Assert.Equal(
+                [$"{x}-Calls->{baseV}", $"{baseV}-MayDispatchTo->{midV}"],
+                Hops(downstream, midV));
+            Assert.Equal(2, Depth(downstream, mid2V));
+            Assert.Equal(1L, Count(downstream, mid2V));
+            Assert.Equal(
+                [$"{x}-MethodGroupRef->{baseV}", $"{baseV}-MayDispatchTo->{mid2V}"],
+                Hops(downstream, mid2V));
+        }
     }
 
     [Fact]

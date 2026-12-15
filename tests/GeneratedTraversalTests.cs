@@ -750,6 +750,150 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
         }
     }
 
+    [Fact]
+    public void MetadataReadOncePerSymbol()
+    {
+        var a = Id("M:Ns.A.Run");
+        var p1 = Id("M:Ns.P1.Run");
+        var p2 = Id("M:Ns.P2.Run");
+        var p3 = Id("M:Ns.P3.Run");
+        var q1 = Id("M:Ns.Q1.Run");
+        var q2 = Id("M:Ns.Q2.Run");
+        var q3 = Id("M:Ns.Q3.Run");
+        var r1 = Id("M:Ns.R1.Run");
+        var r2 = Id("M:Ns.R2.Run");
+        var r3 = Id("M:Ns.R3.Run");
+        var declarations = Decls(a, p1, p2, p3, q1, q2, q3, r1, r2, r3);
+        var edges = new List<EdgeRecord>
+        {
+            E(p1, a, nameof(EdgeKind.Calls)),
+            E(p2, a, nameof(EdgeKind.Calls)),
+            E(p3, a, nameof(EdgeKind.Calls)),
+            E(q1, p1, nameof(EdgeKind.Calls)),
+            E(q2, p2, nameof(EdgeKind.Calls)),
+            E(q3, p3, nameof(EdgeKind.Calls)),
+            E(r1, q1, nameof(EdgeKind.Calls)),
+            E(r2, q2, nameof(EdgeKind.Calls)),
+            E(r3, q3, nameof(EdgeKind.Calls))
+        };
+        var expectedSymbols = new[]
+        {
+            (p1, 1), (p2, 1), (p3, 1), (q1, 2), (q2, 2), (q3, 2)
+        }.OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray();
+        var expectedReadIds = new[] { a, p1, p2, p3, q1, q2, q3 }
+            .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+
+        foreach (var includeGenerated in new[] { false, true })
+        {
+            foreach (var reversed in new[] { false, true })
+            {
+                var ordered = reversed ? edges.AsEnumerable().Reverse().ToList() : edges;
+                var counting = new CountingDeclarationStore(declarations);
+                var trace = new ImpactReachability(new FakeCapsuleEdgeStore(ordered), "snap", counting, includeGenerated)
+                    .Trace(a, ImpactDirection.Upstream, 2, ImpactReachability.DefaultTraversalKinds);
+                var actualSymbols = trace.Symbols.Select(symbol => (symbol.SymbolId, symbol.Depth))
+                    .OrderBy(pair => pair.SymbolId, StringComparer.Ordinal).ToArray();
+                Assert.Equal(expectedSymbols, actualSymbols);
+                Assert.Equal(expectedReadIds,
+                    counting.SymbolInfoReads.Keys.OrderBy(id => id, StringComparer.Ordinal).ToArray());
+                Assert.All(expectedReadIds, id => Assert.Equal(1, counting.SymbolInfoReads[id]));
+                Assert.Equal(expectedReadIds.Length, counting.SymbolInfoReads.Values.Sum());
+            }
+        }
+    }
+
+    [Fact]
+    public void AccessorPreparationFollowsAccess()
+    {
+        var property = Id("P:Ns.Holder.Value");
+        var getter = Id("M:Ns.Holder.Value.get");
+        var setter = Id("M:Ns.Holder.Value.set");
+        var x = Id("M:Ns.X.Run");
+        var declarations = Decls(property, getter, setter, x);
+        declarations.Add(getter, getter, IndexedSymbolKind.Method, null,
+            """{"accessor_kind":"get","associated_symbol":"P:Ns.Holder.Value"}""");
+        declarations.Add(setter, setter, IndexedSymbolKind.Method, null,
+            """{"accessor_kind":"set","associated_symbol":"P:Ns.Holder.Value"}""");
+        declarations.SetAccessors(property, [(getter, "get"), (setter, "set")]);
+        var cases = new[]
+        {
+            ("Read", new[] { nameof(EdgeKind.Reads) }, new[] { x, property, getter }),
+            ("Write", new[] { nameof(EdgeKind.Writes) }, new[] { x, property, setter }),
+            ("Both", new[] { nameof(EdgeKind.Reads), nameof(EdgeKind.Writes) }, new[] { x, property, getter, setter })
+        };
+
+        foreach (var includeGenerated in new[] { false, true })
+        {
+            foreach (var testCase in cases)
+            {
+                var edges = testCase.Item2.Select(kind => E(x, property, kind)).ToList();
+                foreach (var reversed in new[] { false, true })
+                {
+                    var ordered = reversed ? edges.AsEnumerable().Reverse().ToList() : edges;
+                    var (probedEdges, probe) = Probe(new FakeCapsuleEdgeStore(ordered));
+                    _ = new ImpactReachability(probedEdges, "snap", declarations, includeGenerated)
+                        .Trace(x, ImpactDirection.Downstream, 2, ImpactReachability.DefaultTraversalKinds);
+                    var actual = probe.Log
+                        .Where(entry => entry.Operation == nameof(IEdgeStore.GetOutgoingEdges))
+                        .Select(entry => entry.SymbolId)
+                        .Distinct(StringComparer.Ordinal)
+                        .OrderBy(id => id, StringComparer.Ordinal)
+                        .ToArray();
+                    var expected = testCase.Item3.OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                    Assert.Equal(expected, actual);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void FrontierLookupOncePerTrace()
+    {
+        var a = Id("M:Ns.A.Run");
+        var p1 = Id("M:Ns.P1.Run");
+        var p2 = Id("M:Ns.P2.Run");
+        var p3 = Id("M:Ns.P3.Run");
+        var q1 = Id("M:Ns.Q1.Run");
+        var q2 = Id("M:Ns.Q2.Run");
+        var q3 = Id("M:Ns.Q3.Run");
+        var r1 = Id("M:Ns.R1.Run");
+        var r2 = Id("M:Ns.R2.Run");
+        var r3 = Id("M:Ns.R3.Run");
+        var declarations = Decls(a, p1, p2, p3, q1, q2, q3, r1, r2, r3);
+        var edges = new List<EdgeRecord>
+        {
+            E(p1, a, nameof(EdgeKind.Calls)),
+            E(p2, a, nameof(EdgeKind.Calls)),
+            E(p3, a, nameof(EdgeKind.Calls)),
+            E(q1, p1, nameof(EdgeKind.Calls)),
+            E(q2, p2, nameof(EdgeKind.Calls)),
+            E(q3, p3, nameof(EdgeKind.Calls)),
+            E(r1, q1, nameof(EdgeKind.Calls)),
+            E(r2, q2, nameof(EdgeKind.Calls)),
+            E(r3, q3, nameof(EdgeKind.Calls))
+        };
+        var expectedSymbols = new[]
+        {
+            (p1, 1, false), (p2, 1, false), (p3, 1, false),
+            (q1, 2, true), (q2, 2, true), (q3, 2, true)
+        }.OrderBy(item => item.Item1, StringComparer.Ordinal).ToArray();
+
+        foreach (var includeGenerated in new[] { false, true })
+        {
+            foreach (var reversed in new[] { false, true })
+            {
+                var ordered = reversed ? edges.AsEnumerable().Reverse().ToList() : edges;
+                var counting = new CountingDeclarationStore(declarations);
+                var trace = new ImpactReachability(new FakeCapsuleEdgeStore(ordered), "snap", counting, includeGenerated)
+                    .Trace(a, ImpactDirection.Upstream, 2, ImpactReachability.DefaultTraversalKinds);
+                var actualSymbols = trace.Symbols.Select(symbol => (symbol.SymbolId, symbol.Depth, symbol.IsFrontier))
+                    .OrderBy(item => item.Item1, StringComparer.Ordinal).ToArray();
+                Assert.Equal(expectedSymbols, actualSymbols);
+                Assert.Equal(includeGenerated ? 0 : 3, counting.GeneratedOnlyCalls);
+            }
+        }
+    }
+
     private static (IEdgeStore Edges, ContextCancellationTests.EdgeReadProbe Probe) Probe(IEdgeStore target)
     {
         var edges = DispatchProxy.Create<IEdgeStore, ContextCancellationTests.EdgeReadProbe>();
@@ -762,6 +906,8 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
     {
         public int GeneratedOnlyCalls { get; private set; }
 
+        public Dictionary<string, int> SymbolInfoReads { get; } = new(StringComparer.Ordinal);
+
         public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds)
         {
             GeneratedOnlyCalls++;
@@ -771,8 +917,11 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
         public void SaveDeclarations(string snapshotId, IEnumerable<SymbolDeclaration> declarations) =>
             inner.SaveDeclarations(snapshotId, declarations);
 
-        public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId) =>
-            inner.GetSymbolInfo(symbolId, snapshotId);
+        public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId)
+        {
+            SymbolInfoReads[symbolId] = SymbolInfoReads.GetValueOrDefault(symbolId) + 1;
+            return inner.GetSymbolInfo(symbolId, snapshotId);
+        }
 
         public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
             inner.GetAccessorsForSymbol(snapshotId, associatedSymbolId);

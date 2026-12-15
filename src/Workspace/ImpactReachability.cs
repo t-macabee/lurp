@@ -54,6 +54,8 @@ public sealed class ImpactReachability
         var walk = new ReachabilityWalk(_graph, symbolId, direction, allowedEdgeKinds, allowedProvenance,
             ReachabilityWalk.Policy.Impact, cancellationToken);
         walk.AdvanceTo(maxDepth);
+        if (maxDepth > 0 && walk.CompletedDepth == maxDepth && walk.LastLevel.Count > 0)
+            walk.PrepareLastLevel();
 
         var symbols = new List<ImpactReachedSymbol>();
         var witnesses = new Dictionary<string, ReachabilityWalk.State>(StringComparer.Ordinal);
