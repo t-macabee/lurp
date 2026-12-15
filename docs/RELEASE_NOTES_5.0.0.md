@@ -641,6 +641,30 @@ source/path pairs and removes the two branch-level `DISTINCT` modifiers, so
 SQLite performs no extra temp B-tree distinct work while returning the same
 rows and keeping the indexed target and site lookups.
 
+### Incremental indexing verification uses a pinned archive and matched full builds
+
+The eNoteV2 eleven-cycle verification script now separates correctness from
+timing. Correctness mode keeps its checkout checks, fails closed when a
+cleanliness check fails, rejects a missing or ambiguous first edit target
+without creating a file, and validates every edit against the pre-edit file
+inventory and bytes. Timing mode takes the downloaded pinned archive, checks
+its PAX commit comment, sole root name and content digest bound to the pin
+before restore, and rejects `R1_ALLOW_UNPINNED=1` and directory inputs. It
+builds one initial full index, freezes the closed seed, records ten pre-edit
+hashes for eight pair copies and one reserved observer copy per history, and
+runs four matched incremental/full pairs in alternating order on separate
+pre-edit copies. It measures only the index process with one monotonic clock,
+rejects unrestored projects, reuse, skipped work, unexpected strategies,
+missing timing rows and incomplete output, reads the actual strategy from the
+completed snapshot, and records closed database bytes and free pages. Each
+cycle checks the live pair 1 incremental result against a fresh empty full
+build; other timed results are validated separately and the live result alone
+is carried to the next cycle. Later optimized and final phases replay each
+cycle from the frozen baseline seeds without feeding replay results into the
+live chain, and run one observer on the reserved copy with `R1_SCOPE_FILE` set
+only for that child. The schema, extractor, CLI/MCP contract and output schema
+stay at v59, v1.17.0, v11 and v9.
+
 ### `nameof` records the complete overload group
 
 A `nameof` argument that names an overloaded member has no single symbol.
