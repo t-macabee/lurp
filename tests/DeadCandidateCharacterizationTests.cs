@@ -774,10 +774,10 @@ internal static class Entry { internal static void Go() => new Holder().Run(); }
             Assert.Equal(DeadCandidateReason.NameCandidate, getWeak.Reason);
             Assert.Single(getWeak.Uncertainties); // Should have one uncertainty about the weak inherited edge
 
-            // set_Weak should be ProvedDead (the injected edge is not a Writes edge)
+            // set_Weak should be UncertainDead with NameCandidate (the name covers every accessor)
             var setWeak = Assert.Single(page.Candidates, c => c.SymbolId.Contains("set_Weak"));
-            Assert.Equal(DeadCandidateStatus.ProvedDead, setWeak.Status);
-            Assert.Equal(DeadCandidateReason.NoIncomingLiveEdges, setWeak.Reason);
+            Assert.Equal(DeadCandidateStatus.UncertainDead, setWeak.Status);
+            Assert.Equal(DeadCandidateReason.NameCandidate, setWeak.Reason);
         }
         finally
         {

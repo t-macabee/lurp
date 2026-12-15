@@ -164,7 +164,7 @@ internal sealed class TraversalGraph
                         !IsFamilySource(edge.SourceSymbolId, accessor.AssociatedId, token))
                         yield return new ReachabilityWalk.Expansion(edge);
                 }
-                else if (edge.SourceSymbolId != symbolId && IsAccess(edge) &&
+                else if (edge.SourceSymbolId != symbolId &&
                          AccessorEdges.Inherits(accessor.Role, edge.Kind) &&
                          !IsSameMember(edge.SourceSymbolId, accessor, token) && MarkerAllows(accessor.AssociatedId, edge))
                     yield return new ReachabilityWalk.Expansion(edge);

@@ -265,7 +265,12 @@ without repeating a symbol's paths. The seeds are the anchor plus the members
 of a type anchor — upstream always, and downstream when `Declares` is excluded —
 and the accessors of a property or event anchor in both directions; a selected
 incoming `Declares` edge on the type itself still counts as an ordinary hop to
-its container. For each reached symbol it records the
+its container. Accessor inheritance follows one role table: a getter or raise accessor takes
+`Reads` edges from its property or event, a setter, init, add or remove accessor takes
+`Writes`, and every accessor also takes reflection edges that name its member. A dispatch
+marker never inherits, so a write through a virtual property does not reach its getter.
+Schema 59 stores event subscription as `Writes` without distinguishing add from remove, so
+both accessors take `Writes` conservatively. For each reached symbol it records the
 depth, one witness path, a shortest-path count (the number of shortest symbol routes;
 parallel edges between two symbols count once, saturating at `long.MaxValue`)
 and a frontier flag. Edges are sorted by neighbor ID, kind,

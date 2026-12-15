@@ -4,11 +4,11 @@ internal static class AccessorEdges
 {
     internal static bool Inherits(string accessorKind, string edgeKind)
     {
+        var reflection = edgeKind is nameof(EdgeKind.ReflectionMemberRef) or nameof(EdgeKind.ReflectionNameCandidate);
         return accessorKind switch
         {
-            "get" => edgeKind != nameof(EdgeKind.Writes),
-            "set" or "init" => edgeKind == nameof(EdgeKind.Writes),
-            "add" or "remove" or "raise" => true,
+            "get" or "raise" => edgeKind == nameof(EdgeKind.Reads) || reflection,
+            "set" or "init" or "add" or "remove" => edgeKind == nameof(EdgeKind.Writes) || reflection,
             _ => false
         };
     }

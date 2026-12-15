@@ -17,7 +17,9 @@ surface cut by the budget is recorded as `budget_exhausted`, not as empty. Upstr
 impact from a type now starts from its members, and the caller tiers now continue
 through framework handler and route edges instead of stopping at them; the
 tiers also stop at the depth each one asks for, so a direct-callers page no
-longer reads deeper callers.
+longer reads deeper callers. Accessor inheritance now follows each role's own
+access, so a virtual property write no longer reaches its getter through the
+dispatch marker, and reflection naming a property now reaches its setter too.
 
 MCP and storage limit what a call returns and reuse work across calls:
 combined search now says when it cut results, read tools accept a
@@ -60,7 +62,18 @@ source itself stays out of the caller lists but still counts as coverage for
 `relevant_tests`. The caller tiers also stop at the depth each tier asks for:
 a `direct_callers` page reads only the anchor's incoming edges, even at the
 default hop limit of three, and repeated tier builds resume the one shared
-walk instead of replaying completed levels. Start paging fresh after
+walk instead of replaying completed levels. Accessor inheritance follows one
+role table in impact, the caller tiers and dead-candidate liveness. A getter
+or raise accessor takes only `Reads` from its property or event, a setter,
+init, add or remove accessor takes only `Writes`, and every accessor also
+takes reflection edges that name its member; a dispatch marker takes nothing.
+A virtual property write therefore no longer leaks to the getter, and a
+getter whose only incoming evidence is that write is now reported
+`proved_dead` instead of being suppressed as live. Conversely, a weak
+reflection name that covers a property now leaves its setter
+`uncertain_dead` instead of `proved_dead`. Event subscription stores both
+add and remove as `Writes`, so both accessors still take `Writes`
+conservatively. Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.
 
