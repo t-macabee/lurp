@@ -838,14 +838,11 @@ internal sealed class EdgeOperationsStore
         IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edges)
     {
         var result = new Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>>();
-        var distinctTriples = edges.Distinct().ToList();
+        var distinctTriples = SortedDistinctTriples(edges);
         if (distinctTriples.Count == 0)
             return result;
 
-        distinctTriples.Sort(CompareTriplesSqliteBinary);
-
-        using var command = _connection.CreateCommand();
-        command.CommandText = $"""
+        ForEachSiteRow(snapshotId, distinctTriples, $"""
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind,
                    es.document_path, es.start_line, es.start_column, es.end_line, es.end_column
             FROM json_each(@triples) j
@@ -857,7 +854,95 @@ internal sealed class EdgeOperationsStore
             JOIN edge_sites es ON es.edge_id = e.edge_id AND es.provenance = COALESCE(e.provenance, '')
             WHERE e.source_document_path IS NOT NULL
             ORDER BY e.source_symbol_id, e.target_symbol_id, e.kind, {SiteOrderSql};
-            """;
+            """, reader =>
+        {
+            var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
+            if (!result.TryGetValue(key, out var list))
+            {
+                list = [];
+                result[key] = list;
+            }
+
+            list.Add(new EdgeSite(
+                reader.GetString(3),
+                reader.GetInt32(4),
+                reader.GetInt32(5),
+                reader.GetInt32(6),
+                reader.GetInt32(7)));
+        });
+
+        return result;
+    }
+
+    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+        string snapshotId,
+        IEnumerable<EdgeRecord> edges)
+    {
+        var result = new Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>>();
+        var distinctTriples = SortedDistinctTriples(
+            edges.Select(static edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)));
+        if (distinctTriples.Count == 0)
+            return result;
+
+        ForEachSiteRow(snapshotId, distinctTriples, $"""
+            SELECT e.source_symbol_id, e.target_symbol_id, e.kind, e.provenance, e.snapshot_id, e.extractor_version,
+                   e.source_document_path, e.source_start_line, e.source_start_column, e.source_end_line, e.source_end_column,
+                   e.is_cross_generated, e.type_arguments_json, e.receiver_type_constraints_json,
+                   es.document_path, es.start_line, es.start_column, es.end_line, es.end_column,
+                   es.provenance, es.extractor_version, es.is_cross_generated
+            FROM json_each(@triples) j
+            CROSS JOIN edges e
+              ON e.snapshot_id = @snapshotId
+             AND e.source_symbol_id = json_extract(j.value, '$[0]')
+             AND e.target_symbol_id = json_extract(j.value, '$[1]')
+             AND e.kind = json_extract(j.value, '$[2]')
+            JOIN edge_sites es ON es.edge_id = e.edge_id AND COALESCE(es.is_cross_generated, 0) = 0
+            ORDER BY e.source_symbol_id, e.target_symbol_id, e.kind, {SiteOrderSql}, es.provenance COLLATE lurp_ordinal;
+            """, reader =>
+        {
+            var relation = EdgeRecordReader.Read(reader, 0);
+            var site = new EdgeSite(
+                reader.GetString(14),
+                reader.GetInt32(15),
+                reader.GetInt32(16),
+                reader.GetInt32(17),
+                reader.GetInt32(18));
+            var evidence = new EdgeSiteEvidence(
+                site,
+                reader.IsDBNull(19) ? string.Empty : reader.GetString(19),
+                reader.IsDBNull(20) ? string.Empty : reader.GetString(20),
+                false);
+            var record = relation.WithSites([site], relation.TypeArgumentsJson,
+                relation.ReceiverTypeConstraintsJson, [evidence], evidence);
+            var key = (record.SourceSymbolId, record.TargetSymbolId, record.Kind);
+            if (!result.TryGetValue(key, out var list))
+            {
+                list = [];
+                result[key] = list;
+            }
+
+            list.Add(record);
+        });
+
+        return result;
+    }
+
+    private static List<(string SourceSymbolId, string TargetSymbolId, string Kind)> SortedDistinctTriples(
+        IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edges)
+    {
+        var distinctTriples = edges.Distinct().ToList();
+        distinctTriples.Sort(CompareTriplesSqliteBinary);
+        return distinctTriples;
+    }
+
+    private void ForEachSiteRow(
+        string snapshotId,
+        List<(string SourceSymbolId, string TargetSymbolId, string Kind)> distinctTriples,
+        string sql,
+        Action<SqliteDataReader> onRow)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = sql;
         command.Parameters.Add("@snapshotId", SqliteType.Text).Value = snapshotId;
         var triplesParam = command.Parameters.Add("@triples", SqliteType.Text);
         command.Prepare();
@@ -870,24 +955,8 @@ internal sealed class EdgeOperationsStore
 
             using var reader = command.ExecuteReader();
             while (reader.Read())
-            {
-                var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
-                if (!result.TryGetValue(key, out var list))
-                {
-                    list = [];
-                    result[key] = list;
-                }
-
-                list.Add(new EdgeSite(
-                    reader.GetString(3),
-                    reader.GetInt32(4),
-                    reader.GetInt32(5),
-                    reader.GetInt32(6),
-                    reader.GetInt32(7)));
-            }
+                onRow(reader);
         }
-
-        return result;
     }
 
     private static int CompareTriplesSqliteBinary(

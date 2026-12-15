@@ -147,7 +147,10 @@ multi-targeted project that share a span collapse to one record; copies with
 different spans are kept. `declarations_extracted_this_run`
 therefore counts declaration records while `symbols_in_snapshot` counts symbols.
 An edge shows every site of its highest provenance in source order. Impact hops and
-capsule path hops list up to 20 sites with `site_count`.
+capsule path hops list up to 20 sites with `site_count`. When generated evidence is
+excluded, the highest visible provenance and its visible sites are shown instead: a
+mixed relation keeps its visible sites, and a relation whose sites are all generated
+disappears. Receiver constraints stay relation-level, so they cannot be split by site.
 
 ### 4.1 Framework adapters
 
@@ -291,7 +294,16 @@ symbol-ID order, so the witness paths and the output are the same on every run.
 
 A context capsule is a bounded, evidence-backed package of relevant code
 assembled for an agent task. Built by `ContextAssembler` with tier builders
-and enforced by `CapsuleBudgetEnforcer`.
+and enforced by `CapsuleBudgetEnforcer`. With generated evidence excluded
+(the capsule default), generated-only symbols and generated sites are
+filtered before traversal, in both path directions and in the caller and
+test tiers: a generated caller cannot bridge to a handwritten one, and
+generated seeds, accessor bridges, dispatch markers and witness types do
+not count. A symbol with both generated and handwritten declarations stays,
+as do unknown external and route nodes. Structural ownership, the other
+tiers' own policies and the raw uncertainty neighborhood keep their
+existing reads, and `BuildCapsuleItem` stays as the final guard for those
+tiers; `direct_callees` uses the same visible edges as the walk.
 
 | Intent | Tier priority order (highest to lowest) |
 |---|---|

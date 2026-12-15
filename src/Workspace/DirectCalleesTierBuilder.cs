@@ -23,7 +23,7 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         foreach (var symbolId in context.EffectiveSymbolIds)
         {
             context.ThrowIfCancellationRequested();
-            var outgoing = context.GetOutgoingEdges(symbolId);
+            var outgoing = context.TraversalGraph.GetOutgoingEdges(symbolId, context.CancellationToken);
             foreach (var edge in outgoing)
             {
                 if (edge.TargetSymbolId == edge.SourceSymbolId || family.Contains(edge.TargetSymbolId))
@@ -34,7 +34,8 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 if (memberAccess)
                 {
                     var accessors = context.GetAccessors(edge.TargetSymbolId)
-                        .Where(accessor => AccessorEdges.Inherits(accessor.AccessorKind, edge.Kind))
+                        .Where(accessor => !context.TraversalGraph.IsGeneratedOnly(accessor.SymbolId, context.CancellationToken) &&
+                                           AccessorEdges.Inherits(accessor.AccessorKind, edge.Kind))
                         .Select(accessor => accessor.SymbolId)
                         .Order(StringComparer.Ordinal)
                         .ToList();
@@ -46,7 +47,7 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                         context.TraversalGraph.GetMayDispatchEdges(edge.TargetSymbolId, context.CancellationToken).Count != 0)
                         dispatchSources.Add(edge.TargetSymbolId);
                     if (dispatchSources.Count == 0 && !(hasMarker && accessors.Count > 0) &&
-                        !accessors.Any(id => context.GetOutgoingEdges(id).Any(IsAccessorBodyEdge)))
+                        !accessors.Any(id => context.TraversalGraph.GetOutgoingEdges(id, context.CancellationToken).Any(IsAccessorBodyEdge)))
                         continue;
 
                     directEdges.Add((edge, true, dispatchSources));

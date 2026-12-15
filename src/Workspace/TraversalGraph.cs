@@ -7,14 +7,19 @@ internal sealed class TraversalGraph
     private readonly Func<string, ImpactDirection, List<EdgeRecord>> _edges;
     private readonly Func<string, List<(string SymbolId, string AccessorKind)>> _accessors;
     private readonly Func<string, JsonElement?> _metadata;
-    private readonly Dictionary<(ImpactDirection Direction, string SymbolId), List<EdgeRecord>>? _edgeCache;
+    private readonly Dictionary<(ImpactDirection Direction, string SymbolId), List<EdgeRecord>> _edgeCache = [];
     private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>>? _accessorCache;
+    private readonly Dictionary<string, bool> _generatedOnly = new(StringComparer.Ordinal);
+    private readonly IDeclarationStore? _declarations;
+    private readonly IEdgeStore? _edgeStore;
+    private readonly string _snapshotId;
 
-    internal TraversalGraph(IEdgeStore store, IDeclarationStore? declarations, string snapshotId)
+    internal TraversalGraph(IEdgeStore store, IDeclarationStore? declarations, string snapshotId, bool includeGenerated = true)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(snapshotId);
-        _edgeCache = [];
+        if (!includeGenerated && declarations == null)
+            throw new InvalidOperationException("Excluding generated evidence requires a declaration store.");
         _accessorCache = new Dictionary<string, List<(string SymbolId, string AccessorKind)>>(StringComparer.Ordinal);
         _edges = (id, direction) => direction switch
         {
@@ -25,6 +30,10 @@ internal sealed class TraversalGraph
         _accessors = id => declarations?.GetAccessorsForSymbol(snapshotId, id) ?? [];
         _metadata = id => SymbolMetadata.Parse(declarations?.GetSymbolInfo(id, snapshotId)?.MetadataJson, id);
         HasDeclarations = declarations != null;
+        IncludeGenerated = includeGenerated;
+        _declarations = declarations;
+        _edgeStore = store;
+        _snapshotId = snapshotId;
     }
 
     internal TraversalGraph(ContextTierContext context)
@@ -39,21 +48,124 @@ internal sealed class TraversalGraph
         _accessors = context.GetAccessors;
         _metadata = context.GetSymbolMetadata;
         HasDeclarations = true;
+        IncludeGenerated = context.IncludeGenerated;
+        _declarations = context.DeclarationStore;
+        _edgeStore = context.EdgeStore;
+        _snapshotId = context.SnapshotId;
     }
 
     internal bool HasDeclarations { get; }
 
+    internal bool IncludeGenerated { get; }
+
     internal List<EdgeRecord> GetEdges(string symbolId, ImpactDirection direction, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (_edgeCache == null)
-            return _edges(symbolId, direction);
-
         var key = (direction, symbolId);
         if (!_edgeCache.TryGetValue(key, out var edges))
-            _edgeCache[key] = edges = _edges(symbolId, direction);
+        {
+            var raw = _edges(symbolId, direction);
+            _edgeCache[key] = edges = IncludeGenerated ? raw : FilterVisible(raw, direction, token);
+        }
         return edges;
     }
+
+    internal List<EdgeRecord> FilterVisibleEdges(List<EdgeRecord> raw, ImpactDirection direction, CancellationToken token) =>
+        IncludeGenerated ? raw : FilterVisible(raw, direction, token);
+
+    internal bool IsGeneratedOnly(string symbolId, CancellationToken token)
+    {
+        if (IncludeGenerated)
+            return false;
+        token.ThrowIfCancellationRequested();
+        EnsureGeneratedOnly([symbolId], token);
+        return _generatedOnly[symbolId];
+    }
+
+    private void EnsureGeneratedOnly(IEnumerable<string> symbolIds, CancellationToken token)
+    {
+        var candidates = new List<string>();
+        foreach (var symbolId in symbolIds.Distinct(StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!_generatedOnly.ContainsKey(symbolId))
+                candidates.Add(symbolId);
+        }
+        if (candidates.Count == 0)
+            return;
+
+        var generated = _declarations!.GetGeneratedOnlySourceSymbolIds(_snapshotId, candidates);
+        foreach (var candidate in candidates)
+            _generatedOnly[candidate] = generated.Contains(candidate);
+    }
+
+    private List<EdgeRecord> FilterVisible(List<EdgeRecord> raw, ImpactDirection direction, CancellationToken token)
+    {
+        if (raw.Count == 0)
+            return raw;
+
+        EnsureGeneratedOnly(raw.Select(edge => NeighborOf(edge, direction)), token);
+
+        var result = new List<EdgeRecord?>(raw.Count);
+        var needsReselect = new List<EdgeRecord>();
+        foreach (var edge in raw)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_generatedOnly[NeighborOf(edge, direction)])
+            {
+                result.Add(null);
+                continue;
+            }
+            if (edge.SourceDocumentPath == null)
+            {
+                result.Add(edge.IsCrossGenerated ? null : edge);
+                continue;
+            }
+            if (edge.IsCrossGenerated)
+            {
+                result.Add(null);
+                needsReselect.Add(edge);
+            }
+            else
+            {
+                result.Add(edge);
+            }
+        }
+
+        if (needsReselect.Count > 0)
+        {
+            var byTriple = _edgeStore!.GetNonGeneratedEdgesAtSites(_snapshotId, needsReselect);
+            var reselected = new Dictionary<(string Source, string Target, string Kind), EdgeRecord>();
+            foreach (var edge in needsReselect)
+            {
+                var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
+                if (reselected.ContainsKey(key))
+                    continue;
+                if (byTriple.TryGetValue(key, out var siteRecords) && siteRecords.Count > 0)
+                    reselected[key] = EdgeMerge.CollapseBatch(siteRecords)[0];
+            }
+            for (var index = 0; index < raw.Count; index++)
+            {
+                if (result[index] != null)
+                    continue;
+                var edge = raw[index];
+                if (edge.SourceDocumentPath != null && edge.IsCrossGenerated &&
+                    !_generatedOnly[NeighborOf(edge, direction)] &&
+                    reselected.TryGetValue((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind), out var selected))
+                    result[index] = selected;
+            }
+        }
+
+        return [.. result.OfType<EdgeRecord>()];
+    }
+
+    private static string NeighborOf(EdgeRecord edge, ImpactDirection direction) =>
+        direction switch
+        {
+            ImpactDirection.Downstream => edge.TargetSymbolId,
+            ImpactDirection.Upstream => edge.SourceSymbolId,
+            _ => throw new InvalidOperationException("Unknown impact direction")
+        };
 
     internal List<EdgeRecord> GetOutgoingEdges(string symbolId, CancellationToken token) =>
         GetEdges(symbolId, ImpactDirection.Downstream, token);
@@ -136,6 +248,8 @@ internal sealed class TraversalGraph
         {
             foreach (var (accessor, role) in GetAccessors(symbolId, token))
             {
+                if (IsGeneratedOnly(accessor, token))
+                    continue;
                 var access = MatchingAccess(state.Access, role);
                 if (access == MemberAccess.None)
                     continue;
@@ -145,7 +259,8 @@ internal sealed class TraversalGraph
                         yield return new ReachabilityWalk.Expansion(edge, access);
             }
         }
-        else if (direction == ImpactDirection.Upstream && accessorInfo is { } accessor)
+        else if (direction == ImpactDirection.Upstream && accessorInfo is { } accessor &&
+                 !IsGeneratedOnly(accessor.AssociatedId, token))
         {
             foreach (var edge in GetEdges(accessor.AssociatedId, direction, token))
             {

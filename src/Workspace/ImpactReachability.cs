@@ -13,15 +13,20 @@ public sealed class ImpactReachability
     private readonly string _snapshotId;
     private readonly IEdgeStore _store;
 
-    public ImpactReachability(IEdgeStore store, string snapshotId) : this(store, snapshotId, store as IDeclarationStore)
+    public ImpactReachability(IEdgeStore store, string snapshotId) : this(store, snapshotId, store as IDeclarationStore, true)
     {
     }
 
     public ImpactReachability(IEdgeStore store, string snapshotId, IDeclarationStore? declarations)
+        : this(store, snapshotId, declarations, true)
+    {
+    }
+
+    internal ImpactReachability(IEdgeStore store, string snapshotId, IDeclarationStore? declarations, bool includeGenerated)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _snapshotId = snapshotId ?? throw new ArgumentNullException(nameof(snapshotId));
-        _graph = new TraversalGraph(store, declarations, snapshotId);
+        _graph = new TraversalGraph(store, declarations, snapshotId, includeGenerated);
     }
 
     internal static readonly IReadOnlySet<string> DefaultTraversalKinds = Enum.GetNames<EdgeKind>()
@@ -126,6 +131,12 @@ public sealed class ImpactReachability
         if (triples.Count == 0)
             return;
 
+        if (!_graph.IncludeGenerated)
+        {
+            PopulateVisibleSites(hopList);
+            return;
+        }
+
         var sitesByTriple = _store.GetEdgeSites(_snapshotId, triples);
         foreach (var hop in hopList)
         {
@@ -137,6 +148,52 @@ public sealed class ImpactReachability
 
             hop.SiteCount = sites.Count;
             hop.Sites = sites
+                .Take(ImpactHop.MaxSitesPerHop)
+                .Select(static s => new ImpactHopSite(
+                    s.DocumentPath,
+                    LineNumbers.ToOneBased(s.StartLine),
+                    s.StartColumn,
+                    LineNumbers.ToOneBased(s.EndLine),
+                    s.EndColumn))
+                .ToList();
+        }
+    }
+
+    private void PopulateVisibleSites(IReadOnlyList<ImpactHop> hopList)
+    {
+        var records = new List<EdgeRecord>();
+        foreach (var hop in hopList)
+        {
+            if (hop.SourceDocument == null)
+                continue;
+            records.Add(new EdgeRecord
+            {
+                SourceSymbolId = hop.SourceSymbolId,
+                TargetSymbolId = hop.TargetSymbolId,
+                Kind = hop.EdgeKind,
+                Provenance = hop.Provenance,
+                SnapshotId = _snapshotId,
+                ExtractorVersion = string.Empty,
+                SourceDocumentPath = hop.SourceDocument
+            });
+        }
+
+        if (records.Count == 0)
+            return;
+
+        var byTriple = _store.GetNonGeneratedEdgesAtSites(_snapshotId, records);
+        foreach (var hop in hopList)
+        {
+            if (hop.SourceDocument == null)
+                continue;
+
+            var key = (hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind);
+            if (!byTriple.TryGetValue(key, out var siteRecords) || siteRecords.Count == 0)
+                continue;
+
+            var selected = EdgeMerge.CollapseBatch(siteRecords)[0];
+            hop.SiteCount = selected.Sites.Count;
+            hop.Sites = selected.Sites
                 .Take(ImpactHop.MaxSitesPerHop)
                 .Select(static s => new ImpactHopSite(
                     s.DocumentPath,

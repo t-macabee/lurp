@@ -21,7 +21,11 @@ longer reads deeper callers. Accessor inheritance now follows each role's own
 access, so a virtual property write no longer reaches its getter through the
 dispatch marker, and reflection naming a property now reaches its setter too.
 Dispatch hops now require the marker and receiver evidence of the access that
-led to them, so a base call no longer reaches a sibling override.
+led to them, so a base call no longer reaches a sibling override. Generated
+evidence now stays out of capsule traversal when it is excluded: a generated
+caller can no longer appear in a path to a handwritten caller, and a relation
+with generated and handwritten sites shows its highest visible site instead
+of the generated winner.
 
 MCP and storage limit what a call returns and reuse work across calls:
 combined search now says when it cut results, read tools accept a
@@ -86,7 +90,15 @@ still reaches the static member but no longer reaches a sibling override through
 it, and an unmarked constrained call no longer gains a dispatch candidate in
 `direct_callees`. A lone marker reaches only its own target. Method-group
 references still travel as references in impact and the caller tiers, but they
-still add no dispatch candidate in `direct_callees`. Start paging fresh after
+still add no dispatch candidate in `direct_callees`. With generated evidence
+excluded, the capsule paths and caller tiers filter it before they walk:
+generated-only seeds, accessor bridges, dispatch markers and receiver
+witnesses do not count, and a generated caller no longer bridges a path to a
+handwritten caller or its tests. A relation whose winning site is generated
+now contributes its highest visible site and grade, so a mixed edge keeps the
+call at the visible grade; a relation with only generated sites disappears.
+Receiver bounds stay relation-level, as schema 59 stores them per relation.
+Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.
 

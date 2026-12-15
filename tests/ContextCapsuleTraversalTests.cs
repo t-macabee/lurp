@@ -1210,6 +1210,46 @@ internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<Annotati
             .ToDictionary(group => group.Key, group => group.SelectMany(edge => edge.Sites).ToList());
     }
 
+    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+        string snapshotId, IEnumerable<EdgeRecord> records)
+    {
+        var wanted = records.Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)).ToHashSet();
+        var result = new Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>>();
+        foreach (var edge in edges.Where(edge => edge.SnapshotId == snapshotId &&
+                     wanted.Contains((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind))))
+        {
+            var evidences = new List<EdgeSiteEvidence>();
+            if (edge.Evidence.Count > 0)
+                evidences.AddRange(edge.Evidence.Where(evidence => !evidence.IsCrossGenerated));
+            else if (edge.Sites.Count > 0)
+            {
+                if (!edge.IsCrossGenerated)
+                    evidences.AddRange(edge.Sites.Select(site =>
+                        new EdgeSiteEvidence(site, edge.Provenance ?? string.Empty, edge.ExtractorVersion ?? string.Empty, false)));
+            }
+            else if (!edge.IsCrossGenerated && edge.SourceDocumentPath != null &&
+                     edge.SourceStartLine.HasValue && edge.SourceStartColumn.HasValue &&
+                     edge.SourceEndLine.HasValue && edge.SourceEndColumn.HasValue)
+            {
+                evidences.Add(new EdgeSiteEvidence(
+                    new EdgeSite(edge.SourceDocumentPath, edge.SourceStartLine.Value, edge.SourceStartColumn.Value,
+                        edge.SourceEndLine.Value, edge.SourceEndColumn.Value),
+                    edge.Provenance ?? string.Empty, edge.ExtractorVersion ?? string.Empty, false));
+            }
+
+            foreach (var evidence in evidences)
+            {
+                var record = edge.WithSites([evidence.Site], edge.TypeArgumentsJson,
+                    edge.ReceiverTypeConstraintsJson, [evidence], evidence);
+                var key = (record.SourceSymbolId, record.TargetSymbolId, record.Kind);
+                if (!result.TryGetValue(key, out var list))
+                    result[key] = list = [];
+                list.Add(record);
+            }
+        }
+        return result;
+    }
+
     public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) => annotations ?? [];
 
     public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)

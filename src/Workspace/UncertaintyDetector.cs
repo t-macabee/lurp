@@ -403,12 +403,15 @@ internal sealed class UncertaintyDetector
     {
         // TestedBy direction is production -> test. Query outgoing edges from the
         // anchor production symbol and collect targets as suggested tests.
+        var graph = new TraversalGraph(_edgeStore, _declarationStore, _snapshotId, _includeGenerated);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var tests = new List<(string TestId, string? ClassId)>();
         foreach (var productionId in TestSymbolDiscovery.ExpandProductionSymbolIds(_symbolId.Value))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var outgoingEdges = StoredOutgoingEdges(productionId)
+            if (graph.IsGeneratedOnly(productionId, _cancellationToken))
+                continue;
+            var outgoingEdges = graph.FilterVisibleEdges(StoredOutgoingEdges(productionId), ImpactDirection.Downstream, _cancellationToken)
                 .Where(static edge => edge.Kind == nameof(EdgeKind.TestedBy))
                 .ToList();
             outgoingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));

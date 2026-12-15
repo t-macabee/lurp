@@ -171,7 +171,7 @@ internal sealed class ContextAssembler
         // (likely_change_sites, affected_public_surfaces) state a larger content
         // budget as the recovery.
 
-        var reachability = new ImpactReachability(EdgeStore, SnapshotId, DeclarationStore);
+        var reachability = new ImpactReachability(EdgeStore, SnapshotId, DeclarationStore, IncludeGenerated);
         var incoming = reachability.Trace(SymbolId.Value, ImpactDirection.Upstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
         var outgoing = reachability.Trace(SymbolId.Value, ImpactDirection.Downstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
         capsule.IncomingPaths.AddRange(incoming.WitnessLeafPaths());

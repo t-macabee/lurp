@@ -489,6 +489,13 @@ public sealed class ImpactReachabilityTests
             return [];
         }
 
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+            string snapshotId,
+            IEnumerable<EdgeRecord> edges)
+        {
+            return [];
+        }
+
         // Unused members — throw to catch accidental usage
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null)
         {
@@ -525,6 +532,13 @@ public sealed class ImpactReachabilityTests
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
             string snapshotId,
             IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples)
+        {
+            return [];
+        }
+
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+            string snapshotId,
+            IEnumerable<EdgeRecord> edges)
         {
             return [];
         }

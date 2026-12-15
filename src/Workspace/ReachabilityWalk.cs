@@ -28,6 +28,9 @@ internal static class SeedResolver
                     additional.Add(accessor.SymbolId);
         }
 
+        if (!graph.IncludeGenerated)
+            additional.RemoveWhere(id => graph.IsGeneratedOnly(id, token));
+
         var seeds = new List<string>(additional.Count + 1) { anchorId };
         seeds.AddRange(additional.Order(StringComparer.Ordinal));
         return seeds;
