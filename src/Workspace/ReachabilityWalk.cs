@@ -94,6 +94,8 @@ internal sealed class ReachabilityWalk
     private readonly record struct SupportAssessment(Expansion Expansion, bool Permits, State ResultState,
         (EdgeRecord Edge, MemberAccess ParentAccess)? Support = null);
 
+    private readonly record struct PairSupports(DispatchSupport Supports, List<SupportCandidate> Candidates);
+
     private readonly TraversalGraph _graph;
     private readonly string _anchorId;
     private readonly ImpactDirection _direction;
@@ -305,19 +307,28 @@ internal sealed class ReachabilityWalk
                     if (write.HasValue) resultAccess |= MemberAccess.Write;
                 }
 
-                Dictionary<(string SourceId, string TargetId), DispatchSupport>? supportsByPair = null;
+                Dictionary<(string SourceId, string TargetId), PairSupports>? supportsByPair = null;
                 if (_direction == ImpactDirection.Downstream)
                 {
                     foreach (var expansion in groupList)
                     {
                         if (!IsAccessKind(expansion.Edge.Kind))
                             continue;
-                        var evidence = _eligibility.GetAccessEvidence(
-                            expansion.Edge.SourceSymbolId, expansion.Edge.TargetSymbolId);
+                        var edge = expansion.Edge;
+                        var evidence = _eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId);
                         var pair = (evidence.SourceId, evidence.TargetId);
+                        var supports = SupportsFor(edge.Kind, evidence);
+                        var candidate = new SupportCandidate(edge, expansion.ParentAccess, supports);
                         supportsByPair ??= [];
-                        supportsByPair.TryGetValue(pair, out var existing);
-                        supportsByPair[pair] = existing | SupportsFor(expansion.Edge.Kind, evidence);
+                        if (supportsByPair.TryGetValue(pair, out var existing))
+                        {
+                            existing.Candidates.Add(candidate);
+                            supportsByPair[pair] = existing with { Supports = existing.Supports | supports };
+                        }
+                        else
+                        {
+                            supportsByPair[pair] = new PairSupports(supports, [candidate]);
+                        }
                     }
                 }
 
@@ -337,22 +348,11 @@ internal sealed class ReachabilityWalk
                 if (_policy == Policy.Impact)
                 {
                     IReadOnlyList<SupportCandidate>? supportCandidates = null;
-                    if (_direction == ImpactDirection.Downstream && IsAccessKind(chosen.Expansion.Edge.Kind))
-                    {
-                        var candidates = new List<SupportCandidate>();
-                        foreach (var expansion in groupList)
-                        {
-                            var edge = expansion.Edge;
-                            if (!IsAccessKind(edge.Kind) ||
-                                edge.SourceSymbolId != chosen.ResultState.GuardSourceId ||
-                                edge.TargetSymbolId != chosen.ResultState.GuardTargetId)
-                                continue;
-                            var evidence = _eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId);
-                            candidates.Add(new SupportCandidate(edge, expansion.ParentAccess,
-                                SupportsFor(edge.Kind, evidence)));
-                        }
-                        supportCandidates = candidates;
-                    }
+                    if (_direction == ImpactDirection.Downstream && IsAccessKind(chosen.Expansion.Edge.Kind) &&
+                        supportsByPair != null &&
+                        supportsByPair.TryGetValue(
+                            (chosen.ResultState.GuardSourceId, chosen.ResultState.GuardTargetId), out var pairSupports))
+                        supportCandidates = pairSupports.Candidates;
                     witness = new Witness(parent, chosen.Expansion.Edge, chosen.Expansion.ParentAccess,
                         read is { } readEdge ? (readEdge.Edge, readEdge.ParentAccess) : null,
                         write is { } writeEdge ? (writeEdge.Edge, writeEdge.ParentAccess) : null,
@@ -417,7 +417,7 @@ internal sealed class ReachabilityWalk
     }
 
     private SupportAssessment Assess(State parent, Expansion expansion, string neighborId, MemberAccess resultAccess,
-        Dictionary<(string SourceId, string TargetId), DispatchSupport>? supportsByPair = null)
+        Dictionary<(string SourceId, string TargetId), PairSupports>? supportsByPair = null)
     {
         var edge = expansion.Edge;
         var isMapping = edge.Kind == nameof(EdgeKind.MayDispatchTo);
@@ -439,7 +439,7 @@ internal sealed class ReachabilityWalk
                 var evidence = _eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId);
                 var supports = supportsByPair != null &&
                                supportsByPair.TryGetValue((evidence.SourceId, evidence.TargetId), out var groupSupports)
-                    ? groupSupports
+                    ? groupSupports.Supports
                     : SupportsFor(edge.Kind, evidence);
                 var result = new State(neighborId, resultAccess, GuardSupports: supports,
                     GuardSourceId: evidence.SourceId, GuardTargetId: evidence.TargetId);

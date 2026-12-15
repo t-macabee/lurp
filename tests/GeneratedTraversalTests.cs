@@ -37,6 +37,36 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
         return declarations;
     }
 
+    private static (string A, string P1, string P2, string P3, string Q1, string Q2, string Q3,
+        string R1, string R2, string R3, FakeCapsuleDeclarationStore Declarations,
+        List<EdgeRecord> Edges) SharedChain()
+    {
+        var a = Id("M:Ns.A.Run");
+        var p1 = Id("M:Ns.P1.Run");
+        var p2 = Id("M:Ns.P2.Run");
+        var p3 = Id("M:Ns.P3.Run");
+        var q1 = Id("M:Ns.Q1.Run");
+        var q2 = Id("M:Ns.Q2.Run");
+        var q3 = Id("M:Ns.Q3.Run");
+        var r1 = Id("M:Ns.R1.Run");
+        var r2 = Id("M:Ns.R2.Run");
+        var r3 = Id("M:Ns.R3.Run");
+        var declarations = Decls(a, p1, p2, p3, q1, q2, q3, r1, r2, r3);
+        var edges = new List<EdgeRecord>
+        {
+            E(p1, a, nameof(EdgeKind.Calls)),
+            E(p2, a, nameof(EdgeKind.Calls)),
+            E(p3, a, nameof(EdgeKind.Calls)),
+            E(q1, p1, nameof(EdgeKind.Calls)),
+            E(q2, p2, nameof(EdgeKind.Calls)),
+            E(q3, p3, nameof(EdgeKind.Calls)),
+            E(r1, q1, nameof(EdgeKind.Calls)),
+            E(r2, q2, nameof(EdgeKind.Calls)),
+            E(r3, q3, nameof(EdgeKind.Calls))
+        };
+        return (a, p1, p2, p3, q1, q2, q3, r1, r2, r3, declarations, edges);
+    }
+
     private static ContextCapsule Capsule(IEdgeStore edges, IDeclarationStore declarations, string anchor,
         int maxHops, bool includeGenerated, string snapshotId = "snap") =>
         ContextAssembler.ResolveAndAssemble(edges, declarations,
@@ -753,29 +783,7 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
     [Fact]
     public void MetadataReadOncePerSymbol()
     {
-        var a = Id("M:Ns.A.Run");
-        var p1 = Id("M:Ns.P1.Run");
-        var p2 = Id("M:Ns.P2.Run");
-        var p3 = Id("M:Ns.P3.Run");
-        var q1 = Id("M:Ns.Q1.Run");
-        var q2 = Id("M:Ns.Q2.Run");
-        var q3 = Id("M:Ns.Q3.Run");
-        var r1 = Id("M:Ns.R1.Run");
-        var r2 = Id("M:Ns.R2.Run");
-        var r3 = Id("M:Ns.R3.Run");
-        var declarations = Decls(a, p1, p2, p3, q1, q2, q3, r1, r2, r3);
-        var edges = new List<EdgeRecord>
-        {
-            E(p1, a, nameof(EdgeKind.Calls)),
-            E(p2, a, nameof(EdgeKind.Calls)),
-            E(p3, a, nameof(EdgeKind.Calls)),
-            E(q1, p1, nameof(EdgeKind.Calls)),
-            E(q2, p2, nameof(EdgeKind.Calls)),
-            E(q3, p3, nameof(EdgeKind.Calls)),
-            E(r1, q1, nameof(EdgeKind.Calls)),
-            E(r2, q2, nameof(EdgeKind.Calls)),
-            E(r3, q3, nameof(EdgeKind.Calls))
-        };
+        var (a, p1, p2, p3, q1, q2, q3, _, _, _, declarations, edges) = SharedChain();
         var expectedSymbols = new[]
         {
             (p1, 1), (p2, 1), (p3, 1), (q1, 2), (q2, 2), (q3, 2)
@@ -849,29 +857,7 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
     [Fact]
     public void FrontierLookupOncePerTrace()
     {
-        var a = Id("M:Ns.A.Run");
-        var p1 = Id("M:Ns.P1.Run");
-        var p2 = Id("M:Ns.P2.Run");
-        var p3 = Id("M:Ns.P3.Run");
-        var q1 = Id("M:Ns.Q1.Run");
-        var q2 = Id("M:Ns.Q2.Run");
-        var q3 = Id("M:Ns.Q3.Run");
-        var r1 = Id("M:Ns.R1.Run");
-        var r2 = Id("M:Ns.R2.Run");
-        var r3 = Id("M:Ns.R3.Run");
-        var declarations = Decls(a, p1, p2, p3, q1, q2, q3, r1, r2, r3);
-        var edges = new List<EdgeRecord>
-        {
-            E(p1, a, nameof(EdgeKind.Calls)),
-            E(p2, a, nameof(EdgeKind.Calls)),
-            E(p3, a, nameof(EdgeKind.Calls)),
-            E(q1, p1, nameof(EdgeKind.Calls)),
-            E(q2, p2, nameof(EdgeKind.Calls)),
-            E(q3, p3, nameof(EdgeKind.Calls)),
-            E(r1, q1, nameof(EdgeKind.Calls)),
-            E(r2, q2, nameof(EdgeKind.Calls)),
-            E(r3, q3, nameof(EdgeKind.Calls))
-        };
+        var (a, p1, p2, p3, q1, q2, q3, _, _, _, declarations, edges) = SharedChain();
         var expectedSymbols = new[]
         {
             (p1, 1, false), (p2, 1, false), (p3, 1, false),
