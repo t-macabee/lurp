@@ -512,7 +512,21 @@ those later hops.
 A `RoutesTo` source is a Route item: it has no source text or declaration location, and its
 `route://` id is not a stored symbol, so `--symbol=` rejects it. A route ID can contain `?` for a part that Lurp cannot read.
 Access through an interface or virtual method, property or event adds a dispatch
-hop when the access can dispatch. `relevant_tests` uses the shortest distance
+hop only when the access supports that implementation. A call needs the dispatch
+marker for the same source and static member and usable persisted receiver-type
+constraints that the implementation's declaring type satisfies (a subtype witness
+counts only when every mapping in the chain is `possible`). A read or write needs
+the marker and the matching accessor role; with no persisted bounds a marked
+access counts as global evidence, and with bounds they must accept the
+implementation. A base call, an unmarked call and a call with no usable receiver
+constraints still reach the static member, but they add no dispatch hop and no
+`direct_callees` candidate; a lone marker likewise reaches only its own target.
+The same decision gates the impact frontier, so a rejected dispatch relation
+alone does not mark a symbol as a frontier. A method-group reference travels as
+a reference in impact, `direct_callers` and `second_degree_context` in both
+directions, but it adds no dispatch candidate in `direct_callees`. A lookup that
+starts at the dispatch member itself, with no access claim, still lists its
+implementations. `relevant_tests` uses the shortest distance
 to a covered symbol. A type capsule omits callers inside the type and its
 nested types. `direct_callers`, `second_degree_context` and `relevant_tests` sort by
 depth, then by symbol ID.

@@ -12,14 +12,15 @@ public sealed class TraversalDepthTests : IntegrationTestBase
     private static string Id(string docCommentId, string assembly = "Asm") =>
         SymbolId.Compose(docCommentId, assembly);
 
-    private static EdgeRecord Edge(string source, string target, string kind, string provenance) => new()
+    private static EdgeRecord Edge(string source, string target, string kind, string provenance, string? receiver = null) => new()
     {
         SourceSymbolId = source,
         TargetSymbolId = target,
         Kind = kind,
         Provenance = provenance,
         SnapshotId = "snap",
-        ExtractorVersion = VersionConstants.ExtractorVersion
+        ExtractorVersion = VersionConstants.ExtractorVersion,
+        ReceiverTypeConstraintsJson = receiver
     };
 
     private static FakeCapsuleDeclarationStore Decls(params string[] ids)
@@ -259,7 +260,8 @@ public sealed class TraversalDepthTests : IntegrationTestBase
         var tHandler = Id("M:Ns.HTests.HandlerTest");
         var tD = Id("M:Ns.DTests.OnlyTest");
 
-        var declarations = Decls(anchor, b, cCaller, dCaller, contract, handler, tAnchor, tType, tShared, tTie, tHandler, tD);
+        var declarations = Decls(anchor, b, cCaller, dCaller, contract, handler, tAnchor, tType, tShared, tTie, tHandler, tD,
+            Id("T:Ns.IPinger"));
         declarations.Add(anchorType, "Ns.Target", IndexedSymbolKind.Type);
 
         List<EdgeRecord> Edges() =>
@@ -268,7 +270,9 @@ public sealed class TraversalDepthTests : IntegrationTestBase
             Edge(cCaller, b, nameof(EdgeKind.Calls), Provenance.CompilerProved),
             Edge(dCaller, cCaller, nameof(EdgeKind.Calls), Provenance.CompilerProved),
             Edge(contract, anchor, nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
-            Edge(handler, contract, nameof(EdgeKind.Calls), Provenance.CompilerProved),
+            Edge(anchorType, Id("T:Ns.IPinger"), nameof(EdgeKind.Implements), Provenance.CompilerProved),
+            Edge(handler, contract, nameof(EdgeKind.Calls), Provenance.CompilerProved,
+                "[[" + "\"" + Id("T:Ns.IPinger") + "\"" + "]]"),
             Edge(handler, contract, nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
             Edge(anchorType, anchor, nameof(EdgeKind.Declares), Provenance.CompilerProved),
             Edge(anchor, tAnchor, nameof(EdgeKind.TestedBy), Provenance.CompilerProved),

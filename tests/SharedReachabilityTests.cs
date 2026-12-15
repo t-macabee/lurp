@@ -12,7 +12,8 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         SymbolId.Compose(docCommentId, assembly);
 
     private static EdgeRecord E(string source, string target, string kind,
-        string provenance = Provenance.CompilerProved, string? document = null, int? startLine = null, int? startColumn = null) => new()
+        string provenance = Provenance.CompilerProved, string? document = null, int? startLine = null, int? startColumn = null,
+        string? receiver = null) => new()
     {
         SourceSymbolId = source,
         TargetSymbolId = target,
@@ -24,7 +25,8 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         SourceStartLine = startLine,
         SourceStartColumn = startColumn,
         SourceEndLine = startLine,
-        SourceEndColumn = startColumn
+        SourceEndColumn = startColumn,
+        ReceiverTypeConstraintsJson = receiver
     };
 
     private static FakeCapsuleDeclarationStore Decls(params string[] ids)
@@ -436,10 +438,13 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         var routeHand = "route://GET /ping/go";
         var externalHand = Id("M:Ns.External.Enter");
         var testHand = Id("M:Ns.Tests.GoTest");
-        var handDeclarations = Decls(implHand, contractHand, handleHand, pingHand, actionHand, externalHand, testHand);
+        var handDeclarations = Decls(implHand, contractHand, handleHand, pingHand, actionHand, externalHand, testHand,
+            Id("T:Ns.Pinger"), Id("T:Ns.IPinger"));
         var handEdges = new FakeCapsuleEdgeStore([
+            E(Id("T:Ns.Pinger"), implHand, nameof(EdgeKind.Declares)),
+            E(Id("T:Ns.Pinger"), Id("T:Ns.IPinger"), nameof(EdgeKind.Implements)),
             E(contractHand, implHand, nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
-            E(handleHand, contractHand, nameof(EdgeKind.Calls)),
+            E(handleHand, contractHand, nameof(EdgeKind.Calls), receiver: "[[\"" + Id("T:Ns.IPinger") + "\"]]"),
             E(handleHand, contractHand, nameof(EdgeKind.StaticallyCalls)),
             E(pingHand, handleHand, nameof(EdgeKind.Handles), Provenance.FrameworkDerived),
             E(actionHand, pingHand, nameof(EdgeKind.Constructs)),
@@ -660,14 +665,16 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         var route = "route://GET /ping/go";
         var framework = new List<EdgeRecord>
         {
+            E(Id("T:Ns.Pinger"), impl, nameof(EdgeKind.Declares)),
+            E(Id("T:Ns.Pinger"), Id("T:Ns.IPinger"), nameof(EdgeKind.Implements)),
             E(contract, impl, nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
-            E(handle, contract, "Calls"),
+            E(handle, contract, "Calls", receiver: "[[\"" + Id("T:Ns.IPinger") + "\"]]"),
             E(handle, contract, "StaticallyCalls"),
             E(ping, handle, nameof(EdgeKind.Handles), Provenance.FrameworkDerived),
             E(action, ping, "Constructs"),
             E(route, action, nameof(EdgeKind.RoutesTo), Provenance.FrameworkDerived)
         };
-        var frameworkDecls = Decls(impl, contract, handle, ping, action);
+        var frameworkDecls = Decls(impl, contract, handle, ping, action, Id("T:Ns.Pinger"), Id("T:Ns.IPinger"));
         Compare(framework, frameworkDecls, impl, 5, (contract, 1), (handle, 2), (ping, 3), (action, 4), (route, 5));
 
         var frameworkContext = Ctx(new FakeCapsuleEdgeStore(framework), frameworkDecls, impl, 5);

@@ -87,7 +87,7 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
             if (seen.Add(symbolId))
                 ids.Add(symbolId);
 
-            ids.AddRange(context.GetDeclaringTypeIds(symbolId).Where(seen.Add));
+            ids.AddRange(context.TraversalGraph.GetDeclaringTypeIds(symbolId, context.CancellationToken).Where(seen.Add));
         }
 
         return ids;

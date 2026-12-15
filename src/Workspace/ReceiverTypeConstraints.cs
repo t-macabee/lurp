@@ -40,7 +40,8 @@ internal static class ReceiverTypeConstraints
         try
         {
             return JsonSerializer.Deserialize<List<List<string>>>(json)?
-                .Where(static alternative => alternative.Count > 0 && alternative.All(static id => !string.IsNullOrWhiteSpace(id)))
+                .Where(static alternative => alternative is { Count: > 0 } &&
+                    alternative.All(static id => !string.IsNullOrWhiteSpace(id)))
                 .Select(CanonicalSetJson.Normalize)
                 .ToList() ?? [];
         }

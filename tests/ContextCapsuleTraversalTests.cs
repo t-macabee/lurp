@@ -240,15 +240,30 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
             },
             new EdgeRecord
             {
+                SourceSymbolId = Id("Caller.Empty"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.StaticallyCalls),
+                Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion
+            },
+            new EdgeRecord
+            {
                 SourceSymbolId = Id("Caller.Empty2"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.Calls),
                 Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion,
                 ReceiverTypeConstraintsJson = Constraints([Id("SubB")], [Id("IFoo")])
             },
             new EdgeRecord
             {
+                SourceSymbolId = Id("Caller.Empty2"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.StaticallyCalls),
+                Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion
+            },
+            new EdgeRecord
+            {
                 SourceSymbolId = Id("Caller.Empty3"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.Calls),
                 Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion,
                 ReceiverTypeConstraintsJson = Constraints([Id("Unrelated")])
+            },
+            new EdgeRecord
+            {
+                SourceSymbolId = Id("Caller.Empty3"), TargetSymbolId = Id("IFoo.Run"), Kind = nameof(EdgeKind.StaticallyCalls),
+                Provenance = Provenance.CompilerProved, ExtractorVersion = VersionConstants.ExtractorVersion
             }
         ]);
         ContextCapsule Capsule(string anchor) => ContextAssembler.ResolveAndAssemble(store, store,
@@ -805,7 +820,8 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
             Edge(Id("T:Ns.ZType"), Id("M:Ns.Holder.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved)
         ]);
         var memberContext = TierContext(edges, memberDeclarations, Id("M:Ns.Holder.Run"));
-        Assert.Equal([Id("T:Ns.AType"), Id("T:Ns.ZType")], memberContext.GetDeclaringTypeIds(Id("M:Ns.Holder.Run")));
+        Assert.Equal([Id("T:Ns.AType"), Id("T:Ns.ZType")],
+            memberContext.TraversalGraph.GetDeclaringTypeIds(Id("M:Ns.Holder.Run"), CancellationToken.None));
     }
 
     [Fact]
@@ -834,6 +850,7 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
             Edge(anchor, Id("M:Ns.Alpha.Target"), nameof(EdgeKind.Calls), Provenance.CompilerProved, "a.cs", 10, 0, 10, 10),
             Edge(Id("T:Ns.ZImpl"), Id("M:Ns.ZImpl.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
             Edge(anchor, ifaceRun, nameof(EdgeKind.Calls), Provenance.CompilerProved, "a.cs", 2, 0, 2, 10, constraints),
+            Edge(anchor, ifaceRun, nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved, "a.cs", 2, 0, 2, 10),
             Edge(Id("T:Ns.AImpl"), Id("M:Ns.AImpl.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
             Edge(Id("T:Ns.ZImpl"), Id("T:Ns.Iface"), nameof(EdgeKind.Implements), Provenance.CompilerProved),
             Edge(ifaceRun, Id("M:Ns.AImpl.Run"), nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
@@ -883,6 +900,7 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         return
         [
             Edge(anchor, Id("M:Ns.Z.Run"), nameof(EdgeKind.Calls), Provenance.CompilerProved, constraints: constraints),
+            Edge(anchor, Id("M:Ns.Z.Run"), nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
             Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.Reads), Provenance.CompilerProved),
             Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
             Edge(Id("T:Ns.ZFace"), Id("M:Ns.Z.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),
@@ -969,6 +987,7 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         List<EdgeRecord> Edges() =>
         [
             Edge(anchor, Id("M:Ns.Z.Run"), nameof(EdgeKind.Calls), Provenance.CompilerProved, constraints: constraints),
+            Edge(anchor, Id("M:Ns.Z.Run"), nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
             Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.Reads), Provenance.CompilerProved),
             Edge(anchor, Id("P:Ns.A.Value"), nameof(EdgeKind.StaticallyCalls), Provenance.CompilerProved),
             Edge(Id("T:Ns.Shared"), Id("M:Ns.Shared.Run"), nameof(EdgeKind.Declares), Provenance.CompilerProved),

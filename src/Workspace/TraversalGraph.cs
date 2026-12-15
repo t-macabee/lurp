@@ -100,27 +100,21 @@ internal sealed class TraversalGraph
     internal bool IsFamilySource(string sourceId, string associatedId, CancellationToken token) =>
         sourceId == associatedId || GetAccessors(associatedId, token).Any(accessor => accessor.SymbolId == sourceId);
 
+    internal List<string> GetDeclaringTypeIds(string memberSymbolId, CancellationToken token) =>
+        [.. GetEdges(memberSymbolId, ImpactDirection.Upstream, token)
+            .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
+            .Select(edge => edge.SourceSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+
+    internal List<EdgeRecord> GetMayDispatchEdges(string symbolId, CancellationToken token) =>
+        [.. GetEdges(symbolId, ImpactDirection.Downstream, token)
+            .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))];
+
     internal IEnumerable<ReachabilityWalk.Expansion> Expand(string symbolId, ReachabilityWalk.State state,
         ImpactDirection direction, ReachabilityWalk.Policy policy, CancellationToken token)
     {
         var accessorInfo = direction == ImpactDirection.Upstream ? GetAccessorInfo(symbolId, token) : null;
-        var markedByTarget = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        bool MarkerAllows(string targetId, EdgeRecord edge)
-        {
-            if (!state.IsDispatchSource || !IsAccess(edge) || edge.Kind == nameof(EdgeKind.MethodGroupRef))
-                return true;
-
-            if (!markedByTarget.TryGetValue(targetId, out var marked))
-            {
-                marked = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var candidate in GetEdges(targetId, ImpactDirection.Upstream, token))
-                    if (candidate.Kind == nameof(EdgeKind.StaticallyCalls))
-                        marked.Add(candidate.SourceSymbolId);
-                markedByTarget[targetId] = marked;
-            }
-
-            return marked.Contains(edge.SourceSymbolId);
-        }
 
         foreach (var edge in GetEdges(symbolId, direction, token))
         {
@@ -129,8 +123,6 @@ internal sealed class TraversalGraph
                 if (edge.SourceSymbolId == symbolId)
                     continue;
                 if (accessorInfo is { } info && IsSameMember(edge.SourceSymbolId, info, token))
-                    continue;
-                if (!MarkerAllows(symbolId, edge))
                     continue;
             }
 
@@ -166,7 +158,7 @@ internal sealed class TraversalGraph
                 }
                 else if (edge.SourceSymbolId != symbolId &&
                          AccessorEdges.Inherits(accessor.Role, edge.Kind) &&
-                         !IsSameMember(edge.SourceSymbolId, accessor, token) && MarkerAllows(accessor.AssociatedId, edge))
+                         !IsSameMember(edge.SourceSymbolId, accessor, token))
                     yield return new ReachabilityWalk.Expansion(edge);
             }
         }

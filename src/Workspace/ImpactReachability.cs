@@ -59,6 +59,13 @@ public sealed class ImpactReachability
             .ThenBy(state => state.SymbolId, StringComparer.Ordinal)
             .ThenBy(state => state.Access)
             .ThenBy(state => state.IsDispatchSource)
+            .ThenBy(state => state.DispatchGuardKind)
+            .ThenBy(state => state.GuardSourceId, StringComparer.Ordinal)
+            .ThenBy(state => state.GuardTargetId, StringComparer.Ordinal)
+            .ThenBy(state => state.GuardAccess)
+            .ThenBy(state => state.PendingImplementationId, StringComparer.Ordinal)
+            .ThenBy(state => state.ChainAllPossible)
+            .ThenBy(state => state.PendingAllPossible)
             .ToList();
         foreach (var group in orderedStates.GroupBy(state => state.SymbolId, StringComparer.Ordinal))
         {

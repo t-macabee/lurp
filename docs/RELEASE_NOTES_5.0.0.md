@@ -20,6 +20,8 @@ tiers also stop at the depth each one asks for, so a direct-callers page no
 longer reads deeper callers. Accessor inheritance now follows each role's own
 access, so a virtual property write no longer reaches its getter through the
 dispatch marker, and reflection naming a property now reaches its setter too.
+Dispatch hops now require the marker and receiver evidence of the access that
+led to them, so a base call no longer reaches a sibling override.
 
 MCP and storage limit what a call returns and reuse work across calls:
 combined search now says when it cut results, read tools accept a
@@ -73,7 +75,18 @@ getter whose only incoming evidence is that write is now reported
 reflection name that covers a property now leaves its setter
 `uncertain_dead` instead of `proved_dead`. Event subscription stores both
 add and remove as `Writes`, so both accessors still take `Writes`
-conservatively. Start paging fresh after
+conservatively. A dispatch hop now checks the access that led to it, in impact
+in both directions, in the caller tiers, at the impact frontier and in
+`direct_callees`. A call needs its dispatch marker for the same source and
+static member plus usable receiver constraints that accept the implementation;
+a property or event access needs its marker and the matching accessor role,
+with persisted bounds applied when they exist and global evidence when they do
+not. A base call, an unmarked call or a call without usable receiver bounds
+still reaches the static member but no longer reaches a sibling override through
+it, and an unmarked constrained call no longer gains a dispatch candidate in
+`direct_callees`. A lone marker reaches only its own target. Method-group
+references still travel as references in impact and the caller tiers, but they
+still add no dispatch candidate in `direct_callees`. Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.
 

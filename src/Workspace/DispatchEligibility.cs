@@ -1,0 +1,277 @@
+namespace Lurp.Workspace;
+
+internal sealed class DispatchEligibility
+{
+    internal sealed record AccessEvidence(
+        string SourceId,
+        string TargetId,
+        bool HasCalls,
+        bool HasReads,
+        bool HasWrites,
+        bool HasMethodGroupRef,
+        bool HasMarker,
+        IReadOnlyList<IReadOnlyList<string>> CallAlternatives,
+        IReadOnlyList<IReadOnlyList<string>> ReadAlternatives,
+        IReadOnlyList<IReadOnlyList<string>> WriteAlternatives,
+        bool CallSupplied,
+        bool ReadSupplied,
+        bool WriteSupplied);
+
+    private readonly TraversalGraph _graph;
+    private readonly CancellationToken _token;
+    private readonly ProjectFacts? _projects;
+    private readonly string? _anchorAssemblyIdentity;
+    private readonly Dictionary<(string SourceId, string TargetId), AccessEvidence> _evidence = [];
+    private readonly Dictionary<(string CandidateTypeId, string ReceiverTypeId), bool> _assignabilityCache = [];
+    private readonly Dictionary<string, (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId)> _receiverCompatibilityCache =
+        new(StringComparer.Ordinal);
+
+    internal DispatchEligibility(TraversalGraph graph, CancellationToken token,
+        ProjectFacts? projects = null, string? anchorAssemblyIdentity = null)
+    {
+        _graph = graph ?? throw new ArgumentNullException(nameof(graph));
+        _token = token;
+        _projects = projects;
+        _anchorAssemblyIdentity = anchorAssemblyIdentity;
+    }
+
+    internal AccessEvidence GetAccessEvidence(string sourceId, string targetId)
+    {
+        var key = (sourceId, targetId);
+        if (_evidence.TryGetValue(key, out var cached))
+            return cached;
+
+        var hasCalls = false;
+        var hasReads = false;
+        var hasWrites = false;
+        var hasMethodGroupRef = false;
+        var hasMarker = false;
+        var callSupplied = false;
+        var readSupplied = false;
+        var writeSupplied = false;
+        var callAlternatives = new List<IReadOnlyList<string>>();
+        var readAlternatives = new List<IReadOnlyList<string>>();
+        var writeAlternatives = new List<IReadOnlyList<string>>();
+
+        foreach (var edge in _graph.GetEdges(sourceId, ImpactDirection.Downstream, _token))
+        {
+            if (edge.TargetSymbolId != targetId)
+                continue;
+
+            switch (edge.Kind)
+            {
+                case nameof(EdgeKind.Calls):
+                    hasCalls = true;
+                    callSupplied |= !string.IsNullOrWhiteSpace(edge.ReceiverTypeConstraintsJson);
+                    callAlternatives.AddRange(ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
+                    break;
+                case nameof(EdgeKind.Reads):
+                    hasReads = true;
+                    readSupplied |= !string.IsNullOrWhiteSpace(edge.ReceiverTypeConstraintsJson);
+                    readAlternatives.AddRange(ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
+                    break;
+                case nameof(EdgeKind.Writes):
+                    hasWrites = true;
+                    writeSupplied |= !string.IsNullOrWhiteSpace(edge.ReceiverTypeConstraintsJson);
+                    writeAlternatives.AddRange(ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
+                    break;
+                case nameof(EdgeKind.MethodGroupRef):
+                    hasMethodGroupRef = true;
+                    break;
+                case nameof(EdgeKind.StaticallyCalls):
+                    hasMarker = true;
+                    break;
+            }
+        }
+
+        var evidence = new AccessEvidence(sourceId, targetId, hasCalls, hasReads, hasWrites,
+            hasMethodGroupRef, hasMarker, callAlternatives, readAlternatives, writeAlternatives,
+            callSupplied, readSupplied, writeSupplied);
+        _evidence[key] = evidence;
+        return evidence;
+    }
+
+    internal bool IsCallEligible(AccessEvidence evidence, string implementationId, bool allowSubtypeWitness)
+    {
+        if (!evidence.HasMarker || !evidence.HasCalls || evidence.CallAlternatives.Count == 0)
+            return false;
+
+        return EvaluateReceiverCompatibility(
+            _graph.GetDeclaringTypeIds(implementationId, _token), evidence.CallAlternatives, allowSubtypeWitness).Accepted;
+    }
+
+    internal bool IsAccessEligible(AccessEvidence evidence, MemberAccess role, string implementationId, bool allowSubtypeWitness)
+    {
+        if (!evidence.HasMarker)
+            return false;
+
+        bool has;
+        bool supplied;
+        IReadOnlyList<IReadOnlyList<string>> alternatives;
+        if (role == MemberAccess.Read)
+        {
+            has = evidence.HasReads;
+            supplied = evidence.ReadSupplied;
+            alternatives = evidence.ReadAlternatives;
+        }
+        else if (role == MemberAccess.Write)
+        {
+            has = evidence.HasWrites;
+            supplied = evidence.WriteSupplied;
+            alternatives = evidence.WriteAlternatives;
+        }
+        else
+        {
+            return false;
+        }
+        if (!has)
+            return false;
+        if (supplied && alternatives.Count == 0)
+            return false;
+        if (!RoleMatches(evidence.TargetId, role, implementationId))
+            return false;
+        if (alternatives.Count == 0)
+            return true;
+
+        return EvaluateReceiverCompatibility(
+            _graph.GetDeclaringTypeIds(implementationId, _token), alternatives, allowSubtypeWitness).Accepted;
+    }
+
+    internal (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibility(
+        IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
+    {
+        var cacheKey = BuildReceiverCompatibilityKey(declaringTypeIds, receiverAlternatives, allowSubtypeWitness);
+        if (_receiverCompatibilityCache.TryGetValue(cacheKey, out var cached))
+            return cached;
+
+        var result = EvaluateReceiverCompatibilityUncached(declaringTypeIds, receiverAlternatives, allowSubtypeWitness);
+        _receiverCompatibilityCache[cacheKey] = result;
+        return result;
+    }
+
+    private (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibilityUncached(
+        IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
+    {
+        var orderedDeclaringTypeIds = declaringTypeIds
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var declaringTypeId in orderedDeclaringTypeIds)
+        {
+            if (IsReceiverCompatible(declaringTypeId, receiverAlternatives))
+                return (true, null, declaringTypeId);
+        }
+
+        if (!allowSubtypeWitness)
+            return (false, null, null);
+
+        var visited = new HashSet<string>(orderedDeclaringTypeIds, StringComparer.Ordinal);
+        var queue = new Queue<(string TypeId, string DeclaringTypeId)>();
+        foreach (var declaringTypeId in orderedDeclaringTypeIds)
+            queue.Enqueue((declaringTypeId, declaringTypeId));
+
+        while (queue.Count > 0)
+        {
+            _token.ThrowIfCancellationRequested();
+            var (currentTypeId, declaringTypeId) = queue.Dequeue();
+            var incoming = _graph.GetEdges(currentTypeId, ImpactDirection.Upstream, _token)
+                .Where(edge => edge.Kind == nameof(EdgeKind.Inherits))
+                .OrderBy(edge => edge.SourceSymbolId, StringComparer.Ordinal)
+                .ToList();
+            foreach (var edge in incoming)
+            {
+                var subtypeId = edge.SourceSymbolId;
+                if (!visited.Add(subtypeId))
+                    continue;
+                queue.Enqueue((subtypeId, declaringTypeId));
+                if (IsExcludedTestWitness(subtypeId))
+                    continue;
+                if (IsReceiverCompatible(subtypeId, receiverAlternatives))
+                    return (true, subtypeId, declaringTypeId);
+            }
+        }
+
+        return (false, null, null);
+    }
+
+    private bool RoleMatches(string staticTargetId, MemberAccess role, string implementationId)
+    {
+        var kind = role == MemberAccess.Read ? nameof(EdgeKind.Reads) : nameof(EdgeKind.Writes);
+        if (SymbolId.DocCommentIdOf(staticTargetId) is not [('P' or 'E'), ':', ..])
+            return true;
+
+        var staticAccessors = _graph.GetAccessors(staticTargetId, _token);
+        if (!staticAccessors.Any(accessor => AccessorEdges.Inherits(accessor.AccessorKind, kind)))
+            return true;
+
+        if (SymbolId.DocCommentIdOf(implementationId) is [('P' or 'E'), ':', ..])
+        {
+            var implementationAccessors = _graph.GetAccessors(implementationId, _token);
+            return implementationAccessors.Count == 0 ||
+                   implementationAccessors.Any(accessor => AccessorEdges.Inherits(accessor.AccessorKind, kind));
+        }
+
+        var accessorInfo = _graph.GetAccessorInfo(implementationId, _token);
+        return accessorInfo == null || AccessorEdges.Inherits(accessorInfo.Value.Role, kind);
+    }
+
+    private bool IsExcludedTestWitness(string witnessTypeId)
+    {
+        return _projects is { } projects && _anchorAssemblyIdentity != null &&
+            SymbolId.TryParse(witnessTypeId, out var witness) &&
+            !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(_anchorAssemblyIdentity)) &&
+            projects.IsTestProject(MetadataReferenceIdentity.SimpleName(witness.AssemblyIdentity));
+    }
+
+    private bool IsReceiverCompatible(string candidateTypeId, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives)
+    {
+        return receiverAlternatives.Any(requiredTypes =>
+            requiredTypes.Count > 0 && requiredTypes.All(receiverTypeId => IsAssignableTo(candidateTypeId, receiverTypeId)));
+    }
+
+    private bool IsAssignableTo(string candidateTypeId, string receiverTypeId)
+    {
+        var cacheKey = (candidateTypeId, receiverTypeId);
+        if (_assignabilityCache.TryGetValue(cacheKey, out var cached))
+            return cached;
+
+        var visited = new HashSet<string>(StringComparer.Ordinal) { candidateTypeId };
+        var queue = new Queue<string>();
+        queue.Enqueue(candidateTypeId);
+
+        while (queue.Count > 0)
+        {
+            _token.ThrowIfCancellationRequested();
+            var current = queue.Dequeue();
+            if (string.Equals(current, receiverTypeId, StringComparison.Ordinal))
+            {
+                _assignabilityCache[cacheKey] = true;
+                return true;
+            }
+
+            foreach (var edge in _graph.GetEdges(current, ImpactDirection.Downstream, _token))
+            {
+                if (edge.Kind is not (nameof(EdgeKind.Implements) or nameof(EdgeKind.Inherits)))
+                    continue;
+                if (visited.Add(edge.TargetSymbolId))
+                    queue.Enqueue(edge.TargetSymbolId);
+            }
+        }
+
+        _assignabilityCache[cacheKey] = false;
+        return false;
+    }
+
+    private static string BuildReceiverCompatibilityKey(
+        IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
+    {
+        var candidates = string.Join("\u001f",
+            declaringTypeIds.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal));
+        var alternatives = string.Join("\u001e", receiverAlternatives
+            .Select(static alternative => string.Join("\u001f",
+                alternative.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal)))
+            .OrderBy(static alternative => alternative, StringComparer.Ordinal));
+        return $"{(allowSubtypeWitness ? "subtype" : "direct")}\u001e{candidates}\u001e{alternatives}";
+    }
+}

@@ -4,8 +4,6 @@ namespace Lurp.Workspace;
 
 internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore declarationStore, string snapshotId, SymbolId symbolId, int maxHops, bool includeGenerated, ProjectFacts? projectFacts = null, CancellationToken cancellationToken = default)
 {
-    private readonly Dictionary<(string CandidateTypeId, string ReceiverTypeId), bool> _assignabilityCache = [];
-    private readonly Dictionary<string, (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId)> _receiverCompatibilityCache = new(StringComparer.Ordinal);
     private readonly Dictionary<(string SymbolId, bool IncludeGenerated), DeclarationLocation?> _locationCache = [];
     private readonly Dictionary<string, List<EdgeRecord>> _incoming = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<EdgeRecord>> _outgoing = new(StringComparer.Ordinal);
@@ -86,21 +84,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         return accessors;
     }
 
-    internal List<EdgeRecord> GetMayDispatchEdges(string symbolId)
-    {
-        return [.. GetOutgoingEdges(symbolId)
-            .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))];
-    }
-
-    internal List<string> GetDeclaringTypeIds(string memberSymbolId)
-    {
-        return [.. GetIncomingEdges(memberSymbolId)
-            .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
-            .Select(edge => edge.SourceSymbolId)
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)];
-    }
-
     internal static EdgeSite? BestSite(EdgeRecord edge)
     {
         EdgeSite? best = null;
@@ -158,121 +141,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         return comparison;
     }
 
-    internal bool IsReceiverCompatible(string candidateTypeId, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives)
-    {
-        return receiverAlternatives.Any(requiredTypes =>
-            requiredTypes.Count > 0 && requiredTypes.All(receiverTypeId => IsAssignableTo(candidateTypeId, receiverTypeId)));
-    }
-
-    internal (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibility(
-        IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
-    {
-        var cacheKey = BuildReceiverCompatibilityKey(declaringTypeIds, receiverAlternatives, allowSubtypeWitness);
-        if (_receiverCompatibilityCache.TryGetValue(cacheKey, out var cached))
-            return cached;
-
-        var result = EvaluateReceiverCompatibilityUncached(declaringTypeIds, receiverAlternatives, allowSubtypeWitness);
-        _receiverCompatibilityCache[cacheKey] = result;
-        return result;
-    }
-
-    private (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibilityUncached(
-        IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
-    {
-        var orderedDeclaringTypeIds = declaringTypeIds
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .ToList();
-
-        foreach (var declaringTypeId in orderedDeclaringTypeIds)
-        {
-            if (IsReceiverCompatible(declaringTypeId, receiverAlternatives))
-                return (true, null, declaringTypeId);
-        }
-
-        if (!allowSubtypeWitness)
-            return (false, null, null);
-
-        var visited = new HashSet<string>(orderedDeclaringTypeIds, StringComparer.Ordinal);
-        var queue = new Queue<(string TypeId, string DeclaringTypeId)>();
-        foreach (var declaringTypeId in orderedDeclaringTypeIds)
-            queue.Enqueue((declaringTypeId, declaringTypeId));
-
-        while (queue.Count > 0)
-        {
-            ThrowIfCancellationRequested();
-            var (currentTypeId, declaringTypeId) = queue.Dequeue();
-            var incoming = GetIncomingEdges(currentTypeId)
-                .Where(edge => edge.Kind == nameof(EdgeKind.Inherits))
-                .ToList();
-            incoming.Sort(static (left, right) => CompareEdgesByNeighbor(left, right, neighborIsSource: true));
-            foreach (var edge in incoming)
-            {
-                var subtypeId = edge.SourceSymbolId;
-                if (!visited.Add(subtypeId))
-                    continue;
-                queue.Enqueue((subtypeId, declaringTypeId));
-                if (IsExcludedTestWitness(subtypeId))
-                    continue;
-                if (IsReceiverCompatible(subtypeId, receiverAlternatives))
-                    return (true, subtypeId, declaringTypeId);
-            }
-        }
-
-        return (false, null, null);
-    }
-
-    private bool IsExcludedTestWitness(string witnessTypeId)
-    {
-        return ProjectFacts is { } projects &&
-            SymbolId.TryParse(witnessTypeId, out var witness) &&
-            !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(SymbolId.AssemblyIdentity)) &&
-            projects.IsTestProject(MetadataReferenceIdentity.SimpleName(witness.AssemblyIdentity));
-    }
-
-    private static string BuildReceiverCompatibilityKey(
-        IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
-    {
-        var candidates = string.Join("\u001f",
-            declaringTypeIds.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal));
-        var alternatives = string.Join("\u001e", receiverAlternatives
-            .Select(static alternative => string.Join("\u001f",
-                alternative.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal)))
-            .OrderBy(static alternative => alternative, StringComparer.Ordinal));
-        return $"{(allowSubtypeWitness ? "subtype" : "direct")}\u001e{candidates}\u001e{alternatives}";
-    }
-
-    private bool IsAssignableTo(string candidateTypeId, string receiverTypeId)
-    {
-        var cacheKey = (candidateTypeId, receiverTypeId);
-        if (_assignabilityCache.TryGetValue(cacheKey, out var cached))
-            return cached;
-
-        var visited = new HashSet<string>(StringComparer.Ordinal) { candidateTypeId };
-        var queue = new Queue<string>();
-        queue.Enqueue(candidateTypeId);
-
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            if (string.Equals(current, receiverTypeId, StringComparison.Ordinal))
-            {
-                _assignabilityCache[cacheKey] = true;
-                return true;
-            }
-
-            foreach (var edge in GetOutgoingEdges(current))
-            {
-                if (edge.Kind is not (nameof(EdgeKind.Implements) or nameof(EdgeKind.Inherits)))
-                    continue;
-                if (visited.Add(edge.TargetSymbolId))
-                    queue.Enqueue(edge.TargetSymbolId);
-            }
-        }
-
-        _assignabilityCache[cacheKey] = false;
-        return false;
-    }
 
     internal List<EdgeRecord> GetDispatchSourceEdges(string symbolId)
     {
@@ -287,7 +155,7 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
             SymbolId.DocCommentIdOf(edge.SourceSymbolId) is not [('M' or 'P' or 'E'), ':', ..])
             return false;
 
-        return GetDeclaringTypeIds(edge.SourceSymbolId).Any(owner =>
+        return TraversalGraph.GetDeclaringTypeIds(edge.SourceSymbolId, CancellationToken).Any(owner =>
             SymbolId.DocCommentIdOf(owner) is ['T', ':', ..] &&
             SymbolMetadata.GetString(GetSymbolMetadata(owner), SymbolMetadataKeys.TypeKind) == "Interface");
     }
@@ -302,7 +170,7 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         // the type lets a member anchor's tier report "empty" (the exact false
         // negative this method exists to prevent).
         var scope = EffectiveSymbolIds
-            .Concat(EffectiveSymbolIds.SelectMany(GetDeclaringTypeIds))
+            .Concat(EffectiveSymbolIds.SelectMany(id => TraversalGraph.GetDeclaringTypeIds(id, CancellationToken)))
             .Distinct(StringComparer.Ordinal);
 
         foreach (var symbolId in scope)

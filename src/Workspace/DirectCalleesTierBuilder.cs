@@ -15,6 +15,8 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         var results = new List<CapsuleItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var family = AnchorMemberFamily();
+        var eligibility = new DispatchEligibility(context.TraversalGraph, context.CancellationToken,
+            context.ProjectFacts, context.SymbolId.AssemblyIdentity);
         var dispatchSites = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess)>();
         var directEdges = new List<(EdgeRecord Edge, bool IsMemberAccess, List<string> DispatchSources)>();
 
@@ -22,8 +24,6 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         {
             context.ThrowIfCancellationRequested();
             var outgoing = context.GetOutgoingEdges(symbolId);
-            var dispatchTargets = outgoing.Where(edge => edge.Kind == nameof(EdgeKind.StaticallyCalls))
-                .Select(edge => edge.TargetSymbolId).ToHashSet(StringComparer.Ordinal);
             foreach (var edge in outgoing)
             {
                 if (edge.TargetSymbolId == edge.SourceSymbolId || family.Contains(edge.TargetSymbolId))
@@ -38,13 +38,14 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                         .Select(accessor => accessor.SymbolId)
                         .Order(StringComparer.Ordinal)
                         .ToList();
-                    var dispatchSources = dispatchTargets.Contains(edge.TargetSymbolId)
-                        ? accessors.Where(id => context.GetMayDispatchEdges(id).Count != 0).ToList()
+                    var hasMarker = eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId).HasMarker;
+                    var dispatchSources = hasMarker
+                        ? accessors.Where(id => context.TraversalGraph.GetMayDispatchEdges(id, context.CancellationToken).Count != 0).ToList()
                         : [];
-                    if (dispatchTargets.Contains(edge.TargetSymbolId) && accessors.Count == 0 &&
-                        context.GetMayDispatchEdges(edge.TargetSymbolId).Count != 0)
+                    if (hasMarker && accessors.Count == 0 &&
+                        context.TraversalGraph.GetMayDispatchEdges(edge.TargetSymbolId, context.CancellationToken).Count != 0)
                         dispatchSources.Add(edge.TargetSymbolId);
-                    if (dispatchSources.Count == 0 && !(dispatchTargets.Contains(edge.TargetSymbolId) && accessors.Count > 0) &&
+                    if (dispatchSources.Count == 0 && !(hasMarker && accessors.Count > 0) &&
                         !accessors.Any(id => context.GetOutgoingEdges(id).Any(IsAccessorBodyEdge)))
                         continue;
 
@@ -80,12 +81,24 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         foreach (var (access, source, isMemberAccess) in dispatchSites)
         {
             context.ThrowIfCancellationRequested();
-            var receiverAlternatives = ReceiverTypeConstraints.Deserialize(access.ReceiverTypeConstraintsJson)
-                .Select(static alternative => alternative.AsReadOnly())
-                .ToList();
-            if (receiverAlternatives.Count == 0 && !isMemberAccess)
-                continue;
-            foreach (var candidate in context.GetMayDispatchEdges(source))
+            var evidence = eligibility.GetAccessEvidence(access.SourceSymbolId, access.TargetSymbolId);
+            IReadOnlyList<IReadOnlyList<string>> receiverAlternatives;
+            if (isMemberAccess)
+            {
+                var isRead = access.Kind == nameof(EdgeKind.Reads);
+                var supplied = isRead ? evidence.ReadSupplied : evidence.WriteSupplied;
+                var alternatives = isRead ? evidence.ReadAlternatives : evidence.WriteAlternatives;
+                if (!evidence.HasMarker || (supplied && alternatives.Count == 0))
+                    continue;
+                receiverAlternatives = alternatives;
+            }
+            else
+            {
+                if (!evidence.HasMarker || !evidence.HasCalls || evidence.CallAlternatives.Count == 0)
+                    continue;
+                receiverAlternatives = evidence.CallAlternatives;
+            }
+            foreach (var candidate in context.TraversalGraph.GetMayDispatchEdges(source, context.CancellationToken))
                 dispatchJobs.Add((access, source, isMemberAccess, receiverAlternatives, candidate,
                     MappedCandidateId(candidate, isMemberAccess)));
         }
@@ -158,8 +171,8 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             string? declaringTypeId = null;
             if (receiverAlternatives.Count > 0)
             {
-                var compatibility = context.EvaluateReceiverCompatibility(
-                    context.GetDeclaringTypeIds(edge.TargetSymbolId), receiverAlternatives,
+                var compatibility = eligibility.EvaluateReceiverCompatibility(
+                    context.TraversalGraph.GetDeclaringTypeIds(edge.TargetSymbolId, context.CancellationToken), receiverAlternatives,
                     edge.Provenance == Provenance.Possible);
                 if (!compatibility.Accepted)
                     return;
