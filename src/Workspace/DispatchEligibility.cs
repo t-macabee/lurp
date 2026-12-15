@@ -91,42 +91,55 @@ internal sealed class DispatchEligibility
         return evidence;
     }
 
+    internal static IReadOnlyList<IReadOnlyList<string>>? UsableAlternatives(AccessEvidence evidence, string edgeKind)
+    {
+        if (!evidence.HasMarker)
+            return null;
+        if (edgeKind == nameof(EdgeKind.Calls))
+        {
+            if (!evidence.HasCalls || evidence.CallAlternatives.Count == 0)
+                return null;
+            return evidence.CallAlternatives;
+        }
+        if (edgeKind == nameof(EdgeKind.Reads))
+        {
+            if (!evidence.HasReads)
+                return null;
+            if (evidence.ReadSupplied && evidence.ReadAlternatives.Count == 0)
+                return null;
+            return evidence.ReadAlternatives;
+        }
+        if (edgeKind == nameof(EdgeKind.Writes))
+        {
+            if (!evidence.HasWrites)
+                return null;
+            if (evidence.WriteSupplied && evidence.WriteAlternatives.Count == 0)
+                return null;
+            return evidence.WriteAlternatives;
+        }
+        return null;
+    }
+
     internal bool IsCallEligible(AccessEvidence evidence, string implementationId, bool allowSubtypeWitness)
     {
-        if (!evidence.HasMarker || !evidence.HasCalls || evidence.CallAlternatives.Count == 0)
+        var alternatives = UsableAlternatives(evidence, nameof(EdgeKind.Calls));
+        if (alternatives == null)
             return false;
 
         return EvaluateReceiverCompatibility(
-            _graph.GetDeclaringTypeIds(implementationId, _token), evidence.CallAlternatives, allowSubtypeWitness).Accepted;
+            _graph.GetDeclaringTypeIds(implementationId, _token), alternatives, allowSubtypeWitness).Accepted;
     }
 
     internal bool IsAccessEligible(AccessEvidence evidence, MemberAccess role, string implementationId, bool allowSubtypeWitness)
     {
-        if (!evidence.HasMarker)
-            return false;
-
-        bool has;
-        bool supplied;
-        IReadOnlyList<IReadOnlyList<string>> alternatives;
-        if (role == MemberAccess.Read)
+        var edgeKind = role switch
         {
-            has = evidence.HasReads;
-            supplied = evidence.ReadSupplied;
-            alternatives = evidence.ReadAlternatives;
-        }
-        else if (role == MemberAccess.Write)
-        {
-            has = evidence.HasWrites;
-            supplied = evidence.WriteSupplied;
-            alternatives = evidence.WriteAlternatives;
-        }
-        else
-        {
-            return false;
-        }
-        if (!has)
-            return false;
-        if (supplied && alternatives.Count == 0)
+            MemberAccess.Read => nameof(EdgeKind.Reads),
+            MemberAccess.Write => nameof(EdgeKind.Writes),
+            _ => string.Empty
+        };
+        var alternatives = UsableAlternatives(evidence, edgeKind);
+        if (alternatives == null)
             return false;
         if (!RoleMatches(evidence.TargetId, role, implementationId))
             return false;

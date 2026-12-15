@@ -3,6 +3,9 @@ namespace Lurp.Workspace;
 [Flags]
 internal enum MemberAccess { None = 0, Read = 1, Write = 2 }
 
+[Flags]
+internal enum DispatchSupport { None = 0, Reference = 1, Call = 2, Read = 4, Write = 8 }
+
 internal static class SeedResolver
 {
     internal static IReadOnlyList<string> ResolveSeeds(TraversalGraph graph, string anchorId,
@@ -29,7 +32,7 @@ internal static class SeedResolver
         }
 
         if (!graph.IncludeGenerated)
-            additional.RemoveWhere(id => graph.IsGeneratedOnly(id, token));
+            graph.RemoveGeneratedOnly(additional, token);
 
         var seeds = new List<string>(additional.Count + 1) { anchorId };
         seeds.AddRange(additional.Order(StringComparer.Ordinal));
@@ -41,17 +44,39 @@ internal sealed class ReachabilityWalk
 {
     internal enum Policy { Impact, CallerTier }
 
-    internal enum GuardKind { None, Call, Access, MethodGroupRef, MarkerOnly }
-
     internal readonly record struct State(string SymbolId, MemberAccess Access = MemberAccess.None,
-        bool IsDispatchSource = false, GuardKind DispatchGuardKind = GuardKind.None,
-        string GuardSourceId = "", string GuardTargetId = "", MemberAccess GuardAccess = MemberAccess.None,
+        bool IsDispatchSource = false, DispatchSupport GuardSupports = DispatchSupport.None,
+        string GuardSourceId = "", string GuardTargetId = "",
         bool ChainAllPossible = true, string PendingImplementationId = "", bool PendingAllPossible = true);
+
+    internal static readonly IComparer<State> StateOrder = Comparer<State>.Create(CompareState);
+
+    internal static int CompareState(State left, State right)
+    {
+        var order = StringComparer.Ordinal.Compare(left.SymbolId, right.SymbolId);
+        if (order != 0) return order;
+        order = left.Access.CompareTo(right.Access);
+        if (order != 0) return order;
+        order = left.IsDispatchSource.CompareTo(right.IsDispatchSource);
+        if (order != 0) return order;
+        order = left.GuardSupports.CompareTo(right.GuardSupports);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.GuardSourceId, right.GuardSourceId);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.GuardTargetId, right.GuardTargetId);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.PendingImplementationId, right.PendingImplementationId);
+        if (order != 0) return order;
+        order = left.ChainAllPossible.CompareTo(right.ChainAllPossible);
+        if (order != 0) return order;
+        return left.PendingAllPossible.CompareTo(right.PendingAllPossible);
+    }
 
     internal sealed record Witness(State Parent, EdgeRecord Edge, MemberAccess ParentAccess,
         (EdgeRecord Edge, MemberAccess ParentAccess)? Read = null,
         (EdgeRecord Edge, MemberAccess ParentAccess)? Write = null,
-        EdgeRecord? Dispatch = null, bool HasFrameworkEdge = false)
+        EdgeRecord? Dispatch = null, bool HasFrameworkEdge = false,
+        (EdgeRecord Edge, MemberAccess ParentAccess)? Support = null)
     {
         internal (EdgeRecord Edge, MemberAccess ParentAccess) HopFor(MemberAccess access) => access switch
         {
@@ -63,7 +88,8 @@ internal sealed class ReachabilityWalk
 
     internal readonly record struct Expansion(EdgeRecord Edge, MemberAccess ParentAccess = MemberAccess.None);
 
-    private readonly record struct SupportAssessment(Expansion Expansion, bool Permits, State ResultState);
+    private readonly record struct SupportAssessment(Expansion Expansion, bool Permits, State ResultState,
+        (EdgeRecord Edge, MemberAccess ParentAccess)? Support = null);
 
     private readonly TraversalGraph _graph;
     private readonly string _anchorId;
@@ -237,26 +263,13 @@ internal sealed class ReachabilityWalk
 
     private List<State> ExpandLevel(List<State> parents, int targetDepth)
     {
+        _graph.PrepareLevel(parents.Select(state => state.SymbolId), _direction, _token);
         var next = new List<State>();
-        foreach (var parent in parents
-                     .OrderBy(state => state.SymbolId, StringComparer.Ordinal)
-                     .ThenBy(state => state.Access)
-                     .ThenBy(state => state.IsDispatchSource)
-                     .ThenBy(state => state.DispatchGuardKind)
-                     .ThenBy(state => state.GuardSourceId, StringComparer.Ordinal)
-                     .ThenBy(state => state.GuardTargetId, StringComparer.Ordinal)
-                     .ThenBy(state => state.GuardAccess)
-                     .ThenBy(state => state.PendingImplementationId, StringComparer.Ordinal)
-                     .ThenBy(state => state.ChainAllPossible)
-                     .ThenBy(state => state.PendingAllPossible))
+        foreach (var parent in parents.OrderBy(state => state, StateOrder))
         {
             _token.ThrowIfCancellationRequested();
             var expansions = LegalExpansions(parent);
-            expansions.Sort((left, right) =>
-            {
-                var order = CompareForExpansion(left.Edge, right.Edge, _direction);
-                return order != 0 ? order : left.ParentAccess.CompareTo(right.ParentAccess);
-            });
+            SortExpansions(expansions);
 
             var parentWitness = _witnesses.GetValueOrDefault(parent);
             foreach (var group in expansions.GroupBy(expansion => NeighborOf(expansion.Edge), StringComparer.Ordinal))
@@ -284,10 +297,26 @@ internal sealed class ReachabilityWalk
                     if (write.HasValue) resultAccess |= MemberAccess.Write;
                 }
 
+                Dictionary<(string SourceId, string TargetId), DispatchSupport>? supportsByPair = null;
+                if (_direction == ImpactDirection.Downstream)
+                {
+                    foreach (var expansion in groupList)
+                    {
+                        if (!IsAccessKind(expansion.Edge.Kind))
+                            continue;
+                        var evidence = _eligibility.GetAccessEvidence(
+                            expansion.Edge.SourceSymbolId, expansion.Edge.TargetSymbolId);
+                        var pair = (evidence.SourceId, evidence.TargetId);
+                        supportsByPair ??= [];
+                        supportsByPair.TryGetValue(pair, out var existing);
+                        supportsByPair[pair] = existing | SupportsFor(expansion.Edge.Kind, evidence);
+                    }
+                }
+
                 var permitting = new List<SupportAssessment>();
                 foreach (var expansion in groupList)
                 {
-                    var assessment = Assess(parent, expansion, neighborId, resultAccess);
+                    var assessment = Assess(parent, expansion, neighborId, resultAccess, supportsByPair);
                     if (assessment.Permits)
                         permitting.Add(assessment);
                 }
@@ -301,14 +330,15 @@ internal sealed class ReachabilityWalk
                 {
                     witness = new Witness(parent, chosen.Expansion.Edge, chosen.Expansion.ParentAccess,
                         read is { } readEdge ? (readEdge.Edge, readEdge.ParentAccess) : null,
-                        write is { } writeEdge ? (writeEdge.Edge, writeEdge.ParentAccess) : null);
+                        write is { } writeEdge ? (writeEdge.Edge, writeEdge.ParentAccess) : null,
+                        Support: chosen.Support);
                 }
                 else
                 {
-                    witness = CallerWitness(parent, parentWitness, chosen.Expansion);
+                    witness = CallerWitness(parent, parentWitness, chosen.Expansion, chosen.Support);
                     foreach (var assessment in permitting.Skip(1))
                     {
-                        var candidate = CallerWitness(parent, parentWitness, assessment.Expansion);
+                        var candidate = CallerWitness(parent, parentWitness, assessment.Expansion, assessment.Support);
                         if (Compare(candidate, witness) < 0)
                         {
                             chosen = assessment;
@@ -341,16 +371,28 @@ internal sealed class ReachabilityWalk
         return next;
     }
 
-    private static Witness CallerWitness(State parent, Witness? parentWitness, Expansion expansion)
+    private static Witness CallerWitness(State parent, Witness? parentWitness, Expansion expansion,
+        (EdgeRecord Edge, MemberAccess ParentAccess)? support = null)
     {
         var isDispatch = expansion.Edge.Kind == nameof(EdgeKind.MayDispatchTo);
         return new Witness(parent, expansion.Edge, expansion.ParentAccess,
             Dispatch: isDispatch ? expansion.Edge : parentWitness?.Dispatch,
             HasFrameworkEdge: (!isDispatch && expansion.Edge.Provenance == Provenance.FrameworkDerived) ||
-                              parentWitness?.HasFrameworkEdge == true);
+                              parentWitness?.HasFrameworkEdge == true,
+            Support: support);
     }
 
-    private SupportAssessment Assess(State parent, Expansion expansion, string neighborId, MemberAccess resultAccess)
+    private void SortExpansions(List<Expansion> expansions)
+    {
+        expansions.Sort((left, right) =>
+        {
+            var order = CompareForExpansion(left.Edge, right.Edge, _direction);
+            return order != 0 ? order : left.ParentAccess.CompareTo(right.ParentAccess);
+        });
+    }
+
+    private SupportAssessment Assess(State parent, Expansion expansion, string neighborId, MemberAccess resultAccess,
+        Dictionary<(string SourceId, string TargetId), DispatchSupport>? supportsByPair = null)
     {
         var edge = expansion.Edge;
         var isMapping = edge.Kind == nameof(EdgeKind.MayDispatchTo);
@@ -359,20 +401,23 @@ internal sealed class ReachabilityWalk
         {
             if (isMapping)
             {
-                var (permits, guardKind, guardSource, guardTarget, guardAccess, chainAllPossible) =
+                var (permits, supports, guardSource, guardTarget, chainAllPossible, support) =
                     AssessDownstreamMapping(parent, expansion, neighborId);
                 var result = new State(neighborId, resultAccess, IsDispatchSource: true,
-                    DispatchGuardKind: guardKind, GuardSourceId: guardSource, GuardTargetId: guardTarget,
-                    GuardAccess: guardAccess, ChainAllPossible: chainAllPossible);
-                return new SupportAssessment(expansion, permits, result);
+                    GuardSupports: supports, GuardSourceId: guardSource, GuardTargetId: guardTarget,
+                    ChainAllPossible: chainAllPossible);
+                return new SupportAssessment(expansion, permits, result, support);
             }
 
             if (IsAccessKind(edge.Kind))
             {
                 var evidence = _eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId);
-                var (guardKind, guardAccess) = GuardFromEvidence(evidence);
-                var result = new State(neighborId, resultAccess, DispatchGuardKind: guardKind,
-                    GuardSourceId: evidence.SourceId, GuardTargetId: evidence.TargetId, GuardAccess: guardAccess);
+                var supports = supportsByPair != null &&
+                               supportsByPair.TryGetValue((evidence.SourceId, evidence.TargetId), out var groupSupports)
+                    ? groupSupports
+                    : SupportsFor(edge.Kind, evidence);
+                var result = new State(neighborId, resultAccess, GuardSupports: supports,
+                    GuardSourceId: evidence.SourceId, GuardTargetId: evidence.TargetId);
                 return new SupportAssessment(expansion, true, result);
             }
 
@@ -399,79 +444,139 @@ internal sealed class ReachabilityWalk
             var evidence = _eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId);
             var implementationId = parent.PendingImplementationId;
             var allowSubtype = parent.PendingAllPossible;
-            bool permits;
-            if (edge.Kind == nameof(EdgeKind.MethodGroupRef))
-                permits = true;
-            else if (edge.Kind == nameof(EdgeKind.Calls))
-                permits = _eligibility.IsCallEligible(evidence, implementationId, allowSubtype);
-            else if (edge.Kind == nameof(EdgeKind.Reads))
-                permits = _eligibility.IsAccessEligible(evidence, MemberAccess.Read, implementationId, allowSubtype);
-            else if (edge.Kind == nameof(EdgeKind.Writes))
-                permits = _eligibility.IsAccessEligible(evidence, MemberAccess.Write, implementationId, allowSubtype);
-            else
-                permits = evidence.HasMethodGroupRef ||
-                          (evidence.HasCalls && _eligibility.IsCallEligible(evidence, implementationId, allowSubtype)) ||
-                          (evidence.HasReads && _eligibility.IsAccessEligible(evidence, MemberAccess.Read, implementationId, allowSubtype)) ||
-                          (evidence.HasWrites && _eligibility.IsAccessEligible(evidence, MemberAccess.Write, implementationId, allowSubtype));
+            var wanted = edge.Kind switch
+            {
+                nameof(EdgeKind.Reads) => MemberAccess.Read,
+                nameof(EdgeKind.Writes) => MemberAccess.Write,
+                _ => MemberAccess.Read | MemberAccess.Write
+            };
+            var permits = Permits(edge.Kind, evidence, implementationId, allowSubtype, wanted);
             return new SupportAssessment(expansion, permits, new State(neighborId, resultAccess));
         }
 
         return new SupportAssessment(expansion, true, new State(neighborId, resultAccess));
     }
 
-    private (bool Permits, GuardKind Kind, string Source, string Target, MemberAccess Access, bool ChainAllPossible)
-        AssessDownstreamMapping(State parent, Expansion expansion, string neighborId)
+    private bool Permits(string edgeKind, DispatchEligibility.AccessEvidence evidence, string implementationId,
+        bool allowSubtypeWitness, MemberAccess wanted)
     {
-        var chainAllPossible = parent.ChainAllPossible && expansion.Edge.Provenance == Provenance.Possible;
-        switch (parent.DispatchGuardKind)
-        {
-            case GuardKind.None:
-                return (true, GuardKind.None, "", "", MemberAccess.None, true);
-            case GuardKind.MethodGroupRef:
-                return (true, GuardKind.MethodGroupRef, parent.GuardSourceId, parent.GuardTargetId,
-                    parent.GuardAccess, chainAllPossible);
-            case GuardKind.MarkerOnly:
-                return (false, GuardKind.MarkerOnly, parent.GuardSourceId, parent.GuardTargetId,
-                    parent.GuardAccess, chainAllPossible);
-            case GuardKind.Call:
-            {
-                var evidence = _eligibility.GetAccessEvidence(parent.GuardSourceId, parent.GuardTargetId);
-                var permits = _eligibility.IsCallEligible(evidence, neighborId, chainAllPossible);
-                return (permits, GuardKind.Call, parent.GuardSourceId, parent.GuardTargetId,
-                    MemberAccess.None, chainAllPossible);
-            }
-            default:
-            {
-                var evidence = _eligibility.GetAccessEvidence(parent.GuardSourceId, parent.GuardTargetId);
-                var wanted = expansion.ParentAccess != MemberAccess.None ? expansion.ParentAccess : parent.GuardAccess;
-                var allowed = MemberAccess.None;
-                if ((wanted & MemberAccess.Read) != 0 &&
-                    _eligibility.IsAccessEligible(evidence, MemberAccess.Read, neighborId, chainAllPossible))
-                    allowed |= MemberAccess.Read;
-                if ((wanted & MemberAccess.Write) != 0 &&
-                    _eligibility.IsAccessEligible(evidence, MemberAccess.Write, neighborId, chainAllPossible))
-                    allowed |= MemberAccess.Write;
-                return (allowed != MemberAccess.None, GuardKind.Access, parent.GuardSourceId, parent.GuardTargetId,
-                    allowed, chainAllPossible);
-            }
-        }
+        if (edgeKind == nameof(EdgeKind.MethodGroupRef))
+            return true;
+        if (edgeKind == nameof(EdgeKind.Calls))
+            return _eligibility.IsCallEligible(evidence, implementationId, allowSubtypeWitness);
+        if (edgeKind == nameof(EdgeKind.Reads))
+            return (wanted & MemberAccess.Read) != 0 &&
+                   _eligibility.IsAccessEligible(evidence, MemberAccess.Read, implementationId, allowSubtypeWitness);
+        if (edgeKind == nameof(EdgeKind.Writes))
+            return (wanted & MemberAccess.Write) != 0 &&
+                   _eligibility.IsAccessEligible(evidence, MemberAccess.Write, implementationId, allowSubtypeWitness);
+        return evidence.HasMethodGroupRef ||
+               (evidence.HasCalls && _eligibility.IsCallEligible(evidence, implementationId, allowSubtypeWitness)) ||
+               ((wanted & MemberAccess.Read) != 0 && evidence.HasReads &&
+                _eligibility.IsAccessEligible(evidence, MemberAccess.Read, implementationId, allowSubtypeWitness)) ||
+               ((wanted & MemberAccess.Write) != 0 && evidence.HasWrites &&
+                _eligibility.IsAccessEligible(evidence, MemberAccess.Write, implementationId, allowSubtypeWitness));
     }
 
-    private static (GuardKind Kind, MemberAccess Access) GuardFromEvidence(DispatchEligibility.AccessEvidence evidence)
+    private (bool Permits, DispatchSupport Supports, string Source, string Target, bool ChainAllPossible,
+        (EdgeRecord Edge, MemberAccess ParentAccess)? Support) AssessDownstreamMapping(
+        State parent, Expansion expansion, string neighborId)
     {
-        if (evidence.HasReads || evidence.HasWrites)
+        var chainAllPossible = parent.ChainAllPossible && expansion.Edge.Provenance == Provenance.Possible;
+        if (parent.GuardSourceId.Length == 0)
+            return (true, DispatchSupport.None, "", "", true, null);
+        if (parent.GuardSupports == DispatchSupport.None)
+            return (false, DispatchSupport.None, parent.GuardSourceId, parent.GuardTargetId, chainAllPossible, null);
+
+        var evidence = _eligibility.GetAccessEvidence(parent.GuardSourceId, parent.GuardTargetId);
+        var wanted = expansion.ParentAccess != MemberAccess.None
+            ? expansion.ParentAccess
+            : SupportsToAccess(parent.GuardSupports);
+        var permitting = DispatchSupport.None;
+        foreach (var support in SupportOrder)
         {
-            var access = MemberAccess.None;
-            if (evidence.HasReads) access |= MemberAccess.Read;
-            if (evidence.HasWrites) access |= MemberAccess.Write;
-            return (GuardKind.Access, access);
+            if ((parent.GuardSupports & support) != 0 &&
+                SupportPermits(support, evidence, neighborId, chainAllPossible, wanted))
+                permitting |= support;
         }
 
-        if (evidence.HasCalls)
-            return (GuardKind.Call, MemberAccess.None);
-        if (evidence.HasMethodGroupRef)
-            return (GuardKind.MethodGroupRef, MemberAccess.None);
-        return (GuardKind.MarkerOnly, MemberAccess.None);
+        if (permitting == DispatchSupport.None)
+            return (false, DispatchSupport.None, parent.GuardSourceId, parent.GuardTargetId, chainAllPossible, null);
+        var supportEdge = parent.IsDispatchSource ? null : FindSupportExpansion(parent, evidence, permitting);
+        return (true, permitting, parent.GuardSourceId, parent.GuardTargetId, chainAllPossible, supportEdge);
+    }
+
+    private (EdgeRecord Edge, MemberAccess ParentAccess)? FindSupportExpansion(State parent,
+        DispatchEligibility.AccessEvidence evidence, DispatchSupport permitting)
+    {
+        if (!_witnesses.TryGetValue(parent, out var parentWitness))
+            return null;
+
+        var expansions = LegalExpansions(parentWitness.Parent);
+        SortExpansions(expansions);
+        foreach (var expansion in expansions)
+        {
+            var edge = expansion.Edge;
+            if (edge.SourceSymbolId != parent.GuardSourceId ||
+                edge.TargetSymbolId != parent.GuardTargetId ||
+                !IsAccessKind(edge.Kind))
+                continue;
+            if ((SupportsFor(edge.Kind, evidence) & permitting) != DispatchSupport.None)
+                return (edge, expansion.ParentAccess);
+        }
+
+        return null;
+    }
+
+    private static readonly DispatchSupport[] SupportOrder =
+    [
+        DispatchSupport.Reference,
+        DispatchSupport.Call,
+        DispatchSupport.Read,
+        DispatchSupport.Write
+    ];
+
+    private bool SupportPermits(DispatchSupport support, DispatchEligibility.AccessEvidence evidence,
+        string implementationId, bool allowSubtypeWitness, MemberAccess wanted)
+    {
+        var edgeKind = support switch
+        {
+            DispatchSupport.Reference => nameof(EdgeKind.MethodGroupRef),
+            DispatchSupport.Call => nameof(EdgeKind.Calls),
+            DispatchSupport.Read => nameof(EdgeKind.Reads),
+            DispatchSupport.Write => nameof(EdgeKind.Writes),
+            _ => string.Empty
+        };
+        return edgeKind.Length != 0 && Permits(edgeKind, evidence, implementationId, allowSubtypeWitness, wanted);
+    }
+
+    private static MemberAccess SupportsToAccess(DispatchSupport supports)
+    {
+        var access = MemberAccess.None;
+        if ((supports & DispatchSupport.Read) != 0) access |= MemberAccess.Read;
+        if ((supports & DispatchSupport.Write) != 0) access |= MemberAccess.Write;
+        return access;
+    }
+
+    private static DispatchSupport SupportsFor(string edgeKind, DispatchEligibility.AccessEvidence evidence)
+    {
+        if (edgeKind == nameof(EdgeKind.MethodGroupRef))
+            return evidence.HasMethodGroupRef ? DispatchSupport.Reference : DispatchSupport.None;
+        if (edgeKind == nameof(EdgeKind.Calls))
+            return evidence.HasCalls ? DispatchSupport.Call : DispatchSupport.None;
+        if (edgeKind == nameof(EdgeKind.Reads))
+            return evidence.HasReads ? DispatchSupport.Read : DispatchSupport.None;
+        if (edgeKind == nameof(EdgeKind.Writes))
+            return evidence.HasWrites ? DispatchSupport.Write : DispatchSupport.None;
+        if (edgeKind != nameof(EdgeKind.StaticallyCalls))
+            return DispatchSupport.None;
+
+        var supports = DispatchSupport.None;
+        if (evidence.HasMethodGroupRef) supports |= DispatchSupport.Reference;
+        if (evidence.HasCalls) supports |= DispatchSupport.Call;
+        if (evidence.HasReads) supports |= DispatchSupport.Read;
+        if (evidence.HasWrites) supports |= DispatchSupport.Write;
+        return supports;
     }
 
     private static bool IsAccessKind(string kind) =>

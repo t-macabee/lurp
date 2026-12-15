@@ -86,18 +86,20 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             IReadOnlyList<IReadOnlyList<string>> receiverAlternatives;
             if (isMemberAccess)
             {
-                var isRead = access.Kind == nameof(EdgeKind.Reads);
-                var supplied = isRead ? evidence.ReadSupplied : evidence.WriteSupplied;
-                var alternatives = isRead ? evidence.ReadAlternatives : evidence.WriteAlternatives;
-                if (!evidence.HasMarker || (supplied && alternatives.Count == 0))
+                var edgeKind = access.Kind == nameof(EdgeKind.Reads)
+                    ? nameof(EdgeKind.Reads)
+                    : nameof(EdgeKind.Writes);
+                var alternatives = DispatchEligibility.UsableAlternatives(evidence, edgeKind);
+                if (alternatives == null)
                     continue;
                 receiverAlternatives = alternatives;
             }
             else
             {
-                if (!evidence.HasMarker || !evidence.HasCalls || evidence.CallAlternatives.Count == 0)
+                var alternatives = DispatchEligibility.UsableAlternatives(evidence, nameof(EdgeKind.Calls));
+                if (alternatives == null)
                     continue;
-                receiverAlternatives = evidence.CallAlternatives;
+                receiverAlternatives = alternatives;
             }
             foreach (var candidate in context.TraversalGraph.GetMayDispatchEdges(source, context.CancellationToken))
                 dispatchJobs.Add((access, source, isMemberAccess, receiverAlternatives, candidate,

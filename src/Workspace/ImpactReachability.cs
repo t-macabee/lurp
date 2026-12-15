@@ -61,16 +61,7 @@ public sealed class ImpactReachability
         var orderedStates = walk.DepthByState.Keys
             .Where(state => !seedIds.Contains(state.SymbolId))
             .OrderBy(state => walk.DepthByState[state])
-            .ThenBy(state => state.SymbolId, StringComparer.Ordinal)
-            .ThenBy(state => state.Access)
-            .ThenBy(state => state.IsDispatchSource)
-            .ThenBy(state => state.DispatchGuardKind)
-            .ThenBy(state => state.GuardSourceId, StringComparer.Ordinal)
-            .ThenBy(state => state.GuardTargetId, StringComparer.Ordinal)
-            .ThenBy(state => state.GuardAccess)
-            .ThenBy(state => state.PendingImplementationId, StringComparer.Ordinal)
-            .ThenBy(state => state.ChainAllPossible)
-            .ThenBy(state => state.PendingAllPossible)
+            .ThenBy(state => state, ReachabilityWalk.StateOrder)
             .ToList();
         foreach (var group in orderedStates.GroupBy(state => state.SymbolId, StringComparer.Ordinal))
         {
@@ -275,12 +266,14 @@ public sealed class ImpactReachabilityResult
 
         var hops = new List<ImpactHop>();
         var access = MemberAccess.None;
+        (EdgeRecord Edge, MemberAccess ParentAccess)? support = null;
         while (!_seeds.Contains(current.SymbolId))
         {
             var witness = _parents[current];
-            var (edge, parentAccess) = witness.HopFor(access);
+            var (edge, parentAccess) = support ?? witness.HopFor(access);
             hops.Add(ImpactReachability.BuildHop(edge, _includeSource));
             access = parentAccess;
+            support = witness.Support;
             current = witness.Parent;
         }
 

@@ -424,6 +424,9 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         Assert.DoesNotContain("EvaluateReceiverCompatibility(", tierContext, StringComparison.Ordinal);
         Assert.DoesNotContain("MarkerAllows", graph, StringComparison.Ordinal);
         Assert.DoesNotContain("StaticallyCalls", graph, StringComparison.Ordinal);
+        Assert.DoesNotContain("CallAlternatives.Count", callees, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReadSupplied", callees, StringComparison.Ordinal);
+        Assert.DoesNotContain("WriteSupplied", callees, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -880,5 +883,110 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         var upstreamProved = Trace(ChainEdges(Provenance.CompilerProved, Provenance.Possible), chainDeclarations,
             leafV, ImpactDirection.Upstream, 4, defaultKinds);
         Assert.DoesNotContain(upstreamProved.Symbols, symbol => symbol.SymbolId == chainCaller);
+    }
+
+    [Fact]
+    public void DispatchDecisionIsSymmetric()
+    {
+        var baseType = Id("T:Ns.Base");
+        var midType = Id("T:Ns.Mid");
+        var otherType = Id("T:Ns.Other");
+        var baseV = Id("M:Ns.Base.V");
+        var midV = Id("M:Ns.Mid.V");
+        var baseP = Id("P:Ns.Base.P");
+        var midP = Id("P:Ns.Mid.P");
+        var otherX = Id("M:Ns.Other.X");
+        var declarations = Decls(baseType, midType, otherType, baseV, midV, baseP, midP, otherX);
+        var defaultKinds = ImpactReachability.DefaultTraversalKinds;
+        var baseEdges = new List<EdgeRecord>
+        {
+            E(baseType, baseV, nameof(EdgeKind.Declares)),
+            E(midType, midV, nameof(EdgeKind.Declares)),
+            E(baseType, baseP, nameof(EdgeKind.Declares)),
+            E(midType, midP, nameof(EdgeKind.Declares)),
+            E(midType, baseType, nameof(EdgeKind.Inherits)),
+            E(otherType, baseType, nameof(EdgeKind.Inherits)),
+            E(baseV, midV, nameof(EdgeKind.MayDispatchTo)),
+            E(baseP, midP, nameof(EdgeKind.MayDispatchTo))
+        };
+
+        void CheckRow(int row, string target, string implementation, bool reached, params EdgeRecord[] extra)
+        {
+            var edges = new List<EdgeRecord>(baseEdges);
+            edges.AddRange(extra);
+            foreach (var ordered in new[] { edges, edges.AsEnumerable().Reverse().ToList() })
+            {
+                var upstream = Trace(ordered, declarations, implementation, ImpactDirection.Upstream, 3, defaultKinds);
+                var downstream = Trace(ordered, declarations, otherX, ImpactDirection.Downstream, 3, defaultKinds);
+                if (reached)
+                {
+                    Assert.Contains(upstream.Symbols, symbol => symbol.SymbolId == otherX);
+                    Assert.Equal(2, Depth(upstream, otherX));
+                    Assert.Contains(downstream.Symbols, symbol => symbol.SymbolId == implementation);
+                    Assert.Equal(2, Depth(downstream, implementation));
+                }
+                else
+                {
+                    Assert.DoesNotContain(upstream.Symbols, symbol => symbol.SymbolId == otherX);
+                    Assert.DoesNotContain(downstream.Symbols, symbol => symbol.SymbolId == implementation);
+                }
+
+                if (row is 7 or 8)
+                {
+                    Assert.Equal(1, Depth(downstream, target));
+                    Assert.Equal(1L, Count(downstream, target));
+                    Assert.Equal(1L, Count(downstream, implementation));
+                    Assert.Equal(
+                        [$"{otherX}-MethodGroupRef->{target}", $"{target}-MayDispatchTo->{implementation}"],
+                        Hops(downstream, implementation));
+                    Assert.Equal([$"{otherX}-Calls->{target}"], Hops(downstream, target));
+                    Assert.Equal(
+                        [$"{target}-MayDispatchTo->{implementation}", $"{otherX}-MethodGroupRef->{target}"],
+                        Hops(upstream, otherX));
+                    var frontier = Trace(ordered, declarations, otherX, ImpactDirection.Downstream, 1, defaultKinds);
+                    Assert.True(frontier.Symbols.Single(symbol => symbol.SymbolId == target).IsFrontier);
+                }
+
+                if (row == 2)
+                {
+                    var frontier = Trace(ordered, declarations, otherX, ImpactDirection.Downstream, 1, defaultKinds);
+                    Assert.False(frontier.Symbols.Single(symbol => symbol.SymbolId == target).IsFrontier);
+                }
+            }
+        }
+
+        CheckRow(1, baseV, midV, false,
+            E(otherX, baseV, nameof(EdgeKind.Calls), receiver: Constraints([otherType])));
+        CheckRow(2, baseV, midV, false,
+            E(otherX, baseV, nameof(EdgeKind.Calls), receiver: Constraints([otherType])),
+            E(otherX, baseV, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(3, baseV, midV, true,
+            E(otherX, baseV, nameof(EdgeKind.Calls), receiver: Constraints([midType])),
+            E(otherX, baseV, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(4, baseV, midV, false,
+            E(otherX, baseV, nameof(EdgeKind.Calls)),
+            E(otherX, baseV, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(5, baseV, midV, true,
+            E(otherX, baseV, nameof(EdgeKind.MethodGroupRef)));
+        CheckRow(6, baseV, midV, false,
+            E(otherX, baseV, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(7, baseV, midV, true,
+            E(otherX, baseV, nameof(EdgeKind.Calls), receiver: Constraints([otherType])),
+            E(otherX, baseV, nameof(EdgeKind.MethodGroupRef)));
+        CheckRow(8, baseV, midV, true,
+            E(otherX, baseV, nameof(EdgeKind.Calls), receiver: Constraints([otherType])),
+            E(otherX, baseV, nameof(EdgeKind.StaticallyCalls)),
+            E(otherX, baseV, nameof(EdgeKind.MethodGroupRef)));
+        CheckRow(9, baseP, midP, false,
+            E(otherX, baseP, nameof(EdgeKind.Reads), receiver: Constraints([otherType])),
+            E(otherX, baseP, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(10, baseP, midP, true,
+            E(otherX, baseP, nameof(EdgeKind.Reads), receiver: Constraints([midType])),
+            E(otherX, baseP, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(11, baseP, midP, true,
+            E(otherX, baseP, nameof(EdgeKind.Reads)),
+            E(otherX, baseP, nameof(EdgeKind.StaticallyCalls)));
+        CheckRow(12, baseP, midP, false,
+            E(otherX, baseP, nameof(EdgeKind.Reads)));
     }
 }

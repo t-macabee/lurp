@@ -677,6 +677,79 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
             includedDownProbe.Log.Where(entry => entry.Operation == nameof(IEdgeStore.GetOutgoingEdges)).Select(entry => entry.SymbolId));
     }
 
+    [Fact]
+    public void GeneratedLookupOncePerLevel()
+    {
+        var a = Id("M:Ns.A.Run");
+        var p1 = Id("M:Ns.P1.Run");
+        var p2 = Id("M:Ns.P2.Run");
+        var p3 = Id("M:Ns.P3.Run");
+        var q1 = Id("M:Ns.Q1.Run");
+        var q2 = Id("M:Ns.Q2.Run");
+        var q3 = Id("M:Ns.Q3.Run");
+        var chainDeclarations = Decls(a, p1, p2, p3, q1, q2, q3);
+        var chainEdges = new List<EdgeRecord>
+        {
+            E(p1, a, nameof(EdgeKind.Calls)),
+            E(p2, a, nameof(EdgeKind.Calls)),
+            E(p3, a, nameof(EdgeKind.Calls)),
+            E(q1, p1, nameof(EdgeKind.Calls)),
+            E(q2, p2, nameof(EdgeKind.Calls)),
+            E(q3, p3, nameof(EdgeKind.Calls))
+        };
+        var chainExpected = new[]
+        {
+            (p1, 1), (p2, 1), (p3, 1), (q1, 2), (q2, 2), (q3, 2)
+        }.OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray();
+
+        var property = Id("P:Ns.Holder.Value");
+        var getter = Id("M:Ns.Holder.Value.get");
+        var setter = Id("M:Ns.Holder.Value.set");
+        var reader = Id("M:Ns.Caller.Read");
+        var writer = Id("M:Ns.Caller.Write");
+        var getterCaller = Id("M:Ns.Caller.Get");
+        var propertyDeclarations = Decls(property, getter, setter, reader, writer, getterCaller);
+        propertyDeclarations.Add(getter, getter, IndexedSymbolKind.Method, null,
+            """{"accessor_kind":"get","associated_symbol":"P:Ns.Holder.Value"}""");
+        propertyDeclarations.Add(setter, setter, IndexedSymbolKind.Method, null,
+            """{"accessor_kind":"set","associated_symbol":"P:Ns.Holder.Value"}""");
+        propertyDeclarations.SetAccessors(property, [(getter, "get"), (setter, "set")]);
+        var propertyEdges = new List<EdgeRecord>
+        {
+            E(reader, property, nameof(EdgeKind.Reads)),
+            E(writer, property, nameof(EdgeKind.Writes)),
+            E(getterCaller, getter, nameof(EdgeKind.Calls))
+        };
+        var propertyExpected = new[]
+        {
+            (reader, 1), (writer, 1), (getterCaller, 1)
+        }.OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray();
+
+        foreach (var includeGenerated in new[] { false, true })
+        {
+            foreach (var reversed in new[] { false, true })
+            {
+                var orderedChain = reversed ? chainEdges.AsEnumerable().Reverse().ToList() : chainEdges;
+                var chainCounting = new CountingDeclarationStore(chainDeclarations);
+                var chain = new ImpactReachability(new FakeCapsuleEdgeStore(orderedChain), "snap", chainCounting, includeGenerated)
+                    .Trace(a, ImpactDirection.Upstream, 2, ImpactReachability.DefaultTraversalKinds);
+                var chainActual = chain.Symbols.Select(symbol => (symbol.SymbolId, symbol.Depth))
+                    .OrderBy(pair => pair.SymbolId, StringComparer.Ordinal).ToArray();
+                Assert.Equal(chainExpected, chainActual);
+                Assert.Equal(includeGenerated ? 0 : 2, chainCounting.GeneratedOnlyCalls);
+
+                var orderedProperty = reversed ? propertyEdges.AsEnumerable().Reverse().ToList() : propertyEdges;
+                var propertyCounting = new CountingDeclarationStore(propertyDeclarations);
+                var propertyTrace = new ImpactReachability(new FakeCapsuleEdgeStore(orderedProperty), "snap", propertyCounting, includeGenerated)
+                    .Trace(property, ImpactDirection.Upstream, 1, ImpactReachability.DefaultTraversalKinds);
+                var propertyActual = propertyTrace.Symbols.Select(symbol => (symbol.SymbolId, symbol.Depth))
+                    .OrderBy(pair => pair.SymbolId, StringComparer.Ordinal).ToArray();
+                Assert.Equal(propertyExpected, propertyActual);
+                Assert.Equal(includeGenerated ? 0 : 2, propertyCounting.GeneratedOnlyCalls);
+            }
+        }
+    }
+
     private static (IEdgeStore Edges, ContextCancellationTests.EdgeReadProbe Probe) Probe(IEdgeStore target)
     {
         var edges = DispatchProxy.Create<IEdgeStore, ContextCancellationTests.EdgeReadProbe>();

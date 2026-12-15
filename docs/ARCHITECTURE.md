@@ -269,7 +269,8 @@ or event can be reached once per access mode, a dispatch-only arrival stays
 distinct from an ordinary one, and a blocked arrival at a dispatch member does
 not discard a longer eligible arrival at the same member. Downstream, the
 continuation is the access that reached the dispatch member (its source, target
-and read/write roles); upstream, it is the pending implementation and the grades
+and the set of access kinds that support it), and a mapping is taken when any
+support permits it; upstream, it is the pending implementation and the grades
 of the mappings crossed to reach the dispatch member. A `MayDispatchTo` hop
 that follows an access is taken only when that access supports it (see the
 evidence ladder below); a hop with no access claim, such as a lookup that starts

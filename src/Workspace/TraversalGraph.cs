@@ -70,6 +70,62 @@ internal sealed class TraversalGraph
         return edges;
     }
 
+    internal void PrepareLevel(IEnumerable<string> parentIds, ImpactDirection direction, CancellationToken token)
+    {
+        if (IncludeGenerated)
+            return;
+        token.ThrowIfCancellationRequested();
+        var rawByKey = new Dictionary<(ImpactDirection Direction, string SymbolId), List<EdgeRecord>>();
+        var visibleIds = new HashSet<string>(StringComparer.Ordinal);
+
+        void Raw(string symbolId)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = (direction, symbolId);
+            if (_edgeCache.ContainsKey(key) || rawByKey.ContainsKey(key))
+                return;
+            var raw = _edges(symbolId, direction);
+            rawByKey[key] = raw;
+            foreach (var edge in raw)
+                visibleIds.Add(NeighborOf(edge, direction));
+        }
+
+        foreach (var parentId in parentIds.Distinct(StringComparer.Ordinal))
+        {
+            Raw(parentId);
+            if (direction == ImpactDirection.Downstream)
+            {
+                if (SymbolId.DocCommentIdOf(parentId) is not [('P' or 'E'), ':', ..])
+                    continue;
+                foreach (var (accessorId, _) in GetAccessors(parentId, token))
+                {
+                    visibleIds.Add(accessorId);
+                    Raw(accessorId);
+                }
+            }
+            else if (GetAccessorInfo(parentId, token) is { } accessor)
+            {
+                visibleIds.Add(accessor.AssociatedId);
+                Raw(accessor.AssociatedId);
+            }
+        }
+
+        EnsureGeneratedOnly(visibleIds, token);
+        foreach (var (key, raw) in rawByKey)
+        {
+            token.ThrowIfCancellationRequested();
+            _edgeCache[key] = FilterVisible(raw, direction, token);
+        }
+    }
+
+    internal void RemoveGeneratedOnly(HashSet<string> symbolIds, CancellationToken token)
+    {
+        if (IncludeGenerated)
+            return;
+        EnsureGeneratedOnly(symbolIds, token);
+        symbolIds.RemoveWhere(id => _generatedOnly[id]);
+    }
+
     internal List<EdgeRecord> FilterVisibleEdges(List<EdgeRecord> raw, ImpactDirection direction, CancellationToken token) =>
         IncludeGenerated ? raw : FilterVisible(raw, direction, token);
 
@@ -81,6 +137,7 @@ internal sealed class TraversalGraph
         EnsureGeneratedOnly([symbolId], token);
         return _generatedOnly[symbolId];
     }
+
 
     private void EnsureGeneratedOnly(IEnumerable<string> symbolIds, CancellationToken token)
     {
