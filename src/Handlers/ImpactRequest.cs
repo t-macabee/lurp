@@ -18,7 +18,8 @@ internal sealed record ImpactRequest(
     IReadOnlyList<string>? CanonicalProvenance,
     IReadOnlySet<string> AllowedKinds,
     HashSet<string>? AllowedProvenance,
-    string? Cursor)
+    string? Cursor,
+    bool IncludeGenerated)
 {
     internal const string CursorKind = "impact";
     // Part of the fingerprint so a cursor from a sequence layout this build does not
@@ -35,7 +36,8 @@ internal sealed record ImpactRequest(
         string[]? provenance,
         string? maxDepth,
         string? limit,
-        string? cursor)
+        string? cursor,
+        bool includeGenerated = true)
     {
         if (string.IsNullOrEmpty(symbol))
             return (null, new RequestError(RequestErrorKind.Missing, FlagCatalog.Symbol));
@@ -112,14 +114,15 @@ internal sealed record ImpactRequest(
             canonicalProvenance,
             allowedKinds,
             allowedProvenance,
-            cursor), null);
+            cursor,
+            includeGenerated), null);
     }
 
     internal (ImpactBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId)
     {
-        var resolvedSymbolId = HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, includeGenerated: true);
+        var resolvedSymbolId = HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, IncludeGenerated);
 
-        var fingerprint = ComputeFingerprint(resolvedSymbolId, Direction, MaxDepth, CanonicalKinds, CanonicalProvenance);
+        var fingerprint = ComputeFingerprint(resolvedSymbolId, Direction, MaxDepth, CanonicalKinds, CanonicalProvenance, IncludeGenerated);
 
         if (!RequestError.TryDecodeAndValidateCursor(Cursor, snapshotId, fingerprint, CursorKind, out var offset, out var cursorError))
             return (null, cursorError);
@@ -132,15 +135,21 @@ internal sealed record ImpactRequest(
         ImpactDirection direction,
         int maxDepth,
         IReadOnlyList<string>? canonicalKinds,
-        IReadOnlyList<string>? canonicalProvenance)
+        IReadOnlyList<string>? canonicalProvenance,
+        bool includeGenerated = true)
     {
-        return SequenceCursor.ComputeFingerprint(
+        string?[] parts =
+        [
             FingerprintMarker,
             resolvedSymbolId,
             direction.ToString(),
             maxDepth.ToString(CultureInfo.InvariantCulture),
             canonicalKinds is null ? null : string.Join(",", canonicalKinds),
             canonicalProvenance is null ? null : string.Join(",", canonicalProvenance),
-            "symbols");
+            "symbols"
+        ];
+        if (!includeGenerated)
+            parts = [.. parts, includeGenerated.ToString()];
+        return SequenceCursor.ComputeFingerprint(parts);
     }
 }

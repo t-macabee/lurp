@@ -25,7 +25,9 @@ led to them, so a base call no longer reaches a sibling override. Generated
 evidence now stays out of capsule traversal when it is excluded: a generated
 caller can no longer appear in a path to a handwritten caller, and a relation
 with generated and handwritten sites shows its highest visible site instead
-of the generated winner.
+of the generated winner. Impact can now exclude generated evidence on
+request (`--exclude-generated`, MCP `exclude_generated`); its inclusive
+default is unchanged.
 
 MCP and storage limit what a call returns and reuse work across calls:
 combined search now says when it cut results, read tools accept a
@@ -97,7 +99,13 @@ witnesses do not count, and a generated caller no longer bridges a path to a
 handwritten caller or its tests. A relation whose winning site is generated
 now contributes its highest visible site and grade, so a mixed edge keeps the
 call at the visible grade; a relation with only generated sites disappears.
-Receiver bounds stay relation-level, as schema 59 stores them per relation.
+Impact keeps its inclusive default and gains an opt-in exclusion:
+`--exclude-generated` on the CLI and `exclude_generated=true` over MCP filter
+generated evidence the same way in both directions, and a generated-only
+anchor then does not resolve. Omitting the flag, or passing `null` or `false`
+over MCP, keeps the old inclusive result and cursor sequence; an excluded
+cursor carries the setting in its fingerprint and is rejected under the other
+setting. Receiver bounds stay relation-level, as schema 59 stores them per relation.
 Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.

@@ -93,7 +93,8 @@ internal static class ImpactHandler
             provenanceArg is null ? null : [provenanceArg],
             HandlerBootstrap.GetArgValue(args, "--max-depth="),
             HandlerBootstrap.GetArgValue(args, "--limit="),
-            HandlerBootstrap.GetArgValue(args, "--cursor="));
+            HandlerBootstrap.GetArgValue(args, "--cursor="),
+            !args.Contains("--exclude-generated"));
         if (parseError != null)
             HandlerBootstrap.Fail(parseError.FormatCli());
 
@@ -105,7 +106,7 @@ internal static class ImpactHandler
             if (bindError != null)
                 HandlerBootstrap.Fail(bindError.FormatCli());
 
-            var reachability = new ImpactReachability(store, snapshotId, store);
+            var reachability = new ImpactReachability(store, snapshotId, store, request.IncludeGenerated);
             var traced = reachability.Trace(binding!.ResolvedSymbolId, request.Direction, request.MaxDepth, request.AllowedKinds, request.AllowedProvenance);
             var semanticCauses = store.GetSemanticChangesForSymbol(snapshotId, binding.ResolvedSymbolId);
 

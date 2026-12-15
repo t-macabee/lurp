@@ -92,6 +92,7 @@ public static class Program
                 FlagCatalog.Direction, FlagCatalog.Kinds, FlagCatalog.Provenance, FlagCatalog.MaxDepth,
                 FlagCatalog.Limit with { Description = $"Most symbols per page (default: {ImpactRequest.DefaultLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes. When more exist, the response carries `truncated.{{reason,returned,total,remaining,cursor}}`; `reason` is `limit` or `size`." },
                 FlagCatalog.Cursor with { Description = "Continue from a previous page's `truncated.cursor`." },
+                FlagCatalog.ExcludeGenerated,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],

@@ -21,7 +21,7 @@ internal sealed class ImpactTool
 
     [McpServerTool(Name = "lurp_impact", Title = "Lurp Impact", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ImpactResponse))]
-    [Description("Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table, plus up to 50 first-hop groups on the first page. group_count_total and groups_truncated describe the full group set. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; truncated.reason is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set.")]
+    [Description("Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table, plus up to 50 first-hop groups on the first page. group_count_total and groups_truncated describe the full group set. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; truncated.reason is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set. Generated evidence is included by default; pass exclude_generated=true to exclude source-generated symbols and evidence.")]
     public CallToolResult LurpImpact(
         [McpRequired] string? symbol = null,
         string? direction = null,
@@ -32,6 +32,7 @@ internal sealed class ImpactTool
         string? cursor = null,
         string? snapshot_id = null,
         [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description("Exclude source-generated symbols and evidence from impact traversal. Omitted, null, or false includes generated evidence (the default); true excludes it.")] bool? exclude_generated = null,
         CancellationToken cancellationToken = default)
     {
         var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
@@ -44,7 +45,8 @@ internal sealed class ImpactTool
                 provenance,
                 max_depth?.ToString(CultureInfo.InvariantCulture),
                 limit?.ToString(CultureInfo.InvariantCulture),
-                cursor);
+                cursor,
+                exclude_generated != true);
             if (parseError != null)
                 throw new McpProtocolException(parseError.FormatMcp(), McpErrorCode.InvalidParams);
 
@@ -55,7 +57,7 @@ internal sealed class ImpactTool
             if (bindError != null)
                 throw new McpProtocolException(bindError.FormatMcp(), McpErrorCode.InvalidParams);
 
-            var reachability = new ImpactReachability(store, snapshotId, store);
+            var reachability = new ImpactReachability(store, snapshotId, store, request.IncludeGenerated);
             var traced = reachability.Trace(binding!.ResolvedSymbolId, request.Direction, request.MaxDepth, request.AllowedKinds, request.AllowedProvenance, includeSource: true, cancellationToken: cancellationToken);
             var semanticCauses = store.GetSemanticChangesForSymbol(snapshotId, binding.ResolvedSymbolId);
 
