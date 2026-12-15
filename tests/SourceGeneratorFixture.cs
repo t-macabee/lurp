@@ -176,7 +176,36 @@ internal sealed class SourceGeneratorTree : IDisposable
     {
         if (OperatingSystem.IsWindows())
             TestDatabase.DeleteSolutionCache(SolutionPath);
+        var evidenceDir = Environment.GetEnvironmentVariable("LURP_TEST_EVIDENCE_DIR");
+        if (!string.IsNullOrEmpty(evidenceDir))
+        {
+            Directory.CreateDirectory(evidenceDir);
+            var destination = Path.Combine(evidenceDir, Path.GetFileName(_scratch));
+            try
+            {
+                Directory.Move(_scratch, destination);
+                return;
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+            CopyDirectory(_scratch, destination);
+        }
         TestDatabase.DeleteDirectory(_scratch);
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
     }
 }
 

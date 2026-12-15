@@ -65,7 +65,55 @@ jobs:
         run: dotnet build --no-restore --configuration Release
 
       - name: Test
+        env:
+          LURP_TEST_EVIDENCE_DIR: ${{ runner.temp }}/lurp-evidence
         run: dotnet test --no-build --configuration Release --settings tests/full.runsettings
+
+      - name: Record .NET layout
+        if: failure()
+        shell: pwsh
+        run: |
+          $evidenceDir = Join-Path $env:RUNNER_TEMP 'lurp-evidence'
+          New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
+          $dotnet = (Get-Command dotnet).Source
+          $dotnetItem = Get-Item -LiteralPath $dotnet
+          $linkTarget = $dotnetItem.ResolveLinkTarget($true)
+          $dotnetRoot = Split-Path -Parent $(if ($linkTarget) { $linkTarget.FullName } else { $dotnetItem.FullName })
+          dotnet --info | Set-Content -Path (Join-Path $evidenceDir 'dotnet-info.txt')
+          dotnet --list-sdks | Set-Content -Path (Join-Path $evidenceDir 'dotnet-list-sdks.txt')
+          dotnet --list-runtimes | Set-Content -Path (Join-Path $evidenceDir 'dotnet-list-runtimes.txt')
+          foreach ($pack in @('Microsoft.NETCore.App.Ref', 'Microsoft.AspNetCore.App.Ref')) {
+            $packDir = Join-Path $dotnetRoot "packs/$pack"
+            $versionLines = @()
+            if (Test-Path $packDir) {
+              $versionLines = @(Get-ChildItem -Path $packDir -Directory | Select-Object -ExpandProperty Name)
+            }
+            [System.IO.File]::WriteAllLines((Join-Path $evidenceDir "packs-$pack.txt"), [string[]]$versionLines)
+          }
+          $generatorNames = @(
+            'Microsoft.Extensions.Configuration.Binder.SourceGeneration.dll',
+            'System.Text.RegularExpressions.Generator.dll'
+          )
+          $packsDir = Join-Path $dotnetRoot 'packs'
+          $rows = @("Path`tFileVersion`tProductVersion")
+          $files = Get-ChildItem -Path $packsDir -Recurse -File -Filter '*.dll' -ErrorAction SilentlyContinue |
+            Where-Object { $generatorNames -contains $_.Name }
+          foreach ($file in $files) {
+            $versionInfo = $file.VersionInfo
+            $rows += "$($file.FullName)`t$($versionInfo.FileVersion)`t$($versionInfo.ProductVersion)"
+          }
+          $rows | Set-Content -Path (Join-Path $evidenceDir 'generator-assemblies.txt')
+
+      - name: Upload test evidence
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-evidence-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/lurp-evidence
+            tests/Snapshots/*.actual.txt
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Pack global tool
         if: runner.os == 'Windows'
