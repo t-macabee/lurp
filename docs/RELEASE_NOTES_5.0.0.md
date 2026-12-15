@@ -15,7 +15,9 @@ at the first cut that fits. Verification suggestions group by test project,
 capsule warnings are bounded inside the budget reserve, and a public
 surface cut by the budget is recorded as `budget_exhausted`, not as empty. Upstream
 impact from a type now starts from its members, and the caller tiers now continue
-through framework handler and route edges instead of stopping at them.
+through framework handler and route edges instead of stopping at them; the
+tiers also stop at the depth each one asks for, so a direct-callers page no
+longer reads deeper callers.
 
 MCP and storage limit what a call returns and reuse work across calls:
 combined search now says when it cut results, read tools accept a
@@ -55,9 +57,12 @@ traversal continues past them: the action that constructs a handled request and
 the route that reaches it appear at their own depths, and a route through a
 dispatch hop keeps its indirect evidence through those later hops. A dispatch
 source itself stays out of the caller lists but still counts as coverage for
-`relevant_tests`. Start paging fresh after upgrading: corrected membership can
-move symbols across pages, so an older cursor offset can refer to different
-members.
+`relevant_tests`. The caller tiers also stop at the depth each tier asks for:
+a `direct_callers` page reads only the anchor's incoming edges, even at the
+default hop limit of three, and repeated tier builds resume the one shared
+walk instead of replaying completed levels. Start paging fresh after
+upgrading: corrected membership can move symbols across pages, so an older
+cursor offset can refer to different members.
 
 ### Identical input now produces identical stored diagnostic rows
 

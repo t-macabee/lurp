@@ -222,10 +222,31 @@ public sealed class ContextCancellationTests : IntegrationTestBase
 
         public int Reads { get; private set; }
 
+        public List<(string Operation, string SnapshotId, string SymbolId)> Log { get; } = [];
+
+        public HashSet<string> ForbiddenIncomingIds { get; } = new(StringComparer.Ordinal);
+
+        public List<string> IncomingSequence =>
+            [.. Log.Where(entry => entry.Operation == nameof(IEdgeStore.GetIncomingEdges)).Select(entry => entry.SymbolId)];
+
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name.StartsWith("Get", StringComparison.Ordinal) && ++Reads == CancelAtRead)
-                CancelSource?.Cancel();
+            if (targetMethod!.Name.StartsWith("Get", StringComparison.Ordinal))
+            {
+                ++Reads;
+                var snapshotId = args is { Length: > 0 } && args[0] is string snap ? snap : string.Empty;
+                var symbolId = args is { Length: > 1 } ? args[1] switch
+                {
+                    string id => id,
+                    IEnumerable<string> ids => string.Join(",", ids),
+                    _ => string.Empty
+                } : string.Empty;
+                Log.Add((targetMethod.Name, snapshotId, symbolId));
+                if (targetMethod.Name == nameof(IEdgeStore.GetIncomingEdges) && ForbiddenIncomingIds.Contains(symbolId))
+                    throw new InvalidOperationException($"Forbidden incoming edge read of '{symbolId}' in snapshot '{snapshotId}'.");
+                if (Reads == CancelAtRead)
+                    CancelSource?.Cancel();
+            }
 
             try
             {

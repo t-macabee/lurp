@@ -296,7 +296,12 @@ Incoming and outgoing capsule paths use the default impact filter, which exclude
 upstream walk from the anchor and its effective members. Framework entry points
 are ordinary hops in that walk: traversal continues past a `Handles` or
 `RoutesTo` source, and a dispatch source is coverage for test discovery, never
-a caller item itself. The hop kinds, dispatch hops, route sources
+a caller item itself. The walk advances only to the depth the tier being built
+asks for: `direct_callers` stops at depth one at any hop limit,
+`second_degree_context` stops at the hop limit, and `relevant_tests` uses the
+full limit. One walk is kept for the capsule or tier page and resumed in any
+build order without replaying completed levels, so each reached symbol is
+expanded once. The hop kinds, dispatch hops, route sources
 and tier ordering are in
 [Paths, topology and tier order](CLI_REFERENCE.md#paths-topology-and-tier-order).
 An empty tier is checked for binding loss in the anchor documents for contracts,

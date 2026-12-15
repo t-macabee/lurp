@@ -17,7 +17,9 @@ internal sealed class ContextUpstreamProjection
     private readonly ContextTierContext _context;
     private readonly ReachabilityWalk _walk;
     private readonly List<(string SymbolId, int Depth, ReachabilityWalk.Witness Witness)> _callers = [];
-    private bool _advanced;
+    private readonly HashSet<string> _callerIds = new(StringComparer.Ordinal);
+    private HashSet<string>? _callerExclusions;
+    private int _computedThroughDepth;
 
     internal ContextUpstreamProjection(ContextTierContext context)
     {
@@ -32,7 +34,7 @@ internal sealed class ContextUpstreamProjection
     {
         get
         {
-            EnsureAdvanced();
+            EnsureAdvancedTo(_context.MaxHops);
             return _walk.Coverage;
         }
     }
@@ -41,14 +43,17 @@ internal sealed class ContextUpstreamProjection
     {
         get
         {
-            EnsureAdvanced();
+            EnsureAdvancedTo(Math.Min(1, _context.MaxHops));
             return _walk.Seeds;
         }
     }
 
     internal List<CapsuleItem> BuildCallers(int minDepth, int maxDepth)
     {
-        EnsureAdvanced();
+        if (minDepth > maxDepth)
+            throw new ArgumentOutOfRangeException(nameof(minDepth), minDepth, "The caller depth range is empty.");
+
+        EnsureAdvancedTo(Math.Min(maxDepth, _context.MaxHops));
         var items = new List<CapsuleItem>();
         foreach (var (id, depth, witness) in _callers)
         {
@@ -95,7 +100,7 @@ internal sealed class ContextUpstreamProjection
 
     internal List<CapsuleItem> BuildTests()
     {
-        EnsureAdvanced();
+        EnsureAdvancedTo(_context.MaxHops);
         var covered = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (id, depth) in _walk.Coverage)
         {
@@ -134,24 +139,20 @@ internal sealed class ContextUpstreamProjection
         return items;
     }
 
-    private void EnsureAdvanced()
+    private void EnsureAdvancedTo(int targetDepth)
     {
-        if (_advanced)
+        _walk.AdvanceTo(targetDepth);
+        if (_walk.CompletedDepth <= _computedThroughDepth)
             return;
 
-        _walk.AdvanceTo(_context.MaxHops);
-        _advanced = true;
-        ComputeCallers();
+        ComputeCallers(_computedThroughDepth + 1, _walk.CompletedDepth);
+        _computedThroughDepth = _walk.CompletedDepth;
     }
 
-    private void ComputeCallers()
+    private void ComputeCallers(int fromDepth, int toDepth)
     {
-        if (_walk.CompletedDepth == 0)
-            return;
-
-        var excluded = CallerExclusions();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var depth = 1; depth <= _walk.CompletedDepth; depth++)
+        var excluded = _callerExclusions ??= CallerExclusions();
+        for (var depth = fromDepth; depth <= toDepth; depth++)
         {
             _context.ThrowIfCancellationRequested();
             var bySymbol = _walk.DepthByState
@@ -161,7 +162,7 @@ internal sealed class ContextUpstreamProjection
             foreach (var group in bySymbol)
             {
                 var id = group.Key;
-                if (seen.Contains(id) || excluded.Contains(id))
+                if (_callerIds.Contains(id) || excluded.Contains(id))
                     continue;
 
                 var best = group
@@ -173,7 +174,7 @@ internal sealed class ContextUpstreamProjection
                 if (best == default)
                     continue;
 
-                seen.Add(id);
+                _callerIds.Add(id);
                 _callers.Add((id, depth, _walk.Witnesses[best]));
             }
         }
