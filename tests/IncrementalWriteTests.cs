@@ -922,22 +922,24 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
                 SyntheticSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "a.cs", 1, "a-1"),
                 SyntheticSiteEdge("src", "tgt", "Calls", Provenance.FrameworkDerived, "b.cs", 2, "b-1", true)
             ]));
-        using var store = OpenStore(DbPath);
-        var edge = Assert.Single(store.GetEdges("s2"));
-        Assert.Equal(Provenance.CompilerProved, edge.Provenance);
-        Assert.Equal("a-2", edge.ExtractorVersion);
-        Assert.Equal("a.cs", edge.SourceDocumentPath);
-        Assert.Equal(5, edge.SourceStartLine);
-        Assert.Equal(
-            [
-                "compiler_proved|a.cs|5|a-2|0",
-                "framework_derived|b.cs|2|b-1|1"
-            ],
-            RawSites(store, "s2", "src", "tgt", "Calls"));
-        Assert.Equal([("a.cs", 5, 0, 5, 5)],
-            store.GetEdgeSites("s2", [("src", "tgt", "Calls")])[("src", "tgt", "Calls")]
-                .Select(s => (s.DocumentPath, s.StartLine, s.StartColumn, s.EndLine, s.EndColumn)));
-        Assert.Equal(2, RawSites(store, "s1", "src", "tgt", "Calls").Count);
+        using (var store = OpenStore(DbPath))
+        {
+            var edge = Assert.Single(store.GetEdges("s2"));
+            Assert.Equal(Provenance.CompilerProved, edge.Provenance);
+            Assert.Equal("a-2", edge.ExtractorVersion);
+            Assert.Equal("a.cs", edge.SourceDocumentPath);
+            Assert.Equal(5, edge.SourceStartLine);
+            Assert.Equal(
+                [
+                    "compiler_proved|a.cs|5|a-2|0",
+                    "framework_derived|b.cs|2|b-1|1"
+                ],
+                RawSites(store, "s2", "src", "tgt", "Calls"));
+            Assert.Equal([("a.cs", 5, 0, 5, 5)],
+                store.GetEdgeSites("s2", [("src", "tgt", "Calls")])[("src", "tgt", "Calls")]
+                    .Select(s => (s.DocumentPath, s.StartLine, s.StartColumn, s.EndLine, s.EndColumn)));
+            Assert.Equal(2, RawSites(store, "s1", "src", "tgt", "Calls").Count);
+        }
 
         var reversed = RunSyntheticSnapshot(
             ["a.cs", "b.cs", "x.cs"],
@@ -1691,12 +1693,14 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
             ]));
         Assert.Equal(3, run.Prepared.ReplacementBatch.RelationsAfterDedup);
         Assert.Equal(2, run.Prepared.ReplacementBatch.Dropped.Total);
-        using var store = OpenStore(DbPath);
-        var edge = Assert.Single(store.GetEdges("s2"), e => e.SourceSymbolId == "src" && e.TargetSymbolId == "tgt");
-        Assert.Equal(Provenance.CompilerProved, edge.Provenance);
-        Assert.Equal(2, RawSites(store, "s2", "src", "tgt", "Calls").Count);
-        Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == "retained");
-        Assert.Equal(1, store.GetEdges("s2").Count(e => e.SourceSymbolId != "retained"));
+        using (var store = OpenStore(DbPath))
+        {
+            var edge = Assert.Single(store.GetEdges("s2"), e => e.SourceSymbolId == "src" && e.TargetSymbolId == "tgt");
+            Assert.Equal(Provenance.CompilerProved, edge.Provenance);
+            Assert.Equal(2, RawSites(store, "s2", "src", "tgt", "Calls").Count);
+            Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == "retained");
+            Assert.Equal(1, store.GetEdges("s2").Count(e => e.SourceSymbolId != "retained"));
+        }
 
         var emptyPath = Path.Combine(TestDir, "empty-batch.db");
         var emptyRun = RunSyntheticSnapshot(
