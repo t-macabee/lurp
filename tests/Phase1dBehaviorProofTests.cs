@@ -67,11 +67,13 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
         public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default) =>
             [.. edges.Where(e => e.SnapshotId == snapshotId && (symbolId == null || e.SourceSymbolId == symbolId || e.TargetSymbolId == symbolId))];
 
-        public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId) =>
-            [.. edges.Where(e => e.SnapshotId == snapshotId && e.TargetSymbolId == symbolId)];
+        public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.ReadIncomingPage(edges, snapshotId, ownerIds, kinds, after, cancellationToken);
 
-        public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId) =>
-            [.. edges.Where(e => e.SnapshotId == snapshotId && e.SourceSymbolId == symbolId)];
+        public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.ReadOutgoingPage(edges, snapshotId, ownerIds, kinds, after, cancellationToken);
 
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
             string snapshotId, IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples) => [];

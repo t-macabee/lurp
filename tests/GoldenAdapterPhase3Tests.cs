@@ -376,7 +376,7 @@ public sealed partial class GoldenAdapterTests
         // framework_derived edges, so the convention rule adds no second edge.
         var generic = ResolveSymbolId(snapshot, "global::App.Boot.Generic");
         using var store = OpenStore(DbPath);
-        var activation = store.GetOutgoingEdges(snapshot, generic)
+        var activation = FakeEdgePages.ReadOutgoing(store, snapshot, generic)
             .Where(e => e.Kind is "Constructs" or "Calls")
             .ToList();
         Assert.Equal(3, activation.Count);

@@ -471,16 +471,18 @@ public sealed class ImpactReachabilityTests
             return [.. filtered];
         }
 
-        public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)
+        public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
         {
-            _incomingEdgeQueries[symbolId] = _incomingEdgeQueries.GetValueOrDefault(symbolId) + 1;
-            return [.. edges.Where(e => e.SnapshotId == snapshotId && e.TargetSymbolId == symbolId)];
+            var owners = ownerIds.ToList();
+            foreach (var owner in owners)
+                _incomingEdgeQueries[owner] = _incomingEdgeQueries.GetValueOrDefault(owner) + 1;
+            return FakeEdgePages.ReadIncomingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
-        public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId)
-        {
-            return [.. edges.Where(e => e.SnapshotId == snapshotId && e.SourceSymbolId == symbolId)];
-        }
+        public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.ReadOutgoingPage(edges, snapshotId, ownerIds, kinds, after, cancellationToken);
 
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
             string snapshotId,
@@ -510,18 +512,22 @@ public sealed class ImpactReachabilityTests
 
     private sealed class FailingEdgeStore(List<EdgeRecord> edges, string failOnSymbolId) : IEdgeStore
     {
-        public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId)
+        public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
         {
-            if (symbolId == failOnSymbolId)
+            var owners = ownerIds.ToList();
+            if (owners.Contains(failOnSymbolId, StringComparer.Ordinal))
                 throw new InvalidOperationException("edge read failed");
-            return [.. edges.Where(e => e.SnapshotId == snapshotId && e.SourceSymbolId == symbolId)];
+            return FakeEdgePages.ReadOutgoingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
-        public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)
+        public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
         {
-            if (symbolId == failOnSymbolId)
+            var owners = ownerIds.ToList();
+            if (owners.Contains(failOnSymbolId, StringComparer.Ordinal))
                 throw new InvalidOperationException("edge read failed");
-            return [.. edges.Where(e => e.SnapshotId == snapshotId && e.TargetSymbolId == symbolId)];
+            return FakeEdgePages.ReadIncomingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
         public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default)

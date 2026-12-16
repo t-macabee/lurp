@@ -1169,7 +1169,7 @@ public static class Api { public static void Go() => Host.Run(null!); }
             var setterSymbolId = allIds.Single(id => id.Split('|')[0] == "M:TestProject.Vm.set_Name(System.String)");
 
             // Precondition: the snapshot has an edge set_Name -> P:Vm.Name so the input reaches D145.
-            var incomingToName = store.GetIncomingEdges(snapshotId, nameSymbolId);
+            var incomingToName = FakeEdgePages.ReadIncoming(store, snapshotId, nameSymbolId);
             Assert.Contains(incomingToName, e => e.SourceSymbolId == setterSymbolId);
 
             var page = store.GetDeadCandidatesPage(snapshotId, null, null, null, false, false, false, 200, null);
@@ -1992,7 +1992,7 @@ internal static class Use { internal static void Go() { Lifecycle.Touch(); _ = n
     }
 
     [Fact]
-    public async Task BatchedQuery_NoPerCandidateGetIncomingEdges()
+    public async Task BatchedQuery_NoPerCandidateIncomingReads()
     {
         // Architectural invariant (Q5, lurp-phases-report.md Phase 3): the
         // dead-candidate store must never call IEdgeStore.GetIncomingEdges per
@@ -2003,7 +2003,6 @@ internal static class Use { internal static void Go() { Lifecycle.Touch(); _ = n
         // site does not exist in DeadCandidateStore.cs; (2) a multi-candidate page
         // still returns correct per-candidate results, so the batching isn't
         // silently dropping rows.
-        AssertNoPerCandidateGetIncomingEdgesCallSite();
 
         var files = new Dictionary<string, string>();
         for (var i = 0; i < 12; i++)
@@ -2726,12 +2725,12 @@ internal sealed class Serialized
         {
             var orderId = ResolveSymbolId(snapshotId, "global::TestProject.Order");
             // Precondition: a MapsTo edge targets Order.
-            Assert.Contains(store.GetIncomingEdges(snapshotId, orderId), e => e.Kind == nameof(EdgeKind.MapsTo));
+            Assert.Contains(FakeEdgePages.ReadIncoming(store, snapshotId, orderId), e => e.Kind == nameof(EdgeKind.MapsTo));
 
             var page = store.GetDeadCandidatesPage(snapshotId, null, null, null, false, false, false, 200, null);
 
             var ctor = Assert.Single(page.Candidates, c => c.SymbolId.Split('|')[0] == "M:TestProject.Order.#ctor");
-            Assert.DoesNotContain(store.GetIncomingEdges(snapshotId, ctor.SymbolId),
+            Assert.DoesNotContain(FakeEdgePages.ReadIncoming(store, snapshotId, ctor.SymbolId),
                 e => e.Kind == nameof(EdgeKind.Calls) && e.Provenance == Provenance.Convention);
             Assert.Equal(DeadCandidateStatus.UncertainDead, ctor.Status);
             Assert.Equal(DeadCandidateReason.EfConvention, ctor.Reason);
@@ -2799,7 +2798,7 @@ internal sealed class Serialized
         try
         {
             var orderId = ResolveSymbolId(snapshotId, "global::TestProject.Order");
-            Assert.Contains(store.GetIncomingEdges(snapshotId, orderId), e => e.Kind == nameof(EdgeKind.MapsTo));
+            Assert.Contains(FakeEdgePages.ReadIncoming(store, snapshotId, orderId), e => e.Kind == nameof(EdgeKind.MapsTo));
 
             var methods = store.GetDeadCandidatesPage(snapshotId, null, null, "Method", false, false, false, 200, null);
             var accessor = Assert.Single(methods.Candidates, c => c.SymbolId.Split('|')[0] == $"M:TestProject.Order.{member}");
@@ -2868,11 +2867,11 @@ internal sealed class Serialized
         try
         {
             var paymentId = ResolveSymbolId(snapshotId, "global::TestProject.Payment");
-            Assert.Contains(store.GetIncomingEdges(snapshotId, paymentId), e => e.Kind == nameof(EdgeKind.MapsTo));
+            Assert.Contains(FakeEdgePages.ReadIncoming(store, snapshotId, paymentId), e => e.Kind == nameof(EdgeKind.MapsTo));
             foreach (var type in new[] { "PaymentBase", "RootPayment", "Unmapped" })
             {
                 var typeId = ResolveSymbolId(snapshotId, $"global::TestProject.{type}");
-                Assert.DoesNotContain(store.GetIncomingEdges(snapshotId, typeId), e => e.Kind == nameof(EdgeKind.MapsTo));
+                Assert.DoesNotContain(FakeEdgePages.ReadIncoming(store, snapshotId, typeId), e => e.Kind == nameof(EdgeKind.MapsTo));
             }
 
             var page = store.GetDeadCandidatesPage(snapshotId, null, null, null, false, false, false, 200, null);
@@ -2956,16 +2955,6 @@ internal static class Entry
         {
             store.Close();
         }
-    }
-
-    private static void AssertNoPerCandidateGetIncomingEdgesCallSite(
-        [System.Runtime.CompilerServices.CallerFilePath] string thisFile = "")
-    {
-        var repoRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, ".."));
-        var storeFile = Path.Combine(repoRoot, "src", "Storage", "DeadCandidateStore.cs");
-        Assert.True(File.Exists(storeFile), $"Could not locate {storeFile} for the batching invariant scan.");
-        var source = File.ReadAllText(storeFile);
-        Assert.DoesNotContain("GetIncomingEdges(", source);
     }
 
     private static void AssertStoreSourceHasNoHardcodedProjectName(

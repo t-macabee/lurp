@@ -110,11 +110,13 @@ internal sealed class ContextUpstreamProjection
                     covered[candidate] = depth;
         }
 
+        var coveredIds = covered.Keys.Distinct(StringComparer.Ordinal).ToList();
+        var testedByBySymbol = _context.TraversalGraph.ReadOutgoing(coveredIds, [nameof(EdgeKind.TestedBy)], _context.CancellationToken);
         var witnesses = new List<(string TargetId, int Depth, EdgeRecord Edge)>();
         foreach (var (id, depth) in covered)
         {
             _context.ThrowIfCancellationRequested();
-            foreach (var edge in _context.TraversalGraph.GetOutgoingEdges(id, _context.CancellationToken)
+            foreach (var edge in testedByBySymbol.GetValueOrDefault(id, [])
                          .Where(edge => edge.Kind == nameof(EdgeKind.TestedBy)))
                 witnesses.Add((edge.TargetSymbolId, depth, edge));
         }
@@ -186,23 +188,29 @@ internal sealed class ContextUpstreamProjection
         if (!_context.SymbolId.IsType)
             return excluded;
 
-        var types = new Queue<string>();
         var visitedTypes = new HashSet<string>(StringComparer.Ordinal) { _context.SymbolId.Value };
-        types.Enqueue(_context.SymbolId.Value);
-        while (types.TryDequeue(out var id))
+        var currentTypes = new List<string> { _context.SymbolId.Value };
+        var kinds = new[] { nameof(EdgeKind.Declares), nameof(EdgeKind.Contains) };
+        while (currentTypes.Count > 0)
         {
-            foreach (var edge in _context.TraversalGraph.GetOutgoingEdges(id, _context.CancellationToken))
+            var outgoingByType = _context.TraversalGraph.ReadOutgoing(currentTypes, kinds, _context.CancellationToken);
+            var nextTypes = new List<string>();
+            foreach (var id in currentTypes)
             {
                 _context.ThrowIfCancellationRequested();
-                if (edge.Kind == nameof(EdgeKind.Declares))
-                    excluded.Add(edge.TargetSymbolId);
-                if (edge.Kind == nameof(EdgeKind.Contains) && SymbolId.DocCommentIdOf(edge.TargetSymbolId) is ['T', ':', ..]
-                    && visitedTypes.Add(edge.TargetSymbolId))
+                foreach (var edge in outgoingByType.GetValueOrDefault(id, []))
                 {
-                    excluded.Add(edge.TargetSymbolId);
-                    types.Enqueue(edge.TargetSymbolId);
+                    if (edge.Kind == nameof(EdgeKind.Declares))
+                        excluded.Add(edge.TargetSymbolId);
+                    if (edge.Kind == nameof(EdgeKind.Contains) && SymbolId.DocCommentIdOf(edge.TargetSymbolId) is ['T', ':', ..]
+                        && visitedTypes.Add(edge.TargetSymbolId))
+                    {
+                        excluded.Add(edge.TargetSymbolId);
+                        nextTypes.Add(edge.TargetSymbolId);
+                    }
                 }
             }
+            currentTypes = nextTypes;
         }
 
         return excluded;

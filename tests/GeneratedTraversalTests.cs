@@ -697,14 +697,14 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
             .Trace(downAnchor, ImpactDirection.Downstream, 3, ImpactReachability.DefaultTraversalKinds);
         Assert.Equal([downVisible], filteredDown.Symbols.Select(symbol => symbol.SymbolId).ToArray());
         Assert.DoesNotContain(downGenerated,
-            downProbe.Log.Where(entry => entry.Operation == nameof(IEdgeStore.GetOutgoingEdges)).Select(entry => entry.SymbolId));
+            downProbe.Log.Where(entry => entry.Operation == nameof(IEdgeStore.ReadOutgoingPage)).SelectMany(entry => entry.SymbolId.Split('\u001f', StringSplitOptions.RemoveEmptyEntries)));
 
         var (includedDownEdges, includedDownProbe) = Probe(downEdges);
         var includedDown = new ImpactReachability(includedDownEdges, "snap", downDeclarations, true)
             .Trace(downAnchor, ImpactDirection.Downstream, 3, ImpactReachability.DefaultTraversalKinds);
         Assert.Equal(3, includedDown.Symbols.Count);
         Assert.Contains(downGenerated,
-            includedDownProbe.Log.Where(entry => entry.Operation == nameof(IEdgeStore.GetOutgoingEdges)).Select(entry => entry.SymbolId));
+            includedDownProbe.Log.Where(entry => entry.Operation == nameof(IEdgeStore.ReadOutgoingPage)).SelectMany(entry => entry.SymbolId.Split('\u001f', StringSplitOptions.RemoveEmptyEntries)));
     }
 
     [Fact]
@@ -842,8 +842,8 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
                     _ = new ImpactReachability(probedEdges, "snap", declarations, includeGenerated)
                         .Trace(x, ImpactDirection.Downstream, 2, ImpactReachability.DefaultTraversalKinds);
                     var actual = probe.Log
-                        .Where(entry => entry.Operation == nameof(IEdgeStore.GetOutgoingEdges))
-                        .Select(entry => entry.SymbolId)
+                        .Where(entry => entry.Operation == nameof(IEdgeStore.ReadOutgoingPage))
+                        .SelectMany(entry => entry.SymbolId.Split('\u001f', StringSplitOptions.RemoveEmptyEntries))
                         .Distinct(StringComparer.Ordinal)
                         .OrderBy(id => id, StringComparer.Ordinal)
                         .ToArray();

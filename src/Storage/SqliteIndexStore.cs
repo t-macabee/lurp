@@ -770,16 +770,16 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.GetIncomingEdgeSources(snapshotId, targetSymbolIds);
     }
 
-    public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)
+    public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _edgeOps!.GetIncomingEdges(snapshotId, symbolId);
+        return _edgeOps!.ReadIncomingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
     }
 
-    public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId)
+    public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _edgeOps!.GetOutgoingEdges(snapshotId, symbolId);
+        return _edgeOps!.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
     }
 
     public bool TryRetractAnnotation(string snapshotId, long annotationId)

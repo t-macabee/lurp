@@ -60,16 +60,20 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
             return [.. edges.Where(e => e.SnapshotId == snapshotId && (symbolId == null || e.SourceSymbolId == symbolId || e.TargetSymbolId == symbolId))];
         }
 
-        public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)
+        public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
         {
-            Calls.Add(("GetIncomingEdges", symbolId));
-            return [.. edges.Where(e => e.SnapshotId == snapshotId && e.TargetSymbolId == symbolId)];
+            var owners = ownerIds.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToList();
+            Calls.Add((nameof(IEdgeStore.ReadIncomingPage), string.Join("\u001f", owners)));
+            return FakeEdgePages.ReadIncomingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
-        public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId)
+        public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
         {
-            Calls.Add(("GetOutgoingEdges", symbolId));
-            return [.. edges.Where(e => e.SnapshotId == snapshotId && e.SourceSymbolId == symbolId)];
+            var owners = ownerIds.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToList();
+            Calls.Add((nameof(IEdgeStore.ReadOutgoingPage), string.Join("\u001f", owners)));
+            return FakeEdgePages.ReadOutgoingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
@@ -210,8 +214,8 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         var emptyResult = new ImpactReachability(emptyCounting, "snap", Decls(extHandType, extHandMethod, extCaller))
             .Trace(extHandType, ImpactDirection.Upstream, 1, new HashSet<string>(StringComparer.Ordinal));
         Assert.Empty(emptyResult.Symbols);
-        Assert.All(emptyCounting.Calls, call => Assert.Equal("GetOutgoingEdges", call.Operation));
-        Assert.All(emptyCounting.Calls, call => Assert.Equal(extHandType, call.SymbolId));
+        Assert.All(emptyCounting.Calls, call => Assert.Equal(nameof(IEdgeStore.ReadOutgoingPage), call.Operation));
+        Assert.All(emptyCounting.Calls, call => Assert.Contains(extHandType, call.SymbolId));
 
         var duplicateEdges = new FakeCapsuleEdgeStore([
             E(extHandType, extHandMethod, nameof(EdgeKind.Declares)),
@@ -592,15 +596,16 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         if (effective != null)
         {
             Assert.True(Invokes(effective, "ResolveSeeds"), "EffectiveSymbolIds must delegate to the shared seed resolver.");
-            Assert.DoesNotContain("GetOutgoingEdges", effective.ToString(), StringComparison.Ordinal);
-            Assert.DoesNotContain("GetIncomingEdges", effective.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("ReadIncoming", effective.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("ReadOutgoing", effective.ToString(), StringComparison.Ordinal);
         }
         else
         {
             var effectiveProperty = tierContext!.Members.OfType<PropertyDeclarationSyntax>()
                 .Single(property => property.Identifier.ValueText == "EffectiveSymbolIds");
             Assert.Contains("ResolveSeeds", effectiveProperty.ToString(), StringComparison.Ordinal);
-            Assert.DoesNotContain("GetOutgoingEdges", effectiveProperty.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("ReadIncoming", effectiveProperty.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("ReadOutgoing", effectiveProperty.ToString(), StringComparison.Ordinal);
         }
     }
 

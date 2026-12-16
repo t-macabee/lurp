@@ -23,10 +23,15 @@ public sealed class ImpactReachability
     }
 
     internal ImpactReachability(IEdgeStore store, string snapshotId, IDeclarationStore? declarations, bool includeGenerated)
+        : this(new TraversalGraph(store, declarations, snapshotId, includeGenerated), store, snapshotId)
+    {
+    }
+
+    internal ImpactReachability(TraversalGraph graph, IEdgeStore store, string snapshotId)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _snapshotId = snapshotId ?? throw new ArgumentNullException(nameof(snapshotId));
-        _graph = new TraversalGraph(store, declarations, snapshotId, includeGenerated);
+        _graph = graph ?? throw new ArgumentNullException(nameof(graph));
     }
 
     internal static readonly IReadOnlySet<string> DefaultTraversalKinds = Enum.GetNames<EdgeKind>()

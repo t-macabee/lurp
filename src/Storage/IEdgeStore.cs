@@ -11,6 +11,6 @@ public interface IEdgeStore
         string snapshotId,
         IEnumerable<EdgeRecord> edges);
     List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null);
-    List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId);
-    List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId);
+    IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default);
+    OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default);
 }

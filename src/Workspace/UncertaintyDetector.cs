@@ -5,19 +5,17 @@ internal sealed class UncertaintyDetector
     private readonly IReadOnlyList<BindingIncompletenessRecord> _bindingIncompleteness;
     private readonly CancellationToken _cancellationToken;
     private readonly IDeclarationStore _declarationStore;
-    private readonly IEdgeStore _edgeStore;
+    private readonly TraversalGraph _graph;
     private readonly bool _includeGenerated;
-
-    // One store read per symbol and direction for this capsule. Each entry is the exact list
-    // the store query returned, so every pass sees the same edges in the same order.
-    private readonly Dictionary<string, List<EdgeRecord>> _incomingEdges = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<EdgeRecord>> _outgoingEdges = new(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, List<EdgeRecord>> _incomingEdges = new Dictionary<string, List<EdgeRecord>>();
+    private IReadOnlyDictionary<string, List<EdgeRecord>> _outgoingEdges = new Dictionary<string, List<EdgeRecord>>();
+    private IReadOnlyDictionary<string, List<EdgeRecord>> _callTargetDispatch = new Dictionary<string, List<EdgeRecord>>();
     private readonly string _snapshotId;
     private readonly SnapshotRow? _snapshotMetadata;
     private readonly SymbolId _symbolId;
 
     public UncertaintyDetector(
-        IEdgeStore edgeStore,
+        TraversalGraph graph,
         IDeclarationStore declarationStore,
         string snapshotId,
         SymbolId symbolId,
@@ -26,7 +24,7 @@ internal sealed class UncertaintyDetector
         IReadOnlyList<BindingIncompletenessRecord>? bindingIncompleteness = null,
         CancellationToken cancellationToken = default)
     {
-        _edgeStore = edgeStore;
+        _graph = graph ?? throw new ArgumentNullException(nameof(graph));
         _declarationStore = declarationStore;
         _snapshotId = snapshotId;
         _symbolId = symbolId;
@@ -41,10 +39,29 @@ internal sealed class UncertaintyDetector
     internal void PopulateUncertainties(ContextCapsule capsule, IEnumerable<AnnotationRecord> mediatRPatterns)
     {
         var neighborhood = BuildNeighborhood(capsule);
+        var incomingKinds = new[]
+        {
+            nameof(EdgeKind.ReflectionNameCandidate), nameof(EdgeKind.ReflectionTargetUnknown),
+            nameof(EdgeKind.RoutesTo), nameof(EdgeKind.Handles), nameof(EdgeKind.Registers)
+        };
+        var outgoingKinds = new[]
+        {
+            nameof(EdgeKind.ReflectionNameCandidate), nameof(EdgeKind.ReflectionTargetUnknown),
+            nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Calls),
+            nameof(EdgeKind.RoutesTo), nameof(EdgeKind.Handles), nameof(EdgeKind.Registers)
+        };
+        _incomingEdges = _graph.ReadRawIncoming(neighborhood, incomingKinds, _cancellationToken);
+        _outgoingEdges = _graph.ReadRawOutgoing(neighborhood, outgoingKinds, _cancellationToken);
+        var callTargets = _outgoingEdges.Values
+            .SelectMany(static edges => edges)
+            .Where(edge => edge.Kind == nameof(EdgeKind.Calls))
+            .Select(static edge => edge.TargetSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        _callTargetDispatch = callTargets.Count == 0
+            ? new Dictionary<string, List<EdgeRecord>>()
+            : _graph.ReadRawOutgoing(callTargets, [nameof(EdgeKind.MayDispatchTo)], _cancellationToken);
 
-        // One entry for each uncertain relation (S01-F18): the loops below visit the
-        // incoming and the outgoing edges of every neighborhood node, so an edge whose
-        // two ends are both in the neighborhood is seen twice.
         var relations = new HashSet<(string Kind, string Source, string Target)>();
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
             () => CollectReflectionUncertainties(capsule, neighborhood, relations));
@@ -148,8 +165,8 @@ internal sealed class UncertaintyDetector
         foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
             neighborhood.Add(item.SymbolId);
 
-        var anchorEdges = StoredIncomingEdges(_symbolId.Value)
-            .Concat(StoredOutgoingEdges(_symbolId.Value))
+        var anchorEdges = _graph.ReadRawIncoming(_symbolId.Value, null, _cancellationToken)
+            .Concat(_graph.ReadRawOutgoing(_symbolId.Value, null, _cancellationToken))
             .ToList();
 
         foreach (var edge in anchorEdges)
@@ -169,19 +186,11 @@ internal sealed class UncertaintyDetector
             capsule.Uncertainties.Add(new UncertaintyEntry([edge.SourceSymbolId, edge.TargetSymbolId], edge.Kind, description));
     }
 
-    private List<EdgeRecord> StoredIncomingEdges(string symbolId)
-    {
-        if (!_incomingEdges.TryGetValue(symbolId, out var edges))
-            _incomingEdges[symbolId] = edges = _edgeStore.GetIncomingEdges(_snapshotId, symbolId);
-        return edges;
-    }
+    private List<EdgeRecord> StoredIncomingEdges(string symbolId) =>
+        _incomingEdges.GetValueOrDefault(symbolId, []);
 
-    private List<EdgeRecord> StoredOutgoingEdges(string symbolId)
-    {
-        if (!_outgoingEdges.TryGetValue(symbolId, out var edges))
-            _outgoingEdges[symbolId] = edges = _edgeStore.GetOutgoingEdges(_snapshotId, symbolId);
-        return edges;
-    }
+    private List<EdgeRecord> StoredOutgoingEdges(string symbolId) =>
+        _outgoingEdges.GetValueOrDefault(symbolId, []);
 
     private IEnumerable<EdgeRecord> IncomingEdges(string symbolId) =>
         StoredIncomingEdges(symbolId).Where(IncludeEdge);
@@ -238,7 +247,8 @@ internal sealed class UncertaintyDetector
                     continue;
 
                 _cancellationToken.ThrowIfCancellationRequested();
-                var hasDispatchRelation = OutgoingEdges(call.TargetSymbolId)
+                var hasDispatchRelation = _callTargetDispatch.GetValueOrDefault(call.TargetSymbolId, [])
+                    .Where(IncludeEdge)
                     .Any(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo));
                 if (!hasDispatchRelation)
                     continue;
@@ -403,15 +413,18 @@ internal sealed class UncertaintyDetector
     {
         // TestedBy direction is production -> test. Query outgoing edges from the
         // anchor production symbol and collect targets as suggested tests.
-        var graph = new TraversalGraph(_edgeStore, _declarationStore, _snapshotId, _includeGenerated);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var tests = new List<(string TestId, string? ClassId)>();
-        foreach (var productionId in TestSymbolDiscovery.ExpandProductionSymbolIds(_symbolId.Value))
+        var productionIds = TestSymbolDiscovery.ExpandProductionSymbolIds(_symbolId.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var testedByByProduction = _graph.ReadOutgoing(productionIds, [nameof(EdgeKind.TestedBy)], _cancellationToken);
+        foreach (var productionId in productionIds)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (graph.IsGeneratedOnly(productionId, _cancellationToken))
+            if (_graph.IsGeneratedOnly(productionId, _cancellationToken))
                 continue;
-            var outgoingEdges = graph.FilterVisibleEdges(StoredOutgoingEdges(productionId), ImpactDirection.Downstream, _cancellationToken)
+            var outgoingEdges = testedByByProduction.GetValueOrDefault(productionId, [])
                 .Where(static edge => edge.Kind == nameof(EdgeKind.TestedBy))
                 .ToList();
             outgoingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));

@@ -5,8 +5,6 @@ namespace Lurp.Workspace;
 internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore declarationStore, string snapshotId, SymbolId symbolId, int maxHops, bool includeGenerated, ProjectFacts? projectFacts = null, CancellationToken cancellationToken = default)
 {
     private readonly Dictionary<(string SymbolId, bool IncludeGenerated), DeclarationLocation?> _locationCache = [];
-    private readonly Dictionary<string, List<EdgeRecord>> _incoming = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<EdgeRecord>> _outgoing = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IndexedSymbolInfo?> _symbols = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement?> _metadata = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessors = new(StringComparer.Ordinal);
@@ -44,22 +42,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     internal ContextUpstreamProjection Upstream => field ??= new ContextUpstreamProjection(this);
 
     internal TraversalGraph TraversalGraph => field ??= new TraversalGraph(this);
-
-    internal List<EdgeRecord> GetIncomingEdges(string id)
-    {
-        ThrowIfCancellationRequested();
-        if (!_incoming.TryGetValue(id, out var edges))
-            _incoming[id] = edges = EdgeStore.GetIncomingEdges(SnapshotId, id);
-        return edges;
-    }
-
-    internal List<EdgeRecord> GetOutgoingEdges(string id)
-    {
-        ThrowIfCancellationRequested();
-        if (!_outgoing.TryGetValue(id, out var edges))
-            _outgoing[id] = edges = EdgeStore.GetOutgoingEdges(SnapshotId, id);
-        return edges;
-    }
 
     internal IndexedSymbolInfo? GetSymbolInfo(string id)
     {
@@ -144,7 +126,7 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
 
     internal List<EdgeRecord> GetDispatchSourceEdges(string symbolId)
     {
-        return [.. GetIncomingEdges(symbolId)
+        return [.. TraversalGraph.ReadIncoming(symbolId, [nameof(EdgeKind.MayDispatchTo)], CancellationToken)
             .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))];
     }
 
@@ -169,16 +151,28 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         // consider its declaring type; otherwise an unmodeled registration on
         // the type lets a member anchor's tier report "empty" (the exact false
         // negative this method exists to prevent).
-        var scope = EffectiveSymbolIds
-            .Concat(EffectiveSymbolIds.SelectMany(id => TraversalGraph.GetDeclaringTypeIds(id, CancellationToken)))
-            .Distinct(StringComparer.Ordinal);
+        var effective = EffectiveSymbolIds;
+        var declaring = TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Declares)], CancellationToken);
+        var scope = effective
+            .Concat(effective.SelectMany(id => declaring.GetValueOrDefault(id, []))
+                .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
+                .Select(edge => edge.SourceSymbolId))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var incoming = TraversalGraph.ReadIncoming(scope, null, CancellationToken);
+        var sources = incoming.Values
+            .SelectMany(static rows => rows)
+            .Select(static edge => edge.SourceSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var outgoingOwners = scope.Concat(sources).Distinct(StringComparer.Ordinal).ToList();
+        var outgoing = TraversalGraph.ReadOutgoing(outgoingOwners, [nameof(EdgeKind.Registers)], CancellationToken);
 
         foreach (var symbolId in scope)
         {
-            var incoming = GetIncomingEdges(symbolId);
-            foreach (var edge in incoming)
+            foreach (var edge in incoming.GetValueOrDefault(symbolId, []))
             {
-                var sourceOutgoing = GetOutgoingEdges(edge.SourceSymbolId);
+                var sourceOutgoing = outgoing.GetValueOrDefault(edge.SourceSymbolId, []);
                 if (sourceOutgoing.Any(e => e.Kind == nameof(EdgeKind.Registers) && e.TargetSymbolId == GraphNodeIds.RuntimeUnknown))
                 {
                     _hasUnmodeledRegistrations = true;
@@ -186,8 +180,8 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
                 }
             }
 
-            var outgoing = GetOutgoingEdges(symbolId);
-            if (outgoing.Any(e => e.Kind == nameof(EdgeKind.Registers) && e.TargetSymbolId == GraphNodeIds.RuntimeUnknown))
+            var symbolOutgoing = outgoing.GetValueOrDefault(symbolId, []);
+            if (symbolOutgoing.Any(e => e.Kind == nameof(EdgeKind.Registers) && e.TargetSymbolId == GraphNodeIds.RuntimeUnknown))
             {
                 _hasUnmodeledRegistrations = true;
                 return true;

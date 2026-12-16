@@ -134,12 +134,11 @@ public sealed class ContextCancellationTests : IntegrationTestBase
 
         var (fullEdges, fullProbe) = NewProbe(store, null);
         var fullCapsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store, store);
-        new UncertaintyDetector(fullEdges, store, snapshotId, symbolId, false, null, [], CancellationToken.None)
+        new UncertaintyDetector(new TraversalGraph(fullEdges, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], CancellationToken.None)
             .PopulateUncertainties(fullCapsule, []);
         var fullReads = fullProbe.Reads;
 
-        // The stage reads each neighborhood symbol once per direction, so 10 reads span at least five symbols.
-        Assert.True(fullReads >= 10, $"The uncancelled uncertainty stage made {fullReads} edge reads; the fixture needs at least 10 to show depth.");
+        Assert.True(fullReads >= 4, $"The uncancelled uncertainty stage made {fullReads} grouped page reads; the fixture needs at least 4 to show depth.");
 
         var failures = new List<string>();
 
@@ -153,7 +152,7 @@ public sealed class ContextCancellationTests : IntegrationTestBase
             var threw = false;
             try
             {
-                new UncertaintyDetector(cancelledEdges, store, snapshotId, symbolId, false, null, [], cts.Token)
+                new UncertaintyDetector(new TraversalGraph(cancelledEdges, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], cts.Token)
                     .PopulateUncertainties(capsule, []);
             }
             catch (OperationCanceledException)
@@ -182,13 +181,13 @@ public sealed class ContextCancellationTests : IntegrationTestBase
         var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store, store);
 
         // Depth is not testable on the chain fixture: it has no TestedBy edge, so the method makes one read.
-        new UncertaintyDetector(store, store, snapshotId, symbolId, false, null, [], CancellationToken.None)
+        new UncertaintyDetector(new TraversalGraph(store, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], CancellationToken.None)
             .PopulateSuggestedVerification(capsule);
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() =>
-            new UncertaintyDetector(store, store, snapshotId, symbolId, false, null, [], cancelled.Token)
+            new UncertaintyDetector(new TraversalGraph(store, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], cancelled.Token)
                 .PopulateSuggestedVerification(capsule));
     }
 
@@ -227,22 +226,25 @@ public sealed class ContextCancellationTests : IntegrationTestBase
         public HashSet<string> ForbiddenIncomingIds { get; } = new(StringComparer.Ordinal);
 
         public List<string> IncomingSequence =>
-            [.. Log.Where(entry => entry.Operation == nameof(IEdgeStore.GetIncomingEdges)).Select(entry => entry.SymbolId)];
+            [.. Log.Where(entry => entry.Operation == nameof(IEdgeStore.ReadIncomingPage))
+                .SelectMany(entry => entry.SymbolId.Split('\u001f', StringSplitOptions.RemoveEmptyEntries))];
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name.StartsWith("Get", StringComparison.Ordinal))
+            if (targetMethod!.Name.StartsWith("Get", StringComparison.Ordinal) ||
+                targetMethod.Name.StartsWith("Read", StringComparison.Ordinal))
             {
                 ++Reads;
                 var snapshotId = args is { Length: > 0 } && args[0] is string snap ? snap : string.Empty;
                 var symbolId = args is { Length: > 1 } ? args[1] switch
                 {
                     string id => id,
-                    IEnumerable<string> ids => string.Join(",", ids),
+                    IEnumerable<string> ids => string.Join("\u001f", ids),
                     _ => string.Empty
                 } : string.Empty;
                 Log.Add((targetMethod.Name, snapshotId, symbolId));
-                if (targetMethod.Name == nameof(IEdgeStore.GetIncomingEdges) && ForbiddenIncomingIds.Contains(symbolId))
+                if (targetMethod.Name == nameof(IEdgeStore.ReadIncomingPage) &&
+                    symbolId.Split('\u001f', StringSplitOptions.RemoveEmptyEntries).Any(ForbiddenIncomingIds.Contains))
                     throw new InvalidOperationException($"Forbidden incoming edge read of '{symbolId}' in snapshot '{snapshotId}'.");
                 if (Reads == CancelAtRead)
                     CancelSource?.Cancel();

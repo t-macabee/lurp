@@ -95,7 +95,7 @@ public sealed class MinimalApiRouteTests
 
         using var onStore = onIndex.OpenStore();
         using var offStore = offIndex.OpenStore();
-        var interceptorCalls = onStore.GetOutgoingEdges(onIndex.Snapshot, Main).Where(IsRdgCall).ToArray();
+        var interceptorCalls = FakeEdgePages.ReadOutgoing(onStore, onIndex.Snapshot, Main).Where(IsRdgCall).ToArray();
         var interceptorSites = onStore.GetEdgeSites(onIndex.Snapshot,
             interceptorCalls.Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)).ToArray());
         var programLines = interceptorSites.Values.SelectMany(sites => sites)
@@ -103,7 +103,7 @@ public sealed class MinimalApiRouteTests
         // The SDK's generated InterceptsLocation attributes give these sites.
         var expectedLines = Routes.Where(row => row.HasRdgInterceptor).Select(row => AnchorLine(enabled, row.Anchor));
         Assert.Equal(expectedLines.Order(), programLines.Order());
-        Assert.DoesNotContain(offStore.GetOutgoingEdges(offIndex.Snapshot, Main), IsRdgCall);
+        Assert.DoesNotContain(FakeEdgePages.ReadOutgoing(offStore, offIndex.Snapshot, Main), IsRdgCall);
 
         static bool IsRdgCall(EdgeRecord edge) =>
             edge.Kind == "Calls" && edge.Provenance == "compiler_proved" &&

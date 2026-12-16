@@ -187,7 +187,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     {
         var index = fixture.Index;
         using var store = index.OpenStore();
-        var calls = store.GetOutgoingEdges(index.Snapshot, accessor + WebAssembly)
+        var calls = FakeEdgePages.ReadOutgoing(store, index.Snapshot, accessor + WebAssembly)
             .Where(edge => edge.Kind == "Calls");
         var call = Assert.Single(calls);
         Assert.Equal(callee + WebAssembly, call.TargetSymbolId);
@@ -242,13 +242,13 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         using var store = index.OpenStore();
 
         // These source reads bind to JSON generator declarations.
-        var reads = store.GetOutgoingEdges(index.Snapshot, "M:GeneratedInputs.JsonCaller" + WebAssembly)
+        var reads = FakeEdgePages.ReadOutgoing(store, index.Snapshot, "M:GeneratedInputs.JsonCaller" + WebAssembly)
             .Where(edge => edge.Kind == "Reads").Select(edge => edge.TargetSymbolId).ToArray();
         Assert.Contains("P:PayloadJson.Default" + WebAssembly, reads);
         Assert.Contains("P:PayloadJson.Payload" + WebAssembly, reads);
 
         // The regex implementation reads a field in the regex generator namespace.
-        Assert.Contains(store.GetOutgoingEdges(index.Snapshot, "M:GeneratedInputs.Rx" + WebAssembly), edge =>
+        Assert.Contains(FakeEdgePages.ReadOutgoing(store, index.Snapshot, "M:GeneratedInputs.Rx" + WebAssembly), edge =>
             edge.Kind == "Reads"
             && edge.TargetSymbolId.StartsWith("F:System.Text.RegularExpressions.Generated.", StringComparison.Ordinal)
             && store.GetDeclarationLocations(edge.TargetSymbolId, index.Snapshot, includeGenerated: true)
@@ -277,7 +277,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         {
             var location = Assert.Single(store.GetDeclarationLocations(type, index.Snapshot, includeGenerated: true));
             Assert.Equal(document, location.DocumentPath);
-            var edge = Assert.Single(store.GetIncomingEdges(index.Snapshot, method + WebAssembly),
+            var edge = Assert.Single(FakeEdgePages.ReadIncoming(store, index.Snapshot, method + WebAssembly),
                 edge => edge.Kind == "Calls");
             Assert.Equal(caller + WebAssembly, edge.SourceSymbolId);
             var sites = store.GetEdgeSites(index.Snapshot, [(edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)]);

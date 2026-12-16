@@ -391,12 +391,17 @@ public sealed class TraversalDepthTests : IntegrationTestBase
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) =>
             inner.GetAnnotations(snapshotId, symbolId);
 
-        public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId) =>
-            symbolId == failIncomingId
-                ? throw new InvalidOperationException($"Injected store failure for '{symbolId}'.")
-                : inner.GetIncomingEdges(snapshotId, symbolId);
+        public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
+        {
+            var owners = ownerIds.ToList();
+            if (owners.Contains(failIncomingId, StringComparer.Ordinal))
+                throw new InvalidOperationException($"Injected store failure for '{failIncomingId}'.");
+            return inner.ReadIncomingPage(snapshotId, owners, kinds, after, cancellationToken);
+        }
 
-        public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId) =>
-            inner.GetOutgoingEdges(snapshotId, symbolId);
+        public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+            OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
+            inner.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
     }
 }

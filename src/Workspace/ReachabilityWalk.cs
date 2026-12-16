@@ -19,7 +19,7 @@ internal static class SeedResolver
                                      (kinds != null && !kinds.Contains(nameof(EdgeKind.Declares)));
             if (addDeclaresTargets)
             {
-                foreach (var edge in graph.GetOutgoingEdges(anchorId, token))
+                foreach (var edge in graph.ReadOutgoing(anchorId, [nameof(EdgeKind.Declares)], token))
                     if (edge.Kind == nameof(EdgeKind.Declares) && edge.TargetSymbolId != anchorId)
                         additional.Add(edge.TargetSymbolId);
             }
@@ -97,6 +97,7 @@ internal sealed class ReachabilityWalk
     private readonly record struct PairSupports(DispatchSupport Supports, List<SupportCandidate> Candidates);
 
     private readonly TraversalGraph _graph;
+    private readonly TraversalGraph _expansionGraph;
     private readonly string _anchorId;
     private readonly ImpactDirection _direction;
     private readonly IReadOnlySet<string>? _kinds;
@@ -117,6 +118,7 @@ internal sealed class ReachabilityWalk
         IReadOnlySet<string>? kinds, HashSet<string>? provenance, Policy policy, CancellationToken token)
     {
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
+        _expansionGraph = graph.WithExpansionKinds(kinds);
         _anchorId = string.IsNullOrEmpty(anchorId) ? throw new ArgumentException("Symbol id is required.", nameof(anchorId)) : anchorId;
         _direction = direction;
         _kinds = kinds;
@@ -163,7 +165,7 @@ internal sealed class ReachabilityWalk
 
     internal void PrepareLastLevel()
     {
-        _graph.PrepareLevel(_lastLevel.Select(state => (state.SymbolId, state.Access)), _direction, _token);
+        _expansionGraph.PrepareLevel(_lastLevel.Select(state => (state.SymbolId, state.Access)), _direction, _token);
     }
 
     internal List<Expansion> LegalExpansions(State state)
@@ -172,7 +174,7 @@ internal sealed class ReachabilityWalk
             return [];
 
         var expansions = new List<Expansion>();
-        foreach (var expansion in _graph.Expand(state.SymbolId, state, _direction, _policy, _token))
+        foreach (var expansion in _expansionGraph.Expand(state.SymbolId, state, _direction, _policy, _token))
         {
             if ((_kinds == null || _kinds.Contains(expansion.Edge.Kind)) &&
                 (_provenance == null || _provenance.Contains(expansion.Edge.Provenance)))
@@ -273,13 +275,44 @@ internal sealed class ReachabilityWalk
 
     private List<State> ExpandLevel(List<State> parents, int targetDepth)
     {
-        _graph.PrepareLevel(parents.Select(state => (state.SymbolId, state.Access)), _direction, _token);
+        _expansionGraph.PrepareLevel(parents.Select(state => (state.SymbolId, state.Access)), _direction, _token);
         var next = new List<State>();
-        foreach (var parent in parents.OrderBy(state => state, StateOrder))
+        var orderedParents = parents.OrderBy(state => state, StateOrder).ToList();
+        var expansionsByParent = new Dictionary<State, List<Expansion>>();
+        var supportSourceIds = new HashSet<string>(StringComparer.Ordinal);
+        var declaringIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var parent in orderedParents)
         {
             _token.ThrowIfCancellationRequested();
             var expansions = LegalExpansions(parent);
             SortExpansions(expansions);
+            expansionsByParent[parent] = expansions;
+            foreach (var expansion in expansions)
+                if (IsAccessKind(expansion.Edge.Kind) &&
+                    (_direction == ImpactDirection.Downstream || parent.PendingImplementationId.Length > 0))
+                    supportSourceIds.Add(expansion.Edge.SourceSymbolId);
+            if (parent.PendingImplementationId.Length > 0)
+                declaringIds.Add(parent.PendingImplementationId);
+        }
+        if (supportSourceIds.Count > 0)
+            _graph.ReadOutgoing(supportSourceIds, DispatchEligibility.AccessEvidenceKinds, _token);
+        if (declaringIds.Count > 0)
+        {
+            var declaringEdges = _graph.ReadIncoming(declaringIds, [nameof(EdgeKind.Declares)], _token);
+            var declaringTypes = declaringEdges.Values
+                .SelectMany(static edges => edges)
+                .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
+                .Select(static edge => edge.SourceSymbolId)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (declaringTypes.Count > 0)
+                _graph.PrepareIncomingInherits(declaringTypes, _token);
+        }
+
+        foreach (var parent in orderedParents)
+        {
+            _token.ThrowIfCancellationRequested();
+            var expansions = expansionsByParent[parent];
 
             var parentWitness = _witnesses.GetValueOrDefault(parent);
             foreach (var group in expansions.GroupBy(expansion => NeighborOf(expansion.Edge), StringComparer.Ordinal))

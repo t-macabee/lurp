@@ -31,11 +31,22 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
     {
         var results = new List<CapsuleItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var effective = context.EffectiveSymbolIds;
+        var outgoingBySymbol = context.TraversalGraph.ReadOutgoing(effective, _allowedKinds, context.CancellationToken);
+        var incomingBySymbol = context.TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.MayDispatchTo)], context.CancellationToken);
+        var dispatchSources = incomingBySymbol.Values
+            .SelectMany(static edges => edges)
+            .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))
+            .Select(static edge => edge.SourceSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (dispatchSources.Count > 0)
+            context.TraversalGraph.PrepareDeclaringTypes(dispatchSources, context.CancellationToken);
 
-        foreach (var symbolId in context.EffectiveSymbolIds)
+        foreach (var symbolId in effective)
         {
             context.ThrowIfCancellationRequested();
-            var outgoing = context.GetOutgoingEdges(symbolId)
+            var outgoing = outgoingBySymbol.GetValueOrDefault(symbolId, [])
                 .Where(edge => _allowedKinds.Contains(edge.Kind) && edge.TargetSymbolId != symbolId)
                 .ToList();
             outgoing.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
@@ -52,7 +63,6 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
                     continue;
                 }
 
-                // Only a target outside the snapshot gets an external item.
                 if (context.GetSymbolInfo(edge.TargetSymbolId) != null)
                     continue;
 
@@ -61,8 +71,8 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
                     results.Add(external);
             }
 
-            var incoming = context.GetDispatchSourceEdges(symbolId)
-                .Where(edge => context.IsProvedInterfaceDispatch(edge))
+            var incoming = incomingBySymbol.GetValueOrDefault(symbolId, [])
+                .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo) && context.IsProvedInterfaceDispatch(edge))
                 .ToList();
             incoming.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: true));
             foreach (var edge in incoming)

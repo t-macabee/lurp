@@ -610,34 +610,240 @@ internal sealed class EdgeOperationsStore
         return results;
     }
 
-    public List<EdgeRecord> GetIncomingEdges(string snapshotId, string symbolId)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT {EdgeRecordColumns}
-            FROM edges
-            WHERE snapshot_id = @snapshotId AND target_symbol_id = @symbolId
-            ORDER BY edge_id;
-            """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        command.Parameters.AddWithValue("@symbolId", symbolId);
+    internal const int EdgePageSize = 256;
 
-        return ReadEdgeRecords(command);
+    internal static string IncomingPageOwnersSql(bool filterKinds) => $"""
+        SELECT {EdgeRecordColumns}
+        FROM edges
+        WHERE snapshot_id = @snapshotId
+          AND target_symbol_id IN (SELECT value FROM json_each(@owners))
+          {(filterKinds ? "AND kind IN (SELECT value FROM json_each(@kinds))" : "")}
+        ORDER BY target_symbol_id, kind, source_symbol_id
+        LIMIT @limit;
+        """;
+
+    internal static string IncomingPageSameKindSql(bool filterKinds) => $"""
+        SELECT {EdgeRecordColumns}
+        FROM edges
+        WHERE snapshot_id = @snapshotId
+          AND target_symbol_id = @owner
+          AND kind = @kind
+          AND source_symbol_id > @source
+          {(filterKinds ? "AND kind IN (SELECT value FROM json_each(@kinds))" : "")}
+        ORDER BY target_symbol_id, kind, source_symbol_id
+        LIMIT @limit;
+        """;
+
+    internal static string IncomingPageLaterKindsSql(bool filterKinds) => $"""
+        SELECT {EdgeRecordColumns}
+        FROM edges
+        WHERE snapshot_id = @snapshotId
+          AND target_symbol_id = @owner
+          {(filterKinds ? "AND kind IN (SELECT value FROM json_each(@kinds))" : "AND kind > @kind")}
+        ORDER BY target_symbol_id, kind, source_symbol_id
+        LIMIT @limit;
+        """;
+
+    internal static string OutgoingPageOwnersSql(bool filterKinds) => $"""
+        SELECT {EdgeRecordColumns}
+        FROM edges
+        WHERE snapshot_id = @snapshotId
+          AND source_symbol_id IN (SELECT value FROM json_each(@owners))
+          {(filterKinds ? "AND kind IN (SELECT value FROM json_each(@kinds))" : "")}
+        ORDER BY source_symbol_id, target_symbol_id, kind
+        LIMIT @limit;
+        """;
+
+    internal static string OutgoingPageSameOwnerSql(bool filterKinds) => $"""
+        SELECT {EdgeRecordColumns}
+        FROM edges
+        WHERE snapshot_id = @snapshotId
+          AND source_symbol_id = @owner
+          AND (target_symbol_id > @target OR (target_symbol_id = @target AND kind > @kind))
+          {(filterKinds ? "AND kind IN (SELECT value FROM json_each(@kinds))" : "")}
+        ORDER BY source_symbol_id, target_symbol_id, kind
+        LIMIT @limit;
+        """;
+
+    public IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+        IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
+    {
+        var owners = ownerIds.Distinct(StringComparer.Ordinal).OrderBy(static id => id, SqliteBinaryComparer.Instance).ToList();
+        if (owners.Count == 0 || kinds is { Count: 0 })
+            return new IncomingEdgePage([], null);
+
+        var kindList = kinds?.Distinct(StringComparer.Ordinal).OrderBy(static kind => kind, SqliteBinaryComparer.Instance).ToList();
+        var filterKinds = kindList != null;
+        var records = new List<EdgeRecord>();
+
+        void RunOwners(string sql, IEnumerable<string> boundOwners, IReadOnlyCollection<string>? boundKinds)
+        {
+            if (records.Count >= EdgePageSize + 1)
+                return;
+            cancellationToken.ThrowIfCancellationRequested();
+            using var command = _connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.AddWithValue("@snapshotId", snapshotId);
+            SqlIdList.Bind(command, "@owners", boundOwners);
+            if (filterKinds)
+                SqlIdList.Bind(command, "@kinds", boundKinds ?? kindList!);
+            command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
+            ReadPageRows(command, records, cancellationToken);
+        }
+
+        if (after is not { } continuation)
+        {
+            RunOwners(IncomingPageOwnersSql(filterKinds), owners, kindList);
+        }
+        else
+        {
+            if (owners.Contains(continuation.TargetSymbolId, StringComparer.Ordinal))
+            {
+                RunSameKind(IncomingPageSameKindSql(filterKinds), continuation, kindList, records, snapshotId, filterKinds, cancellationToken);
+                if (records.Count < EdgePageSize + 1 && kindList == null)
+                    RunLaterKinds(IncomingPageLaterKindsSql(false), continuation, null, records, snapshotId, false, cancellationToken);
+                else if (records.Count < EdgePageSize + 1 && kindList != null)
+                {
+                    var laterKinds = kindList
+                        .Where(kind => SqliteBinaryComparer.Instance.Compare(kind, continuation.Kind) > 0)
+                        .ToList();
+                    if (laterKinds.Count > 0)
+                        RunLaterKinds(IncomingPageLaterKindsSql(true), continuation, laterKinds, records, snapshotId, true, cancellationToken);
+                }
+            }
+
+            var laterOwners = owners
+                .Where(owner => SqliteBinaryComparer.Instance.Compare(owner, continuation.TargetSymbolId) > 0)
+                .ToList();
+            if (laterOwners.Count > 0)
+                RunOwners(IncomingPageOwnersSql(filterKinds), laterOwners, kindList);
+        }
+
+        var next = records.Count > EdgePageSize && records[EdgePageSize - 1] is { } last
+            ? new IncomingEdgeContinuation(last.TargetSymbolId, last.Kind, last.SourceSymbolId)
+            : (IncomingEdgeContinuation?)null;
+        if (records.Count > EdgePageSize)
+            records.RemoveRange(EdgePageSize, records.Count - EdgePageSize);
+        return new IncomingEdgePage(GroupRecords(records, static edge => edge.TargetSymbolId), next);
     }
 
-    public List<EdgeRecord> GetOutgoingEdges(string snapshotId, string symbolId)
+    private void RunSameKind(string sql, IncomingEdgeContinuation continuation, IReadOnlyCollection<string>? kindList,
+        List<EdgeRecord> records, string snapshotId, bool filterKinds, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT {EdgeRecordColumns}
-            FROM edges
-            WHERE snapshot_id = @snapshotId AND source_symbol_id = @symbolId
-            ORDER BY edge_id;
-            """;
+        command.CommandText = sql;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        command.Parameters.AddWithValue("@symbolId", symbolId);
+        command.Parameters.AddWithValue("@owner", continuation.TargetSymbolId);
+        command.Parameters.AddWithValue("@kind", continuation.Kind);
+        command.Parameters.AddWithValue("@source", continuation.SourceSymbolId);
+        if (filterKinds)
+            SqlIdList.Bind(command, "@kinds", kindList!);
+        command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
+        ReadPageRows(command, records, cancellationToken);
+    }
 
-        return ReadEdgeRecords(command);
+    private void RunLaterKinds(string sql, IncomingEdgeContinuation continuation, IReadOnlyCollection<string>? kindList,
+        List<EdgeRecord> records, string snapshotId, bool filterKinds, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var command = _connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@owner", continuation.TargetSymbolId);
+        if (filterKinds)
+            SqlIdList.Bind(command, "@kinds", kindList!);
+        else
+            command.Parameters.AddWithValue("@kind", continuation.Kind);
+        command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
+        ReadPageRows(command, records, cancellationToken);
+    }
+
+    public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+        OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default)
+    {
+        var owners = ownerIds.Distinct(StringComparer.Ordinal).OrderBy(static id => id, SqliteBinaryComparer.Instance).ToList();
+        if (owners.Count == 0 || kinds is { Count: 0 })
+            return new OutgoingEdgePage([], null);
+
+        var kindList = kinds?.Distinct(StringComparer.Ordinal).OrderBy(static kind => kind, SqliteBinaryComparer.Instance).ToList();
+        var filterKinds = kindList != null;
+        var records = new List<EdgeRecord>();
+
+        void RunOwners(string sql, IEnumerable<string> boundOwners)
+        {
+            if (records.Count >= EdgePageSize + 1)
+                return;
+            cancellationToken.ThrowIfCancellationRequested();
+            using var command = _connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.AddWithValue("@snapshotId", snapshotId);
+            SqlIdList.Bind(command, "@owners", boundOwners);
+            if (filterKinds)
+                SqlIdList.Bind(command, "@kinds", kindList!);
+            command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
+            ReadPageRows(command, records, cancellationToken);
+        }
+
+        if (after is not { } continuation)
+        {
+            RunOwners(OutgoingPageOwnersSql(filterKinds), owners);
+        }
+        else
+        {
+            if (owners.Contains(continuation.SourceSymbolId, StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var command = _connection.CreateCommand();
+                command.CommandText = OutgoingPageSameOwnerSql(filterKinds);
+                command.Parameters.AddWithValue("@snapshotId", snapshotId);
+                command.Parameters.AddWithValue("@owner", continuation.SourceSymbolId);
+                command.Parameters.AddWithValue("@target", continuation.TargetSymbolId);
+                command.Parameters.AddWithValue("@kind", continuation.Kind);
+                if (filterKinds)
+                    SqlIdList.Bind(command, "@kinds", kindList!);
+                command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
+                ReadPageRows(command, records, cancellationToken);
+            }
+
+            var laterOwners = owners
+                .Where(owner => SqliteBinaryComparer.Instance.Compare(owner, continuation.SourceSymbolId) > 0)
+                .ToList();
+            if (laterOwners.Count > 0)
+                RunOwners(OutgoingPageOwnersSql(filterKinds), laterOwners);
+        }
+
+        var next = records.Count > EdgePageSize && records[EdgePageSize - 1] is { } last
+            ? new OutgoingEdgeContinuation(last.SourceSymbolId, last.TargetSymbolId, last.Kind)
+            : (OutgoingEdgeContinuation?)null;
+        if (records.Count > EdgePageSize)
+            records.RemoveRange(EdgePageSize, records.Count - EdgePageSize);
+        return new OutgoingEdgePage(GroupRecords(records, static edge => edge.SourceSymbolId), next);
+    }
+
+    private static List<EdgePageGroup> GroupRecords(List<EdgeRecord> records, Func<EdgeRecord, string> ownerOf)
+    {
+        var groups = new List<EdgePageGroup>();
+        for (var index = 0; index < records.Count;)
+        {
+            var owner = ownerOf(records[index]);
+            var start = index;
+            while (index < records.Count && ownerOf(records[index]) == owner)
+                index++;
+            groups.Add(new EdgePageGroup(owner, records.GetRange(start, index - start)));
+        }
+        return groups;
+    }
+
+    private static void ReadPageRows(SqliteCommand command, List<EdgeRecord> records, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            records.Add(EdgeRecordReader.Read(reader, 0));
+        }
     }
 
     internal static string CarriedEdgeCandidatesSql => """

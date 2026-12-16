@@ -32,7 +32,7 @@ public sealed class MinimalApiActivationTests
             .Select(row => $"{SymbolId(row)} {Verdict(row)}").ToArray();
         Assert.True(reported.Length == 0, "Registered filter members appear in dead-candidates. " + string.Join("; ", reported));
 
-        var edges = store.GetOutgoingEdges(index.Snapshot, Main);
+        var edges = FakeEdgePages.ReadOutgoing(store, index.Snapshot, Main);
         foreach (var filter in filters)
         {
             foreach (var (kind, target) in FilterEdges(filter.Type))

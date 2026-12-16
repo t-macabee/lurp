@@ -65,7 +65,7 @@ public sealed class StoreReadPathTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task GetIncomingEdges_ReturnsCallsEdgeToCallee()
+    public async Task ReadIncomingPage_ReturnsCallsEdgeToCallee()
     {
         var snapshotId = await IndexTwoClassSolutionAsync();
         var addId = ResolveSymbolId(snapshotId, "global::TestProject.Calculator.Add");
@@ -73,10 +73,11 @@ public sealed class StoreReadPathTests : IntegrationTestBase
         using var store = OpenStore(DbPath);
         try
         {
-            var incoming = store.GetIncomingEdges(snapshotId, addId)
-                .Where(e => e.Kind == "Calls")
-                .ToList();
-            var edge = Assert.Single(incoming);
+            var page = store.ReadIncomingPage(snapshotId, [addId], [nameof(EdgeKind.Calls)]);
+            Assert.Null(page.Next);
+            var group = Assert.Single(page.Groups);
+            Assert.Equal(addId, group.OwnerId);
+            var edge = Assert.Single(group.Edges);
             Assert.Equal(ResolveSymbolId(snapshotId, "global::TestProject.Service.Compute"), edge.SourceSymbolId);
             Assert.Equal(addId, edge.TargetSymbolId);
             Assert.Equal("operation-shapes-v4", edge.ExtractorVersion);
@@ -88,7 +89,7 @@ public sealed class StoreReadPathTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task GetOutgoingEdges_FromComputeReturnsCallsAndConstructs()
+    public async Task ReadOutgoingPage_FromComputeReturnsCallsAndConstructs()
     {
         var snapshotId = await IndexTwoClassSolutionAsync();
         var computeId = ResolveSymbolId(snapshotId, "global::TestProject.Service.Compute");
@@ -96,7 +97,11 @@ public sealed class StoreReadPathTests : IntegrationTestBase
         using var store = OpenStore(DbPath);
         try
         {
-            var outgoing = store.GetOutgoingEdges(snapshotId, computeId);
+            var page = store.ReadOutgoingPage(snapshotId, [computeId], null);
+            Assert.Null(page.Next);
+            var group = Assert.Single(page.Groups);
+            Assert.Equal(computeId, group.OwnerId);
+            var outgoing = group.Edges;
             Assert.Contains(outgoing, e =>
                 e.Kind == "Calls" &&
                 e.TargetSymbolId == ResolveSymbolId(snapshotId, "global::TestProject.Calculator.Add"));

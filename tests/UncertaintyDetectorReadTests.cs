@@ -5,11 +5,6 @@ using Lurp.Workspace;
 
 namespace Lurp.Tests;
 
-/// <summary>
-///     The uncertainty stage of one capsule reads each symbol's incoming and outgoing edges at
-///     most once (P07 decision 1), and it never loads declaration source to decide that a
-///     symbol has generated declarations only (P07 decision 2).
-/// </summary>
 public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
 {
     private const string Source = """
@@ -60,16 +55,22 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
 
         var edges = Count<IEdgeStore>(store, out var counter);
         var declarations = Count<IDeclarationStore>(store, out var declarationCounter);
-        var detector = new UncertaintyDetector(edges, declarations, snapshotId, SymbolId.Parse(anchorId), false);
+        var graph = new TraversalGraph(edges, declarations, snapshotId, false);
+        var detector = new UncertaintyDetector(graph, declarations, snapshotId, SymbolId.Parse(anchorId), false);
         detector.PopulateSuggestedVerification(capsule);
         detector.PopulateUncertainties(capsule, []);
 
-        Assert.True(counter.Calls.Count >= 6,
-            $"The fixture must give the stage several symbols to read; it read {counter.Calls.Count} (method, symbol) pairs.");
-        var repeated = counter.Calls.Where(static pair => pair.Value > 1)
-            .Select(static pair => $"{pair.Key.Method}({pair.Key.Argument}) x{pair.Value}")
+        Assert.NotEmpty(counter.PageCalls);
+        Assert.Contains(counter.PageCalls, call => call.Method == nameof(IEdgeStore.ReadIncomingPage) && call.Owners.Count > 1);
+        Assert.Contains(counter.PageCalls, call => call.Method == nameof(IEdgeStore.ReadOutgoingPage) && call.Owners.Count > 1);
+        Assert.All(counter.PageCalls, call => Assert.Equal(call.Owners.Count, call.Owners.Distinct(StringComparer.Ordinal).Count()));
+        Assert.All(counter.PageCalls, call => Assert.All(call.Owners, owner => Assert.False(string.IsNullOrEmpty(owner))));
+        var duplicatePages = counter.PageCalls
+            .GroupBy(call => (call.Method, Owners: string.Join('\u001f', call.Owners), Kinds: call.Kinds == null ? "*" : string.Join('\u001f', call.Kinds), call.After))
+            .Where(group => group.Count() > 1)
             .ToList();
-        Assert.True(repeated.Count == 0, "Repeated edge reads: " + string.Join("; ", repeated));
+        Assert.True(duplicatePages.Count == 0, "Duplicate page reads: " + string.Join("; ", duplicatePages.Select(group => group.Key)));
+        Assert.All(counter.PageCalls, call => Assert.False(string.IsNullOrEmpty(call.After) && call.Owners.Count == 0));
 
         Assert.DoesNotContain(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetSymbolSource));
     }
@@ -82,27 +83,39 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
         return proxy;
     }
 
-    /// <summary>
-    ///     Forwards every call to <see cref="Target" /> and counts each <c>Get*</c> call by
-    ///     method name and by its symbol-id argument (the first string argument that is not
-    ///     the snapshot id).
-    /// </summary>
+    public sealed record PageCall(string Method, List<string> Owners, List<string>? Kinds, string After);
+
     public class ReadCounter<T> : DispatchProxy where T : class
     {
         public T Target { get; set; } = null!;
 
         public Dictionary<(string Method, string Argument), int> Calls { get; } = [];
 
+        public List<PageCall> PageCalls { get; } = [];
+
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name.StartsWith("Get", StringComparison.Ordinal))
+            var name = targetMethod!.Name;
+            if (name.StartsWith("Get", StringComparison.Ordinal) || name.StartsWith("Read", StringComparison.Ordinal))
             {
+                if (name is nameof(IEdgeStore.ReadIncomingPage) or nameof(IEdgeStore.ReadOutgoingPage))
+                {
+                    var owners = args![1] is IEnumerable<string> ids
+                        ? ids.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal).ToList()
+                        : [];
+                    var kinds = args[2] is IReadOnlyCollection<string> kindSet
+                        ? kindSet.Distinct(StringComparer.Ordinal).OrderBy(static kind => kind, StringComparer.Ordinal).ToList()
+                        : null;
+                    var after = args.Length > 3 && args[3] != null ? args[3]!.ToString() ?? string.Empty : string.Empty;
+                    PageCalls.Add(new PageCall(name, owners, kinds, after));
+                }
+
                 var parameters = targetMethod.GetParameters();
                 var argument = string.Join(",", parameters
                     .Select((parameter, index) => (parameter, value: args![index]))
                     .Where(static pair => pair.parameter.Name != "snapshotId")
                     .Select(static pair => pair.value is string text ? text : pair.value?.GetType().Name ?? "null"));
-                var key = (targetMethod.Name, argument);
+                var key = (name, argument);
                 Calls[key] = Calls.GetValueOrDefault(key) + 1;
             }
 

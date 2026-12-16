@@ -45,7 +45,7 @@ public sealed class MsBuildIntermediateDocumentTests : IntegrationTestBase
         var symbolIds = store.GetSymbolIdsInSnapshot(snapshotId);
         var genMethod = Assert.Single(symbolIds, id => id.StartsWith("M:Fix.Gen.M|", StringComparison.Ordinal));
         var runMethod = Assert.Single(symbolIds, id => id.StartsWith("M:Fix.Caller.Run|", StringComparison.Ordinal));
-        Assert.Single(store.GetOutgoingEdges(snapshotId, runMethod),
+        Assert.Single(FakeEdgePages.ReadOutgoing(store, snapshotId, runMethod),
             edge => edge.Kind == "Calls" && edge.TargetSymbolId == genMethod);
 
         var dropLine = Assert.Single(sink.Output.ToString().Split('\n'),

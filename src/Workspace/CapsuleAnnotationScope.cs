@@ -33,8 +33,12 @@ internal sealed class CapsuleAnnotationScope
         if (rows.Count == 0)
             return new CapsuleAnnotationScope([], false, []);
 
-        var hasEffectiveHandles = context.EffectiveSymbolIds.Any(id =>
-            context.GetIncomingEdges(id).Any(IsHandles) || context.GetOutgoingEdges(id).Any(IsHandles));
+        var effective = context.EffectiveSymbolIds;
+        var incomingHandles = context.TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Handles)], context.CancellationToken);
+        var outgoingHandles = context.TraversalGraph.ReadOutgoing(effective, [nameof(EdgeKind.Handles)], context.CancellationToken);
+        var hasEffectiveHandles = effective.Any(id =>
+            incomingHandles.GetValueOrDefault(id, []).Any(IsHandles) ||
+            outgoingHandles.GetValueOrDefault(id, []).Any(IsHandles));
         return new CapsuleAnnotationScope(FindContainingTypes(context), hasEffectiveHandles, rows, context.CancellationToken);
     }
 
@@ -96,20 +100,26 @@ internal sealed class CapsuleAnnotationScope
     {
         var anchor = context.SymbolId.Value;
         var visited = new HashSet<string>(StringComparer.Ordinal) { anchor };
-        var queue = new Queue<string>();
-        queue.Enqueue(anchor);
-        while (queue.TryDequeue(out var id))
+        var current = new List<string> { anchor };
+        var kinds = new[] { nameof(EdgeKind.Declares), nameof(EdgeKind.Contains) };
+        while (current.Count > 0)
         {
-            var kind = SymbolId.DocCommentIdOf(id) is ['T', ':', ..]
-                ? nameof(EdgeKind.Contains)
-                : nameof(EdgeKind.Declares);
-            foreach (var edge in context.GetIncomingEdges(id))
+            var incomingBySymbol = context.TraversalGraph.ReadIncoming(current, kinds, context.CancellationToken);
+            var next = new List<string>();
+            foreach (var id in current)
             {
                 context.ThrowIfCancellationRequested();
-                if (edge.Kind == kind && SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..] &&
-                    visited.Add(edge.SourceSymbolId))
-                    queue.Enqueue(edge.SourceSymbolId);
+                var kind = SymbolId.DocCommentIdOf(id) is ['T', ':', ..]
+                    ? nameof(EdgeKind.Contains)
+                    : nameof(EdgeKind.Declares);
+                foreach (var edge in incomingBySymbol.GetValueOrDefault(id, []))
+                {
+                    if (edge.Kind == kind && SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..] &&
+                        visited.Add(edge.SourceSymbolId))
+                        next.Add(edge.SourceSymbolId);
+                }
             }
+            current = next;
         }
         visited.Remove(anchor);
         return visited;

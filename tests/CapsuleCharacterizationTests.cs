@@ -2054,7 +2054,8 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         var control = MakeCapsule();
         var controlSource = new string('b', 3000);
         control.DirectCallers.Add(BudgeterItem("M:Caller", controlSource));
-        var controlDetector = new UncertaintyDetector(new FakeCapsuleEdgeStore([]), new FakeCapsuleDeclarationStore(),
+        var controlDeclarations = new FakeCapsuleDeclarationStore();
+        var controlDetector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore([]), controlDeclarations, "snap", false), controlDeclarations,
             "snap", SymbolId.Parse("T:A|Asm"), false, null, [], CancellationToken.None);
         CapsuleBudgetEnforcer.Enforce(control, 1500, ContextAssembler.TierNames, detector: controlDetector);
         Assert.Equal(800, control.DirectCallers[0].Source!.Length);
@@ -2063,7 +2064,8 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         cancelled.DirectCallers.Add(BudgeterItem("M:Caller", new string('b', 3000)));
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore([]), new FakeCapsuleDeclarationStore(),
+        var cancelledDeclarations = new FakeCapsuleDeclarationStore();
+        var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore([]), cancelledDeclarations, "snap", false), cancelledDeclarations,
             "snap", SymbolId.Parse("T:A|Asm"), false, null, [], cts.Token);
         Assert.ThrowsAny<OperationCanceledException>(() =>
             CapsuleBudgetEnforcer.Enforce(cancelled, 1500, ContextAssembler.TierNames, detector: detector));
@@ -2108,7 +2110,8 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         probe.Target = new FakeCapsuleEdgeStore([]);
         probe.CancelSource = cts;
         probe.CancelAtRead = 1;
-        var detector = new UncertaintyDetector(edges, new FakeCapsuleDeclarationStore(),
+        var declarations = new FakeCapsuleDeclarationStore();
+        var detector = new UncertaintyDetector(new TraversalGraph(edges, declarations, "snap", false), declarations,
             "snap", SymbolId.Parse("T:A|Asm"), false, null, [], cts.Token);
 
         Assert.ThrowsAny<OperationCanceledException>(() =>
@@ -2673,7 +2676,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             Assert.Equal(expected.Take(keepItem ? 4 : 3),
                 bounded.Constraints.Select(constraint => (constraint.SymbolId!, constraint.AnnotationKind!)));
 
-            new UncertaintyDetector(store, store, snapshot, SymbolId.Parse(anchor), false, null)
+            new UncertaintyDetector(new TraversalGraph(store, store, snapshot, false), store, snapshot, SymbolId.Parse(anchor), false, null)
                 .PopulateUncertainties(bounded, annotations.MediatRPatterns(bounded));
             var streamIds = bounded.Uncertainties.Where(item => item.RelationshipKind == "unmodeled_mediatr_pattern")
                 .SelectMany(item => item.SymbolIds);

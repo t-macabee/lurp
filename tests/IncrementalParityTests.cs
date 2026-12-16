@@ -1812,8 +1812,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             var usesId = store.GetSymbolIdsInSnapshot(incrementalSnapshot)
                 .Single(id => store.GetSymbolInfo(id, incrementalSnapshot)?.FullyQualifiedName == "global::App.Tests.T.Uses");
 
-            var testedBy = store.GetOutgoingEdges(incrementalSnapshot, aId)
-                .Concat(store.GetOutgoingEdges(incrementalSnapshot, bId))
+            var testedBy = FakeEdgePages.ReadAllOutgoing(store, incrementalSnapshot, [aId, bId])
                 .Where(e => e.Kind == "TestedBy")
                 .ToList();
 
@@ -1895,8 +1894,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             var markerId = Id("global::App.Marker");
             var startsId = Id("global::App.Tests.T.Starts");
 
-            var testedBy = store.GetOutgoingEdges(incrementalSnapshot, programId)
-                .Concat(store.GetOutgoingEdges(incrementalSnapshot, markerId))
+            var testedBy = FakeEdgePages.ReadAllOutgoing(store, incrementalSnapshot, [programId, markerId])
                 .Where(e => e.Kind == "TestedBy")
                 .ToList();
 

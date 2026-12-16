@@ -353,7 +353,7 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
 
         foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
         {
-            var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+            var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", false), declarations, "snap",
                 SymbolId.Parse(anchor), false, null, bindingRecords);
             var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", ""));
 
@@ -411,7 +411,7 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
 
         foreach (var edges in new[] { Edges(), Edges().AsEnumerable().Reverse().ToList() })
         {
-            var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+            var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", false), declarations, "snap",
                 SymbolId.Parse(anchor), false, snapshot);
             var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
             capsule.Contracts.Add(new CapsuleItem(UId("T:NsProd.Anchor", "ProdAsm"), "Type", "NsProd.Anchor", Provenance.CompilerProved, nameof(EdgeKind.Declares)));
@@ -456,7 +456,7 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             UEdge(anchor, UId("M:NsTests.ACase.ATest1", "TestsAAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
         ];
 
-        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+        var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", false), declarations, "snap",
             SymbolId.Parse(anchor), false, snapshot);
         var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
         detector.PopulateSuggestedVerification(capsule);
@@ -495,7 +495,7 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             UEdge(anchor, UId("M:NsTests.Pair.BTest1", "TestsBAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
         ];
 
-        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+        var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", false), declarations, "snap",
             SymbolId.Parse(anchor), false, snapshot);
         var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
         detector.PopulateSuggestedVerification(capsule);
@@ -543,7 +543,7 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             UEdge(anchor, UId("M:NsOther.Second.DTest", "UnknownAsm"), nameof(EdgeKind.TestedBy), Provenance.CompilerProved)
         ];
 
-        var detector = new UncertaintyDetector(new FakeCapsuleEdgeStore(edges), declarations, "snap",
+        var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", false), declarations, "snap",
             SymbolId.Parse(anchor), false, snapshot);
         var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
         detector.PopulateSuggestedVerification(capsule);

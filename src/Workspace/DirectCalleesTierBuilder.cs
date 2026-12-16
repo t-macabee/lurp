@@ -19,12 +19,18 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             context.ProjectFacts, context.SymbolId.AssemblyIdentity);
         var dispatchSites = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess)>();
         var directEdges = new List<(EdgeRecord Edge, bool IsMemberAccess, List<string> DispatchSources)>();
-
-        foreach (var symbolId in context.EffectiveSymbolIds)
+        var effective = context.EffectiveSymbolIds;
+        var mainKinds = new[]
+        {
+            nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs), nameof(EdgeKind.MethodGroupRef),
+            nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.StaticallyCalls)
+        };
+        var outgoingBySymbol = context.TraversalGraph.ReadOutgoing(effective, mainKinds, context.CancellationToken);
+        var candidates = new List<(EdgeRecord Edge, bool IsMemberAccess)>();
+        foreach (var symbolId in effective)
         {
             context.ThrowIfCancellationRequested();
-            var outgoing = context.TraversalGraph.GetOutgoingEdges(symbolId, context.CancellationToken);
-            foreach (var edge in outgoing)
+            foreach (var edge in outgoingBySymbol.GetValueOrDefault(symbolId, []))
             {
                 if (edge.TargetSymbolId == edge.SourceSymbolId || family.Contains(edge.TargetSymbolId))
                     continue;
@@ -32,30 +38,73 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 var memberAccess = edge.Kind is nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) &&
                     SymbolId.DocCommentIdOf(edge.TargetSymbolId) is [('P' or 'E'), ':', ..];
                 if (memberAccess)
-                {
-                    var accessors = context.GetAccessors(edge.TargetSymbolId)
-                        .Where(accessor => !context.TraversalGraph.IsGeneratedOnly(accessor.SymbolId, context.CancellationToken) &&
-                                           AccessorEdges.Inherits(accessor.AccessorKind, edge.Kind))
-                        .Select(accessor => accessor.SymbolId)
-                        .Order(StringComparer.Ordinal)
-                        .ToList();
-                    var hasMarker = eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId).HasMarker;
-                    var dispatchSources = hasMarker
-                        ? accessors.Where(id => context.TraversalGraph.GetMayDispatchEdges(id, context.CancellationToken).Count != 0).ToList()
-                        : [];
-                    if (hasMarker && accessors.Count == 0 &&
-                        context.TraversalGraph.GetMayDispatchEdges(edge.TargetSymbolId, context.CancellationToken).Count != 0)
-                        dispatchSources.Add(edge.TargetSymbolId);
-                    if (dispatchSources.Count == 0 && !(hasMarker && accessors.Count > 0) &&
-                        !accessors.Any(id => context.TraversalGraph.GetOutgoingEdges(id, context.CancellationToken).Any(IsAccessorBodyEdge)))
-                        continue;
+                    candidates.Add((edge, true));
+                else if (edge.Kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or nameof(EdgeKind.MethodGroupRef))
+                    candidates.Add((edge, false));
+            }
+        }
 
-                    directEdges.Add((edge, true, dispatchSources));
-                }
-                else if (edge.Kind is not (nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or nameof(EdgeKind.MethodGroupRef)))
+        var memberTargets = candidates
+            .Where(static candidate => candidate.IsMemberAccess)
+            .Select(static candidate => candidate.Edge.TargetSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var accessorsByTarget = memberTargets.ToDictionary(
+            static target => target,
+            target => context.GetAccessors(target),
+            StringComparer.Ordinal);
+        var relatedIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in candidates)
+        {
+            if (candidate.IsMemberAccess)
+            {
+                relatedIds.Add(candidate.Edge.TargetSymbolId);
+                foreach (var accessor in accessorsByTarget[candidate.Edge.TargetSymbolId])
+                    relatedIds.Add(accessor.SymbolId);
+            }
+            else if (candidate.Edge.Kind == nameof(EdgeKind.Calls))
+            {
+                relatedIds.Add(candidate.Edge.TargetSymbolId);
+            }
+        }
+        if (relatedIds.Count > 0)
+        {
+            var supportKinds = new[]
+            {
+                nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs),
+                nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.MethodGroupRef),
+                nameof(EdgeKind.Throws), nameof(EdgeKind.StaticallyCalls)
+            };
+            context.TraversalGraph.ReadOutgoing(relatedIds, supportKinds, context.CancellationToken);
+        }
+
+        foreach (var (edge, memberAccess) in candidates)
+        {
+            context.ThrowIfCancellationRequested();
+            if (memberAccess)
+            {
+                var accessors = accessorsByTarget[edge.TargetSymbolId]
+                    .Where(accessor => !context.TraversalGraph.IsGeneratedOnly(accessor.SymbolId, context.CancellationToken) &&
+                                       AccessorEdges.Inherits(accessor.AccessorKind, edge.Kind))
+                    .Select(accessor => accessor.SymbolId)
+                    .Order(StringComparer.Ordinal)
+                    .ToList();
+                var hasMarker = eligibility.GetAccessEvidence(edge.SourceSymbolId, edge.TargetSymbolId).HasMarker;
+                var dispatchSources = hasMarker
+                    ? accessors.Where(id => context.TraversalGraph.GetMayDispatchEdges(id, context.CancellationToken).Count != 0).ToList()
+                    : [];
+                if (hasMarker && accessors.Count == 0 &&
+                    context.TraversalGraph.GetMayDispatchEdges(edge.TargetSymbolId, context.CancellationToken).Count != 0)
+                    dispatchSources.Add(edge.TargetSymbolId);
+                if (dispatchSources.Count == 0 && !(hasMarker && accessors.Count > 0) &&
+                    !accessors.Any(id => context.TraversalGraph.ReadOutgoing(id, mainKinds, context.CancellationToken).Any(IsAccessorBodyEdge)))
                     continue;
-                else
-                    directEdges.Add((edge, false, []));
+
+                directEdges.Add((edge, true, dispatchSources));
+            }
+            else
+            {
+                directEdges.Add((edge, false, []));
             }
         }
 
@@ -75,6 +124,24 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 isMemberAccess ? "Direct access to a member with executable accessor code."
                     : "Direct call or construction target of the anchor.",
                 CapsuleRelationship.DirectCallee, true);
+        }
+
+        var candidateTargets = dispatchSites
+            .SelectMany(site => context.TraversalGraph.GetMayDispatchEdges(site.DispatchSource, context.CancellationToken))
+            .Select(static edge => edge.TargetSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (candidateTargets.Count > 0)
+        {
+            var declaringEdges = context.TraversalGraph.ReadIncoming(candidateTargets, [nameof(EdgeKind.Declares)], context.CancellationToken);
+            var declaringTypes = declaringEdges.Values
+                .SelectMany(static edges => edges)
+                .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
+                .Select(static edge => edge.SourceSymbolId)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (declaringTypes.Count > 0)
+                context.TraversalGraph.PrepareIncomingInherits(declaringTypes, context.CancellationToken);
         }
 
         var dispatchJobs = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,

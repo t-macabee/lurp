@@ -132,7 +132,7 @@ internal sealed class ContextAssembler
         var annotations = CapsuleAnnotationScope.Read(context);
         annotations.AddConstraints(capsule);
 
-        var uncertaintyDetector = new UncertaintyDetector(EdgeStore, DeclarationStore, SnapshotId, SymbolId, IncludeGenerated, snapshotMetadata, bindingIncompleteness, cancellationToken);
+        var uncertaintyDetector = new UncertaintyDetector(context.TraversalGraph, DeclarationStore, SnapshotId, SymbolId, IncludeGenerated, snapshotMetadata, bindingIncompleteness, cancellationToken);
         uncertaintyDetector.PopulateSuggestedVerification(capsule);
         cancellationToken.ThrowIfCancellationRequested();
         uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
@@ -171,7 +171,7 @@ internal sealed class ContextAssembler
         // (likely_change_sites, affected_public_surfaces) state a larger content
         // budget as the recovery.
 
-        var reachability = new ImpactReachability(EdgeStore, SnapshotId, DeclarationStore, IncludeGenerated);
+        var reachability = new ImpactReachability(context.TraversalGraph, EdgeStore, SnapshotId);
         var incoming = reachability.Trace(SymbolId.Value, ImpactDirection.Upstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
         var outgoing = reachability.Trace(SymbolId.Value, ImpactDirection.Downstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
         capsule.IncomingPaths.AddRange(incoming.WitnessLeafPaths());

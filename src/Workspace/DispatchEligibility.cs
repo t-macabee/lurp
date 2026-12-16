@@ -2,6 +2,15 @@ namespace Lurp.Workspace;
 
 internal sealed class DispatchEligibility
 {
+    internal static readonly string[] AccessEvidenceKinds =
+    [
+        nameof(EdgeKind.Calls),
+        nameof(EdgeKind.Reads),
+        nameof(EdgeKind.Writes),
+        nameof(EdgeKind.MethodGroupRef),
+        nameof(EdgeKind.StaticallyCalls)
+    ];
+
     internal sealed record AccessEvidence(
         string SourceId,
         string TargetId,
@@ -53,7 +62,7 @@ internal sealed class DispatchEligibility
         var readAlternatives = new List<IReadOnlyList<string>>();
         var writeAlternatives = new List<IReadOnlyList<string>>();
 
-        foreach (var edge in _graph.GetEdges(sourceId, ImpactDirection.Downstream, _token))
+        foreach (var edge in _graph.ReadOutgoing(sourceId, AccessEvidenceKinds, _token))
         {
             if (edge.TargetSymbolId != targetId)
                 continue;
@@ -180,29 +189,36 @@ internal sealed class DispatchEligibility
             return (false, null, null);
 
         var visited = new HashSet<string>(orderedDeclaringTypeIds, StringComparer.Ordinal);
-        var queue = new Queue<(string TypeId, string DeclaringTypeId)>();
-        foreach (var declaringTypeId in orderedDeclaringTypeIds)
-            queue.Enqueue((declaringTypeId, declaringTypeId));
+        var currentLevel = orderedDeclaringTypeIds
+            .Select(static typeId => (TypeId: typeId, DeclaringTypeId: typeId))
+            .ToList();
 
-        while (queue.Count > 0)
+        while (currentLevel.Count > 0)
         {
             _token.ThrowIfCancellationRequested();
-            var (currentTypeId, declaringTypeId) = queue.Dequeue();
-            var incoming = _graph.GetEdges(currentTypeId, ImpactDirection.Upstream, _token)
-                .Where(edge => edge.Kind == nameof(EdgeKind.Inherits))
-                .OrderBy(edge => edge.SourceSymbolId, StringComparer.Ordinal)
-                .ToList();
-            foreach (var edge in incoming)
+            var incomingByType = _graph.ReadIncoming(
+                currentLevel.Select(static item => item.TypeId).Distinct(StringComparer.Ordinal),
+                [nameof(EdgeKind.Inherits)], _token);
+            var nextLevel = new List<(string TypeId, string DeclaringTypeId)>();
+            foreach (var (currentTypeId, declaringTypeId) in currentLevel)
             {
-                var subtypeId = edge.SourceSymbolId;
-                if (!visited.Add(subtypeId))
-                    continue;
-                queue.Enqueue((subtypeId, declaringTypeId));
-                if (IsExcludedTestWitness(subtypeId))
-                    continue;
-                if (IsReceiverCompatible(subtypeId, receiverAlternatives))
-                    return (true, subtypeId, declaringTypeId);
+                _token.ThrowIfCancellationRequested();
+                var incoming = incomingByType.GetValueOrDefault(currentTypeId, [])
+                    .Where(edge => edge.Kind == nameof(EdgeKind.Inherits))
+                    .OrderBy(edge => edge.SourceSymbolId, StringComparer.Ordinal);
+                foreach (var edge in incoming)
+                {
+                    var subtypeId = edge.SourceSymbolId;
+                    if (!visited.Add(subtypeId))
+                        continue;
+                    nextLevel.Add((subtypeId, declaringTypeId));
+                    if (IsExcludedTestWitness(subtypeId))
+                        continue;
+                    if (IsReceiverCompatible(subtypeId, receiverAlternatives))
+                        return (true, subtypeId, declaringTypeId);
+                }
             }
+            currentLevel = nextLevel;
         }
 
         return (false, null, null);
@@ -250,26 +266,33 @@ internal sealed class DispatchEligibility
             return cached;
 
         var visited = new HashSet<string>(StringComparer.Ordinal) { candidateTypeId };
-        var queue = new Queue<string>();
-        queue.Enqueue(candidateTypeId);
+        var currentLevel = new List<string> { candidateTypeId };
 
-        while (queue.Count > 0)
+        while (currentLevel.Count > 0)
         {
             _token.ThrowIfCancellationRequested();
-            var current = queue.Dequeue();
-            if (string.Equals(current, receiverTypeId, StringComparison.Ordinal))
-            {
-                _assignabilityCache[cacheKey] = true;
-                return true;
-            }
+            foreach (var current in currentLevel)
+                if (string.Equals(current, receiverTypeId, StringComparison.Ordinal))
+                {
+                    _assignabilityCache[cacheKey] = true;
+                    return true;
+                }
 
-            foreach (var edge in _graph.GetEdges(current, ImpactDirection.Downstream, _token))
+            var outgoingByType = _graph.ReadOutgoing(currentLevel,
+                [nameof(EdgeKind.Implements), nameof(EdgeKind.Inherits)], _token);
+            var nextLevel = new List<string>();
+            foreach (var current in currentLevel)
             {
-                if (edge.Kind is not (nameof(EdgeKind.Implements) or nameof(EdgeKind.Inherits)))
-                    continue;
-                if (visited.Add(edge.TargetSymbolId))
-                    queue.Enqueue(edge.TargetSymbolId);
+                _token.ThrowIfCancellationRequested();
+                foreach (var edge in outgoingByType.GetValueOrDefault(current, []))
+                {
+                    if (edge.Kind is not (nameof(EdgeKind.Implements) or nameof(EdgeKind.Inherits)))
+                        continue;
+                    if (visited.Add(edge.TargetSymbolId))
+                        nextLevel.Add(edge.TargetSymbolId);
+                }
             }
+            currentLevel = nextLevel;
         }
 
         _assignabilityCache[cacheKey] = false;

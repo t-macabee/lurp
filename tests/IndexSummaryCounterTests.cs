@@ -106,7 +106,7 @@ public sealed class IndexSummaryCounterTests : IntegrationTestBase
         var runMethodId = Assert.Single(symbolIds, id => id.StartsWith("M:App.Caller.Run|", StringComparison.Ordinal));
         Assert.NotNull(secretTypeId);
 
-        var outgoing = store.GetOutgoingEdges(snapshotId, runMethodId);
+        var outgoing = FakeEdgePages.ReadOutgoing(store, snapshotId, runMethodId);
         Assert.Contains(outgoing, e => e.Kind == "Calls" && e.TargetSymbolId == secretMethodId);
 
         var libIncompleteness = store.GetBindingIncompleteness(snapshotId, "Lib");
