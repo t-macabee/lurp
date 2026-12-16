@@ -647,9 +647,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.FilterIndexEdges(null, snapshotId, edges, excludedSymbolIds, null, null, null);
     }
 
-    public FilteredEdgeBatch FilterFullIndexEdges(string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds) =>
-        FilterIndexEdges(snapshotId, edges, excludedSymbolIds);
-
     public void SaveFilteredEdges(string snapshotId, FilteredEdgeBatch batch)
     {
         EnsureOpen();

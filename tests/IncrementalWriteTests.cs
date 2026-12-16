@@ -2,6 +2,7 @@ using Lurp.Storage;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
 using System.Text;
@@ -21,6 +22,13 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         string NewSnapshotId);
 
     private sealed record ObservedSnapshotRow(string SnapshotId, string Status, string? FailureReasonCode, string? BuildStrategy);
+
+    private static readonly string[] TiedSearchPaths = ["z.cs", "a.cs"];
+
+    private sealed record ValidityOutcome(
+        OrphanEdgeDropSummary Dropped,
+        List<(string Source, string Target, string Kind)> Edges,
+        List<string> GraphNodes);
 
     private sealed class ObservedRun
     {
@@ -658,7 +666,8 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         Assert.DoesNotContain(edgesB, key => key.Contains("|" + Step3ScaleFixture.Quiet, StringComparison.Ordinal));
     }
     private static EdgeRecord SyntheticSiteEdge(string source, string target, string kind, string provenance,
-        string? docPath, int? line, string version = "1.0.0", bool crossGenerated = false)
+        string? docPath, int? line, string version = "1.0.0", bool crossGenerated = false,
+        string? typeArgumentsJson = null, string? receiverTypeConstraintsJson = null)
     {
         return new EdgeRecord
         {
@@ -672,7 +681,9 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
             SourceStartLine = line,
             SourceStartColumn = line is null ? null : 0,
             SourceEndLine = line,
-            SourceEndColumn = line is null ? null : 5
+            SourceEndColumn = line is null ? null : 5,
+            TypeArgumentsJson = typeArgumentsJson,
+            ReceiverTypeConstraintsJson = receiverTypeConstraintsJson
         };
     }
 
@@ -815,8 +826,79 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         return [.. store.GetDiagnostics(snapshotId, projectName).Select(d => d.Id + ":" + d.Message)];
     }
 
+    private static List<(string Source, string Target, string Kind)> SortedEdgeKeys(SqliteIndexStore store, string snapshotId) =>
+        [.. store.GetEdges(snapshotId)
+            .Select(e => (e.SourceSymbolId, e.TargetSymbolId, e.Kind))
+            .OrderBy(e => e.SourceSymbolId, StringComparer.Ordinal)
+            .ThenBy(e => e.TargetSymbolId, StringComparer.Ordinal)
+            .ThenBy(e => e.Kind, StringComparer.Ordinal)];
+
+    private ValidityOutcome RunFullValidityCase(string label, string[] declared, EdgeRecord[] edges,
+        IReadOnlySet<string>? excluded = null)
+    {
+        var dbPath = Path.Combine(TestDir, $"full-{label}.db");
+        TestDatabase.Delete(dbPath);
+        using var store = OpenStore(dbPath);
+        const string workspaceId = "w-full";
+        store.SaveWorkspace(workspaceId, TestDir, SolutionPath);
+        store.SaveSnapshot(new SnapshotRow
+        {
+            SnapshotId = "s1",
+            WorkspaceId = workspaceId,
+            GitRoot = TestDir,
+            SolutionPath = SolutionPath,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        var connection = WriteObserver.GetStoreConnection(store);
+        foreach (var symbol in declared)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT OR IGNORE INTO symbols (symbol_id, doc_comment_id, assembly_identity, kind) VALUES (@id, @id, 'L', 'Type');
+                INSERT OR IGNORE INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json) VALUES ('s1', @id, @id, @id, NULL);
+                """;
+            command.Parameters.AddWithValue("@id", symbol);
+            command.ExecuteNonQuery();
+        }
+        var batch = store.FilterIndexEdges("s1", edges, excluded ?? new HashSet<string>());
+        store.SaveFilteredEdges("s1", batch);
+        return new ValidityOutcome(
+            batch.Dropped,
+            SortedEdgeKeys(store, "s1"),
+            [.. SnapshotAssertions.ReadSnapshotGraphNodes(dbPath, "s1").OrderBy(n => n, StringComparer.Ordinal)]);
+    }
+
+    private ValidityOutcome RunIncrementalValidityCase(string label, string[] oldDeclared, string[] finalDeclared,
+        EdgeRecord[] oldEdges, EdgeRecord[] replacement, IReadOnlySet<string>? excluded = null, string[]? scope = null)
+    {
+        var dbPath = Path.Combine(TestDir, $"incremental-{label}.db");
+        var run = RunSyntheticSnapshot(
+            ["a.cs", "b.cs", "decl.cs"],
+            oldDeclared,
+            finalDeclared,
+            "decl.cs",
+            scope ?? ["a.cs"],
+            replacement,
+            seedOld: oldEdges.Length == 0 ? null : store => store.SaveEdges("s1", oldEdges),
+            excludedSymbolIds: excluded,
+            dbPath: dbPath);
+        using var store = OpenStore(dbPath);
+        return new ValidityOutcome(
+            run.Prepared.ReplacementBatch.Dropped,
+            SortedEdgeKeys(store, "s2"),
+            [.. SnapshotAssertions.ReadSnapshotGraphNodes(dbPath, "s2").OrderBy(n => n, StringComparer.Ordinal)]);
+    }
+
+    private static void AssertBothWritersAgree(string label, ValidityOutcome full, ValidityOutcome incremental)
+    {
+        Assert.True(full.Dropped == incremental.Dropped,
+            $"{label}: dropped buckets differ: full {full.Dropped.FormatDropSummary()}, incremental {incremental.Dropped.FormatDropSummary()}");
+        Assert.Equal(full.Edges, incremental.Edges);
+        Assert.Equal(full.GraphNodes, incremental.GraphNodes);
+    }
+
     [Fact]
-    public void TwoSitesOneReplacement()
+    public async Task TwoSitesOneReplacement()
     {
         var run = RunSyntheticSnapshot(
             ["a.cs", "b.cs", "c.cs", "z.cs", "x.cs"],
@@ -872,6 +954,155 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
             Assert.True(reversedEdge.IsCrossGenerated);
             Assert.Equal(["framework_derived|b.cs|2|b-1|1"], RawSites(reversedStore, "s2", "src", "tgt", "Calls"));
         }
+
+        var losingPath = Path.Combine(TestDir, "losing-secondary.db");
+        RunSyntheticSnapshot(
+            ["a.cs", "b.cs", "decl.cs"],
+            ["src", "tgt"],
+            ["src", "tgt"],
+            "decl.cs",
+            ["b.cs"],
+            [],
+            seedOld: oldStore => oldStore.SaveEdges("s1",
+            [
+                SyntheticSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "a.cs", 1, "a-1"),
+                SyntheticSiteEdge("src", "tgt", "Calls", Provenance.FrameworkDerived, "b.cs", 2, "b-1", true)
+            ]),
+            dbPath: losingPath);
+        using (var losingStore = OpenStore(losingPath))
+        {
+            var losingEdge = Assert.Single(losingStore.GetEdges("s2"));
+            Assert.Equal(Provenance.CompilerProved, losingEdge.Provenance);
+            Assert.Equal("a.cs", losingEdge.SourceDocumentPath);
+            Assert.Equal(1, losingEdge.SourceStartLine);
+            Assert.Equal("a-1", losingEdge.ExtractorVersion);
+            Assert.False(losingEdge.IsCrossGenerated);
+            Assert.Equal(["compiler_proved|a.cs|1|a-1|0"], RawSites(losingStore, "s2", "src", "tgt", "Calls"));
+            Assert.Equal(2, RawSites(losingStore, "s1", "src", "tgt", "Calls").Count);
+        }
+
+        var tiePath = Path.Combine(TestDir, "ordinal-tie.db");
+        RunSyntheticSnapshot(
+            ["x.cs", "a.cs", "B.cs", "decl.cs"],
+            ["src", "tgt"],
+            ["src", "tgt"],
+            "decl.cs",
+            ["x.cs"],
+            [],
+            seedOld: oldStore => oldStore.SaveEdges("s1",
+            [
+                SyntheticSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "x.cs", 1, "x-1"),
+                SyntheticSiteEdge("src", "tgt", "Calls", Provenance.FrameworkDerived, "a.cs", 3, "a-1", true),
+                SyntheticSiteEdge("src", "tgt", "Calls", Provenance.FrameworkDerived, "B.cs", 3, "b-1")
+            ]),
+            dbPath: tiePath);
+        using (var tieStore = OpenStore(tiePath))
+        {
+            var tieEdge = Assert.Single(tieStore.GetEdges("s2"));
+            Assert.Equal(Provenance.FrameworkDerived, tieEdge.Provenance);
+            Assert.Equal("B.cs", tieEdge.SourceDocumentPath);
+            Assert.Equal(3, tieEdge.SourceStartLine);
+            Assert.Equal("b-1", tieEdge.ExtractorVersion);
+            Assert.False(tieEdge.IsCrossGenerated);
+            Assert.Equal(
+                [
+                    "framework_derived|B.cs|3|b-1|0",
+                    "framework_derived|a.cs|3|a-1|1"
+                ],
+                RawSites(tieStore, "s2", "src", "tgt", "Calls"));
+            Assert.Equal([("B.cs", 3), ("a.cs", 3)],
+                tieStore.GetEdgeSites("s2", [("src", "tgt", "Calls")])[("src", "tgt", "Calls")]
+                    .Select(s => (s.DocumentPath, s.StartLine)));
+        }
+
+        var lastSitePath = Path.Combine(TestDir, "last-site-removed.db");
+        RunSyntheticSnapshot(
+            ["a.cs", "decl.cs"],
+            ["src", "tgt"],
+            ["src", "tgt"],
+            "decl.cs",
+            ["a.cs"],
+            [],
+            seedOld: oldStore => oldStore.SaveEdges("s1",
+            [
+                SyntheticSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "a.cs", 1, "a-1")
+            ]),
+            dbPath: lastSitePath);
+        using (var lastSiteStore = OpenStore(lastSitePath))
+        {
+            Assert.Empty(lastSiteStore.GetEdges("s2"));
+            Assert.Empty(RawSites(lastSiteStore, "s2", "src", "tgt", "Calls"));
+        }
+
+        CreateProject("TwoFile", new Dictionary<string, string>
+        {
+            ["Contracts.cs"] = "namespace TwoFile; public interface IClock { void Tick(); }",
+            ["Clock.cs"] = "namespace TwoFile; public class Clock : IClock { public void Tick() { } }",
+            ["A.cs"] = """
+                using Microsoft.Extensions.DependencyInjection;
+
+                namespace TwoFile;
+
+                public static class StartupA
+                {
+                    public static void Register(IServiceCollection services) =>
+                        services.AddSingleton<IClock, Clock>();
+                }
+                """,
+            ["B.cs"] = """
+                using Microsoft.Extensions.DependencyInjection;
+
+                namespace TwoFile;
+
+                public static class StartupB
+                {
+                    public static void Register(IServiceCollection services) =>
+                        services.AddSingleton<IClock, Clock>();
+                }
+                """,
+            ["Unrelated.cs"] = "namespace TwoFile; public class Unrelated { public void Ping() { } }",
+            ["Unrelated2.cs"] = "namespace TwoFile; public class Unrelated2 { public void Pong() { } }"
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        RestoreSolution();
+        var (snapshotA, _) = await RunFullAtAsync(DbPath);
+        WriteFile("TwoFile", "Clock.cs", "namespace TwoFile; public class Clock : IClock { public void Tick() { _ = 0; } }");
+        Touch(Path.Combine(TestDir, "src", "TwoFile", "Clock.cs"));
+        var observedRun = await RunObservedAsync();
+        var newSnapshot = observedRun.SnapshotId!;
+        Assert.NotEqual(snapshotA, newSnapshot);
+        Assert.Equal(0L, CountStepRows(newSnapshot, SnapshotTimingSteps.ClosureWidened));
+        Assert.Equal(0L, CountStepRows(newSnapshot, SnapshotTimingSteps.ClosureFallback));
+        Assert.Equal(1L, CountStepRows(newSnapshot, SnapshotTimingSteps.ClosureNarrowed));
+        var (cleanSnapshot, _) = await RunFullAtAsync(CleanDbPath);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, newSnapshot, CleanDbPath, cleanSnapshot);
+        var extractedDeclarationIds = DestinationEvents(observedRun.Events, newSnapshot)
+            .Where(e => e.Table == "snapshot_declarations" && e.Operation == "INSERT" && !WriteObserver.IsCopySql(e.Sql))
+            .Select(e => WriteObserver.SplitKey(WriteObserver.PrimaryKey(e))[1])
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.NotEmpty(extractedDeclarationIds);
+        using var observedStore = OpenStore(DbPath);
+        var connection = WriteObserver.GetStoreConnection(observedStore);
+        var extractedPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var declarationId in extractedDeclarationIds)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT doc.relative_path
+                FROM declarations d
+                JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+                JOIN documents doc ON doc.document_id = dv.document_id
+                WHERE d.declaration_id = @id;
+                """;
+            command.Parameters.AddWithValue("@id", declarationId);
+            if (command.ExecuteScalar() is string path)
+                extractedPaths.Add(path);
+        }
+        Assert.Contains("src/TwoFile/Clock.cs", extractedPaths);
+        Assert.DoesNotContain("src/TwoFile/Unrelated.cs", extractedPaths);
+        Assert.DoesNotContain("src/TwoFile/Unrelated2.cs", extractedPaths);
+        using var fullStore = OpenStore(CleanDbPath);
+        Assert.Contains(fullStore.GetEdges(cleanSnapshot), e => e.SourceDocumentPath == "src/TwoFile/Clock.cs");
     }
 
     [Fact]
@@ -1006,26 +1237,91 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
             dbPath: skipDb);
         using (var skipped = OpenStore(skipDb))
             Assert.Empty(skipped.GetAnnotations("s2"));
+
+        var noneSkippedDb = Path.Combine(TestDir, "annotation-none-skipped.db");
+        RunSyntheticSnapshot(
+            ["first.cs", "keep.cs", "last.cs", "decl.cs"],
+            ["sFirst", "sKeep", "sLast"],
+            ["sFirst", "sKeep", "sLast"],
+            "decl.cs",
+            ["decl.cs"],
+            [],
+            seedOld: s => s.SaveAnnotations("s1",
+            [
+                new AnnotationRecord("sFirst", "note", "first", "first.cs"),
+                new AnnotationRecord("sKeep", "note", "middle", "keep.cs"),
+                new AnnotationRecord("sLast", "note", "last", "last.cs")
+            ]),
+            dbPath: noneSkippedDb);
+        using (var noneSkipped = OpenStore(noneSkippedDb))
+        {
+            Assert.Equal(
+                ["sFirst|first", "sKeep|middle", "sLast|last"],
+                noneSkipped.GetAnnotations("s2").Select(a => a.SymbolId + "|" + a.Value));
+        }
+
+        var tiedPath = Path.Combine(TestDir, "tied-search-hits.db");
+        RunSyntheticSnapshot(
+            ["z.cs", "a.cs", "decl.cs"],
+            ["src", "tgt"],
+            ["src", "tgt"],
+            "decl.cs",
+            [],
+            [],
+            seedOld: oldStore =>
+            {
+                var versions = oldStore.GetDocumentVersionIdsByPath("s1");
+                var connection = WriteObserver.GetStoreConnection(oldStore);
+                foreach (var path in TiedSearchPaths)
+                {
+                    using var insert = connection.CreateCommand();
+                    insert.CommandText = """
+                        INSERT INTO source_fts (document_path, content, snapshot_id, document_version_id)
+                        VALUES (@path, 'sharedtoken alpha sharedtoken alpha', 's1', @versionId);
+                        """;
+                    insert.Parameters.AddWithValue("@path", path);
+                    insert.Parameters.AddWithValue("@versionId", versions[path]);
+                    insert.ExecuteNonQuery();
+                }
+            },
+            dbPath: tiedPath);
+        using (var tiedStore = OpenStore(tiedPath))
+        {
+            var before = tiedStore.SearchSource("sharedtoken", "s1", 10).Select(r => r.DocumentPath).ToList();
+            var after = tiedStore.SearchSource("sharedtoken", "s2", 10).Select(r => r.DocumentPath).ToList();
+            Assert.Equal(["z.cs", "a.cs"], before);
+            Assert.Equal(before, after);
+        }
+    }
+
+    private static List<WriteEvent> SnapshotInsertsMatchingEndpoint(IEnumerable<WriteEvent> events, string snapshotId, string symbolId)
+    {
+        return [.. events.Where(e => WriteObserver.SnapshotOf(e) == snapshotId
+                && (e.Table is "edges" or "edge_sites")
+                && e.Operation == "INSERT")
+            .Where(e =>
+            {
+                var parts = WriteObserver.SplitKey(WriteObserver.PrimaryKey(e));
+                return parts.Length > 2 && (parts[1] == symbolId || parts[2] == symbolId);
+            })];
     }
 
     [Fact]
     public void PrunedEndpointsBeforeCopy()
     {
+        const string src = "T:Ns.Src|Asm";
+        const string tgt = "T:Ns.Tgt|Asm";
+        const string gone = "T:Ns.Gone|Asm";
         foreach (var mode in new[] { "source", "target", "both", "duplicate" })
         {
             var dbPath = Path.Combine(TestDir, $"pruned-{mode}.db");
-            EdgeRecord[] oldEdges;
-            EdgeRecord[] replacement;
-            const string src = "T:Ns.Src|Asm";
-            const string tgt = "T:Ns.Tgt|Asm";
-            const string gone = "T:Ns.Gone|Asm";
-            oldEdges = mode switch
+            var oldEdges = mode switch
             {
-                "source" => [SyntheticSiteEdge(gone, tgt, "Calls", Provenance.CompilerProved, "b.cs", 1)],
-                "target" or "duplicate" => [SyntheticSiteEdge(src, gone, "Calls", Provenance.CompilerProved, "b.cs", 1)],
-                _ => [SyntheticSiteEdge(gone, gone, "Calls", Provenance.CompilerProved, "b.cs", 1)]
+                "source" => new[] { SyntheticSiteEdge(gone, tgt, "Calls", Provenance.CompilerProved, "b.cs", 1) },
+                "target" or "duplicate" => new[] { SyntheticSiteEdge(src, gone, "Calls", Provenance.CompilerProved, "b.cs", 1) },
+                _ => new[] { SyntheticSiteEdge(gone, gone, "Calls", Provenance.CompilerProved, "b.cs", 1) }
             };
-            replacement = mode == "duplicate"
+            var replacement = mode == "duplicate"
                 ? new[]
                 {
                     SyntheticSiteEdge(src, gone, "Calls", Provenance.CompilerProved, "a.cs", 1),
@@ -1041,78 +1337,333 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
                 replacement,
                 seedOld: store => store.SaveEdges("s1", oldEdges),
                 dbPath: dbPath);
-            var rejectedInserts = run.Events
-                .Where(e => WriteObserver.SnapshotOf(e) == "s2" && e.Table == "edges" && e.Operation == "INSERT")
-                .Where(e => WriteObserver.PrimaryKey(e).Contains("\u001fgone\u001f", StringComparison.Ordinal))
-                .ToList();
-            Assert.Empty(rejectedInserts);
-            using var store = OpenStore(dbPath);
+            var selected = SnapshotInsertsMatchingEndpoint(run.Events, "s2", gone);
+            Assert.True(selected.Count == 0,
+                $"{mode}: rejected carried and replacement key inserts must be absent; found [{string.Join(", ", selected.Select(e => e.Table + ":" + WriteObserver.PrimaryKey(e)))}]");
             Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.Total);
             Assert.Equal(0, run.Prepared.ReplacementBatch.Dropped.External);
             Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.Other);
+            Assert.Equal("  ⚠ edges_dropped_reason_other: 1 — investigate (endpoints outside declared scope for no known reason)",
+                run.Prepared.ReplacementBatch.Dropped.FormatWarning());
+            using var store = OpenStore(dbPath);
             Assert.Empty(store.GetEdges("s2"));
         }
+
+        var externalPath = Path.Combine(TestDir, "pruned-external.db");
+        const string lonely = "T:Ns.Gone|Lonely";
+        var externalRun = RunSyntheticSnapshot(
+            ["a.cs", "b.cs"],
+            [src, tgt, lonely],
+            [src, tgt],
+            "x.cs",
+            ["a.cs", "x.cs"],
+            [],
+            seedOld: store => store.SaveEdges("s1",
+            [
+                SyntheticSiteEdge(lonely, tgt, "Calls", Provenance.CompilerProved, "b.cs", 1)
+            ]),
+            dbPath: externalPath);
+        Assert.Empty(SnapshotInsertsMatchingEndpoint(externalRun.Events, "s2", lonely));
+        Assert.Equal(1, externalRun.Prepared.ReplacementBatch.Dropped.Total);
+        Assert.Equal(1, externalRun.Prepared.ReplacementBatch.Dropped.External);
+        Assert.Equal(0, externalRun.Prepared.ReplacementBatch.Dropped.Other);
+        Assert.Null(externalRun.Prepared.ReplacementBatch.Dropped.FormatWarning());
+        using (var externalStore = OpenStore(externalPath))
+            Assert.Empty(externalStore.GetEdges("s2"));
+
+        var remainingPath = Path.Combine(TestDir, "pruned-rescue-remaining.db");
+        var remainingRun = RunSyntheticSnapshot(
+            ["a.cs", "b.cs"],
+            [src, tgt, gone],
+            [src, tgt, gone],
+            "x.cs",
+            ["a.cs"],
+            [],
+            seedOld: store => store.SaveEdges("s1",
+            [
+                SyntheticSiteEdge(gone, tgt, "Calls", Provenance.CompilerProved, "b.cs", 1)
+            ]),
+            dbPath: remainingPath);
+        var remainingSelected = SnapshotInsertsMatchingEndpoint(remainingRun.Events, "s2", gone);
+        Assert.Single(remainingSelected, e => e.Table == "edges");
+        Assert.Single(remainingSelected, e => e.Table == "edge_sites");
+        Assert.Equal(0, remainingRun.Prepared.ReplacementBatch.Dropped.Total);
+        using (var remainingStore = OpenStore(remainingPath))
+        {
+            var kept = Assert.Single(remainingStore.GetEdges("s2"));
+            Assert.Equal(gone, kept.SourceSymbolId);
+            Assert.Equal(tgt, kept.TargetSymbolId);
+        }
+
+        var boundaryPath = Path.Combine(TestDir, "pruned-rescue-boundary.db");
+        var boundaryReplacement = new EdgeRecord
+        {
+            SourceSymbolId = gone,
+            TargetSymbolId = tgt,
+            Kind = "Calls",
+            Provenance = Provenance.CompilerProved,
+            ExtractorVersion = "1.0.0",
+            SourceIsBoundary = true
+        };
+        var boundaryRun = RunSyntheticSnapshot(
+            ["a.cs", "b.cs"],
+            [src, tgt, gone],
+            [src, tgt],
+            "x.cs",
+            ["a.cs", "x.cs"],
+            [boundaryReplacement],
+            seedOld: store => store.SaveEdges("s1",
+            [
+                SyntheticSiteEdge(gone, tgt, "Calls", Provenance.CompilerProved, "b.cs", 1)
+            ]),
+            dbPath: boundaryPath);
+        var boundarySelected = SnapshotInsertsMatchingEndpoint(boundaryRun.Events, "s2", gone);
+        Assert.Single(boundarySelected, e => e.Table == "edges");
+        Assert.Single(boundarySelected, e => e.Table == "edge_sites");
+        Assert.Equal(0, boundaryRun.Prepared.ReplacementBatch.Dropped.Total);
+        using (var boundaryStore = OpenStore(boundaryPath))
+        {
+            var kept = Assert.Single(boundaryStore.GetEdges("s2"));
+            Assert.Equal(gone, kept.SourceSymbolId);
+            Assert.Equal(tgt, kept.TargetSymbolId);
+        }
+        Assert.Equal([gone], SnapshotAssertions.ReadSnapshotGraphNodes(boundaryPath, "s2"));
     }
 
     [Fact]
-    public void OneValidityDecision()
+    public async Task OneValidityDecision()
     {
         const string declaredA = "T:Ns.A|L";
         const string boundaryB = "T:Ns.B|L";
-        var fullEdges = new[]
+        const string missing = "T:Ns.Missing|L";
+        const string external = "T:System.Console|System.Console";
+        const string excluded = "T:Ns.Excluded|L";
+        const string unknown = "T:Ns.Unknown|L";
+        const string synthesized = "T:Ns.<>c|L";
+        static EdgeRecord Edge(string source, string target, int line = 1, string kind = "Calls",
+            bool sourceBoundary = false, bool targetBoundary = false, string path = "a.cs") => new()
         {
-            new EdgeRecord { SourceSymbolId = declaredA, TargetSymbolId = "T:Ns.B|L", Kind = "Calls", Provenance = Provenance.CompilerProved, ExtractorVersion = "1.0", SourceDocumentPath = "a.cs", SourceStartLine = 1, SourceStartColumn = 0, SourceEndLine = 1, SourceEndColumn = 5 },
-            new EdgeRecord { SourceSymbolId = "T:Ns.B|L", TargetSymbolId = "T:Ns.<>c|L", Kind = "Calls", Provenance = Provenance.CompilerProved, ExtractorVersion = "1.0", SourceDocumentPath = "a.cs", SourceStartLine = 2, SourceStartColumn = 0, SourceEndLine = 2, SourceEndColumn = 5, SourceIsBoundary = true },
-            new EdgeRecord { SourceSymbolId = declaredA, TargetSymbolId = "T:System.Console|System.Console", Kind = "Calls", Provenance = Provenance.CompilerProved, ExtractorVersion = "1.0", SourceDocumentPath = "a.cs", SourceStartLine = 3, SourceStartColumn = 0, SourceEndLine = 3, SourceEndColumn = 5 },
-            new EdgeRecord { SourceSymbolId = declaredA, TargetSymbolId = "T:Ns.Excluded|L", Kind = "Calls", Provenance = Provenance.CompilerProved, ExtractorVersion = "1.0", SourceDocumentPath = "a.cs", SourceStartLine = 4, SourceStartColumn = 0, SourceEndLine = 4, SourceEndColumn = 5 },
-            new EdgeRecord { SourceSymbolId = declaredA, TargetSymbolId = "T:Ns.Unknown|L", Kind = "Calls", Provenance = Provenance.CompilerProved, ExtractorVersion = "1.0", SourceDocumentPath = "a.cs", SourceStartLine = 5, SourceStartColumn = 0, SourceEndLine = 5, SourceEndColumn = 5 }
+            SourceSymbolId = source,
+            TargetSymbolId = target,
+            Kind = kind,
+            Provenance = Provenance.CompilerProved,
+            ExtractorVersion = "1.0",
+            SourceDocumentPath = path,
+            SourceStartLine = line,
+            SourceStartColumn = 0,
+            SourceEndLine = line,
+            SourceEndColumn = 5,
+            SourceIsBoundary = sourceBoundary,
+            TargetIsBoundary = targetBoundary
         };
-        using (var store = OpenStore(DbPath))
+
+        var baselineEdges = new[]
         {
-            store.SaveWorkspace("w-full", TestDir, SolutionPath);
-            store.SaveSnapshot(new SnapshotRow { SnapshotId = "s1", WorkspaceId = "w-full", GitRoot = TestDir, SolutionPath = SolutionPath, CreatedAtUtc = DateTime.UtcNow });
-            using var connection = WriteObserver.GetStoreConnection(store);
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO symbols (symbol_id, doc_comment_id, assembly_identity, kind) VALUES (@a, @a, 'L', 'Type');
-                INSERT INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json) VALUES ('s1', @a, @a, @a, NULL);
-                """;
-            cmd.Parameters.AddWithValue("@a", declaredA);
-            cmd.ExecuteNonQuery();
-            var batch = store.FilterIndexEdges("s1", fullEdges, new HashSet<string> { "T:Ns.Excluded|L" });
-            store.SaveFilteredEdges("s1", batch);
-            Assert.Equal(4, batch.Dropped.Total);
-            Assert.Equal(1, batch.Dropped.External);
-            Assert.Equal(1, batch.Dropped.CompilerSynthesized);
-            Assert.Equal(1, batch.Dropped.ExcludedDocument);
-            Assert.Equal(1, batch.Dropped.Other);
-            Assert.Equal([(declaredA, "T:Ns.B|L", "Calls")],
-                store.GetEdges("s1").Select(e => (e.SourceSymbolId, e.TargetSymbolId, e.Kind)));
-            Assert.Equal([boundaryB], SnapshotAssertions.ReadSnapshotGraphNodes(DbPath, "s1"));
+            Edge(declaredA, boundaryB, 1),
+            Edge(boundaryB, synthesized, 2, sourceBoundary: true),
+            Edge(declaredA, external, 3),
+            Edge(declaredA, excluded, 4),
+            Edge(declaredA, unknown, 5)
+        };
+        var baselineFull = RunFullValidityCase("baseline", [declaredA], baselineEdges, new HashSet<string> { excluded });
+        var baselineIncremental = RunIncrementalValidityCase("baseline", [declaredA], [declaredA], [], baselineEdges,
+            new HashSet<string> { excluded });
+        AssertBothWritersAgree("baseline", baselineFull, baselineIncremental);
+        Assert.Equal(4, baselineIncremental.Dropped.Total);
+        Assert.Equal(1, baselineIncremental.Dropped.External);
+        Assert.Equal(1, baselineIncremental.Dropped.CompilerSynthesized);
+        Assert.Equal(1, baselineIncremental.Dropped.ExcludedDocument);
+        Assert.Equal(1, baselineIncremental.Dropped.Other);
+        Assert.Equal([(declaredA, boundaryB, "Calls")], baselineIncremental.Edges);
+        Assert.Equal([boundaryB], baselineIncremental.GraphNodes);
+
+        var retainedOld = new[] { Edge(declaredA, boundaryB, 1, targetBoundary: true, path: "b.cs") };
+        var retainedReplacement = new[]
+        {
+            Edge(declaredA, boundaryB, 2),
+            Edge(boundaryB, missing, 3)
+        };
+        var retainedFull = RunFullValidityCase("retained-relation", [declaredA],
+            [.. retainedOld, .. retainedReplacement]);
+        var retainedIncremental = RunIncrementalValidityCase("retained-relation", [declaredA], [declaredA],
+            retainedOld, retainedReplacement);
+        AssertBothWritersAgree("retained-relation", retainedFull, retainedIncremental);
+        Assert.Equal(1, retainedIncremental.Dropped.Total);
+        Assert.Equal(1, retainedIncremental.Dropped.Other);
+        Assert.Equal([(declaredA, boundaryB, "Calls")], retainedIncremental.Edges);
+        Assert.Equal([boundaryB], retainedIncremental.GraphNodes);
+
+        var retiredOld = new[] { Edge(declaredA, boundaryB, 1, targetBoundary: true) };
+        var retiredReplacement = new[] { Edge(declaredA, boundaryB, 2) };
+        var retiredFull = RunFullValidityCase("retired-site", [declaredA], retiredReplacement);
+        var retiredIncremental = RunIncrementalValidityCase("retired-site", [declaredA], [declaredA],
+            retiredOld, retiredReplacement);
+        AssertBothWritersAgree("retired-site", retiredFull, retiredIncremental);
+        Assert.Equal(1, retiredIncremental.Dropped.Total);
+        Assert.Equal(1, retiredIncremental.Dropped.Other);
+        Assert.Empty(retiredIncremental.Edges);
+        Assert.Empty(retiredIncremental.GraphNodes);
+
+        var rejectedBoundaryEdges = new[] { Edge(missing, unknown, 1, sourceBoundary: true) };
+        var rejectedBoundaryFull = RunFullValidityCase("rejected-boundary", [declaredA], rejectedBoundaryEdges);
+        var rejectedBoundaryIncremental = RunIncrementalValidityCase("rejected-boundary", [declaredA], [declaredA],
+            [], rejectedBoundaryEdges);
+        AssertBothWritersAgree("rejected-boundary", rejectedBoundaryFull, rejectedBoundaryIncremental);
+        Assert.Equal(1, rejectedBoundaryIncremental.Dropped.Total);
+        Assert.Equal(1, rejectedBoundaryIncremental.Dropped.Other);
+        Assert.Empty(rejectedBoundaryIncremental.Edges);
+        Assert.Empty(rejectedBoundaryIncremental.GraphNodes);
+
+        var declaredBoundaryEdges = new[] { Edge(declaredA, declaredA, 1, kind: "References", sourceBoundary: true) };
+        var declaredBoundaryFull = RunFullValidityCase("declared-boundary", [declaredA], declaredBoundaryEdges);
+        var declaredBoundaryIncremental = RunIncrementalValidityCase("declared-boundary", [declaredA], [declaredA],
+            [], declaredBoundaryEdges);
+        AssertBothWritersAgree("declared-boundary", declaredBoundaryFull, declaredBoundaryIncremental);
+        Assert.Equal(0, declaredBoundaryIncremental.Dropped.Total);
+        Assert.Equal([(declaredA, declaredA, "References")], declaredBoundaryIncremental.Edges);
+        Assert.Empty(declaredBoundaryIncremental.GraphNodes);
+
+        const string mixedTargetB = "T:Ns.B|L";
+        foreach (var sourceBoundary in new[] { false, true })
+        {
+            foreach (var flaggedFirst in new[] { true, false })
+            {
+                var label = $"mixed-{(sourceBoundary ? "source" : "target")}-{(flaggedFirst ? "first" : "second")}";
+                EdgeRecord DuplicateFlag(bool flagged) => sourceBoundary
+                    ? Edge(boundaryB, declaredA, flagged ? 1 : 2, sourceBoundary: flagged)
+                    : Edge(declaredA, boundaryB, flagged ? 1 : 2, targetBoundary: flagged);
+                var duplicateEdges = flaggedFirst
+                    ? new[] { DuplicateFlag(true), DuplicateFlag(false) }
+                    : new[] { DuplicateFlag(false), DuplicateFlag(true) };
+                var duplicateFull = RunFullValidityCase(label, [declaredA], duplicateEdges);
+                var duplicateIncremental = RunIncrementalValidityCase(label, [declaredA], [declaredA], [], duplicateEdges);
+                AssertBothWritersAgree(label, duplicateFull, duplicateIncremental);
+                var expectedEdge = sourceBoundary
+                    ? (boundaryB, declaredA, "Calls")
+                    : (declaredA, mixedTargetB, "Calls");
+                if (flaggedFirst)
+                {
+                    Assert.Equal(0, duplicateIncremental.Dropped.Total);
+                    Assert.Equal([expectedEdge], duplicateIncremental.Edges);
+                    Assert.Equal([boundaryB], duplicateIncremental.GraphNodes);
+                }
+                else
+                {
+                    Assert.Equal(1, duplicateIncremental.Dropped.Total);
+                    Assert.Equal(1, duplicateIncremental.Dropped.Other);
+                    Assert.Empty(duplicateIncremental.Edges);
+                    Assert.Empty(duplicateIncremental.GraphNodes);
+                }
+            }
         }
 
-        var run = RunSyntheticSnapshot(
-            ["a.cs", "b.cs"],
-            [declaredA],
-            [declaredA],
-            "x.cs",
-            ["b.cs"],
-            [fullEdges[0], fullEdges[1], fullEdges[2], fullEdges[3], fullEdges[4]],
-            seedOld: _ => { },
-            excludedSymbolIds: new HashSet<string> { "T:Ns.Excluded|L" });
-        Assert.Equal(4, run.Prepared.ReplacementBatch.Dropped.Total);
-        Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.External);
-        Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.CompilerSynthesized);
-        Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.ExcludedDocument);
-        Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.Other);
-        using var resultStore = OpenStore(DbPath);
-        var incrementalKeys = resultStore.GetEdges("s2").Select(e => (e.SourceSymbolId, e.TargetSymbolId)).OrderBy(e => e.Item1).ThenBy(e => e.Item2).ToList();
-        Assert.Equal([(declaredA, "T:Ns.B|L")], incrementalKeys);
-        Assert.Equal([boundaryB], SnapshotAssertions.ReadSnapshotGraphNodes(DbPath, "s2"));
+        const string laterTarget = "T:Ns.B|Later";
+        var laterEdges = new[] { Edge(declaredA, laterTarget, 1) };
+        var laterFull = RunFullValidityCase("later-project", [declaredA, laterTarget], laterEdges);
+        var laterIncremental = RunIncrementalValidityCase("later-project", [declaredA], [declaredA, laterTarget], [], laterEdges);
+        AssertBothWritersAgree("later-project", laterFull, laterIncremental);
+        Assert.Equal(0, laterIncremental.Dropped.Total);
+        Assert.Equal([(declaredA, laterTarget, "Calls")], laterIncremental.Edges);
+        Assert.Empty(laterIncremental.GraphNodes);
+
+        foreach (var externalFirst in new[] { false, true })
+        {
+            var label = externalFirst ? "external-to-synthesized" : "synthesized-to-external";
+            var priorityEdges = new[] { externalFirst ? Edge(external, synthesized, 1) : Edge(synthesized, external, 1) };
+            var priorityFull = RunFullValidityCase(label, [declaredA], priorityEdges);
+            var priorityIncremental = RunIncrementalValidityCase(label, [declaredA], [declaredA], [], priorityEdges);
+            AssertBothWritersAgree(label, priorityFull, priorityIncremental);
+            Assert.Equal(1, priorityIncremental.Dropped.Total);
+            Assert.Equal(1, priorityIncremental.Dropped.CompilerSynthesized);
+            Assert.Equal(0, priorityIncremental.Dropped.External);
+            Assert.Empty(priorityIncremental.Edges);
+            Assert.Empty(priorityIncremental.GraphNodes);
+        }
+
+        const string sharedLib = "ValidityLib";
+        const string callerApp = "ValidityApp";
+        CreateProject(sharedLib, new Dictionary<string, string>
+        {
+            ["Api.cs"] = "namespace ValidityLib; public class Api { public static int Old() => 1; }"
+        });
+        CreateProject(callerApp, new Dictionary<string, string>
+        {
+            ["Caller.cs"] = "namespace ValidityApp; public static class Caller { public static int Run() => ValidityLib.Api.Old(); }"
+        }, projectReferences: [sharedLib]);
+        var libCsproj = Path.Combine(TestDir, "src", sharedLib, $"{sharedLib}.csproj");
+        File.WriteAllText(libCsproj, File.ReadAllText(libCsproj).Replace(
+            "</Project>",
+            """
+              <ItemGroup>
+                <Compile Include="obj/GenC.cs" />
+              </ItemGroup>
+            </Project>
+            """, StringComparison.Ordinal));
+        var objDir = Path.Combine(TestDir, "src", sharedLib, "obj");
+        Directory.CreateDirectory(objDir);
+        File.WriteAllText(Path.Combine(objDir, "GenC.cs"),
+            "namespace ValidityLib; public static class GenC { public static int Hidden() => 3; }");
+        RestoreSolution();
+        var (previousSnapshot, _) = await RunFullAtAsync(DbPath);
+        File.WriteAllText(Path.Combine(TestDir, "src", callerApp, "Caller.cs"),
+            "namespace ValidityApp; public static class Caller { public static int Run() => ValidityLib.Api.Old() + (typeof(ValidityLib.GenC) is null ? 0 : 1); }");
+        Touch(Path.Combine(TestDir, "src", callerApp, "Caller.cs"));
+        var excludedRun = await RunObservedAsync();
+        var excludedSnapshot = excludedRun.SnapshotId!;
+        Assert.NotEqual(previousSnapshot, excludedSnapshot);
+        var incrementalDrops = Step3ScaleFixture.ParseDropSummary(excludedRun.Sink.Output.ToString());
+        Assert.Equal(1, incrementalDrops["excluded_document"]);
+        var (fullSnapshot, fullSink) = await RunFullAtAsync(CleanDbPath);
+        var fullDrops = Step3ScaleFixture.ParseDropSummary(fullSink.Output.ToString());
+        Assert.Equal(1, fullDrops["excluded_document"]);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, excludedSnapshot, CleanDbPath, fullSnapshot);
     }
 
     [Fact]
-    public void OneBatchAndStableCounters()
+    public async Task LaterProjectTargetSurvivesRealProjectOrder()
+    {
+        const string callerProject = "AaCaller";
+        const string libraryProject = "ZzLib";
+        const string runDocId = "M:AaCaller.Caller.Run";
+        const string freshDocId = "M:ZzLib.Api.Fresh";
+        CreateProject(callerProject, new Dictionary<string, string>
+        {
+            ["Caller.cs"] = "namespace AaCaller; public static class Caller { public static int Run() => ZzLib.Api.Old(); }"
+        }, projectReferences: [libraryProject]);
+        CreateProject(libraryProject, new Dictionary<string, string>
+        {
+            ["Api.cs"] = "namespace ZzLib; public static class Api { public static int Old() => 1; }"
+        });
+        RestoreSolution();
+        await RunFullAtAsync(DbPath);
+        WriteFile(libraryProject, "Api.cs",
+            "namespace ZzLib; public static class Api { public static int Old() => 1; public static int Fresh() => 2; }");
+        WriteFile(callerProject, "Caller.cs",
+            "namespace AaCaller; public static class Caller { public static int Run() => ZzLib.Api.Fresh(); }");
+        Touch(Path.Combine(TestDir, "src", libraryProject, "Api.cs"));
+        Touch(Path.Combine(TestDir, "src", callerProject, "Caller.cs"));
+
+        var run = await RunObservedAsync();
+        var snapshotId = run.SnapshotId!;
+        Assert.Equal(SnapshotBuildStrategies.Incremental, run.Snapshots.Single(s => s.SnapshotId == snapshotId).BuildStrategy);
+        var output = run.Sink.Output.ToString();
+        var callerPosition = output.IndexOf($"[{callerProject}] ", StringComparison.Ordinal);
+        var libraryPosition = output.IndexOf($"[{libraryProject}] ", StringComparison.Ordinal);
+        Assert.True(callerPosition >= 0 && libraryPosition > callerPosition,
+            $"{callerProject} must be extracted before {libraryProject}; output:\n{output}");
+        using (var store = OpenStore(DbPath))
+            Assert.Contains(store.GetEdges(snapshotId),
+                e => SymbolId.DocCommentIdOf(e.SourceSymbolId) == runDocId
+                     && SymbolId.DocCommentIdOf(e.TargetSymbolId) == freshDocId
+                     && e.Kind == "Calls");
+
+        var (fullSnapshot, fullSink) = await RunFullAtAsync(CleanDbPath);
+        Assert.Equal(Step3ScaleFixture.ParseDropSummary(fullSink.Output.ToString()), Step3ScaleFixture.ParseDropSummary(output));
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotId, CleanDbPath, fullSnapshot);
+    }
+
+    [Fact]
+    public async Task OneBatchAndStableCounters()
     {
         var shared = SyntheticSiteEdge("src", "tgt", "Calls", Provenance.CompilerProved, "a.cs", 1, "v1");
         var invalidA = SyntheticSiteEdge("src", "T:System.Console|System.Console", "Calls", Provenance.CompilerProved, "a.cs", 2, "v1");
@@ -1138,9 +1689,278 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         Assert.Equal(2, RawSites(store, "s2", "src", "tgt", "Calls").Count);
         Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == "retained");
         Assert.Equal(1, store.GetEdges("s2").Count(e => e.SourceSymbolId != "retained"));
-        Assert.Equal(2, run.Prepared.ReplacementBatch.Dropped.Total);
-        using var emptyRun = OpenStore(Path.Combine(TestDir, "empty-batch.db"));
-        Assert.NotNull(emptyRun);
+
+        var emptyPath = Path.Combine(TestDir, "empty-batch.db");
+        var emptyRun = RunSyntheticSnapshot(
+            ["a.cs", "b.cs"],
+            ["retained", "tgt"],
+            ["retained", "tgt"],
+            "x.cs",
+            ["a.cs"],
+            [],
+            seedOld: oldStore => oldStore.SaveEdges("s1",
+            [
+                SyntheticSiteEdge("retained", "tgt", "Calls", Provenance.CompilerProved, "b.cs", 8, "v0")
+            ]),
+            dbPath: emptyPath);
+        static string NormalizeSql(string sql) => string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var writerLookups = emptyRun.Statements.Count(s =>
+            NormalizeSql(s.Sql).Contains("SELECT 1 FROM edges WHERE snapshot_id = 's2' LIMIT 1", StringComparison.Ordinal));
+        Assert.Equal(1, writerLookups);
+        var prepTransactions = emptyRun.Transactions.Where(tx => tx.Committed && tx.Id != 0).ToList();
+        Assert.Equal(2, prepTransactions.Count);
+        var destinationInserts = emptyRun.Events
+            .Where(e => WriteObserver.SnapshotOf(e) == "s2"
+                        && (e.Table is "edges" or "edge_sites")
+                        && e.Operation == "INSERT")
+            .ToList();
+        var prepTransactionIds = destinationInserts
+            .Where(e => WriteObserver.IsCopySql(e.Sql))
+            .Select(e => e.TransactionId)
+            .Distinct()
+            .ToList();
+        var preparationTransactionId = Assert.Single(prepTransactionIds);
+        Assert.All(destinationInserts, e => Assert.Equal(preparationTransactionId, e.TransactionId));
+        Assert.Equal(0, emptyRun.Prepared.ReplacementBatch.Dropped.Total);
+        using (var emptyStore = OpenStore(emptyPath))
+        {
+            var kept = Assert.Single(emptyStore.GetEdges("s2"));
+            Assert.Equal("retained", kept.SourceSymbolId);
+            Assert.Equal("tgt", kept.TargetSymbolId);
+        }
+
+        const string payloadSource = "payload-src";
+        const string payloadTarget = "payload-tgt";
+        var payloadPath = Path.Combine(TestDir, "payload-union.db");
+        RunSyntheticSnapshot(
+            ["a.cs", "b.cs", "decl.cs"],
+            [payloadSource, payloadTarget],
+            [payloadSource, payloadTarget],
+            "decl.cs",
+            ["a.cs"],
+            [
+                SyntheticSiteEdge(payloadSource, payloadTarget, "MayDispatchTo", Provenance.CompilerProved, "a.cs", 2, "new-1",
+                    typeArgumentsJson: """[["TB"]]""", receiverTypeConstraintsJson: """[["R2"]]""")
+            ],
+            seedOld: oldStore => oldStore.SaveEdges("s1",
+            [
+                SyntheticSiteEdge(payloadSource, payloadTarget, "MayDispatchTo", Provenance.CompilerProved, "b.cs", 1, "old-1",
+                    typeArgumentsJson: """[["TA"]]""", receiverTypeConstraintsJson: """[["R1"]]""")
+            ]),
+            dbPath: payloadPath);
+        using (var payloadStore = OpenStore(payloadPath))
+        {
+            var merged = Assert.Single(payloadStore.GetEdges("s2"));
+            Assert.Equal("""[["TA"],["TB"]]""", merged.TypeArgumentsJson);
+            Assert.Equal("""[["R1"],["R2"]]""", merged.ReceiverTypeConstraintsJson);
+            Assert.Equal("a.cs", merged.SourceDocumentPath);
+            Assert.Equal(2, merged.SourceStartLine);
+        }
+
+        foreach (var replacementStronger in new[] { false, true })
+        {
+            var nullPath = Path.Combine(TestDir, $"null-winner-{replacementStronger}.db");
+            var oldProvenance = replacementStronger ? Provenance.FrameworkDerived : Provenance.CompilerProved;
+            var newProvenance = replacementStronger ? Provenance.CompilerProved : Provenance.FrameworkDerived;
+            RunSyntheticSnapshot(
+                ["a.cs", "b.cs", "decl.cs"],
+                ["nsrc", "ntgt"],
+                ["nsrc", "ntgt"],
+                "decl.cs",
+                ["a.cs"],
+                [
+                    SyntheticSiteEdge("nsrc", "ntgt", "Calls", newProvenance, null, null, "new-1", true)
+                ],
+                seedOld: oldStore => oldStore.SaveEdges("s1",
+                [
+                    SyntheticSiteEdge("nsrc", "ntgt", "Calls", oldProvenance, "b.cs", 1, "old-1")
+                ]),
+                dbPath: nullPath);
+            using var nullStore = OpenStore(nullPath);
+            var winner = Assert.Single(nullStore.GetEdges("s2"));
+            if (replacementStronger)
+            {
+                Assert.Null(winner.SourceDocumentPath);
+                Assert.Null(winner.SourceStartLine);
+                Assert.Equal(Provenance.CompilerProved, winner.Provenance);
+                Assert.Equal("new-1", winner.ExtractorVersion);
+                Assert.True(winner.IsCrossGenerated);
+                Assert.Empty(nullStore.GetEdgeSites("s2", [("nsrc", "ntgt", "Calls")]).GetValueOrDefault(("nsrc", "ntgt", "Calls")) ?? []);
+            }
+            else
+            {
+                Assert.Equal("b.cs", winner.SourceDocumentPath);
+                Assert.Equal(1, winner.SourceStartLine);
+                Assert.Equal(Provenance.CompilerProved, winner.Provenance);
+                Assert.Equal("old-1", winner.ExtractorVersion);
+                Assert.False(winner.IsCrossGenerated);
+            }
+        }
+
+        const string chunkSrc = "chunk-src";
+        const string chunkTgt = "chunk-tgt";
+        const string carriedSrc = "carried-src";
+        var chunkPath = Path.Combine(TestDir, "later-chunk-rollback.db");
+        var chunkEdges = Enumerable.Range(0, 2001)
+            .Select(i => SyntheticSiteEdge(chunkSrc, chunkTgt, "K" + i.ToString(CultureInfo.InvariantCulture), Provenance.CompilerProved, "a.cs", i + 1, "c1"))
+            .ToArray();
+        var chunkFailure = Assert.Throws<SqliteException>(() => RunSyntheticSnapshot(
+            ["a.cs", "b.cs", "decl.cs"],
+            [chunkSrc, chunkTgt, carriedSrc],
+            [chunkSrc, chunkTgt, carriedSrc],
+            "decl.cs",
+            ["a.cs"],
+            chunkEdges,
+            seedOld: oldStore =>
+            {
+                oldStore.SaveEdges("s1",
+                [
+                    SyntheticSiteEdge(carriedSrc, chunkTgt, "Calls", Provenance.CompilerProved, "b.cs", 1, "old-1")
+                ]);
+                using var trigger = WriteObserver.GetStoreConnection(oldStore).CreateCommand();
+                trigger.CommandText = """
+                    CREATE TEMP TRIGGER "__fail_second_chunk" AFTER INSERT ON "edges"
+                    WHEN NEW.snapshot_id = 's2' AND NEW.kind = 'K2000'
+                    BEGIN
+                        SELECT RAISE(ABORT, 'injected second-chunk failure');
+                    END;
+                    """;
+                trigger.ExecuteNonQuery();
+            },
+            dbPath: chunkPath));
+        Assert.Contains("injected second-chunk failure", chunkFailure.Message, StringComparison.Ordinal);
+        using (var reader = TestDatabase.Open(chunkPath))
+        {
+            using (var edges = reader.CreateCommand())
+            {
+                edges.CommandText = "SELECT COUNT(*) FROM edges WHERE snapshot_id = 's2';";
+                Assert.Equal(1L, Convert.ToInt64(edges.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+            using (var replacement = reader.CreateCommand())
+            {
+                replacement.CommandText = "SELECT COUNT(*) FROM edges WHERE snapshot_id = 's2' AND kind LIKE 'K%';";
+                Assert.Equal(0L, Convert.ToInt64(replacement.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+            using (var sites = reader.CreateCommand())
+            {
+                sites.CommandText = """
+                    SELECT COUNT(*) FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id
+                    WHERE e.snapshot_id = 's2';
+                    """;
+                Assert.Equal(1L, Convert.ToInt64(sites.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+            using (var carried = reader.CreateCommand())
+            {
+                carried.CommandText = "SELECT source_symbol_id, target_symbol_id FROM edges WHERE snapshot_id = 's2';";
+                using var row = carried.ExecuteReader();
+                Assert.True(row.Read());
+                Assert.Equal(carriedSrc, row.GetString(0));
+                Assert.Equal(chunkTgt, row.GetString(1));
+            }
+        }
+
+        const string sharedLib = "CounterLib";
+        const string counterA = "CounterAppA";
+        const string counterB = "CounterAppB";
+        CreateProject(sharedLib, new Dictionary<string, string>
+        {
+            ["Api.cs"] = """
+                namespace CounterLib;
+
+                public class Api
+                {
+                    public int Shared(int x) => x + 1;
+                    public int Extra(int x) => x + 2;
+                }
+                """
+        });
+        foreach (var project in new[] { counterA, counterB })
+        {
+            CreateProject(project, new Dictionary<string, string>
+            {
+                ["Caller.cs"] = $$"""
+                    namespace {{project}};
+
+                    public class Caller
+                    {
+                        public int Run(CounterLib.Api api)
+                        {
+                            var first = api.Shared(1);
+                            var second = api.Shared(2);
+                            return first + second + Local();
+                        }
+
+                        private int Local() => 1;
+                    }
+                    """
+            }, projectReferences: [sharedLib]);
+        }
+        RestoreSolution();
+        await RunFullAtAsync(DbPath);
+        WriteFile(sharedLib, "Api.cs", """
+            namespace CounterLib;
+
+            public class Api
+            {
+                public int Shared(int x) => x + 1;
+                public int Extra(int x) => x + 2;
+                public int Added(int x) => x * 3;
+            }
+            """);
+        Touch(Path.Combine(TestDir, "src", sharedLib, "Api.cs"));
+        var incremental = await RunObservedAsync();
+        var (fullSnapshot, fullSink) = await RunFullAtAsync(CleanDbPath);
+        static int ParseCounter(string output, string label)
+        {
+            var line = output.Split('\n').Single(l => l.Contains(label, StringComparison.Ordinal));
+            var rest = line[(line.IndexOf(label, StringComparison.Ordinal) + label.Length)..].TrimStart();
+            var end = 0;
+            while (end < rest.Length && char.IsAsciiDigit(rest[end]))
+                end++;
+            return int.Parse(rest[..end], CultureInfo.InvariantCulture);
+        }
+        var incrementalCounter = ParseCounter(incremental.Sink.Output.ToString(), "edge_relations_after_dedup_this_run:");
+        var fullCounter = ParseCounter(fullSink.Output.ToString(), "edge_relations_after_dedup_this_run:");
+        Assert.Equal(fullCounter, incrementalCounter);
+        var rawCounts = incremental.Sink.Output.ToString().Split('\n')
+            .Where(line => line.TrimStart().StartsWith('[') && line.Contains(" edges, ", StringComparison.Ordinal))
+            .Select(line =>
+            {
+                var parts = line.Split(", ");
+                return int.Parse(parts[1].Trim().Split(' ')[0], CultureInfo.InvariantCulture);
+            })
+            .Sum();
+        Assert.True(incrementalCounter < rawCounts,
+            $"Distinct per-project counter {incrementalCounter} must be below raw per-project sum {rawCounts}.");
+        Assert.Equal(fullCounter, ParseCounter(fullSink.Output.ToString(), "edge_relations_after_dedup_this_run:"));
+        using var fullStore = OpenStore(CleanDbPath);
+        Assert.NotEmpty(fullStore.GetEdges(fullSnapshot));
+
+        var emptyDir = Path.Combine(TestDir, "empty-batch-project");
+        WriteSolution(emptyDir, "EmptyBatch", new Dictionary<string, string>
+        {
+            ["Empty.cs"] = "// first\n"
+        });
+        var emptySolution = Path.Combine(emptyDir, "Test.slnx");
+        var realEmptyDb = Path.Combine(TestDir, "empty-batch-real.db");
+        using (var emptyRealStore = OpenStore(realEmptyDb))
+        {
+            await IndexRunner.RunAsync(emptyRealStore, emptySolution, [], "full", false, new CapturingOutputSink(), false, false, CancellationToken.None);
+            File.WriteAllText(Path.Combine(emptyDir, "src", "EmptyBatch", "Empty.cs"), "// second\n");
+            Touch(Path.Combine(emptyDir, "src", "EmptyBatch", "Empty.cs"));
+            using var observer = WriteObserver.Attach(emptyRealStore);
+            observer.VerifySameConnection(emptyRealStore);
+            var incrementalSink = new CapturingOutputSink();
+            await IndexRunner.RunAsync(emptyRealStore, emptySolution, [], "incremental", false, incrementalSink, false, false, CancellationToken.None);
+            var realWriterLookups = observer.Statements.Count(stmt =>
+                NormalizeSql(stmt.Sql).Contains("SELECT 1 FROM edges WHERE snapshot_id = '", StringComparison.Ordinal)
+                && NormalizeSql(stmt.Sql).Contains("LIMIT 1", StringComparison.Ordinal));
+            Assert.Equal(1, realWriterLookups);
+            var connection = WriteObserver.GetStoreConnection(emptyRealStore);
+            using var total = connection.CreateCommand();
+            total.CommandText = "SELECT COUNT(*) FROM edges;";
+            Assert.Equal(0L, Convert.ToInt64(total.ExecuteScalar(), CultureInfo.InvariantCulture));
+        }
     }
 
     [Fact]
@@ -1161,26 +1981,88 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         if (!string.IsNullOrEmpty(trusted))
             references.AddRange(trusted.Split(Path.PathSeparator).Where(File.Exists).Select(path => MetadataReference.CreateFromFile(path)));
         references.Add(MetadataReference.CreateFromFile(typeof(SqliteIndexStore).Assembly.Location));
-        var compilation = CSharpCompilation.Create("ProductionFilterAudit", trees, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        references.Add(MetadataReference.CreateFromFile(typeof(SqliteConnection).Assembly.Location));
+        var lurpAssembly = Path.Combine(Path.GetDirectoryName(typeof(SqliteIndexStore).Assembly.Location)!, "Lurp.dll");
+        if (File.Exists(lurpAssembly))
+            references.Add(MetadataReference.CreateFromFile(lurpAssembly));
+        var globalUsings = CSharpSyntaxTree.ParseText("""
+            global using System;
+            global using System.Collections.Generic;
+            global using System.Globalization;
+            global using System.IO;
+            global using System.Linq;
+            global using System.Text;
+            global using System.Text.Json;
+            global using System.Threading;
+            global using System.Threading.Tasks;
+            global using Lurp.Helpers;
+            global using Lurp.Shared;
+            global using Lurp.Storage;
+            """);
+        var compilationTrees = trees.Append(globalUsings).ToArray();
+        var compilation = CSharpCompilation.Create("Lurp.Tests", compilationTrees, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var models = trees.ToDictionary(tree => tree.FilePath, tree => compilation.GetSemanticModel(tree));
-        var invocations = trees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
+        var invocations = trees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Select(invocation => (File: tree.FilePath, Invocation: invocation, Model: models[tree.FilePath]))).ToList();
-        Assert.Contains(invocations, i => i.Invocation.Expression.ToString().EndsWith("CollapseBatch", StringComparison.Ordinal));
-        Assert.All(invocations.Where(i => i.Invocation.Expression.ToString().EndsWith("CollapseBatch", StringComparison.Ordinal)),
-            i => Assert.EndsWith("EdgeOperationsStore.cs", i.File, StringComparison.Ordinal));
-        Assert.All(invocations.Where(i => i.Invocation.Expression.ToString().EndsWith("FilterFullIndexEdges", StringComparison.Ordinal)
-                                         || i.Invocation.Expression.ToString().EndsWith(".Filter(", StringComparison.Ordinal)),
-            i => Assert.True(i.File.EndsWith("EdgeOperationsStore.cs", StringComparison.Ordinal) || i.File.EndsWith("OrphanEdgeClassifier.cs", StringComparison.Ordinal)));
-        var incrementalSource = File.ReadAllText(Path.Combine(root, "src/Workspace/IncrementalIndexer.cs"));
-        var runnerSource = File.ReadAllText(Path.Combine(root, "src/Workspace/IndexRunner.cs"));
-        Assert.DoesNotContain("SaveEdges(", incrementalSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("DeleteOrphanEdges", incrementalSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("SaveEdges(", runnerSource, StringComparison.Ordinal);
-        var saveFilteredIncremental = invocations.Count(i => i.File.EndsWith("IncrementalIndexer.cs", StringComparison.Ordinal)
-            && i.Invocation.Expression.ToString().EndsWith("SaveFilteredEdges", StringComparison.Ordinal));
-        Assert.Equal(1, saveFilteredIncremental);
-        Assert.Contains(invocations, i => i.File.EndsWith("IndexRunner.cs", StringComparison.Ordinal)
-            && i.Invocation.Expression.ToString().EndsWith("FilterIndexEdges", StringComparison.Ordinal));
+
+        static IMethodSymbol? Resolve(InvocationExpressionSyntax invocation, SemanticModel model)
+        {
+            var info = model.GetSymbolInfo(invocation);
+            return info.Symbol as IMethodSymbol ?? info.CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault();
+        }
+
+        static IMethodSymbol? EnclosingMethod(SyntaxNode node, SemanticModel model) =>
+            node.Ancestors().Select(ancestor => model.GetDeclaredSymbol(ancestor)).OfType<IMethodSymbol>().FirstOrDefault();
+
+        static bool ResolvesTo((string File, InvocationExpressionSyntax Invocation, SemanticModel Model) site, string typeName, string methodName) =>
+            Resolve(site.Invocation, site.Model) is { } method
+            && method.Name == methodName
+            && method.ContainingType?.Name == typeName;
+
+        var collapseCalls = invocations.Where(i => ResolvesTo(i, "EdgeMerge", "CollapseBatch")).ToList();
+        Assert.NotEmpty(collapseCalls);
+        Assert.All(collapseCalls, i =>
+            Assert.Equal("EdgeOperationsStore", EnclosingMethod(i.Invocation, i.Model)?.ContainingType?.Name));
+
+        var filterCalls = invocations.Where(i => ResolvesTo(i, "OrphanEdgeClassifier", "Filter")).ToList();
+        var externalFilterCalls = filterCalls
+            .Where(i => EnclosingMethod(i.Invocation, i.Model)?.ContainingType?.Name != "OrphanEdgeClassifier")
+            .ToList();
+        Assert.NotEmpty(externalFilterCalls);
+        Assert.All(externalFilterCalls, i =>
+        {
+            var enclosing = EnclosingMethod(i.Invocation, i.Model);
+            Assert.Equal("EdgeOperationsStore", enclosing?.ContainingType?.Name);
+            Assert.Equal("FilterIndexEdges", enclosing?.Name);
+        });
+        Assert.All(filterCalls.Where(i => EnclosingMethod(i.Invocation, i.Model)?.ContainingType?.Name == "OrphanEdgeClassifier"),
+            i => Assert.Equal("Filter", EnclosingMethod(i.Invocation, i.Model)?.Name));
+
+        var incrementalSaveFiltered = invocations.Where(i =>
+            i.File.EndsWith("IncrementalIndexer.cs", StringComparison.Ordinal)
+            && ResolvesTo(i, "SqliteIndexStore", "SaveFilteredEdges")).ToList();
+        var saveFilteredCall = Assert.Single(incrementalSaveFiltered);
+        Assert.DoesNotContain(saveFilteredCall.Invocation.Ancestors(),
+            ancestor => ancestor is ForEachStatementSyntax or ForEachVariableStatementSyntax or ForStatementSyntax or WhileStatementSyntax);
+
+        Assert.Contains(invocations, i =>
+            i.File.EndsWith("IndexRunner.cs", StringComparison.Ordinal)
+            && ResolvesTo(i, "SqliteIndexStore", "FilterIndexEdges"));
+
+        Assert.DoesNotContain(invocations.Where(i =>
+                i.File.EndsWith("IncrementalIndexer.cs", StringComparison.Ordinal)
+                || i.File.EndsWith("IndexRunner.cs", StringComparison.Ordinal)),
+            i => Resolve(i.Invocation, i.Model) is { Name: "SaveEdges" });
+
+        var typeSymbols = trees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
+            .Select(cls => models[cls.SyntaxTree.FilePath].GetDeclaredSymbol(cls))
+            .OfType<INamedTypeSymbol>()
+            .ToList();
+        foreach (var typeName in new[] { "SqliteIndexStore", "EdgeOperationsStore" })
+        {
+            var type = Assert.Single(typeSymbols, symbol => symbol.Name == typeName);
+            Assert.DoesNotContain(type.GetMembers(), member => member.Name == "DeleteOrphanEdges");
+        }
     }
 
     [Fact]
@@ -1189,7 +2071,7 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         const string src = "T:Ns.Src|Asm";
         const string tgt = "T:Ns.Tgt|Asm";
         const string gone = "T:Ns.Gone|Asm";
-        var run = RunSyntheticSnapshot(
+        var smallRun = RunSyntheticSnapshot(
             ["a.cs", "b.cs", "x.cs"],
             [src, tgt, gone],
             [src, tgt],
@@ -1207,25 +2089,114 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
                 ]);
             });
         static string Normalize(string sql) => string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        int CountStatements(Func<string, bool> predicate) => run.Statements.Count(s => predicate(Normalize(s.Sql)));
-        Assert.Equal(1, CountStatements(sql => sql.Contains("SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = 's2' ORDER BY symbol_id", StringComparison.Ordinal)));
-        Assert.Equal(1, CountStatements(sql => sql.Contains("SELECT node_id FROM snapshot_graph_nodes WHERE snapshot_id = 's1' ORDER BY rowid", StringComparison.Ordinal)));
-        Assert.Equal(1, CountStatements(sql => sql.Contains("UNION SELECT e.edge_id FROM json_each(", StringComparison.Ordinal)));
-        Assert.DoesNotContain(run.Statements, s =>
+        static int CountStatements(SyntheticRun run, Func<string, bool> predicate) => run.Statements.Count(s => predicate(Normalize(s.Sql)));
+        static void AssertBoundedTrace(SyntheticRun run, int expectedProjections)
         {
-            var normalized = Normalize(s.Sql);
-            return normalized.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
-                   && normalized.Contains("FROM snapshot_symbols", StringComparison.Ordinal)
-                   && normalized.Contains("symbol_id = 'T:Ns.", StringComparison.Ordinal);
-        });
-        var projectionCalls = run.Statements.Count(s => Normalize(s.Sql).Contains("UPDATE edges", StringComparison.Ordinal)
-            && Normalize(s.Sql).Contains("FROM edge_sites AS winner", StringComparison.Ordinal));
-        Assert.Equal(1, projectionCalls);
-        Assert.Equal(1, run.Prepared.ReplacementBatch.Dropped.Total);
-        using var store = OpenStore(DbPath);
-        Assert.Equal(2, store.GetEdges("s2").Count);
-        Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == src && e.TargetSymbolId == tgt && e.SourceDocumentPath == "b.cs");
-        Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == tgt && e.TargetSymbolId == src && e.SourceDocumentPath == "b.cs");
+            Assert.Equal(1, CountStatements(run, sql => sql.Contains("SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = 's2' ORDER BY symbol_id", StringComparison.Ordinal)));
+            Assert.Equal(1, CountStatements(run, sql => sql.Contains("SELECT node_id FROM snapshot_graph_nodes WHERE snapshot_id = 's1' ORDER BY rowid", StringComparison.Ordinal)));
+            Assert.True(CountStatements(run, sql => sql.Contains("UNION SELECT e.edge_id FROM json_each(", StringComparison.Ordinal)) <= 1);
+            Assert.DoesNotContain(run.Statements, s =>
+            {
+                var normalized = Normalize(s.Sql);
+                return normalized.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                       && normalized.Contains("FROM snapshot_symbols", StringComparison.Ordinal)
+                       && normalized.Contains("symbol_id = '", StringComparison.Ordinal);
+            });
+            var projectionCalls = CountStatements(run, sql => sql.Contains("UPDATE edges", StringComparison.Ordinal)
+                && sql.Contains("FROM edge_sites AS winner", StringComparison.Ordinal));
+            Assert.Equal(expectedProjections, projectionCalls);
+        }
+        AssertBoundedTrace(smallRun, 1);
+        Assert.Equal(1, smallRun.Prepared.ReplacementBatch.Dropped.Total);
+        using (var store = OpenStore(DbPath))
+        {
+            Assert.Equal(2, store.GetEdges("s2").Count);
+            Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == src && e.TargetSymbolId == tgt && e.SourceDocumentPath == "b.cs");
+            Assert.Contains(store.GetEdges("s2"), e => e.SourceSymbolId == tgt && e.TargetSymbolId == src && e.SourceDocumentPath == "b.cs");
+        }
+
+        const string largeSrc = "large-src";
+        const string largeTgt = "large-tgt";
+        var largePath = Path.Combine(TestDir, "bounded-large.db");
+        var largeOldEdges = new List<EdgeRecord>(5000);
+        for (var i = 0; i < 2500; i++)
+        {
+            var kind = "K" + i.ToString(CultureInfo.InvariantCulture);
+            largeOldEdges.Add(SyntheticSiteEdge(largeSrc, largeTgt, kind, Provenance.CompilerProved, "a.cs", i + 1, "v-in"));
+            largeOldEdges.Add(SyntheticSiteEdge(largeSrc, largeTgt, kind, Provenance.CompilerProved, "b.cs", i + 1, "v-out"));
+        }
+        var largeRun = RunSyntheticSnapshot(
+            ["a.cs", "b.cs", "decl.cs"],
+            [largeSrc, largeTgt],
+            [largeSrc, largeTgt],
+            "decl.cs",
+            ["a.cs"],
+            [],
+            seedOld: store => store.SaveEdges("s1", largeOldEdges),
+            dbPath: largePath);
+        AssertBoundedTrace(largeRun, 2);
+        Assert.Equal(0, largeRun.Prepared.ReplacementBatch.Dropped.Total);
+        using (var largeStore = OpenStore(largePath))
+        {
+            var largeEdges = largeStore.GetEdges("s2");
+            Assert.Equal(2500, largeEdges.Count);
+            Assert.All(largeEdges, e => Assert.Equal("b.cs", e.SourceDocumentPath));
+        }
+
+        var symbolIdsJson = JsonSerializer.Serialize(new[] { largeSrc });
+        var edgeIdsJson = "[1]";
+        var scopeJson = """["a.cs"]""";
+        void AssertIndexedPlans(SqliteConnection connection)
+        {
+            _ = new EdgeOperationsStore(connection);
+            var touchingPlan = QueryPlanFixture.Explain(
+                connection,
+                EdgeOperationsStore.EdgesTouchingSymbolsSql(),
+                new Dictionary<string, object> { ["@snapshotId"] = "s1", ["@symbolIds"] = symbolIdsJson });
+            var siteCopyPlan = QueryPlanFixture.Explain(
+                connection,
+                EdgeOperationsStore.CopyCarriedEdgeSitesSql,
+                new Dictionary<string, object>
+                {
+                    ["@fromSnapshotId"] = "s1",
+                    ["@toSnapshotId"] = "s2",
+                    ["@oldEdgeIds"] = edgeIdsJson,
+                    ["@scopeDocumentPaths"] = scopeJson
+                });
+            var idMapPlan = QueryPlanFixture.Explain(
+                connection,
+                EdgeOperationsStore.CarriedEdgeIdMapSql,
+                new Dictionary<string, object>
+                {
+                    ["@fromSnapshotId"] = "s1",
+                    ["@toSnapshotId"] = "s2",
+                    ["@oldEdgeIds"] = edgeIdsJson
+                });
+            var projectionPlan = QueryPlanFixture.Explain(
+                connection,
+                EdgeOperationsStore.ProjectEvidenceSql,
+                new Dictionary<string, object> { ["@edgeIds"] = edgeIdsJson, ["@locatedOnly"] = true, ["@keepUnlocated"] = true });
+            var allPlans = new[] { touchingPlan, siteCopyPlan, idMapPlan, projectionPlan };
+            foreach (var plan in allPlans)
+            {
+                Assert.DoesNotContain(plan, detail => detail.Contains("SCAN edge_sites", StringComparison.Ordinal));
+                Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN edges", StringComparison.Ordinal)
+                    || detail.StartsWith("SCAN e ", StringComparison.Ordinal));
+            }
+            Assert.Contains(touchingPlan, detail => detail.StartsWith("SEARCH", StringComparison.Ordinal));
+            Assert.Contains(siteCopyPlan, detail => detail.StartsWith("SEARCH es USING", StringComparison.Ordinal));
+            Assert.Contains(idMapPlan, detail => detail.StartsWith("SEARCH", StringComparison.Ordinal));
+            Assert.Contains(projectionPlan, detail => detail.StartsWith("SEARCH edge_sites USING", StringComparison.Ordinal));
+        }
+        using (var connection = TestDatabase.Open(largePath))
+        {
+            AssertIndexedPlans(connection);
+            using var analyze = connection.CreateCommand();
+            analyze.CommandText = "ANALYZE;";
+            analyze.ExecuteNonQuery();
+        }
+        using (var statsConnection = TestDatabase.Open(largePath))
+            AssertIndexedPlans(statsConnection);
     }
 
 }

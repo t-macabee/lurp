@@ -439,4 +439,291 @@ public sealed class Step3ParityTests : IntegrationTestBase
         Assert.Contains("No changes detected", noopSink.Stdout, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("multi-target-partial")]
+    [InlineData("renamed-file")]
+    [InlineData("deleted-file")]
+    [InlineData("shared-project-name")]
+    [InlineData("generated-facts")]
+    [InlineData("graph-node-retirement")]
+    public async Task ScopeAndMembershipCases(string scenario)
+    {
+        string snapshotA;
+        switch (scenario)
+        {
+            case "multi-target-partial":
+                CreateProject("TestProject", new Dictionary<string, string>
+                {
+                    ["Calc.Part1.cs"] = "namespace TestProject; public partial class Calc { public int FromPartOne() => 1; }",
+                    ["Calc.Part2.cs"] = "namespace TestProject; public partial class Calc { public int FromPartTwo() => 2; public int Conditional() => 3; }",
+                    ["Annotated.cs"] = """
+                        namespace TestProject;
+
+                        public class CallbackBase
+                        {
+                            public void OnSerialized() { }
+                        }
+
+                        public class CallbackThing : CallbackBase, System.Text.Json.Serialization.IJsonOnSerialized
+                        {
+                        }
+                        """
+                }, targetFramework: "net9.0;net10.0");
+                RestoreSolution();
+                (snapshotA, _) = await RunFullWithOutputAsync(DbPath);
+                await VerifyEditAsync(scenario, snapshotA, () =>
+                {
+                    WriteFile("TestProject", "Calc.Part2.cs", """
+                        namespace TestProject;
+
+                        public partial class Calc
+                        {
+                            public int FromPartTwo() => 2;
+                        #if NET10_0
+                            public int Conditional() => 3;
+                        #endif
+                        }
+                        """);
+                    Touch(Path.Combine(TestDir, "src", "TestProject", "Calc.Part2.cs"));
+                });
+                break;
+            case "renamed-file":
+                CreateProject("TestProject", new Dictionary<string, string>
+                {
+                    ["Calculator.cs"] = "namespace TestProject; public class Calculator { public int Add(int a, int b) => a + b; }",
+                    ["Service.cs"] = "namespace TestProject; public class Service { public int Compute(int a, int b) => new Calculator().Add(a, b); }",
+                    ["Unrelated.cs"] = "namespace TestProject; public class Unrelated { public void Ping() { } }",
+                    ["Annotated.cs"] = """
+                        namespace TestProject;
+
+                        public class CallbackBase
+                        {
+                            public void OnSerialized() { }
+                        }
+
+                        public class CallbackThing : CallbackBase, System.Text.Json.Serialization.IJsonOnSerialized
+                        {
+                        }
+                        """
+                });
+                (snapshotA, _) = await RunFullWithOutputAsync(DbPath);
+                await VerifyEditAsync(scenario, snapshotA, () =>
+                {
+                    var directory = Path.Combine(TestDir, "src", "TestProject");
+                    File.Move(Path.Combine(directory, "Service.cs"), Path.Combine(directory, "ServiceRenamed.cs"));
+                    Touch(Path.Combine(directory, "ServiceRenamed.cs"));
+                });
+                break;
+            case "deleted-file":
+                CreateProject("TestProject", new Dictionary<string, string>
+                {
+                    ["Calculator.cs"] = "namespace TestProject; public class Calculator { public int Add(int a, int b) => a + b; }",
+                    ["Service.cs"] = "namespace TestProject; public class Service { public int Compute(int a, int b) => new Calculator().Add(a, b); }",
+                    ["Unrelated.cs"] = "namespace TestProject; public class Unrelated { public void Ping() { } }",
+                    ["Annotated.cs"] = """
+                        namespace TestProject;
+
+                        public class CallbackBase
+                        {
+                            public void OnSerialized() { }
+                        }
+
+                        public class CallbackThing : CallbackBase, System.Text.Json.Serialization.IJsonOnSerialized
+                        {
+                        }
+                        """
+                });
+                (snapshotA, _) = await RunFullWithOutputAsync(DbPath);
+                await VerifyEditAsync(scenario, snapshotA, () => DeleteFile("TestProject", "Service.cs"));
+                break;
+            case "shared-project-name":
+                WriteSharedNameProject("one", "SharedOne", "OneNs");
+                WriteSharedNameProject("two", "SharedTwo", "TwoNs");
+                CreateProject("Bystander", new Dictionary<string, string>
+                {
+                    ["Bystander.cs"] = "namespace Bystander; public static class Entry { public static int Run() => 1; }"
+                });
+                RestoreSolution();
+                (snapshotA, _) = await RunFullWithOutputAsync(DbPath);
+                await VerifyEditAsync(scenario, snapshotA, () =>
+                {
+                    WriteFile("one", "Caller.cs", """
+                        namespace OneNs;
+
+                        public static class Caller
+                        {
+                            public static int Run() => Local.Helper();
+                            public static int Again() => Local.Helper() + 1;
+                        }
+
+                        public static class Local
+                        {
+                            public static int Helper() => 1;
+                        }
+                        """);
+                    Touch(Path.Combine(TestDir, "src", "one", "Caller.cs"));
+                });
+                using (var sharedStore = OpenStore(DbPath))
+                {
+                    var latestShared = sharedStore.GetSelectedLatestSnapshotId(Workspace)!;
+                    var ids = sharedStore.GetSymbolIdsInSnapshot(latestShared);
+                    Assert.Contains(ids, id => id.StartsWith("M:OneNs.Caller.Again", StringComparison.Ordinal));
+                    Assert.Contains(ids, id => id.StartsWith("M:TwoNs.Caller.Run", StringComparison.Ordinal));
+                }
+                break;
+            case "generated-facts":
+                CreateProject("TestProject", new Dictionary<string, string>
+                {
+                    ["Model.cs"] = "namespace TestProject; public class Model { public int Value() => 1; }",
+                    ["Gen.cs"] = """
+                        // <auto-generated/>
+                        namespace TestProject;
+                        public static class GenFacts
+                        {
+                            public static int Hidden() => new Model().Value();
+                        }
+                        """,
+                    ["Use.cs"] = "namespace TestProject; public static class Use { public static int Run() => GenFacts.Hidden(); }",
+                    ["Annotated.cs"] = """
+                        namespace TestProject;
+
+                        public class CallbackBase
+                        {
+                            public void OnSerialized() { }
+                        }
+
+                        public class CallbackThing : CallbackBase, System.Text.Json.Serialization.IJsonOnSerialized
+                        {
+                        }
+                        """
+                });
+                (snapshotA, _) = await RunFullWithOutputAsync(DbPath);
+                using (var generatedStore = OpenStore(DbPath))
+                {
+                    var connection = WriteObserver.GetStoreConnection(generatedStore);
+                    using var command = connection.CreateCommand();
+                    command.CommandText = """
+                        SELECT dv.is_generated
+                        FROM snapshot_documents sd
+                        JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
+                        JOIN documents d ON d.document_id = dv.document_id
+                        WHERE sd.snapshot_id = @snapshotId AND d.relative_path = 'src/TestProject/Gen.cs';
+                        """;
+                    command.Parameters.AddWithValue("@snapshotId", snapshotA);
+                    Assert.Equal(1L, Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture));
+                }
+                await VerifyEditAsync(scenario, snapshotA, () =>
+                {
+                    WriteFile("TestProject", "Model.cs", "namespace TestProject; public class Model { public int Value() => 2; }");
+                    Touch(Path.Combine(TestDir, "src", "TestProject", "Model.cs"));
+                });
+                using (var afterGeneratedStore = OpenStore(DbPath))
+                {
+                    var latestGenerated = afterGeneratedStore.GetSelectedLatestSnapshotId(Workspace)!;
+                    Assert.Contains(afterGeneratedStore.GetSymbolIdsInSnapshot(latestGenerated),
+                        id => id.StartsWith("M:TestProject.GenFacts.Hidden", StringComparison.Ordinal));
+                }
+                break;
+            case "graph-node-retirement":
+                CreateProject("App", new Dictionary<string, string>
+                {
+                    ["ItemsController.cs"] = """
+                        using Microsoft.AspNetCore.Mvc;
+
+                        namespace App;
+
+                        [Route("api/[controller]")]
+                        public class ItemsController : ControllerBase
+                        {
+                            [HttpGet("ping")]
+                            public int Ping() => 1;
+                        }
+                        """,
+                    ["Annotated.cs"] = """
+                        namespace App;
+
+                        public class CallbackBase
+                        {
+                            public void OnSerialized() { }
+                        }
+
+                        public class CallbackThing : CallbackBase, System.Text.Json.Serialization.IJsonOnSerialized
+                        {
+                        }
+                        """
+                }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+                RestoreSolution();
+                (snapshotA, _) = await RunFullWithOutputAsync(DbPath);
+                Assert.Contains(SnapshotAssertions.ReadSnapshotGraphNodes(DbPath, snapshotA),
+                    node => node.StartsWith("route://", StringComparison.Ordinal));
+                await VerifyEditAsync(scenario, snapshotA, () =>
+                {
+                    WriteFile("App", "ItemsController.cs", """
+                        using Microsoft.AspNetCore.Mvc;
+
+                        namespace App;
+
+                        public class ItemsController : ControllerBase
+                        {
+                            public int Ping() => 1;
+                        }
+                        """);
+                    Touch(Path.Combine(TestDir, "src", "App", "ItemsController.cs"));
+                });
+                using (var retiredStore = OpenStore(DbPath))
+                {
+                    var latestRetired = retiredStore.GetSelectedLatestSnapshotId(Workspace)!;
+                    Assert.DoesNotContain(SnapshotAssertions.ReadSnapshotGraphNodes(DbPath, latestRetired),
+                        node => node.StartsWith("route://", StringComparison.Ordinal));
+                }
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(scenario));
+        }
+    }
+
+    private void WriteSharedNameProject(string folder, string assemblyName, string namespaceName)
+    {
+        var projectDir = Path.Combine(TestDir, "src", folder);
+        Directory.CreateDirectory(projectDir);
+        File.WriteAllText(Path.Combine(projectDir, "SharedName.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <AssemblyName>{assemblyName}</AssemblyName>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(projectDir, "Caller.cs"), $$"""
+            namespace {{namespaceName}};
+
+            public static class Caller
+            {
+                public static int Run() => Local.Helper();
+            }
+
+            public static class Local
+            {
+                public static int Helper() => 1;
+            }
+            """);
+        File.WriteAllText(Path.Combine(projectDir, "Annotated.cs"), $$"""
+            namespace {{namespaceName}};
+
+            public class CallbackBase
+            {
+                public void OnSerialized() { }
+            }
+
+            public class CallbackThing : CallbackBase, System.Text.Json.Serialization.IJsonOnSerialized
+            {
+            }
+            """);
+        var slnx = File.Exists(SolutionPath) ? File.ReadAllText(SolutionPath) : "<Solution>\n</Solution>";
+        File.WriteAllText(SolutionPath, slnx.Replace("</Solution>",
+            $"  <Folder Name=\"/{folder}/\">\n    <Project Path=\"src/{folder}/SharedName.csproj\" />\n  </Folder>\n</Solution>", StringComparison.Ordinal));
+    }
+
 }

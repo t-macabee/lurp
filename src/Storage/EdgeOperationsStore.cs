@@ -74,10 +74,6 @@ internal sealed class EdgeOperationsStore
         return collapsed.Count;
     }
 
-    public FilteredEdgeBatch FilterFullIndexEdges(
-        string snapshotId, IEnumerable<EdgeRecord> edges, IReadOnlySet<string> excludedSymbolIds) =>
-        FilterIndexEdges(null, snapshotId, edges, excludedSymbolIds, null, null, null);
-
     internal FilteredEdgeBatch FilterIndexEdges(
         SqliteTransaction? transaction,
         string snapshotId,
@@ -686,7 +682,7 @@ internal sealed class EdgeOperationsStore
         """;
 
     internal const string CopyCarriedEdgeSitesSql = """
-        INSERT OR IGNORE INTO edge_sites (edge_id, provenance, document_path, start_line, start_column,
+        INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column,
                                           end_line, end_column, extractor_version, is_cross_generated)
         SELECT new_e.edge_id, es.provenance, es.document_path, es.start_line, es.start_column,
                es.end_line, es.end_column, es.extractor_version, es.is_cross_generated

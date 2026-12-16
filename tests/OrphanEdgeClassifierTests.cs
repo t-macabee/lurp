@@ -95,7 +95,7 @@ public sealed class OrphanEdgeClassifierTests : IDisposable
         };
 
         using var store = OpenStore();
-        var batch = store.FilterFullIndexEdges(FilteredSnapshot, edges, NoExclusions);
+        var batch = store.FilterIndexEdges(FilteredSnapshot, edges, NoExclusions);
         store.SaveFilteredEdges(FilteredSnapshot, batch);
 
         Assert.Equal(2, batch.RelationsAfterDedup);
@@ -121,7 +121,7 @@ public sealed class OrphanEdgeClassifierTests : IDisposable
         };
 
         using var store = OpenStore();
-        var batch = store.FilterFullIndexEdges(FilteredSnapshot, edges, NoExclusions);
+        var batch = store.FilterIndexEdges(FilteredSnapshot, edges, NoExclusions);
         store.SaveFilteredEdges(FilteredSnapshot, batch);
 
         Assert.Equal(3, batch.RelationsAfterDedup);
