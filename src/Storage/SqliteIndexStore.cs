@@ -800,6 +800,13 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
     }
 
+    public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
+        bool includeGenerated, CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return _edgeOps!.ReadScopedEvidence(snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);
+    }
+
     public bool TryRetractAnnotation(string snapshotId, long annotationId)
     {
         EnsureOpen();

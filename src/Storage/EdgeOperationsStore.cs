@@ -821,6 +821,134 @@ internal sealed class EdgeOperationsStore
         return new OutgoingEdgePage(GroupRecords(records, static edge => edge.SourceSymbolId), next);
     }
 
+    internal static string ScopedEvidenceSql => $"""
+        WITH roots(scope_id) AS (
+            SELECT value FROM json_each(@rootSymbolIds)
+            UNION ALL
+            SELECT @anchorSymbolId
+        ),
+        anchor_neighbors(scope_id) AS (
+            SELECT source_symbol_id
+            FROM edges INDEXED BY idx_edges_target_kind_source
+            WHERE snapshot_id = @snapshotId AND target_symbol_id = @anchorSymbolId
+            UNION
+            SELECT target_symbol_id
+            FROM edges INDEXED BY ux_edges_relation
+            WHERE snapshot_id = @snapshotId AND source_symbol_id = @anchorSymbolId
+        ),
+        scope(scope_id, is_root, is_anchor_neighbor) AS (
+            SELECT roots.scope_id, 1, CASE WHEN anchor_neighbors.scope_id IS NULL THEN 0 ELSE 1 END
+            FROM roots
+            LEFT JOIN anchor_neighbors ON anchor_neighbors.scope_id = roots.scope_id
+            UNION ALL
+            SELECT anchor_neighbors.scope_id, 0, 1
+            FROM anchor_neighbors
+            WHERE anchor_neighbors.scope_id NOT IN (SELECT scope_id FROM roots)
+        ),
+        evidence AS (
+            SELECT e.source_symbol_id, e.target_symbol_id, e.kind, COALESCE(e.provenance, '') AS provenance,
+                   e.receiver_type_constraints_json, e.is_cross_generated,
+                   CASE WHEN e.kind = '{nameof(EdgeKind.Calls)}' THEN 1 ELSE 0 END AS has_visible_dispatch_target
+            FROM edges e INDEXED BY ux_edges_relation
+            WHERE e.snapshot_id = @snapshotId
+              AND e.source_symbol_id IN (SELECT scope_id FROM scope)
+              AND (@includeGenerated = 1 OR e.is_cross_generated = 0)
+              AND (
+                  e.kind IN ('{nameof(EdgeKind.ReflectionNameCandidate)}', '{nameof(EdgeKind.ReflectionTargetUnknown)}')
+                  OR (e.kind IN ('{nameof(EdgeKind.RoutesTo)}', '{nameof(EdgeKind.Handles)}', '{nameof(EdgeKind.Registers)}')
+                      AND COALESCE(e.provenance, '') = '{Provenance.Convention}')
+                  OR (e.kind = '{nameof(EdgeKind.Registers)}' AND COALESCE(e.provenance, '') = '{Provenance.RuntimeUnknown}')
+                  OR (e.kind = '{nameof(EdgeKind.MayDispatchTo)}' AND COALESCE(e.provenance, '') <> '{Provenance.CompilerProved}')
+                  OR (e.kind = '{nameof(EdgeKind.Calls)}' AND EXISTS (
+                      SELECT 1 FROM edges d INDEXED BY ux_edges_relation
+                      WHERE d.snapshot_id = @snapshotId
+                        AND d.source_symbol_id = e.target_symbol_id
+                        AND d.kind = '{nameof(EdgeKind.MayDispatchTo)}'
+                        AND (@includeGenerated = 1 OR d.is_cross_generated = 0)))
+              )
+            UNION ALL
+            SELECT e.source_symbol_id, e.target_symbol_id, e.kind, COALESCE(e.provenance, '') AS provenance,
+                   e.receiver_type_constraints_json, e.is_cross_generated, 0 AS has_visible_dispatch_target
+            FROM edges e INDEXED BY idx_edges_target_kind_source
+            WHERE e.snapshot_id = @snapshotId
+              AND e.target_symbol_id IN (SELECT scope_id FROM scope)
+              AND (@includeGenerated = 1 OR e.is_cross_generated = 0)
+              AND (
+                  e.kind IN ('{nameof(EdgeKind.ReflectionNameCandidate)}', '{nameof(EdgeKind.ReflectionTargetUnknown)}')
+                  OR (e.kind IN ('{nameof(EdgeKind.RoutesTo)}', '{nameof(EdgeKind.Handles)}', '{nameof(EdgeKind.Registers)}')
+                      AND COALESCE(e.provenance, '') = '{Provenance.Convention}')
+                  OR (e.kind = '{nameof(EdgeKind.Registers)}' AND COALESCE(e.provenance, '') = '{Provenance.RuntimeUnknown}')
+              )
+        )
+        SELECT 0 AS row_kind, scope_id, is_root, is_anchor_neighbor,
+               NULL AS source_symbol_id, NULL AS target_symbol_id, NULL AS kind, NULL AS provenance,
+               NULL AS receiver_type_constraints_json, 0 AS is_cross_generated, 0 AS has_visible_dispatch_target
+        FROM scope
+        UNION ALL
+        SELECT 1 AS row_kind, NULL AS scope_id, 0 AS is_root, 0 AS is_anchor_neighbor,
+               source_symbol_id, target_symbol_id, kind, provenance,
+               receiver_type_constraints_json, is_cross_generated, has_visible_dispatch_target
+        FROM evidence;
+        """;
+
+    public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
+        bool includeGenerated, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var suppliedRoots = rootSymbolIds
+            .Where(id => id != anchorSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var rootSet = new HashSet<string>(suppliedRoots, StringComparer.Ordinal) { anchorSymbolId };
+        var scope = new List<ScopedEvidenceSymbol>();
+        var edges = new List<ScopedEvidenceEdge>();
+
+        using var command = _connection.CreateCommand();
+        command.CommandText = ScopedEvidenceSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@anchorSymbolId", anchorSymbolId);
+        SqlIdList.Bind(command, "@rootSymbolIds", suppliedRoots);
+        command.Parameters.AddWithValue("@includeGenerated", includeGenerated ? 1 : 0);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (reader.GetInt32(0) == 0)
+            {
+                scope.Add(new ScopedEvidenceSymbol(
+                    reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3)));
+                continue;
+            }
+
+            var source = reader.GetString(4);
+            var target = reader.GetString(5);
+            edges.Add(new ScopedEvidenceEdge(
+                source,
+                target,
+                reader.GetString(6),
+                reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.GetBoolean(9),
+                rootSet.Contains(source),
+                rootSet.Contains(target),
+                reader.GetBoolean(10)));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var distinctScope = scope
+            .GroupBy(static entry => entry.SymbolId, StringComparer.Ordinal)
+            .Select(static group => group.First())
+            .OrderBy(static entry => entry.SymbolId, StringComparer.Ordinal)
+            .ToList();
+        var distinctEdges = edges
+            .GroupBy(static edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind))
+            .Select(static group => group.First())
+            .OrderBy(static edge => edge.SourceSymbolId, StringComparer.Ordinal)
+            .ThenBy(static edge => edge.TargetSymbolId, StringComparer.Ordinal)
+            .ThenBy(static edge => edge.Kind, StringComparer.Ordinal)
+            .ToList();
+        return new ScopedEvidence(distinctScope, distinctEdges);
+    }
+
     private static List<EdgePageGroup> GroupRecords(List<EdgeRecord> records, Func<EdgeRecord, string> ownerOf)
     {
         var groups = new List<EdgePageGroup>();

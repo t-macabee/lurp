@@ -11,12 +11,25 @@ internal sealed class TraversalGraph
         internal bool AllKinds { get; set; }
     }
 
+    private sealed class ScopedEvidenceCache
+    {
+        internal HashSet<string> RootIds { get; } = new(StringComparer.Ordinal);
+        internal HashSet<string> SupportingIds { get; } = new(StringComparer.Ordinal);
+        internal HashSet<string> ScopeIds { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, List<ScopedEvidenceEdge>> ByContributingId { get; } = new(StringComparer.Ordinal);
+    }
+
     private sealed class SharedState
     {
         internal Dictionary<(ImpactDirection Direction, string Owner), OwnerEdges> Owners { get; } = [];
         internal Dictionary<(ImpactDirection Direction, string Owner, string Kind), List<EdgeRecord>> Visible { get; } = [];
         internal Dictionary<string, bool> GeneratedOnly { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, ScopedEvidenceCache> ScopedEvidence { get; } = new(StringComparer.Ordinal);
     }
+
+    internal sealed record UncertaintyEvidence(
+        IReadOnlyList<string> ScopeIds,
+        IReadOnlyList<ScopedEvidenceEdge> Edges);
 
     private readonly IEdgeStore _edgeStore;
     private readonly string _snapshotId;
@@ -161,6 +174,115 @@ internal sealed class TraversalGraph
             result[owner].AddRange(rows);
         }
         return result;
+    }
+
+    internal UncertaintyEvidence ReadUncertaintyEvidence(string anchorId, IEnumerable<string> rootIds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var roots = rootIds.Distinct(StringComparer.Ordinal).ToList();
+        if (!_state.ScopedEvidence.TryGetValue(anchorId, out var cache))
+        {
+            _state.ScopedEvidence[anchorId] = cache = LoadScopedEvidence(anchorId, roots, token);
+        }
+        else if (roots.Any(root => !cache.RootIds.Contains(root)))
+        {
+            var allRoots = cache.RootIds.Concat(roots).Distinct(StringComparer.Ordinal).ToList();
+            _state.ScopedEvidence[anchorId] = cache = LoadScopedEvidence(anchorId, allRoots, token);
+        }
+
+        var currentScope = new HashSet<string>(StringComparer.Ordinal) { anchorId };
+        foreach (var root in roots)
+            currentScope.Add(root);
+        foreach (var supporting in cache.SupportingIds)
+            currentScope.Add(supporting);
+
+        var scopeIds = currentScope.Order(StringComparer.Ordinal).ToList();
+        var rows = new List<ScopedEvidenceEdge>();
+        var seen = new HashSet<(string Source, string Target, string Kind)>();
+        foreach (var scopeId in scopeIds)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!cache.ByContributingId.TryGetValue(scopeId, out var contributed))
+                continue;
+            foreach (var row in contributed)
+                if (seen.Add((row.SourceSymbolId, row.TargetSymbolId, row.Kind)))
+                    rows.Add(row);
+        }
+        return new UncertaintyEvidence(scopeIds, rows);
+    }
+
+    private ScopedEvidenceCache LoadScopedEvidence(string anchorId, List<string> roots, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var read = _edgeStore.ReadScopedEvidence(_snapshotId, anchorId, roots, IncludeGenerated, token);
+        token.ThrowIfCancellationRequested();
+        var cache = new ScopedEvidenceCache();
+        foreach (var entry in read.Scope)
+        {
+            token.ThrowIfCancellationRequested();
+            cache.ScopeIds.Add(entry.SymbolId);
+            if (entry.IsRoot)
+                cache.RootIds.Add(entry.SymbolId);
+            if (entry.IsAnchorNeighbor)
+                cache.SupportingIds.Add(entry.SymbolId);
+        }
+        cache.RootIds.Add(anchorId);
+        cache.ScopeIds.Add(anchorId);
+        foreach (var root in roots)
+            cache.RootIds.Add(root);
+
+        foreach (var row in read.Edges)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IncludeGenerated && row.IsCrossGenerated)
+                continue;
+            if (!IsQualifyingUncertaintyEdge(row))
+                continue;
+            AddScopedContribution(cache, row, token);
+        }
+        return cache;
+    }
+
+    private static bool IsQualifyingUncertaintyEdge(ScopedEvidenceEdge row)
+    {
+        if (row.Kind is nameof(EdgeKind.ReflectionNameCandidate) or nameof(EdgeKind.ReflectionTargetUnknown))
+            return true;
+        if ((row.Kind is nameof(EdgeKind.RoutesTo) or nameof(EdgeKind.Handles) or nameof(EdgeKind.Registers)) &&
+            row.Provenance == Provenance.Convention)
+            return true;
+        if (row.Kind == nameof(EdgeKind.Registers) && row.Provenance == Provenance.RuntimeUnknown)
+            return true;
+        if (row.Kind == nameof(EdgeKind.MayDispatchTo) && row.Provenance != Provenance.CompilerProved)
+            return true;
+        return row.Kind == nameof(EdgeKind.Calls) && row.HasVisibleDispatchTarget;
+    }
+
+    private static bool IsIncidentUncertaintyEdge(ScopedEvidenceEdge row) =>
+        row.Kind is nameof(EdgeKind.ReflectionNameCandidate) or nameof(EdgeKind.ReflectionTargetUnknown) ||
+        ((row.Kind is nameof(EdgeKind.RoutesTo) or nameof(EdgeKind.Handles) or nameof(EdgeKind.Registers)) &&
+         row.Provenance == Provenance.Convention) ||
+        (row.Kind == nameof(EdgeKind.Registers) && row.Provenance == Provenance.RuntimeUnknown);
+
+    private static void AddScopedContribution(ScopedEvidenceCache cache, ScopedEvidenceEdge row, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (IsIncidentUncertaintyEdge(row))
+        {
+            AddScopedContribution(cache, row.SourceSymbolId, row);
+            if (row.TargetSymbolId != row.SourceSymbolId)
+                AddScopedContribution(cache, row.TargetSymbolId, row);
+            return;
+        }
+        AddScopedContribution(cache, row.SourceSymbolId, row);
+    }
+
+    private static void AddScopedContribution(ScopedEvidenceCache cache, string scopeId, ScopedEvidenceEdge row)
+    {
+        if (!cache.ScopeIds.Contains(scopeId))
+            return;
+        if (!cache.ByContributingId.TryGetValue(scopeId, out var rows))
+            cache.ByContributingId[scopeId] = rows = [];
+        rows.Add(row);
     }
 
     internal Dictionary<string, List<EdgeRecord>> ReadRawIncoming(IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken token) =>

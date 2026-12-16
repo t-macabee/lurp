@@ -403,5 +403,9 @@ public sealed class TraversalDepthTests : IntegrationTestBase
         public OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
             OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
             inner.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
+
+        public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default) =>
+            inner.ReadScopedEvidence(snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);
     }
 }

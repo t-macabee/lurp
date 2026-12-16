@@ -82,6 +82,13 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
             return FakeEdgePages.ReadOutgoingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
+        public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default)
+        {
+            Calls.Add((nameof(IEdgeStore.ReadScopedEvidence), anchorSymbolId));
+            return FakeEdgePages.ReadScopedEvidence(edges, snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);
+        }
+
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
             string snapshotId, IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples) => [];
 

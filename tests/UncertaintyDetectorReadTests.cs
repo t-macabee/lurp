@@ -66,9 +66,12 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
         detector.PopulateSuggestedVerification(capsule);
         detector.PopulateUncertainties(capsule, []);
 
-        Assert.NotEmpty(counter.PageCalls);
-        Assert.Contains(counter.PageCalls, call => call.Method == nameof(IEdgeStore.ReadIncomingPage) && call.Owners.Count > 1);
-        Assert.Contains(counter.PageCalls, call => call.Method == nameof(IEdgeStore.ReadOutgoingPage) && call.Owners.Count > 1);
+        var scopedCall = Assert.Single(counter.ScopedEvidenceCalls);
+        Assert.Equal(anchorId, scopedCall.AnchorId);
+        Assert.NotEmpty(scopedCall.Edges);
+        Assert.DoesNotContain(scopedCall.Edges, edge => edge.Kind == nameof(EdgeKind.TestedBy));
+        Assert.DoesNotContain(counter.PageCalls, call => call.Method == nameof(IEdgeStore.ReadIncomingPage));
+        Assert.Contains(counter.PageCalls, call => call.Method == nameof(IEdgeStore.ReadOutgoingPage));
         Assert.All(counter.PageCalls, call => Assert.Equal(call.Owners.Count, call.Owners.Distinct(StringComparer.Ordinal).Count()));
         Assert.All(counter.PageCalls, call => Assert.All(call.Owners, owner => Assert.False(string.IsNullOrEmpty(owner))));
         var duplicatePages = counter.PageCalls
@@ -96,6 +99,7 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
     }
 
     public sealed record PageCall(string Method, List<string> Owners, List<string>? Kinds, string After);
+    public sealed record ScopedEvidenceCall(string AnchorId, List<string> Roots, bool IncludeGenerated, List<ScopedEvidenceEdge> Edges);
 
     public class ReadCounter<T> : DispatchProxy where T : class
     {
@@ -104,6 +108,7 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
         public Dictionary<(string Method, string Argument), int> Calls { get; } = [];
 
         public List<PageCall> PageCalls { get; } = [];
+        public List<ScopedEvidenceCall> ScopedEvidenceCalls { get; } = [];
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
@@ -133,7 +138,14 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
 
             try
             {
-                return targetMethod.Invoke(Target, args);
+                var result = targetMethod.Invoke(Target, args);
+                if (name == nameof(IEdgeStore.ReadScopedEvidence) && result is ScopedEvidence scoped)
+                {
+                    var roots = args![2] is IEnumerable<string> ids ? ids.Distinct(StringComparer.Ordinal).ToList() : [];
+                    ScopedEvidenceCalls.Add(new ScopedEvidenceCall(args[1] as string ?? string.Empty, roots,
+                        args.Length > 3 && args[3] is bool includeGenerated && includeGenerated, scoped.Edges.ToList()));
+                }
+                return result;
             }
             catch (TargetInvocationException ex)
             {

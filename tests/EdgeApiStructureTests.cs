@@ -231,6 +231,10 @@ public sealed class EdgeApiStructureTests : IntegrationTestBase
             return inner.ReadOutgoingPage(snapshotId, owners, kinds, after, cancellationToken);
         }
 
+        public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default) =>
+            inner.ReadScopedEvidence(snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);
+
         public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default) =>
             inner.GetEdges(snapshotId, symbolId, cancellationToken);
 

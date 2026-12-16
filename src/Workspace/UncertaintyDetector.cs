@@ -6,9 +6,6 @@ internal sealed class UncertaintyDetector
     private readonly CancellationToken _cancellationToken;
     private readonly TraversalGraph _graph;
     private readonly bool _includeGenerated;
-    private IReadOnlyDictionary<string, List<EdgeRecord>> _incomingEdges = new Dictionary<string, List<EdgeRecord>>();
-    private IReadOnlyDictionary<string, List<EdgeRecord>> _outgoingEdges = new Dictionary<string, List<EdgeRecord>>();
-    private IReadOnlyDictionary<string, List<EdgeRecord>> _callTargetDispatch = new Dictionary<string, List<EdgeRecord>>();
     private readonly string _snapshotId;
     private readonly SnapshotRow? _snapshotMetadata;
     private readonly SymbolId _symbolId;
@@ -37,41 +34,24 @@ internal sealed class UncertaintyDetector
 
     internal void PopulateUncertainties(ContextCapsule capsule, IEnumerable<AnnotationRecord> mediatRPatterns)
     {
-        var neighborhood = BuildNeighborhood(capsule);
-        var incomingKinds = new[]
-        {
-            nameof(EdgeKind.ReflectionNameCandidate), nameof(EdgeKind.ReflectionTargetUnknown),
-            nameof(EdgeKind.RoutesTo), nameof(EdgeKind.Handles), nameof(EdgeKind.Registers)
-        };
-        var outgoingKinds = new[]
-        {
-            nameof(EdgeKind.ReflectionNameCandidate), nameof(EdgeKind.ReflectionTargetUnknown),
-            nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Calls),
-            nameof(EdgeKind.RoutesTo), nameof(EdgeKind.Handles), nameof(EdgeKind.Registers)
-        };
-        _incomingEdges = _graph.ReadRawIncoming(neighborhood, incomingKinds, _cancellationToken);
-        _outgoingEdges = _graph.ReadRawOutgoing(neighborhood, outgoingKinds, _cancellationToken);
-        var callTargets = _outgoingEdges.Values
-            .SelectMany(static edges => edges)
-            .Where(edge => edge.Kind == nameof(EdgeKind.Calls))
-            .Select(static edge => edge.TargetSymbolId)
+        var roots = ContextAssembler.EnumerateTierItems(capsule)
+            .Select(static item => item.SymbolId)
+            .Where(static id => !string.IsNullOrEmpty(id))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        _callTargetDispatch = callTargets.Count == 0
-            ? new Dictionary<string, List<EdgeRecord>>()
-            : _graph.ReadRawOutgoing(callTargets, [nameof(EdgeKind.MayDispatchTo)], _cancellationToken);
-
+        var evidence = _graph.ReadUncertaintyEvidence(_symbolId.Value, roots, _cancellationToken);
+        var rows = SortedEdges(evidence.Edges.Where(IncludeEdge));
         var relations = new HashSet<(string Kind, string Source, string Target)>();
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectReflectionUncertainties(capsule, neighborhood, relations));
+            () => CollectReflectionUncertainties(capsule, rows, relations));
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectDispatchUncertainties(capsule, neighborhood, relations));
+            () => CollectDispatchUncertainties(capsule, rows, relations));
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectMissingReceiverConstraintUncertainties(capsule, neighborhood));
+            () => CollectMissingReceiverConstraintUncertainties(capsule, rows));
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectFrameworkConventionUncertainties(capsule, neighborhood, relations));
+            () => CollectFrameworkConventionUncertainties(capsule, rows, relations));
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectRuntimeUnknownUncertainties(capsule, neighborhood, relations));
+            () => CollectRuntimeUnknownUncertainties(capsule, rows, relations));
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
             () => CollectBindingIncompletenessUncertainties(capsule));
         SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
@@ -79,7 +59,7 @@ internal sealed class UncertaintyDetector
 
         if (!_includeGenerated)
             SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-                () => CollectGeneratedExclusionUncertainties(capsule, neighborhood));
+                () => CollectGeneratedExclusionUncertainties(capsule, evidence.ScopeIds));
     }
 
     internal List<UncertaintyEntry> ComputeUncertainties(ContextCapsule capsule,
@@ -137,7 +117,7 @@ internal sealed class UncertaintyDetector
         return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Description, right.Description);
     }
 
-    private static int CompareUncertaintyEdges(EdgeRecord left, EdgeRecord right)
+    private static int CompareUncertaintyEdges(ScopedEvidenceEdge left, ScopedEvidenceEdge right)
     {
         var comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
         if (comparison != 0) return comparison;
@@ -145,125 +125,78 @@ internal sealed class UncertaintyDetector
         if (comparison != 0) return comparison;
         comparison = StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
         if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
-        if (comparison != 0) return comparison;
-        return ContextTierContext.CompareSites(left, right);
+        return StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
     }
 
-    private static List<EdgeRecord> SortedEdges(IEnumerable<EdgeRecord> edges)
+    private static List<ScopedEvidenceEdge> SortedEdges(IEnumerable<ScopedEvidenceEdge> edges)
     {
         var list = edges.ToList();
         list.Sort(CompareUncertaintyEdges);
         return list;
     }
 
-    private HashSet<string> BuildNeighborhood(ContextCapsule capsule)
-    {
-        var neighborhood = new HashSet<string> { _symbolId.Value };
-
-        foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
-            neighborhood.Add(item.SymbolId);
-
-        var anchorEdges = _graph.ReadRawIncoming(_symbolId.Value, null, _cancellationToken)
-            .Concat(_graph.ReadRawOutgoing(_symbolId.Value, null, _cancellationToken))
-            .ToList();
-
-        foreach (var edge in anchorEdges)
-        {
-            neighborhood.Add(edge.SourceSymbolId);
-            neighborhood.Add(edge.TargetSymbolId);
-        }
-
-        return neighborhood;
-    }
-
     private static void AddRelationUncertainty(
         ContextCapsule capsule, HashSet<(string Kind, string Source, string Target)> relations,
-        EdgeRecord edge, string description)
+        ScopedEvidenceEdge edge, string description)
     {
         if (relations.Add((edge.Kind, edge.SourceSymbolId, edge.TargetSymbolId)))
             capsule.Uncertainties.Add(new UncertaintyEntry([edge.SourceSymbolId, edge.TargetSymbolId], edge.Kind, description));
     }
 
-    private List<EdgeRecord> StoredIncomingEdges(string symbolId) =>
-        _incomingEdges.GetValueOrDefault(symbolId, []);
+    private bool IncludeEdge(ScopedEvidenceEdge edge) => _includeGenerated || !edge.IsCrossGenerated;
 
-    private List<EdgeRecord> StoredOutgoingEdges(string symbolId) =>
-        _outgoingEdges.GetValueOrDefault(symbolId, []);
-
-    private IEnumerable<EdgeRecord> IncomingEdges(string symbolId) =>
-        StoredIncomingEdges(symbolId).Where(IncludeEdge);
-
-    private IEnumerable<EdgeRecord> OutgoingEdges(string symbolId) =>
-        StoredOutgoingEdges(symbolId).Where(IncludeEdge);
-
-    private bool IncludeEdge(EdgeRecord edge) => _includeGenerated || !edge.IsCrossGenerated;
-
-    private void CollectReflectionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectReflectionUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
-        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
+        foreach (var edge in rows)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var edges = SortedEdges(IncomingEdges(symbolId).Concat(OutgoingEdges(symbolId)));
-
-            foreach (var edge in edges)
-                if (edge.Kind == nameof(EdgeKind.ReflectionNameCandidate))
-                    AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.NameCandidate(edge.TargetSymbolId));
-                else if (edge.Kind == nameof(EdgeKind.ReflectionTargetUnknown))
-                    AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.UnknownReflectionTarget);
+            if (edge.Kind == nameof(EdgeKind.ReflectionNameCandidate))
+                AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.NameCandidate(edge.TargetSymbolId));
+            else if (edge.Kind == nameof(EdgeKind.ReflectionTargetUnknown))
+                AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.UnknownReflectionTarget);
         }
     }
 
-    private void CollectDispatchUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectDispatchUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
-        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
+        foreach (var edge in rows)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var outgoing = SortedEdges(OutgoingEdges(symbolId));
-            foreach (var edge in outgoing)
-            {
-                if (edge.Kind != nameof(EdgeKind.MayDispatchTo))
-                    continue;
-                if (edge.Provenance == Provenance.CompilerProved)
-                    continue;
+            if (edge.Kind != nameof(EdgeKind.MayDispatchTo))
+                continue;
+            if (edge.Provenance == Provenance.CompilerProved)
+                continue;
 
-                AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.DispatchCandidate(edge.TargetSymbolId, edge.Provenance));
-            }
+            AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.DispatchCandidate(edge.TargetSymbolId, edge.Provenance));
         }
     }
 
-    private void CollectMissingReceiverConstraintUncertainties(ContextCapsule capsule, HashSet<string> neighborhood)
+    private void CollectMissingReceiverConstraintUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows)
     {
         var seen = new HashSet<(string Source, string Target)>();
-        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
+        foreach (var call in rows)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            foreach (var call in SortedEdges(OutgoingEdges(symbolId)))
-            {
-                if (call.Kind != nameof(EdgeKind.Calls) ||
-                    ReceiverTypeConstraints.Deserialize(call.ReceiverTypeConstraintsJson).Count > 0 ||
-                    !seen.Add((call.SourceSymbolId, call.TargetSymbolId)))
-                    continue;
+            if (call.Kind != nameof(EdgeKind.Calls) ||
+                ReceiverTypeConstraints.Deserialize(call.ReceiverTypeConstraintsJson).Count > 0 ||
+                !seen.Add((call.SourceSymbolId, call.TargetSymbolId)))
+                continue;
 
-                _cancellationToken.ThrowIfCancellationRequested();
-                var hasDispatchRelation = _callTargetDispatch.GetValueOrDefault(call.TargetSymbolId, [])
-                    .Where(IncludeEdge)
-                    .Any(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo));
-                if (!hasDispatchRelation)
-                    continue;
+            _cancellationToken.ThrowIfCancellationRequested();
+            if (!call.HasVisibleDispatchTarget)
+                continue;
 
-                capsule.Uncertainties.Add(new UncertaintyEntry(
-                    [call.SourceSymbolId, call.TargetSymbolId],
-                    "receiver_constraints_unavailable",
-                    "No call-site dispatch candidates were emitted because this Calls relation has no persisted " +
-                    "static receiver-type constraints. This is expected for legacy snapshots, dynamic/base/static " +
-                    "dispatch, or generic constraints the persisted type graph cannot prove; query the called " +
-                    "member's global implementations separately if needed."));
-            }
+            capsule.Uncertainties.Add(new UncertaintyEntry(
+                [call.SourceSymbolId, call.TargetSymbolId],
+                "receiver_constraints_unavailable",
+                "No call-site dispatch candidates were emitted because this Calls relation has no persisted " +
+                "static receiver-type constraints. This is expected for legacy snapshots, dynamic/base/static " +
+                "dispatch, or generic constraints the persisted type graph cannot prove; query the called " +
+                "member's global implementations separately if needed."));
         }
     }
 
-    private void CollectFrameworkConventionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectFrameworkConventionUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
         var frameworkKinds = new HashSet<string>
         {
@@ -272,39 +205,29 @@ internal sealed class UncertaintyDetector
             nameof(EdgeKind.Registers)
         };
 
-        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
+        foreach (var edge in rows)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var edges = SortedEdges(IncomingEdges(symbolId).Concat(OutgoingEdges(symbolId)));
+            if (!frameworkKinds.Contains(edge.Kind))
+                continue;
+            if (edge.Provenance != Provenance.Convention)
+                continue;
 
-            foreach (var edge in edges)
-            {
-                if (!frameworkKinds.Contains(edge.Kind))
-                    continue;
-                if (edge.Provenance != Provenance.Convention)
-                    continue;
-
-                AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.FrameworkConvention(edge.Kind));
-            }
+            AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.FrameworkConvention(edge.Kind));
         }
     }
 
-    private void CollectRuntimeUnknownUncertainties(ContextCapsule capsule, HashSet<string> neighborhood, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectRuntimeUnknownUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
-        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
+        foreach (var edge in rows)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var edges = SortedEdges(IncomingEdges(symbolId).Concat(OutgoingEdges(symbolId)));
+            if (edge.Kind != nameof(EdgeKind.Registers))
+                continue;
+            if (edge.Provenance != Provenance.RuntimeUnknown)
+                continue;
 
-            foreach (var edge in edges)
-            {
-                if (edge.Kind != nameof(EdgeKind.Registers))
-                    continue;
-                if (edge.Provenance != Provenance.RuntimeUnknown)
-                    continue;
-
-                AddRelationUncertainty(capsule, relations, edge, DeclaredBoundaries.UncertaintyDescription(edge.Kind));
-            }
+            AddRelationUncertainty(capsule, relations, edge, DeclaredBoundaries.UncertaintyDescription(edge.Kind));
         }
     }
 
@@ -375,11 +298,11 @@ internal sealed class UncertaintyDetector
         return paths;
     }
 
-    private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood)
+    private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, IReadOnlyList<string> scopeIds)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        var generatedOnly = _graph.GetGeneratedOnlySymbols(neighborhood, _cancellationToken);
-        foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
+        var generatedOnly = _graph.GetGeneratedOnlySymbols(scopeIds, _cancellationToken);
+        foreach (var symbolId in scopeIds.Order(StringComparer.Ordinal))
             if (generatedOnly.Contains(symbolId))
                 capsule.Uncertainties.Add(new UncertaintyEntry([symbolId], "generated_excluded", UncertaintyDescriptions.GeneratedExcludedFromCapsule(symbolId)));
     }

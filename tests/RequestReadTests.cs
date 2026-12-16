@@ -45,6 +45,10 @@ public sealed class RequestReadTests : IDisposable
             return page;
         }
 
+        public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default) =>
+            inner.ReadScopedEvidence(snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);
+
         public List<EdgeRecord> GetEdges(string snapshotId, string? symbolId = null, CancellationToken cancellationToken = default) =>
             inner.GetEdges(snapshotId, symbolId, cancellationToken);
 
