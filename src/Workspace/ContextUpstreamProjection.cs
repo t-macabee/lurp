@@ -48,13 +48,17 @@ internal sealed class ContextUpstreamProjection
         }
     }
 
-    internal List<CapsuleItem> BuildCallers(int minDepth, int maxDepth)
+    internal IEnumerable<ContextTierCandidate> BuildCallers(int minDepth, int maxDepth)
     {
         if (minDepth > maxDepth)
             throw new ArgumentOutOfRangeException(nameof(minDepth), minDepth, "The caller depth range is empty.");
 
         EnsureAdvancedTo(Math.Min(maxDepth, _context.MaxHops));
-        var items = new List<CapsuleItem>();
+        return EnumerateCallers(minDepth, maxDepth);
+    }
+
+    private IEnumerable<ContextTierCandidate> EnumerateCallers(int minDepth, int maxDepth)
+    {
         foreach (var (id, depth, witness) in _callers)
         {
             _context.ThrowIfCancellationRequested();
@@ -91,14 +95,11 @@ internal sealed class ContextUpstreamProjection
                 reason = "Bounded upstream dependency within the requested hop limit.";
             }
 
-            if (_context.BuildCapsuleItem(id, edge.Kind, provenance, reason, relationship, direct) is { } item)
-                items.Add(item);
+            yield return new ContextTierCandidate(id, edge.Kind, provenance, reason, relationship, direct);
         }
-
-        return items;
     }
 
-    internal List<CapsuleItem> BuildTests()
+    internal IEnumerable<ContextTierCandidate> BuildTests()
     {
         EnsureAdvancedTo(_context.MaxHops);
         var covered = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -129,16 +130,18 @@ internal sealed class ContextUpstreamProjection
                      .ThenBy(item => item.TargetId, StringComparer.Ordinal))
             tests.TryAdd(witness.TargetId, (witness.Depth, witness.Edge));
 
-        var items = new List<CapsuleItem>();
-        foreach (var (id, evidence) in tests.OrderBy(pair => pair.Value.Depth).ThenBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            var edge = evidence.Edge;
-            if (_context.BuildCapsuleItem(id, edge.Kind, edge.Provenance,
-                    "Persisted TestedBy evidence connects this test to the change scope.") is { } item)
-                items.Add(item);
-        }
+        return EnumerateTests();
 
-        return items;
+        IEnumerable<ContextTierCandidate> EnumerateTests()
+        {
+            foreach (var (id, evidence) in tests.OrderBy(pair => pair.Value.Depth).ThenBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                _context.ThrowIfCancellationRequested();
+                var edge = evidence.Edge;
+                yield return new ContextTierCandidate(id, edge.Kind, edge.Provenance,
+                    "Persisted TestedBy evidence connects this test to the change scope.");
+            }
+        }
     }
 
     private void EnsureAdvancedTo(int targetDepth)

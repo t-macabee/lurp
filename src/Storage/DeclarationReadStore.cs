@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Lurp.Storage;
 
@@ -48,33 +49,177 @@ internal sealed class DeclarationReadStore
         return ReadSymbolInfo(reader);
     }
 
-    internal List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId)
-    {
-        var typeId = SymbolId.DeriveContainingTypeSymbolId(associatedSymbolId);
-        if (typeId == null)
-            return [];
+    internal static string SymbolInfosSql => """
+        SELECT s.symbol_id, s.doc_comment_id, s.assembly_identity, s.kind, ss.fqn, ss.metadata_json,
+               COUNT(sdecl.declaration_id) AS decl_count,
+               MAX(CASE WHEN sdecl.declaration_id IS NOT NULL THEN d.is_partial END) AS is_partial
+        FROM json_each(@symbolIds) j
+        JOIN snapshot_symbols ss ON ss.snapshot_id = @snapshotId AND ss.symbol_id = j.value
+        JOIN symbols s ON s.symbol_id = ss.symbol_id
+        LEFT JOIN declarations d ON d.symbol_id = ss.symbol_id
+        LEFT JOIN snapshot_declarations sdecl ON sdecl.snapshot_id = ss.snapshot_id AND sdecl.declaration_id = d.declaration_id
+        GROUP BY s.symbol_id, s.doc_comment_id, s.assembly_identity, s.kind, ss.fqn, ss.metadata_json;
+        """;
 
-        // Scope the metadata lookup to the declaring type's members.
+    internal Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
+    {
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        var result = new Dictionary<string, IndexedSymbolInfo>(StringComparer.Ordinal);
+        if (ids.Count == 0)
+            return result;
+
+        cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT e.target_symbol_id, json_extract(ss.metadata_json, '$.{SymbolMetadataKeys.AccessorKind}')
-            FROM edges e
-            JOIN snapshot_symbols ss ON ss.snapshot_id = e.snapshot_id AND ss.symbol_id = e.target_symbol_id
-            WHERE e.snapshot_id = @snapshotId AND e.source_symbol_id = @typeId AND e.kind = 'Declares'
-              AND json_extract(ss.metadata_json, '$.{SymbolMetadataKeys.AssociatedSymbol}') = @associatedDocId
-            ORDER BY e.target_symbol_id;
-            """;
+        command.CommandText = SymbolInfosSql;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        command.Parameters.AddWithValue("@typeId", typeId);
-        command.Parameters.AddWithValue("@associatedDocId", SymbolId.DocCommentIdOf(associatedSymbolId));
+        SqlIdList.Bind(command, "@symbolIds", ids);
 
         using var reader = command.ExecuteReader();
-        var accessors = new List<(string SymbolId, string AccessorKind)>();
         while (reader.Read())
-            if (!reader.IsDBNull(1))
-                accessors.Add((reader.GetString(0), reader.GetString(1)));
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var info = ReadSymbolInfo(reader);
+            result[info.SymbolId.Value] = info;
+        }
 
-        return accessors;
+        return result;
+    }
+
+    internal static string AccessorsBySymbolSql => $"""
+        SELECT json_extract(j.value, '$[0]'), e.target_symbol_id,
+               json_extract(ss.metadata_json, '$.{SymbolMetadataKeys.AccessorKind}')
+        FROM json_each(@requests) j
+        CROSS JOIN edges e ON e.snapshot_id = @snapshotId
+                          AND e.source_symbol_id = json_extract(j.value, '$[1]')
+                          AND e.kind = 'Declares'
+        JOIN snapshot_symbols ss ON ss.snapshot_id = e.snapshot_id AND ss.symbol_id = e.target_symbol_id
+        WHERE json_extract(ss.metadata_json, '$.{SymbolMetadataKeys.AssociatedSymbol}') = json_extract(j.value, '$[2]')
+        ORDER BY json_extract(j.value, '$[0]'), e.target_symbol_id;
+        """;
+
+    internal Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(
+        string snapshotId, IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default)
+    {
+        var ids = associatedSymbolIds.Distinct(StringComparer.Ordinal).ToList();
+        var result = new Dictionary<string, List<(string SymbolId, string AccessorKind)>>(StringComparer.Ordinal);
+        foreach (var id in ids)
+            result[id] = [];
+        var requests = new List<string[]>();
+        foreach (var associatedId in ids)
+        {
+            var typeId = SymbolId.DeriveContainingTypeSymbolId(associatedId);
+            if (typeId != null)
+                requests.Add([associatedId, typeId, SymbolId.DocCommentIdOf(associatedId)]);
+        }
+        if (requests.Count == 0)
+            return result;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var command = _connection.CreateCommand();
+        command.CommandText = AccessorsBySymbolSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@requests", JsonSerializer.Serialize(requests));
+
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (reader.IsDBNull(2))
+                continue;
+            var associatedId = reader.GetString(0);
+            if (!result.TryGetValue(associatedId, out var accessors))
+                result[associatedId] = accessors = [];
+            accessors.Add((reader.GetString(1), reader.GetString(2)));
+        }
+
+        return result;
+    }
+
+    internal static string DeclarationPartsSql(bool includeGenerated) => $"""
+        SELECT d.symbol_id, d.document_version_id, doc.relative_path, COALESCE(d.is_generated, 0),
+               d.full_start, d.full_end
+        FROM json_each(@symbolIds) j
+        CROSS JOIN snapshot_symbols ss ON ss.snapshot_id = @snapshotId AND ss.symbol_id = j.value
+        CROSS JOIN declarations d ON d.symbol_id = ss.symbol_id
+        CROSS {SnapshotDeclarationLink.Join("d", "sdecl")}
+        JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+        JOIN documents doc ON doc.document_id = dv.document_id
+        {(includeGenerated ? "" : "WHERE COALESCE(d.is_generated, 0) = 0")}
+        ORDER BY j.key, doc.relative_path, d.full_start, d.full_end;
+        """;
+
+    internal Dictionary<string, List<DeclarationPart>> GetDeclarationParts(
+        string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, CancellationToken cancellationToken = default)
+    {
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        var result = new Dictionary<string, List<DeclarationPart>>(StringComparer.Ordinal);
+        if (ids.Count == 0)
+            return result;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var command = _connection.CreateCommand();
+        command.CommandText = DeclarationPartsSql(includeGenerated);
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", ids);
+
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var symbolId = reader.GetString(0);
+            if (!result.TryGetValue(symbolId, out var parts))
+                result[symbolId] = parts = [];
+            parts.Add(new DeclarationPart(
+                symbolId,
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetInt32(3) == 1,
+                reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5)));
+        }
+
+        return result;
+    }
+
+    internal static string DeclarationDocumentsSql => $"""
+        WITH requested AS (
+            SELECT DISTINCT d.document_version_id
+            FROM json_each(@documentVersionIds) j
+            CROSS JOIN declarations d ON d.document_version_id = j.value
+            CROSS JOIN snapshot_declarations sdecl ON sdecl.declaration_id = d.declaration_id
+                AND sdecl.snapshot_id = @snapshotId
+        )
+        SELECT dv.document_version_id, dv.content, dv.line_starts
+        FROM requested r
+        JOIN document_versions dv ON dv.document_version_id = r.document_version_id
+        ORDER BY dv.document_version_id;
+        """;
+
+    internal Dictionary<string, DeclarationDocument> GetDeclarationDocuments(
+        string snapshotId, IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default)
+    {
+        var ids = documentVersionIds.Distinct(StringComparer.Ordinal).ToList();
+        var result = new Dictionary<string, DeclarationDocument>(StringComparer.Ordinal);
+        if (ids.Count == 0)
+            return result;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var command = _connection.CreateCommand();
+        command.CommandText = DeclarationDocumentsSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@documentVersionIds", ids);
+
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var versionId = reader.GetString(0);
+            var content = reader.IsDBNull(1) ? null : (byte[])reader[1];
+            var lineStarts = SourceLineMap.ParseLineStarts(reader.IsDBNull(2) ? null : reader.GetString(2), versionId);
+            result[versionId] = new DeclarationDocument(versionId, content, lineStarts);
+        }
+
+        return result;
     }
 
     internal string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
@@ -100,12 +245,22 @@ internal sealed class DeclarationReadStore
                     "Use GetContainingTypeSource or GetSurroundingLines for this view kind.");
         }
 
-        var views = GetSymbolSpanContents(symbolId, snapshotId, startCol, endCol, includeGenerated)
-            .Where(static span => span is { Content: not null, Start: not null, End: not null })
-            .Select(span => SourceLineMap.SliceUtf8(span.Content!, span.Start!.Value, span.End!.Value, span.DocumentVersionId))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        return ComposeSymbolSource(GetSymbolSpanContents(symbolId, snapshotId, startCol, endCol, includeGenerated)
+            .Select(static span => (span.Content, span.Start, span.End, span.DocumentVersionId)));
+    }
 
+    internal static string? ComposeSymbolSource(
+        IEnumerable<(byte[]? Content, int? Start, int? End, string DocumentVersionId)> spans)
+    {
+        var views = new List<string>();
+        foreach (var (content, start, end, documentVersionId) in spans)
+        {
+            if (content is null || start is null || end is null)
+                continue;
+            var source = SourceLineMap.SliceUtf8(content, start.Value, end.Value, documentVersionId);
+            if (!views.Contains(source, StringComparer.Ordinal))
+                views.Add(source);
+        }
         return views.Count == 0 ? null : string.Join("\n\n", views);
     }
 

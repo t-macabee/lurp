@@ -18,15 +18,11 @@ internal sealed class TraversalGraph
         internal Dictionary<string, bool> GeneratedOnly { get; } = new(StringComparer.Ordinal);
     }
 
-    private readonly Func<string, List<(string SymbolId, string AccessorKind)>> _accessors;
-    private readonly Func<string, JsonElement?> _metadata;
-    private readonly Dictionary<string, JsonElement?> _metadataCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessorCache = new(StringComparer.Ordinal);
-    private readonly IDeclarationStore? _declarations;
     private readonly IEdgeStore _edgeStore;
     private readonly string _snapshotId;
     private readonly SharedState _state;
     private readonly IReadOnlySet<string>? _expansionKinds;
+    private readonly DeclarationRequestCache _cache;
 
     internal TraversalGraph(IEdgeStore store, IDeclarationStore? declarations, string snapshotId, bool includeGenerated = true)
     {
@@ -35,12 +31,9 @@ internal sealed class TraversalGraph
         if (!includeGenerated && declarations == null)
             throw new InvalidOperationException("Excluding generated evidence requires a declaration store.");
         _edgeStore = store;
-        _declarations = declarations;
         _snapshotId = snapshotId;
-        _accessors = id => declarations?.GetAccessorsForSymbol(snapshotId, id) ?? [];
-        _metadata = id => SymbolMetadata.Parse(declarations?.GetSymbolInfo(id, snapshotId)?.MetadataJson, id);
+        _cache = new DeclarationRequestCache(declarations, snapshotId, includeGenerated);
         _state = new SharedState();
-        HasDeclarations = declarations != null;
         IncludeGenerated = includeGenerated;
         _expansionKinds = null;
     }
@@ -49,12 +42,9 @@ internal sealed class TraversalGraph
     {
         ArgumentNullException.ThrowIfNull(context);
         _edgeStore = context.EdgeStore;
-        _declarations = context.DeclarationStore;
         _snapshotId = context.SnapshotId;
-        _accessors = context.GetAccessors;
-        _metadata = context.GetSymbolMetadata;
+        _cache = context.Cache;
         _state = new SharedState();
-        HasDeclarations = true;
         IncludeGenerated = context.IncludeGenerated;
         _expansionKinds = null;
     }
@@ -62,19 +52,37 @@ internal sealed class TraversalGraph
     private TraversalGraph(TraversalGraph source, IReadOnlySet<string>? expansionKinds)
     {
         _edgeStore = source._edgeStore;
-        _declarations = source._declarations;
         _snapshotId = source._snapshotId;
-        _accessors = source._accessors;
-        _metadata = source._metadata;
-        _metadataCache = source._metadataCache;
-        _accessorCache = source._accessorCache;
+        _cache = source._cache;
         _state = source._state;
-        HasDeclarations = source.HasDeclarations;
         IncludeGenerated = source.IncludeGenerated;
         _expansionKinds = expansionKinds == null ? null : new HashSet<string>(expansionKinds, StringComparer.Ordinal);
     }
 
-    internal bool HasDeclarations { get; }
+    internal bool HasDeclarations => _cache.HasStore;
+
+    internal DeclarationRequestCache RequestCache => _cache;
+
+    internal void PrefetchSymbols(IEnumerable<string> symbolIds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        _cache.PrepareSymbols(symbolIds, token);
+    }
+
+    internal void PrefetchAccessors(IEnumerable<string> symbolIds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        _cache.PrepareAccessors(symbolIds, token);
+    }
+
+    internal IReadOnlySet<string> GetGeneratedOnlySymbols(IEnumerable<string> symbolIds, CancellationToken token)
+    {
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        if (IncludeGenerated || ids.Count == 0)
+            return new HashSet<string>(StringComparer.Ordinal);
+        EnsureGeneratedOnly(ids, token);
+        return ids.Where(id => _state.GeneratedOnly.GetValueOrDefault(id)).ToHashSet(StringComparer.Ordinal);
+    }
 
     internal bool IncludeGenerated { get; }
 
@@ -417,17 +425,37 @@ internal sealed class TraversalGraph
             }
         }
 
+        PrefetchSymbols(parentOrder, token);
+        var accessorInfos = new Dictionary<string, (string Role, string AssociatedId, string AssociatedDocId, string Assembly)>();
+        var accessorOwners = new List<string>();
+        if (direction == ImpactDirection.Downstream)
+        {
+            foreach (var parentId in parentOrder)
+                if (SymbolId.DocCommentIdOf(parentId) is [('P' or 'E'), ':', ..] &&
+                    accessById[parentId] != MemberAccess.None)
+                    accessorOwners.Add(parentId);
+        }
+        else
+        {
+            foreach (var parentId in parentOrder)
+                if (GetAccessorInfo(parentId, token) is { } info)
+                {
+                    accessorInfos[parentId] = info;
+                    accessorOwners.Add(info.AssociatedId);
+                }
+        }
+        if (accessorOwners.Count > 0)
+            PrefetchAccessors(accessorOwners, token);
+
         var owners = new HashSet<string>(parentOrder, StringComparer.Ordinal);
         var directIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var parentId in parentOrder)
         {
             if (direction == ImpactDirection.Downstream)
             {
-                if (SymbolId.DocCommentIdOf(parentId) is not [('P' or 'E'), ':', ..])
+                if (!accessorOwners.Contains(parentId, StringComparer.Ordinal))
                     continue;
                 var access = accessById[parentId];
-                if (access == MemberAccess.None)
-                    continue;
                 foreach (var (accessorId, role) in GetAccessors(parentId, token))
                 {
                     directIds.Add(accessorId);
@@ -435,7 +463,7 @@ internal sealed class TraversalGraph
                         owners.Add(accessorId);
                 }
             }
-            else if (GetAccessorInfo(parentId, token) is { } accessor)
+            else if (accessorInfos.TryGetValue(parentId, out var accessor))
             {
                 owners.Add(accessor.AssociatedId);
                 directIds.Add(accessor.AssociatedId);
@@ -489,7 +517,7 @@ internal sealed class TraversalGraph
         if (candidates.Count == 0)
             return;
 
-        var generated = _declarations!.GetGeneratedOnlySourceSymbolIds(_snapshotId, candidates);
+        var generated = _cache.GetGeneratedOnlySourceSymbolIds(candidates, token);
         foreach (var candidate in candidates)
             _state.GeneratedOnly[candidate] = generated.Contains(candidate);
     }
@@ -505,9 +533,7 @@ internal sealed class TraversalGraph
     internal List<(string SymbolId, string AccessorKind)> GetAccessors(string symbolId, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!_accessorCache.TryGetValue(symbolId, out var accessors))
-            _accessorCache[symbolId] = accessors = _accessors(symbolId);
-        return accessors;
+        return _cache.GetAccessors(symbolId, token);
     }
 
     internal (string Role, string AssociatedId, string AssociatedDocId, string Assembly)? GetAccessorInfo(
@@ -517,7 +543,7 @@ internal sealed class TraversalGraph
         if (!HasDeclarations || SymbolId.DocCommentIdOf(symbolId) is not ['M', ':', ..])
             return null;
 
-        var metadata = GetMetadata(symbolId);
+        var metadata = GetMetadata(symbolId, token);
         var role = SymbolMetadata.GetString(metadata, SymbolMetadataKeys.AccessorKind);
         var associatedDocId = SymbolMetadata.GetString(metadata, SymbolMetadataKeys.AssociatedSymbol);
         if (role == null || associatedDocId == null || !SymbolId.TryParse(symbolId, out var parsed))
@@ -535,14 +561,12 @@ internal sealed class TraversalGraph
 
         return source.DocCommentId == accessor.AssociatedDocId ||
                (source.DocCommentId is ['M', ':', ..] &&
-                SymbolMetadata.GetString(GetMetadata(sourceId), SymbolMetadataKeys.AssociatedSymbol) == accessor.AssociatedDocId);
+                SymbolMetadata.GetString(GetMetadata(sourceId, token), SymbolMetadataKeys.AssociatedSymbol) == accessor.AssociatedDocId);
     }
 
-    private JsonElement? GetMetadata(string symbolId)
+    private JsonElement? GetMetadata(string symbolId, CancellationToken token)
     {
-        if (!_metadataCache.TryGetValue(symbolId, out var metadata))
-            _metadataCache[symbolId] = metadata = _metadata(symbolId);
-        return metadata;
+        return _cache.GetMetadata(symbolId, token);
     }
 
     internal bool IsFamilySource(string sourceId, string associatedId, CancellationToken token) =>
@@ -562,8 +586,15 @@ internal sealed class TraversalGraph
         ImpactDirection direction, ReachabilityWalk.Policy policy, CancellationToken token)
     {
         var accessorInfo = direction == ImpactDirection.Upstream ? GetAccessorInfo(symbolId, token) : null;
+        if (direction == ImpactDirection.Downstream && state.Access != MemberAccess.None)
+            _cache.PrepareAccessors([symbolId], token);
+        else if (accessorInfo is { } prefetchInfo)
+            _cache.PrepareAccessors([prefetchInfo.AssociatedId], token);
+        var edges = ReadEdges(symbolId, direction, _expansionKinds, token);
+        if (accessorInfo != null)
+            _cache.PrepareSymbols(edges.Select(static edge => edge.SourceSymbolId), token);
 
-        foreach (var edge in ReadEdges(symbolId, direction, _expansionKinds, token))
+        foreach (var edge in edges)
         {
             if (policy == ReachabilityWalk.Policy.CallerTier && direction == ImpactDirection.Upstream)
             {
@@ -597,7 +628,9 @@ internal sealed class TraversalGraph
         else if (direction == ImpactDirection.Upstream && accessorInfo is { } accessor &&
                  !IsGeneratedOnly(accessor.AssociatedId, token))
         {
-            foreach (var edge in ReadEdges(accessor.AssociatedId, direction, _expansionKinds, token))
+            var accessorEdges = ReadEdges(accessor.AssociatedId, direction, _expansionKinds, token);
+            _cache.PrepareSymbols(accessorEdges.Select(static edge => edge.SourceSymbolId), token);
+            foreach (var edge in accessorEdges)
             {
                 if (policy == ReachabilityWalk.Policy.Impact)
                 {

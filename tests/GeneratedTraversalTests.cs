@@ -79,7 +79,7 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
 
     private static string[] IdsOf(IEnumerable<CapsuleItem> items) => [.. items.Select(item => item.SymbolId)];
 
-    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Build();
+    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Context.MaterializeCandidates(builder.Context.ListEligibleCandidates(builder));
 
     private static string[] HopSources(ImpactPath path) =>
         [.. path.Hops.Select(hop => hop.SourceSymbolId)];
@@ -909,11 +909,29 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
             return inner.GetSymbolInfo(symbolId, snapshotId);
         }
 
-        public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
-            inner.GetAccessorsForSymbol(snapshotId, associatedSymbolId);
+        public Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds,
+            CancellationToken cancellationToken = default)
+        {
+            var result = inner.GetSymbolInfos(snapshotId, symbolIds, cancellationToken);
+            foreach (var id in result.Keys)
+                SymbolInfoReads[id] = SymbolInfoReads.GetValueOrDefault(id) + 1;
+            return result;
+        }
+
+        public Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(string snapshotId,
+            IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default) =>
+            inner.GetAccessorsBySymbol(snapshotId, associatedSymbolIds, cancellationToken);
 
         public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false) =>
             inner.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
+
+        public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+
+        public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
+            IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
 
         public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated) =>
             inner.GetDeclarationSourceSpans(snapshotId, symbolIds, includeGenerated);

@@ -11,31 +11,53 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
     private static CapsuleItem Item(string id, string? source) =>
         new(id, nameof(IndexedSymbolKind.Method), id, Provenance.CompilerProved, "Calls", source);
 
-    private sealed class FixedTier(string name, CapsuleItem item) : IContextTierBuilder
+    private sealed class FixedTier(string name, CapsuleItem item, ContextTierContext context) : IContextTierBuilder
     {
         public string Name => name;
         public string InclusionReason => $"Synthetic tier for {name}.";
         public TierBindingScope BindingScope => TierBindingScope.CallerProjects;
-        public List<CapsuleItem> Build() => [item];
+        public ContextTierContext Context => context;
+
+        public IEnumerable<ContextTierCandidate> EnumerateCandidates() =>
+            [new ContextTierCandidate(item.SymbolId, item.EdgeKind, item.Provenance, item.InclusionReason, item.Relationship, item.Direct)];
+    }
+
+    private static ContextTierContext ItemContext(params CapsuleItem[] items)
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        foreach (var item in items)
+            declarations.Add(item.SymbolId, item.FullyQualifiedName, Enum.Parse<IndexedSymbolKind>(item.Kind), item.Source);
+        return new ContextTierContext(new FakeCapsuleEdgeStore([]), declarations, "snap", new SymbolId("T:Anchor", "fake"), 1, false);
     }
 
     [Fact]
     public void TierRegistry_OneItemPerTier_OrderedCountsAndSummedCosts()
     {
+        var items = new[]
+        {
+            Item("T:Contracts", null),
+            Item("M:Callees", "abcd"),
+            Item("M:Callers", string.Empty),
+            Item("T:Registered", "xy"),
+            Item("M:Tests", null),
+            Item("M:SecondDegree", "z"),
+            Item("T:Surrounding", "12345")
+        };
+        var context = ItemContext(items);
         var builders = new IContextTierBuilder[]
         {
-            new FixedTier("contracts", Item("T:Contracts", null)),
-            new FixedTier("direct_callees", Item("M:Callees", "abcd")),
-            new FixedTier("direct_callers", Item("M:Callers", string.Empty)),
-            new FixedTier("registered_implementations", Item("T:Registered", "xy")),
-            new FixedTier("relevant_tests", Item("M:Tests", null)),
-            new FixedTier("second_degree_context", Item("M:SecondDegree", "z")),
-            new FixedTier("surrounding_source", Item("T:Surrounding", "12345"))
+            new FixedTier("contracts", items[0], context),
+            new FixedTier("direct_callees", items[1], context),
+            new FixedTier("direct_callers", items[2], context),
+            new FixedTier("registered_implementations", items[3], context),
+            new FixedTier("relevant_tests", items[4], context),
+            new FixedTier("second_degree_context", items[5], context),
+            new FixedTier("surrounding_source", items[6], context)
         };
         var observation = new BindingObservation(false, false, false, false);
 
         var fits = new ContextCapsule(new CapsuleAnchor("T:Anchor", "Anchor", nameof(IndexedSymbolKind.Type), string.Empty));
-        var total = ContextBudgeter.Apply(fits, builders, 1000, 0, observation);
+        var total = ContextBudgeter.Apply(fits, context, builders, 1000, 0, observation);
 
         Assert.Equal(164, total);
         Assert.Equal(
@@ -52,7 +74,7 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
             static count => Assert.Equal(1, count));
 
         var over = new ContextCapsule(new CapsuleAnchor("T:Anchor", "Anchor", nameof(IndexedSymbolKind.Type), string.Empty));
-        var overTotal = ContextBudgeter.Apply(over, builders, 163, 0, observation);
+        var overTotal = ContextBudgeter.Apply(over, context, builders, 163, 0, observation);
 
         Assert.Equal(162, overTotal);
         Assert.Empty(over.SurroundingSource);

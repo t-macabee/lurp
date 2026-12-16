@@ -4,7 +4,6 @@ internal sealed class UncertaintyDetector
 {
     private readonly IReadOnlyList<BindingIncompletenessRecord> _bindingIncompleteness;
     private readonly CancellationToken _cancellationToken;
-    private readonly IDeclarationStore _declarationStore;
     private readonly TraversalGraph _graph;
     private readonly bool _includeGenerated;
     private IReadOnlyDictionary<string, List<EdgeRecord>> _incomingEdges = new Dictionary<string, List<EdgeRecord>>();
@@ -16,7 +15,7 @@ internal sealed class UncertaintyDetector
 
     public UncertaintyDetector(
         TraversalGraph graph,
-        IDeclarationStore declarationStore,
+        IDeclarationStore? declarationStore,
         string snapshotId,
         SymbolId symbolId,
         bool includeGenerated,
@@ -24,8 +23,8 @@ internal sealed class UncertaintyDetector
         IReadOnlyList<BindingIncompletenessRecord>? bindingIncompleteness = null,
         CancellationToken cancellationToken = default)
     {
+        _ = declarationStore;
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
-        _declarationStore = declarationStore;
         _snapshotId = snapshotId;
         _symbolId = symbolId;
         _includeGenerated = includeGenerated;
@@ -365,7 +364,7 @@ internal sealed class UncertaintyDetector
     private HashSet<string> BuildIncompletenessDocumentScope(ContextCapsule capsule)
     {
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var location in _declarationStore.GetDeclarationLocations(_symbolId.Value, _snapshotId, _includeGenerated))
+        foreach (var location in _graph.RequestCache.GetLocations(_symbolId.Value, _cancellationToken))
             paths.Add(location.DocumentPath);
         foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
             if (item.DocumentPath != null)
@@ -379,7 +378,7 @@ internal sealed class UncertaintyDetector
     private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, HashSet<string> neighborhood)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        var generatedOnly = _declarationStore.GetGeneratedOnlySourceSymbolIds(_snapshotId, neighborhood);
+        var generatedOnly = _graph.GetGeneratedOnlySymbols(neighborhood, _cancellationToken);
         foreach (var symbolId in neighborhood.Order(StringComparer.Ordinal))
             if (generatedOnly.Contains(symbolId))
                 capsule.Uncertainties.Add(new UncertaintyEntry([symbolId], "generated_excluded", UncertaintyDescriptions.GeneratedExcludedFromCapsule(symbolId)));
@@ -529,6 +528,13 @@ internal sealed class UncertaintyDetector
                 "multi_project_blast_radius"));
         }
 
+        var metadataIds = groups
+            .Where(static group => group.Kind is "test" or "class")
+            .Select(static group => group.Key)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (metadataIds.Count > 0)
+            _graph.RequestCache.PrepareSymbols(metadataIds, _cancellationToken);
         foreach (var (_, _, kind, key, count) in groups)
         {
             if (kind == "project")
@@ -543,7 +549,7 @@ internal sealed class UncertaintyDetector
     private void AddTestSuggestion(ContextCapsule capsule, string testId, int count)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        var testInfo = _declarationStore.GetSymbolInfo(testId, _snapshotId);
+        var testInfo = _graph.RequestCache.GetSymbolInfo(testId, _cancellationToken);
         var testName = testInfo?.FullyQualifiedName ?? testId;
         var targetPath = ResolveProjectPath(testId) ?? ResolveSnapshotSolutionPath();
         var normalizedTestName = FqnNormalizer.NormalizeForCommand(testName);
@@ -561,7 +567,7 @@ internal sealed class UncertaintyDetector
     private void AddClassSuggestion(ContextCapsule capsule, string classId, int count)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        var className = _declarationStore.GetSymbolInfo(classId, _snapshotId)?.FullyQualifiedName;
+        var className = _graph.RequestCache.GetSymbolInfo(classId, _cancellationToken)?.FullyQualifiedName;
         if (string.IsNullOrEmpty(className))
             className = DeriveTypeName(classId);
         var targetPath = ResolveProjectPath(classId) ?? ResolveSnapshotSolutionPath();

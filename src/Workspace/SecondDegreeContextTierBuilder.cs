@@ -11,6 +11,8 @@ internal sealed class SecondDegreeContextTierBuilder(ContextTierContext context)
     string? IContextTierBuilder.EmptyReason =>
         context.MaxHops < 2 ? "depth_bounded" : null;
 
-    List<CapsuleItem> IContextTierBuilder.Build() =>
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates() =>
         context.MaxHops < 2 ? [] : context.Upstream.BuildCallers(2, context.MaxHops);
 }

@@ -13,14 +13,11 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.AnchorDocuments;
 
-    /// <summary>
-    ///     The number of siblings that the last <see cref="IContextTierBuilder.Build" /> left out
-    ///     because the anchor source already holds all of their source. Always 0 on a standalone
-    ///     tier page, which has no anchor source.
-    /// </summary>
     internal int AnchorCoveredCount { get; private set; }
 
-    List<CapsuleItem> IContextTierBuilder.Build()
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates()
     {
         var siblings = new List<(string SymbolId, string EdgeKind, string Provenance)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -62,17 +59,13 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
         var covered = FindAnchorCovered(siblings);
         AnchorCoveredCount = covered.Count;
 
-        var results = new List<CapsuleItem>();
         foreach (var (symbolId, edgeKind, provenance) in siblings)
         {
+            context.ThrowIfCancellationRequested();
             if (covered.Contains(symbolId))
                 continue;
-            var item = context.BuildCapsuleItem(symbolId, edgeKind, provenance, SiblingInclusionReason);
-            if (item != null)
-                results.Add(item);
+            yield return new ContextTierCandidate(symbolId, edgeKind, provenance, SiblingInclusionReason);
         }
-
-        return results;
     }
 
     /// <summary>
@@ -89,8 +82,7 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
             return covered;
 
         context.ThrowIfCancellationRequested();
-        var spansBySymbol = context.DeclarationStore.GetDeclarationSourceSpans(context.SnapshotId,
-            siblings.Select(static sibling => sibling.SymbolId), context.IncludeGenerated);
+        var spansBySymbol = context.GetDeclarationSourceSpans(siblings.Select(static sibling => sibling.SymbolId));
         foreach (var (symbolId, spans) in spansBySymbol)
             if (spans.Count > 0 && spans.All(span => anchorSpans.Any(span.IsInside)))
                 covered.Add(symbolId);

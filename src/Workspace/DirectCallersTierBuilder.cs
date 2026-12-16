@@ -8,5 +8,7 @@ internal sealed class DirectCallersTierBuilder(ContextTierContext context) : ICo
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.CallerProjects;
 
-    List<CapsuleItem> IContextTierBuilder.Build() => context.Upstream.BuildCallers(1, 1);
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates() => context.Upstream.BuildCallers(1, 1);
 }

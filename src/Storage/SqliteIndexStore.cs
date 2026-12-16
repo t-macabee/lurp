@@ -549,16 +549,34 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetSymbolInfo(symbolId, snapshotId);
     }
 
-    public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId)
+    public Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _declReader!.GetAccessorsForSymbol(snapshotId, associatedSymbolId);
+        return _declReader!.GetSymbolInfos(snapshotId, symbolIds, cancellationToken);
+    }
+
+    public Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(string snapshotId, IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return _declReader!.GetAccessorsBySymbol(snapshotId, associatedSymbolIds, cancellationToken);
     }
 
     public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
     {
         EnsureOpen();
         return _declReader!.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
+    }
+
+    public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return _declReader!.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+    }
+
+    public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId, IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return _declReader!.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
     }
 
     public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds)

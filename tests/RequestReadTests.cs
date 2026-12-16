@@ -232,12 +232,12 @@ public sealed class RequestReadTests : IDisposable
         var counting = new CountingPageStore(new FakeCapsuleEdgeStore(edges));
         var context = new ContextTierContext(counting, declarations, "snap", SymbolId.Parse(a), 3, false);
 
-        Assert.Equal([b, "M:Ns.ZCaller|Asm"], ((IContextTierBuilder)new DirectCallersTierBuilder(context)).Build().Select(item => item.SymbolId).Order().ToArray());
-        Assert.Equal([c, d], ((IContextTierBuilder)new SecondDegreeContextTierBuilder(context)).Build().Select(item => item.SymbolId).ToArray());
-        _ = ((IContextTierBuilder)new ContractsTierBuilder(context)).Build();
-        _ = ((IContextTierBuilder)new RegisteredImplementationsTierBuilder(context)).Build();
-        _ = ((IContextTierBuilder)new SurroundingSiblingsTierBuilder(context)).Build();
-        _ = ((IContextTierBuilder)new RelevantTestsTierBuilder(context)).Build();
+        Assert.Equal([b, "M:Ns.ZCaller|Asm"], ((IContextTierBuilder)new DirectCallersTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new DirectCallersTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new DirectCallersTierBuilder(context))).Select(item => item.SymbolId).Order().ToArray());
+        Assert.Equal([c, d], ((IContextTierBuilder)new SecondDegreeContextTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new SecondDegreeContextTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new SecondDegreeContextTierBuilder(context))).Select(item => item.SymbolId).ToArray());
+        _ = ((IContextTierBuilder)new ContractsTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new ContractsTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new ContractsTierBuilder(context)));
+        _ = ((IContextTierBuilder)new RegisteredImplementationsTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new RegisteredImplementationsTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new RegisteredImplementationsTierBuilder(context)));
+        _ = ((IContextTierBuilder)new SurroundingSiblingsTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new SurroundingSiblingsTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new SurroundingSiblingsTierBuilder(context)));
+        _ = ((IContextTierBuilder)new RelevantTestsTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new RelevantTestsTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new RelevantTestsTierBuilder(context)));
         var traced = new ImpactReachability(context.TraversalGraph, counting, "snap")
             .Trace(a, ImpactDirection.Upstream, 2, ImpactReachability.DefaultTraversalKinds);
         Assert.Equal(2, traced.Symbols.Max(symbol => symbol.Depth));
@@ -273,7 +273,7 @@ public sealed class RequestReadTests : IDisposable
         };
         var counting = new CountingPageStore(new FakeCapsuleEdgeStore(edges));
         var context = new ContextTierContext(counting, declarations, "snap", SymbolId.Parse(a), 2, false);
-        Assert.Equal([e], ((IContextTierBuilder)new SecondDegreeContextTierBuilder(context)).Build().Select(item => item.SymbolId).ToArray());
+        Assert.Equal([e], ((IContextTierBuilder)new SecondDegreeContextTierBuilder(context)).Context.MaterializeCandidates(((IContextTierBuilder)new SecondDegreeContextTierBuilder(context)).Context.ListEligibleCandidates((IContextTierBuilder)new SecondDegreeContextTierBuilder(context))).Select(item => item.SymbolId).ToArray());
         var incomingReads = counting.Reads.Count(read => read.Method == nameof(IEdgeStore.ReadIncomingPage));
         Assert.Equal(2, incomingReads);
     }

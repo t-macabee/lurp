@@ -10,9 +10,11 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.AnchorDocuments;
 
-    List<CapsuleItem> IContextTierBuilder.Build()
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates()
     {
-        var results = new List<CapsuleItem>();
+        var results = new List<ContextTierCandidate>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var family = AnchorMemberFamily();
         var eligibility = new DispatchEligibility(context.TraversalGraph, context.CancellationToken,
@@ -49,10 +51,7 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             .Select(static candidate => candidate.Edge.TargetSymbolId)
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var accessorsByTarget = memberTargets.ToDictionary(
-            static target => target,
-            target => context.GetAccessors(target),
-            StringComparer.Ordinal);
+        var accessorsByTarget = context.GetAccessorsBySymbol(memberTargets);
         var relatedIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
@@ -126,6 +125,12 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 CapsuleRelationship.DirectCallee, true);
         }
 
+        var dispatchSourcesAll = dispatchSites
+            .Select(static site => site.DispatchSource)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (dispatchSourcesAll.Count > 0)
+            context.TraversalGraph.ReadOutgoing(dispatchSourcesAll, [nameof(EdgeKind.MayDispatchTo)], context.CancellationToken);
         var candidateTargets = dispatchSites
             .SelectMany(site => context.TraversalGraph.GetMayDispatchEdges(site.DispatchSource, context.CancellationToken))
             .Select(static edge => edge.TargetSymbolId)
@@ -144,8 +149,9 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 context.TraversalGraph.PrepareIncomingInherits(declaringTypes, context.CancellationToken);
         }
 
-        var dispatchJobs = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,
-            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, EdgeRecord Candidate, string MappedId)>();
+        var siteCandidates = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,
+            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, List<EdgeRecord> Candidates)>();
+        var metadataIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (access, source, isMemberAccess) in dispatchSites)
         {
             context.ThrowIfCancellationRequested();
@@ -168,10 +174,22 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                     continue;
                 receiverAlternatives = alternatives;
             }
-            foreach (var candidate in context.TraversalGraph.GetMayDispatchEdges(source, context.CancellationToken))
-                dispatchJobs.Add((access, source, isMemberAccess, receiverAlternatives, candidate,
-                    MappedCandidateId(candidate, isMemberAccess)));
+            var siteDispatchCandidates = context.TraversalGraph.GetMayDispatchEdges(source, context.CancellationToken)
+                .ToList();
+            if (isMemberAccess)
+                foreach (var candidate in siteDispatchCandidates)
+                    metadataIds.Add(candidate.TargetSymbolId);
+            siteCandidates.Add((access, source, isMemberAccess, receiverAlternatives, siteDispatchCandidates));
         }
+        if (metadataIds.Count > 0)
+            context.PrefetchSymbols(metadataIds);
+
+        var dispatchJobs = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,
+            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, EdgeRecord Candidate, string MappedId)>();
+        foreach (var site in siteCandidates)
+            foreach (var candidate in site.Candidates)
+                dispatchJobs.Add((site.Access, site.DispatchSource, site.IsMemberAccess, site.ReceiverAlternatives,
+                    candidate, MappedCandidateId(candidate, site.IsMemberAccess)));
 
         dispatchJobs.Sort(static (left, right) =>
         {
@@ -200,20 +218,54 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             return StringComparer.Ordinal.Compare(left.Access.SourceSymbolId, right.Access.SourceSymbolId);
         });
 
+        var acceptedJobs = new List<(EdgeRecord Access, EdgeRecord Candidate,
+            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, string MappedId,
+            string? WitnessTypeId, string? DeclaringTypeId)>();
+        var displayIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var job in dispatchJobs)
-            AddMayDispatchTarget(job.Access, job.Candidate, job.ReceiverAlternatives, job.MappedId);
+        {
+            context.ThrowIfCancellationRequested();
+            var target = SymbolId.Parse(job.Candidate.TargetSymbolId);
+            if (context.ProjectFacts is { } projects &&
+                !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity)) &&
+                projects.IsTestProject(MetadataReferenceIdentity.SimpleName(target.AssemblyIdentity)))
+                continue;
+            string? witnessTypeId = null;
+            string? declaringTypeId = null;
+            if (job.ReceiverAlternatives.Count > 0)
+            {
+                var compatibility = eligibility.EvaluateReceiverCompatibility(
+                    context.TraversalGraph.GetDeclaringTypeIds(job.Candidate.TargetSymbolId, context.CancellationToken),
+                    job.ReceiverAlternatives, job.Candidate.Provenance == Provenance.Possible);
+                if (!compatibility.Accepted)
+                    continue;
+                witnessTypeId = compatibility.WitnessTypeId;
+                declaringTypeId = compatibility.DeclaringTypeId;
+                if (witnessTypeId != null)
+                {
+                    displayIds.Add(witnessTypeId);
+                    displayIds.Add(declaringTypeId!);
+                }
+            }
+            acceptedJobs.Add((job.Access, job.Candidate, job.ReceiverAlternatives, job.MappedId,
+                witnessTypeId, declaringTypeId));
+        }
+        if (displayIds.Count > 0)
+            context.PrefetchSymbols(displayIds);
 
-        return results;
+        foreach (var job in acceptedJobs)
+            AddMayDispatchTarget(job.Access, job.Candidate, job.ReceiverAlternatives, job.MappedId,
+                job.WitnessTypeId, job.DeclaringTypeId);
+
+        foreach (var candidate in results)
+            yield return candidate;
 
         void AddItem(string symbolId, string edgeKind, string provenance, string inclusionReason,
             string? relationship = null, bool? direct = null)
         {
             if (family.Contains(symbolId) || !seen.Add(symbolId))
                 return;
-
-            var item = context.BuildCapsuleItem(symbolId, edgeKind, provenance, inclusionReason,
-                relationship, direct);
-            if (item != null) results.Add(item);
+            results.Add(new ContextTierCandidate(symbolId, edgeKind, provenance, inclusionReason, relationship, direct));
         }
 
         string DisplayType(string typeId) => context.GetSymbolInfo(typeId)?.FullyQualifiedName ?? typeId;
@@ -229,27 +281,9 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         }
 
         void AddMayDispatchTarget(EdgeRecord callEdge, EdgeRecord edge,
-            IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, string targetId)
+            IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, string targetId,
+            string? witnessTypeId, string? declaringTypeId)
         {
-            context.ThrowIfCancellationRequested();
-            var target = SymbolId.Parse(edge.TargetSymbolId);
-            if (context.ProjectFacts is { } projects &&
-                !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity)) &&
-                projects.IsTestProject(MetadataReferenceIdentity.SimpleName(target.AssemblyIdentity)))
-                return;
-            string? witnessTypeId = null;
-            string? declaringTypeId = null;
-            if (receiverAlternatives.Count > 0)
-            {
-                var compatibility = eligibility.EvaluateReceiverCompatibility(
-                    context.TraversalGraph.GetDeclaringTypeIds(edge.TargetSymbolId, context.CancellationToken), receiverAlternatives,
-                    edge.Provenance == Provenance.Possible);
-                if (!compatibility.Accepted)
-                    return;
-                witnessTypeId = compatibility.WitnessTypeId;
-                declaringTypeId = compatibility.DeclaringTypeId;
-            }
-
             var receiverEvidence = receiverAlternatives.Count > 0
                 ? witnessTypeId == null
                     ? " The containing type satisfies the call site's persisted static receiver-type constraints."
@@ -270,14 +304,19 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
     private HashSet<string> AnchorMemberFamily()
     {
         var anchor = context.SymbolId;
+        context.PrefetchSymbols([anchor.Value]);
         var family = new HashSet<string>(StringComparer.Ordinal) { anchor.Value };
         if (anchor.DocCommentId is [('P' or 'E'), ':', ..])
+        {
+            context.PrefetchAccessors([anchor.Value]);
             family.UnionWith(context.GetAccessors(anchor.Value).Select(accessor => accessor.SymbolId));
+        }
         else if (anchor.DocCommentId is ['M', ':', ..] &&
                  SymbolMetadata.GetString(context.GetSymbolMetadata(anchor.Value), SymbolMetadataKeys.AssociatedSymbol) is { } member)
         {
             var memberId = SymbolId.Compose(member, anchor.AssemblyIdentity);
             family.Add(memberId);
+            context.PrefetchAccessors([memberId]);
             family.UnionWith(context.GetAccessors(memberId).Select(accessor => accessor.SymbolId));
         }
 

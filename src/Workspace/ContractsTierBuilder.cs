@@ -2,16 +2,6 @@ using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Workspace;
 
-/// <summary>
-///     Surfaces the anchor's contracts: base types, implemented interfaces, and
-///     overridden members. Member-level contract edges (Overrides) are reached
-///     through the effective anchor scope, so a type anchor surfaces the same
-///     contracts its members carry. Targets declared outside the snapshot (e.g.
-///     framework base types from referenced assemblies) are surfaced as items
-///     derived from the persisted edge instead of being dropped, so an external
-///     contract is never reported as absent; the inclusion reason marks them as
-///     external.
-/// </summary>
 internal sealed class ContractsTierBuilder(ContextTierContext context) : IContextTierBuilder
 {
     private static readonly HashSet<string> _allowedKinds =
@@ -27,9 +17,10 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.AnchorDocuments;
 
-    List<CapsuleItem> IContextTierBuilder.Build()
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates()
     {
-        var results = new List<CapsuleItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var effective = context.EffectiveSymbolIds;
         var outgoingBySymbol = context.TraversalGraph.ReadOutgoing(effective, _allowedKinds, context.CancellationToken);
@@ -41,7 +32,15 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (dispatchSources.Count > 0)
+        {
             context.TraversalGraph.PrepareDeclaringTypes(dispatchSources, context.CancellationToken);
+            var ownerTypes = dispatchSources
+                .SelectMany(id => context.TraversalGraph.GetDeclaringTypeIds(id, context.CancellationToken))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (ownerTypes.Count > 0)
+                context.PrefetchSymbols(ownerTypes);
+        }
 
         foreach (var symbolId in effective)
         {
@@ -52,23 +51,13 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
             outgoing.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
             foreach (var edge in outgoing)
             {
+                context.ThrowIfCancellationRequested();
                 if (!seen.Add(edge.TargetSymbolId))
                     continue;
 
-                var item = context.BuildCapsuleItem(edge.TargetSymbolId, edge.Kind, edge.Provenance,
-                    "Contract directly inherited, implemented, or overridden by the anchor.");
-                if (item != null)
-                {
-                    results.Add(item);
-                    continue;
-                }
-
-                if (context.GetSymbolInfo(edge.TargetSymbolId) != null)
-                    continue;
-
-                var external = BuildExternalItem(edge);
-                if (external != null)
-                    results.Add(external);
+                yield return new ContextTierCandidate(edge.TargetSymbolId, edge.Kind, edge.Provenance,
+                    "Contract directly inherited, implemented, or overridden by the anchor.",
+                    ExternalContract: true);
             }
 
             var incoming = incomingBySymbol.GetValueOrDefault(symbolId, [])
@@ -81,47 +70,9 @@ internal sealed class ContractsTierBuilder(ContextTierContext context) : IContex
                 if (!seen.Add(edge.SourceSymbolId))
                     continue;
 
-                if (context.BuildCapsuleItem(edge.SourceSymbolId, edge.Kind, edge.Provenance,
-                        "Interface member implemented by the anchor.") is { } item)
-                    results.Add(item);
+                yield return new ContextTierCandidate(edge.SourceSymbolId, edge.Kind, edge.Provenance,
+                    "Interface member implemented by the anchor.");
             }
         }
-
-        return results;
-    }
-
-    private static CapsuleItem? BuildExternalItem(EdgeRecord edge)
-    {
-        var symbolId = SymbolId.Parse(edge.TargetSymbolId);
-        var kind = ExternalSymbolKind(symbolId.DocCommentId);
-        if (kind == null)
-            return null;
-
-        return new CapsuleItem(
-            edge.TargetSymbolId,
-            kind,
-            symbolId.DocCommentId[(symbolId.DocCommentId.IndexOf(':') + 1)..],
-            edge.Provenance,
-            edge.Kind,
-            null,
-            null,
-            "External contract: base type, interface, or overridden member declared outside this snapshot.");
-    }
-
-    private static string? ExternalSymbolKind(string docCommentId)
-    {
-        if (docCommentId.Length < 2 || docCommentId[1] != ':')
-            return null;
-
-        return docCommentId[0] switch
-        {
-            'T' => nameof(IndexedSymbolKind.Type),
-            'M' => nameof(IndexedSymbolKind.Method),
-            'P' => nameof(IndexedSymbolKind.Property),
-            'F' => nameof(IndexedSymbolKind.Field),
-            'E' => nameof(IndexedSymbolKind.Event),
-            'N' => nameof(IndexedSymbolKind.Namespace),
-            _ => null
-        };
     }
 }

@@ -26,6 +26,7 @@ internal static class SeedResolver
         }
         else if (docCommentId is [('P' or 'E'), ':', ..])
         {
+            graph.PrefetchAccessors([anchorId], token);
             foreach (var accessor in graph.GetAccessors(anchorId, token))
                 if (accessor.SymbolId != anchorId)
                     additional.Add(accessor.SymbolId);
@@ -281,6 +282,7 @@ internal sealed class ReachabilityWalk
         var expansionsByParent = new Dictionary<State, List<Expansion>>();
         var supportSourceIds = new HashSet<string>(StringComparer.Ordinal);
         var declaringIds = new HashSet<string>(StringComparer.Ordinal);
+        var accessorOwners = new HashSet<string>(StringComparer.Ordinal);
         foreach (var parent in orderedParents)
         {
             _token.ThrowIfCancellationRequested();
@@ -288,11 +290,21 @@ internal sealed class ReachabilityWalk
             SortExpansions(expansions);
             expansionsByParent[parent] = expansions;
             foreach (var expansion in expansions)
+            {
                 if (IsAccessKind(expansion.Edge.Kind) &&
                     (_direction == ImpactDirection.Downstream || parent.PendingImplementationId.Length > 0))
                     supportSourceIds.Add(expansion.Edge.SourceSymbolId);
+                if (SymbolId.DocCommentIdOf(expansion.Edge.TargetSymbolId) is [('P' or 'E'), ':', ..])
+                    accessorOwners.Add(expansion.Edge.TargetSymbolId);
+            }
             if (parent.PendingImplementationId.Length > 0)
+            {
                 declaringIds.Add(parent.PendingImplementationId);
+                if (SymbolId.DocCommentIdOf(parent.PendingImplementationId) is [('P' or 'E'), ':', ..])
+                    accessorOwners.Add(parent.PendingImplementationId);
+            }
+            if (SymbolId.DocCommentIdOf(parent.SymbolId) is [('P' or 'E'), ':', ..])
+                accessorOwners.Add(parent.SymbolId);
         }
         if (supportSourceIds.Count > 0)
             _graph.ReadOutgoing(supportSourceIds, DispatchEligibility.AccessEvidenceKinds, _token);
@@ -308,6 +320,8 @@ internal sealed class ReachabilityWalk
             if (declaringTypes.Count > 0)
                 _graph.PrepareIncomingInherits(declaringTypes, _token);
         }
+        if (accessorOwners.Count > 0)
+            _graph.PrefetchAccessors(accessorOwners, _token);
 
         foreach (var parent in orderedParents)
         {

@@ -56,7 +56,13 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
         var edges = Count<IEdgeStore>(store, out var counter);
         var declarations = Count<IDeclarationStore>(store, out var declarationCounter);
         var graph = new TraversalGraph(edges, declarations, snapshotId, false);
-        var detector = new UncertaintyDetector(graph, declarations, snapshotId, SymbolId.Parse(anchorId), false);
+        var bindingRecords = new[]
+        {
+            new BindingIncompletenessRecord("OtherProject", "src/Other/File.cs",
+                BindingIncompletenessReason.CompilerError, 1, "0.0.0")
+        };
+        var detector = new UncertaintyDetector(graph, declarations, snapshotId, SymbolId.Parse(anchorId), false,
+            null, bindingRecords);
         detector.PopulateSuggestedVerification(capsule);
         detector.PopulateUncertainties(capsule, []);
 
@@ -72,7 +78,13 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
         Assert.True(duplicatePages.Count == 0, "Duplicate page reads: " + string.Join("; ", duplicatePages.Select(group => group.Key)));
         Assert.All(counter.PageCalls, call => Assert.False(string.IsNullOrEmpty(call.After) && call.Owners.Count == 0));
 
+        Assert.Contains(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetGeneratedOnlySourceSymbolIds));
+        Assert.Contains(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetDeclarationParts));
+        Assert.Contains(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetDeclarationDocuments));
+        Assert.DoesNotContain(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetSymbolInfo));
         Assert.DoesNotContain(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetSymbolSource));
+        Assert.DoesNotContain(declarationCounter.Calls.Keys, static key => key.Method == nameof(IDeclarationStore.GetDeclarationLocations));
+        Assert.DoesNotContain(declarationCounter.Calls.Keys, static key => key.Method == "GetAccessorsForSymbol");
     }
 
     private static T Count<T>(T target, out ReadCounter<T> counter) where T : class

@@ -92,16 +92,14 @@ internal sealed class ContextAssembler
 
     public ContextCapsule Assemble(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var snapshotMetadata = SnapshotStore?.LoadSnapshotMetadata(SnapshotId);
-        // The spans of the anchor source, before the budget pass can cut it. The sibling tier
-        // leaves out the members whose source these spans already deliver.
-        var anchorSourceSpans = DeclarationStore.GetDeclarationSourceSpans(SnapshotId, [SymbolId.Value], IncludeGenerated)
-            .GetValueOrDefault(SymbolId.Value) ?? [];
         var context = new ContextTierContext(EdgeStore, DeclarationStore, SnapshotId, SymbolId, MaxHops, IncludeGenerated,
-            snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken)
-        {
-            AnchorSourceSpans = anchorSourceSpans
-        };
+            snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken);
+        context.PrefetchSymbols([SymbolId.Value]);
+        context.PrefetchDeclarationFacts([SymbolId.Value]);
+        context.AnchorSourceSpans = context.GetDeclarationSourceSpans([SymbolId.Value])
+            .GetValueOrDefault(SymbolId.Value) ?? [];
         var anchor = BuildAnchor(context, snapshotMetadata?.ExtractorVersion ?? string.Empty);
         var capsule = new ContextCapsule(anchor)
         {
@@ -121,7 +119,7 @@ internal sealed class ContextAssembler
         // when the budgeter knows its effective headroom.
         var nonTierReserve = Math.Min(Budget / 4, 500);
         var tiers = GetTierBuilders(context);
-        var runningTotal = ContextBudgeter.Apply(capsule, tiers, Budget - nonTierReserve,
+        var runningTotal = ContextBudgeter.Apply(capsule, context, tiers, Budget - nonTierReserve,
             anchor.Source.Length, observation);
         cancellationToken.ThrowIfCancellationRequested();
         capsule.EstimatedTokens = runningTotal;
@@ -222,9 +220,11 @@ internal sealed class ContextAssembler
             .. capsule.RegisteredImplementations.Select(static item => CapsuleSurfaceReference.FromItem(item, "registered_implementations"))
         ];
         var projects = snapshotMetadata != null ? ProjectFacts.FromRows(snapshotMetadata.Projects) : null;
+        var candidateList = candidates.ToList();
+        context.PrefetchSymbols(candidateList.Select(static candidate => candidate.SymbolId));
         var surfaceIds = new HashSet<string>(StringComparer.Ordinal);
         var missingFriendFacts = false;
-        foreach (var candidate in candidates)
+        foreach (var candidate in candidateList)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!surfaceIds.Add(candidate.SymbolId) || context.GetSymbolInfo(candidate.SymbolId) is not { } info)
@@ -367,28 +367,28 @@ internal sealed class ContextAssembler
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var info = declarationStore.GetSymbolInfo(symbolId.Value, snapshotId)
-                   ?? throw new InvalidOperationException($"Symbol '{symbolId.Value}' not found in snapshot '{snapshotId}'.");
-
         var snapshotMetadata = snapshotStore.LoadSnapshotMetadata(snapshotId);
         var context = new ContextTierContext(edgeStore, declarationStore, snapshotId, symbolId, maxHops, includeGenerated,
             snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken);
+        context.PrefetchSymbols([symbolId.Value]);
+        var info = context.GetSymbolInfo(symbolId.Value)
+                   ?? throw new InvalidOperationException($"Symbol '{symbolId.Value}' not found in snapshot '{snapshotId}'.");
         var builder = ResolveTierBuilder(context, tierName)
                       ?? throw new ArgumentException($"Unknown tier '{tierName}'. Valid tiers: {string.Join(", ", TierNames)}.");
 
-        var items = builder.Build();
-        var page = items.Skip(offset).Take(limit).ToList();
+        var eligible = context.ListEligibleCandidates(builder);
+        var page = context.MaterializeCandidates(eligible.Skip(offset).Take(limit).ToList());
 
         return new CapsuleTierPage(
             tierName,
             symbolId.Value,
             info.FullyQualifiedName ?? symbolId.Value,
             info.Kind.ToString(),
-            items.Count,
+            eligible.Count,
             offset,
             page,
-            offset + page.Count < items.Count,
-            offset + page.Count < items.Count ? PageEnds.Limit : null);
+            offset + page.Count < eligible.Count,
+            offset + page.Count < eligible.Count ? PageEnds.Limit : null);
     }
 
     /// <summary>Ends the source of a tier item that alone does not fit in a page.</summary>
@@ -448,8 +448,7 @@ internal sealed class ContextAssembler
         var info = context.GetSymbolInfo(SymbolId.Value);
         if (info == null) throw new InvalidOperationException($"Symbol '{SymbolId.Value}' not found in snapshot '{SnapshotId}'.");
 
-        var source = DeclarationStore.GetSymbolSource(SymbolId.Value, SnapshotId, ViewKind.Declaration, IncludeGenerated);
-        source ??= string.Empty;
+        var source = context.GetDeclarationSource(SymbolId.Value) ?? string.Empty;
 
         return new CapsuleAnchor(SymbolId.Value, info.FullyQualifiedName ?? SymbolId.Value, info.Kind.ToString(),
             source)
@@ -461,7 +460,7 @@ internal sealed class ContextAssembler
             AffectedProjects = [.. AffectedProjects.Distinct(StringComparer.Ordinal).OrderBy(static value => value, StringComparer.Ordinal)],
             Provenance = Provenance.CompilerProved,
             ExtractorIdentity = extractorIdentity,
-            Locations = DeclarationStore.GetDeclarationLocations(SymbolId.Value, SnapshotId, IncludeGenerated)
+            Locations = context.GetDeclarationLocations(SymbolId.Value)
         };
     }
 

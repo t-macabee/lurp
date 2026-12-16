@@ -1487,7 +1487,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         static int AppliedTotal(params CapsuleItem[] items)
         {
             var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), string.Empty));
-            return ContextBudgeter.Apply(capsule, [new FixedTierBuilder("direct_callers", items)], 1000, 0,
+            return ContextBudgeter.Apply(capsule, ItemContext(items), [new FixedTierBuilder("direct_callers", items)], 1000, 0,
                 new BindingObservation(false, false, false, false));
         }
 
@@ -1502,7 +1502,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         static (ContextCapsule Capsule, int Total) ApplyItems(int budget, int anchorChars, params CapsuleItem[] items)
         {
             var capsule = new ContextCapsule(new CapsuleAnchor("T:A", "A", nameof(IndexedSymbolKind.Method), string.Empty));
-            var total = ContextBudgeter.Apply(capsule, [new FixedTierBuilder("direct_callers", items)], budget, anchorChars,
+            var total = ContextBudgeter.Apply(capsule, ItemContext(items), [new FixedTierBuilder("direct_callers", items)], budget, anchorChars,
                 new BindingObservation(false, false, false, false));
             return (capsule, total);
         }
@@ -2510,6 +2510,7 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         var capsule = new ContextCapsule(anchor);
         ContextBudgeter.Apply(
             capsule,
+            ItemContext(sourceItem, pathItem),
             [
                 new FixedTierBuilder("direct_callers", sourceItem),
                 new FixedTierBuilder("contracts", pathItem)
@@ -3023,15 +3024,23 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
     ///     One tier builder that always emits the exact items it was given, so the
     ///     selection boundary can be exercised without an indexed fixture.
     /// </summary>
+    private static ContextTierContext ItemContext(params CapsuleItem[] items)
+    {
+        var declarations = new FakeCapsuleDeclarationStore();
+        foreach (var item in items)
+            declarations.Add(item.SymbolId, item.FullyQualifiedName, Enum.Parse<IndexedSymbolKind>(item.Kind), item.Source);
+        return new ContextTierContext(new FakeCapsuleEdgeStore([]), declarations, "snap", new SymbolId("T:A", "fake"), 1, false);
+    }
+
     private sealed class FixedTierBuilder(string name, params CapsuleItem[] items) : IContextTierBuilder
     {
         public string Name => name;
         public string InclusionReason => $"Synthetic tier for {name}.";
         public TierBindingScope BindingScope => TierBindingScope.CallerProjects;
+        public ContextTierContext Context { get; } = ItemContext(items);
 
-        public List<CapsuleItem> Build()
-        {
-            return [.. items];
-        }
+        public IEnumerable<ContextTierCandidate> EnumerateCandidates() =>
+            items.Select(static item => new ContextTierCandidate(item.SymbolId, item.EdgeKind, item.Provenance,
+                item.InclusionReason, item.Relationship, item.Direct));
     }
 }

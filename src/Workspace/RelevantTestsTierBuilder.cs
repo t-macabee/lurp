@@ -8,5 +8,7 @@ internal sealed class RelevantTestsTierBuilder(ContextTierContext context) : ICo
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.CallerProjects;
 
-    List<CapsuleItem> IContextTierBuilder.Build() => context.Upstream.BuildTests();
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates() => context.Upstream.BuildTests();
 }

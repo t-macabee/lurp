@@ -729,7 +729,7 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         ReceiverTypeConstraintsJson = constraints
     };
 
-    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Build();
+    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Context.MaterializeCandidates(builder.Context.ListEligibleCandidates(builder));
 
     private static ContextTierContext TierContext(IEdgeStore edges, IDeclarationStore declarations, string anchorId, int maxHops = 3) =>
         new(edges, declarations, "snap", SymbolId.Parse(anchorId), maxHops, false);
@@ -958,10 +958,10 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
 
         var capsule = new ContextCapsule(new CapsuleAnchor(
             Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run", nameof(IndexedSymbolKind.Method), string.Empty));
-        var builder = new DirectCalleesTierBuilder(
-            TierContext(new FakeCapsuleEdgeStore(TiedDispatchEdges().AsEnumerable().Reverse().ToList()),
-                declarations, Id("M:Ns.Anchor.Run")));
-        ContextBudgeter.Apply(capsule, [builder], 12, 0, new BindingObservation(false, false, false, false));
+        var budgetContext = TierContext(new FakeCapsuleEdgeStore(TiedDispatchEdges().AsEnumerable().Reverse().ToList()),
+            declarations, Id("M:Ns.Anchor.Run"));
+        var builder = new DirectCalleesTierBuilder(budgetContext);
+        ContextBudgeter.Apply(capsule, budgetContext, [builder], 12, 0, new BindingObservation(false, false, false, false));
         Assert.Equal(
             [Id("M:Ns.Z.Run"), Id("P:Ns.A.Value"), Id("P:Ns.AImpl.Value")],
             capsule.DirectCallees.Select(item => item.SymbolId).ToArray());
@@ -1175,7 +1175,7 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         var context = TierContext(new FakeCapsuleEdgeStore(edges), declarations, Id("T:Ns.Anchor"));
         var capsule = new ContextCapsule(new CapsuleAnchor(Id("T:Ns.Anchor"), "Ns.Anchor", "Type", ""));
 
-        ContextBudgeter.Apply(capsule, [new ContractsTierBuilder(context)], 100, 0,
+        ContextBudgeter.Apply(capsule, context, [new ContractsTierBuilder(context)], 100, 0,
             new BindingObservation(true, false, false, false));
 
         var kept = Assert.Single(capsule.Contracts);
@@ -1269,17 +1269,48 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
     private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DeclarationLocation>> _locations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DeclarationSourceSpan>> _spans = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<DeclarationPart>> _parts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeclarationDocument> _documents = new(StringComparer.Ordinal);
 
     internal HashSet<string> GeneratedOnly { get; } = new(StringComparer.Ordinal);
+    internal HashSet<string> ThrowOnParts { get; } = new(StringComparer.Ordinal);
+    internal HashSet<string> ThrowOnDocumentVersions { get; } = new(StringComparer.Ordinal);
+    internal List<List<string>> PartsRequests { get; } = [];
+    internal List<List<string>> DocumentRequests { get; } = [];
 
     internal int SymbolInfoReads { get; private set; }
 
     internal void Add(string symbolId, string fullyQualifiedName, IndexedSymbolKind kind = IndexedSymbolKind.Method,
         string? source = null, string? metadataJson = null, string? document = null, int line = 1)
     {
-        _symbols[symbolId] = new IndexedSymbolInfo(SymbolId.Parse(symbolId), kind, fullyQualifiedName, metadataJson, 1, false);
+        var parsed = SymbolId.TryParse(symbolId, out var symbol) ? symbol! : new SymbolId(symbolId, "fake");
+        _symbols[symbolId] = new IndexedSymbolInfo(parsed, kind, fullyQualifiedName, metadataJson, 1, false);
         _sources[symbolId] = source;
         _locations[symbolId] = document == null ? [] : [new DeclarationLocation(document, line, 0, line, 10, false)];
+        if (source == null && document == null)
+            return;
+        var versionId = "fake:" + symbolId;
+        var prefix = document == null ? string.Empty : new string('\n', Math.Max(0, line - 1));
+        var content = System.Text.Encoding.UTF8.GetBytes(prefix + (source ?? string.Empty));
+        var lineStarts = document == null ? null : Enumerable.Range(0, Math.Max(1, line)).ToArray();
+        var start = System.Text.Encoding.UTF8.GetByteCount(prefix);
+        var end = start + System.Text.Encoding.UTF8.GetByteCount(source ?? string.Empty);
+        _parts[symbolId] = [new DeclarationPart(symbolId, versionId, document ?? string.Empty, false, start, end)];
+        _documents[versionId] = new DeclarationDocument(versionId, content, lineStarts);
+    }
+
+    internal void AddPart(string symbolId, string source, string document, int line)
+    {
+        var versionId = $"fake:{symbolId}:{_parts.GetValueOrDefault(symbolId)?.Count ?? 0}";
+        var prefix = new string('\n', Math.Max(0, line - 1));
+        var content = System.Text.Encoding.UTF8.GetBytes(prefix + source);
+        var lineStarts = Enumerable.Range(0, Math.Max(1, line)).ToArray();
+        var start = System.Text.Encoding.UTF8.GetByteCount(prefix);
+        var end = start + System.Text.Encoding.UTF8.GetByteCount(source);
+        if (!_parts.TryGetValue(symbolId, out var parts))
+            _parts[symbolId] = parts = [];
+        parts.Add(new DeclarationPart(symbolId, versionId, document, false, start, end));
+        _documents[versionId] = new DeclarationDocument(versionId, content, lineStarts);
     }
 
     internal void SetAccessors(string symbolId, List<(string SymbolId, string AccessorKind)> accessors) =>
@@ -1294,8 +1325,31 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
         return _symbols.GetValueOrDefault(symbolId);
     }
 
-    public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
-        _accessors.GetValueOrDefault(associatedSymbolId) ?? [];
+    public Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, IndexedSymbolInfo>(StringComparer.Ordinal);
+        foreach (var symbolId in symbolIds.Distinct(StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SymbolInfoReads++;
+            if (_symbols.TryGetValue(symbolId, out var info))
+                result[symbolId] = info;
+        }
+        return result;
+    }
+
+    public Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(string snapshotId,
+        IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, List<(string SymbolId, string AccessorKind)>>(StringComparer.Ordinal);
+        foreach (var symbolId in associatedSymbolIds.Distinct(StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            result[symbolId] = _accessors.TryGetValue(symbolId, out var accessors) ? [.. accessors] : [];
+        }
+        return result;
+    }
 
     public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false) =>
         _sources.GetValueOrDefault(symbolId);
@@ -1306,6 +1360,42 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
     public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(
         string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated) =>
         symbolIds.Where(_spans.ContainsKey).ToDictionary(id => id, id => _spans[id], StringComparer.Ordinal);
+
+    public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
+        bool includeGenerated, CancellationToken cancellationToken = default)
+    {
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        PartsRequests.Add(ids);
+        if (ids.Any(ThrowOnParts.Contains))
+            throw new InvalidOperationException("materialized a later candidate");
+        var result = new Dictionary<string, List<DeclarationPart>>(StringComparer.Ordinal);
+        foreach (var symbolId in ids)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_symbols.ContainsKey(symbolId) || (!includeGenerated && GeneratedOnly.Contains(symbolId)))
+                continue;
+            if (_parts.TryGetValue(symbolId, out var parts))
+                result[symbolId] = [.. parts];
+        }
+        return result;
+    }
+
+    public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
+        IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default)
+    {
+        var ids = documentVersionIds.Distinct(StringComparer.Ordinal).ToList();
+        DocumentRequests.Add(ids);
+        if (ids.Any(ThrowOnDocumentVersions.Contains))
+            throw new InvalidOperationException("materialized a later document");
+        var result = new Dictionary<string, DeclarationDocument>(StringComparer.Ordinal);
+        foreach (var versionId in ids)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_documents.TryGetValue(versionId, out var document))
+                result[versionId] = document;
+        }
+        return result;
+    }
 
     public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated) => null;
 

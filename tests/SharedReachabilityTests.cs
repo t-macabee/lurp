@@ -37,7 +37,13 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         return declarations;
     }
 
-    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Build();
+    private static List<CapsuleItem> Build(IContextTierBuilder builder) => builder.Context.MaterializeCandidates(builder.Context.ListEligibleCandidates(builder));
+
+    private static List<CapsuleItem> BuildCallers(ContextTierContext context, int minDepth, int maxDepth) =>
+        context.MaterializeCandidates(context.ListEligibleCandidates(context.Upstream.BuildCallers(minDepth, maxDepth)));
+
+    private static List<CapsuleItem> BuildTests(ContextTierContext context) =>
+        context.MaterializeCandidates(context.ListEligibleCandidates(context.Upstream.BuildTests()));
 
     private static ContextTierContext Ctx(IEdgeStore edges, IDeclarationStore declarations, string anchorId, int maxHops = 5) =>
         new(edges, declarations, "snap", SymbolId.Parse(anchorId), maxHops, false);
@@ -691,7 +697,7 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
 
         var frameworkContext = Ctx(new FakeCapsuleEdgeStore(framework), frameworkDecls, impl, 5);
         Assert.Equal(1, frameworkContext.Upstream.Coverage[contract]);
-        var frameworkCallers = frameworkContext.Upstream.BuildCallers(1, 5);
+        var frameworkCallers = BuildCallers(frameworkContext, 1, 5);
         Assert.DoesNotContain(frameworkCallers, item => item.SymbolId == contract);
         Assert.Contains(frameworkCallers, item => item.SymbolId == route);
 
@@ -700,9 +706,9 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         var frameworkWithTestsDecls = Decls(impl, contract, handle, ping, action, testNear, testFar);
         var frameworkWithTests = new FakeCapsuleEdgeStore(
             [.. framework, E(contract, testNear, nameof(EdgeKind.TestedBy)), E(action, testFar, nameof(EdgeKind.TestedBy))]);
+        var frameworkWithTestsContext = Ctx(frameworkWithTests, frameworkWithTestsDecls, impl, 5);
         Assert.Equal([testNear, testFar],
-            Ctx(frameworkWithTests, frameworkWithTestsDecls, impl, 5).Upstream.BuildTests()
-                .Select(item => item.SymbolId).ToArray());
+            BuildTests(frameworkWithTestsContext).Select(item => item.SymbolId).ToArray());
 
         var outer = Id("T:Ns.Outer");
         var run = Id("M:Ns.Outer.Run");
@@ -766,7 +772,7 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         Assert.Equal(1, exclusionContext.Upstream.Coverage[innerWork]);
         Assert.Equal(2, exclusionContext.Upstream.Coverage[outsideCaller]);
         Assert.Equal([directCaller, outsideCaller],
-            exclusionContext.Upstream.BuildCallers(1, 3).Select(item => item.SymbolId).ToArray());
+            BuildCallers(exclusionContext, 1, 3).Select(item => item.SymbolId).ToArray());
         var exclusionImpact = new ImpactReachability(exclusionEdges, "snap", exclusionDecls)
             .Trace(outer, ImpactDirection.Upstream, 3, ContextUpstreamProjection.TierKinds);
         Assert.Contains(exclusionImpact.Symbols, s => s.SymbolId == innerWork);
@@ -777,7 +783,7 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         ]);
         var missingContext = Ctx(missingEdges, Decls(a, b), a, 3);
         Assert.Equal(2, missingContext.Upstream.Coverage[missing]);
-        var missingCallers = missingContext.Upstream.BuildCallers(1, 3);
+        var missingCallers = BuildCallers(missingContext, 1, 3);
         Assert.Equal([b], missingCallers.Select(item => item.SymbolId).ToArray());
         var missingImpact = new ImpactReachability(missingEdges, "snap", Decls(a, b))
             .Trace(a, ImpactDirection.Upstream, 3, ContextUpstreamProjection.TierKinds);

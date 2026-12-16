@@ -4,11 +4,9 @@ namespace Lurp.Workspace;
 
 internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore declarationStore, string snapshotId, SymbolId symbolId, int maxHops, bool includeGenerated, ProjectFacts? projectFacts = null, CancellationToken cancellationToken = default)
 {
-    private readonly Dictionary<(string SymbolId, bool IncludeGenerated), DeclarationLocation?> _locationCache = [];
-    private readonly Dictionary<string, IndexedSymbolInfo?> _symbols = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, JsonElement?> _metadata = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessors = new(StringComparer.Ordinal);
     private bool? _hasUnmodeledRegistrations;
+
+    internal DeclarationRequestCache Cache { get; } = new(declarationStore, snapshotId, includeGenerated);
 
     internal IEdgeStore EdgeStore { get; } = edgeStore;
     internal IDeclarationStore DeclarationStore { get; } = declarationStore;
@@ -19,51 +17,272 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     internal CancellationToken CancellationToken { get; } = cancellationToken;
     internal ProjectFacts? ProjectFacts { get; } = projectFacts;
 
-    /// <summary>
-    ///     The spans of the anchor source that an assembled capsule delivers, read before the
-    ///     budget pass. Null on a standalone tier page, which carries no anchor source.
-    /// </summary>
-    internal IReadOnlyList<DeclarationSourceSpan>? AnchorSourceSpans { get; init; }
+    internal IReadOnlyList<DeclarationSourceSpan>? AnchorSourceSpans { get; set; }
 
-    // Tier builders call this at each loop that reads the store, so a cancelled
-    // request stops inside the assembly. The context is per request and never
-    // shared, so holding the token here is safe.
     internal void ThrowIfCancellationRequested() => CancellationToken.ThrowIfCancellationRequested();
 
-    // Member-level facts (Calls, Constructs, MayDispatchTo, TestedBy) are
-    // persisted on member symbol IDs; a type anchor carries none of them. Tier
-    // builders therefore query an effective scope: the anchor id plus, for a
-    // type anchor, its directly declared members, or for a property or event
-    // anchor, its accessors. Each id is queried independently and results
-    // keep the originating edge's kind and provenance, so no type-level edges
-    // are synthesized and member multiplicity is preserved.
     internal IReadOnlyList<string> EffectiveSymbolIds => field ??= ComputeEffectiveSymbolIds();
 
     internal ContextUpstreamProjection Upstream => field ??= new ContextUpstreamProjection(this);
 
     internal TraversalGraph TraversalGraph => field ??= new TraversalGraph(this);
 
+    internal void PrefetchSymbols(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        Cache.PrepareSymbols(ids, CancellationToken);
+    }
+
+    internal void PrefetchAccessors(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        Cache.PrepareAccessors(ids, CancellationToken);
+    }
+
+    internal void PrefetchParts(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        Cache.PrepareParts(ids, CancellationToken);
+    }
+
+    internal void PrefetchDocuments(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        Cache.PrepareDocuments(ids, CancellationToken);
+    }
+
+    internal void PrefetchDeclarationFacts(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        Cache.PrepareDeclarationFacts(ids, CancellationToken);
+    }
+
     internal IndexedSymbolInfo? GetSymbolInfo(string id)
     {
         ThrowIfCancellationRequested();
-        if (!_symbols.TryGetValue(id, out var info))
-            _symbols[id] = info = DeclarationStore.GetSymbolInfo(id, SnapshotId);
-        return info;
+        return Cache.GetSymbolInfo(id, CancellationToken);
     }
 
     internal JsonElement? GetSymbolMetadata(string id)
     {
-        if (!_metadata.TryGetValue(id, out var metadata))
-            _metadata[id] = metadata = SymbolMetadata.Parse(GetSymbolInfo(id)?.MetadataJson, id);
-        return metadata;
+        ThrowIfCancellationRequested();
+        return Cache.GetMetadata(id, CancellationToken);
     }
 
     internal List<(string SymbolId, string AccessorKind)> GetAccessors(string id)
     {
         ThrowIfCancellationRequested();
-        if (!_accessors.TryGetValue(id, out var accessors))
-            _accessors[id] = accessors = DeclarationStore.GetAccessorsForSymbol(SnapshotId, id);
-        return accessors;
+        return Cache.GetAccessors(id, CancellationToken);
+    }
+
+    internal Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        var distinct = ids.Distinct(StringComparer.Ordinal).ToList();
+        Cache.PrepareAccessors(distinct, CancellationToken);
+        return distinct.ToDictionary(id => id, id => Cache.GetAccessors(id, CancellationToken), StringComparer.Ordinal);
+    }
+
+    internal Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(IEnumerable<string> ids)
+    {
+        ThrowIfCancellationRequested();
+        return Cache.GetSourceSpans(ids, CancellationToken);
+    }
+
+    internal string? GetDeclarationSource(string id)
+    {
+        ThrowIfCancellationRequested();
+        return Cache.GetSource(id, CancellationToken);
+    }
+
+    internal List<DeclarationLocation> GetDeclarationLocations(string id)
+    {
+        ThrowIfCancellationRequested();
+        return Cache.GetLocations(id, CancellationToken);
+    }
+
+    internal List<ContextTierCandidate> ListEligibleCandidates(IContextTierBuilder builder) =>
+        ListEligibleCandidates(builder.EnumerateCandidates());
+
+    internal List<ContextTierCandidate> ListEligibleCandidates(IEnumerable<ContextTierCandidate> candidates)
+    {
+        ThrowIfCancellationRequested();
+        var raw = candidates.ToList();
+        ThrowIfCancellationRequested();
+        return FilterEligible(raw);
+    }
+
+    internal IEnumerable<ContextTierCandidate> EnumerateEligibleCandidates(IContextTierBuilder builder, int chunkSize)
+    {
+        using var enumerator = builder.EnumerateCandidates().GetEnumerator();
+        var buffer = new List<ContextTierCandidate>(chunkSize);
+        var exhausted = false;
+        while (!exhausted)
+        {
+            ThrowIfCancellationRequested();
+            buffer.Clear();
+            while (buffer.Count < chunkSize)
+            {
+                ThrowIfCancellationRequested();
+                if (!enumerator.MoveNext())
+                {
+                    exhausted = true;
+                    break;
+                }
+                buffer.Add(enumerator.Current);
+            }
+            if (buffer.Count == 0)
+                yield break;
+            var eligible = FilterEligible(buffer);
+            foreach (var candidate in eligible)
+            {
+                ThrowIfCancellationRequested();
+                yield return candidate;
+            }
+        }
+    }
+
+    internal bool HasEligibleCandidate(IContextTierBuilder builder)
+    {
+        ThrowIfCancellationRequested();
+        using var enumerator = builder.EnumerateCandidates().GetEnumerator();
+        var chunkSize = 1;
+        while (true)
+        {
+            ThrowIfCancellationRequested();
+            var buffer = new List<ContextTierCandidate>(chunkSize);
+            var exhausted = false;
+            while (buffer.Count < chunkSize)
+            {
+                ThrowIfCancellationRequested();
+                if (!enumerator.MoveNext())
+                {
+                    exhausted = true;
+                    break;
+                }
+                buffer.Add(enumerator.Current);
+            }
+            if (buffer.Count == 0)
+                return false;
+            if (FilterEligible(buffer).Count > 0)
+                return true;
+            if (exhausted)
+                return false;
+            chunkSize = Math.Min(chunkSize * 2, 64);
+        }
+    }
+
+    internal List<CapsuleItem> MaterializeCandidates(IReadOnlyList<ContextTierCandidate> candidates)
+    {
+        ThrowIfCancellationRequested();
+        if (candidates.Count == 0)
+            return [];
+        PrefetchSymbols(candidates.Select(static candidate => candidate.SymbolId));
+        PrefetchCandidateFacts(candidates);
+        var items = new List<CapsuleItem>(candidates.Count);
+        foreach (var candidate in candidates)
+        {
+            ThrowIfCancellationRequested();
+            if (MaterializeCandidate(candidate) is { } item)
+                items.Add(item);
+        }
+        return items;
+    }
+
+    private void PrefetchCandidateFacts(IReadOnlyList<ContextTierCandidate> candidates)
+    {
+        var ids = candidates
+            .Select(static candidate => candidate.SymbolId)
+            .Where(id => Cache.GetLoadedSymbolInfo(id) != null)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return;
+        Cache.PrepareParts(ids, CancellationToken);
+        var versions = new List<string>();
+        foreach (var id in ids)
+            foreach (var part in Cache.GetParts(id, CancellationToken))
+                versions.Add(part.DocumentVersionId);
+        if (versions.Count > 0)
+            Cache.PrepareDocuments(versions, CancellationToken);
+    }
+
+    private List<ContextTierCandidate> FilterEligible(List<ContextTierCandidate> raw)
+    {
+        if (raw.Count == 0)
+            return [];
+        ThrowIfCancellationRequested();
+        var ids = raw.Select(static candidate => candidate.SymbolId).Distinct(StringComparer.Ordinal).ToList();
+        PrefetchSymbols(ids);
+        var generatedOnly = IncludeGenerated
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : TraversalGraph.GetGeneratedOnlySymbols(ids, CancellationToken);
+        var eligible = new List<ContextTierCandidate>(raw.Count);
+        foreach (var candidate in raw)
+        {
+            ThrowIfCancellationRequested();
+            var info = Cache.GetLoadedSymbolInfo(candidate.SymbolId);
+            if (info == null)
+            {
+                if (candidate.SymbolId.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal) ||
+                    candidate.ExternalContract && ExternalContractInfo(candidate.SymbolId) != null)
+                    eligible.Add(candidate);
+                continue;
+            }
+            if (generatedOnly.Contains(candidate.SymbolId))
+                continue;
+            eligible.Add(candidate);
+        }
+        return eligible;
+    }
+
+    private CapsuleItem? MaterializeCandidate(ContextTierCandidate candidate)
+    {
+        var info = Cache.GetLoadedSymbolInfo(candidate.SymbolId);
+        if (info == null)
+        {
+            if (candidate.SymbolId.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal))
+                return new CapsuleItem(candidate.SymbolId, "Route", candidate.SymbolId, candidate.Provenance,
+                    candidate.EdgeKind, inclusionReason: candidate.InclusionReason,
+                    relationship: candidate.Relationship, direct: candidate.Direct);
+            if (candidate.ExternalContract && ExternalContractInfo(candidate.SymbolId) is { } external)
+                return new CapsuleItem(candidate.SymbolId, external.Kind, external.FullyQualifiedName,
+                    candidate.Provenance, candidate.EdgeKind, inclusionReason: candidate.InclusionReason,
+                    relationship: candidate.Relationship, direct: candidate.Direct);
+            return null;
+        }
+
+        var source = Cache.GetSource(candidate.SymbolId, CancellationToken);
+        var location = Cache.GetLocations(candidate.SymbolId, CancellationToken).FirstOrDefault();
+        return new CapsuleItem(candidate.SymbolId, info.Kind.ToString(), info.FullyQualifiedName ?? candidate.SymbolId,
+            candidate.Provenance, candidate.EdgeKind, source, location, candidate.InclusionReason,
+            candidate.Relationship, candidate.Direct);
+    }
+
+    private static (string Kind, string FullyQualifiedName)? ExternalContractInfo(string symbolId)
+    {
+        var parsed = SymbolId.Parse(symbolId);
+        var kind = ExternalSymbolKind(parsed.DocCommentId);
+        if (kind == null)
+            return null;
+        var fqn = parsed.DocCommentId[(parsed.DocCommentId.IndexOf(':') + 1)..];
+        return (kind, fqn);
+    }
+
+    private static string? ExternalSymbolKind(string docCommentId)
+    {
+        if (docCommentId.Length < 2 || docCommentId[1] != ':')
+            return null;
+        return docCommentId[0] switch
+        {
+            'T' => nameof(IndexedSymbolKind.Type),
+            'M' => nameof(IndexedSymbolKind.Method),
+            'P' => nameof(IndexedSymbolKind.Property),
+            'F' => nameof(IndexedSymbolKind.Field),
+            'E' => nameof(IndexedSymbolKind.Event),
+            'N' => nameof(IndexedSymbolKind.Namespace),
+            _ => null
+        };
     }
 
     internal static EdgeSite? BestSite(EdgeRecord edge)
@@ -123,7 +342,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         return comparison;
     }
 
-
     internal List<EdgeRecord> GetDispatchSourceEdges(string symbolId)
     {
         return [.. TraversalGraph.ReadIncoming(symbolId, [nameof(EdgeKind.MayDispatchTo)], CancellationToken)
@@ -147,10 +365,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         if (_hasUnmodeledRegistrations.HasValue)
             return _hasUnmodeledRegistrations.Value;
 
-        // Registration is a type-level fact, so a member anchor must also
-        // consider its declaring type; otherwise an unmodeled registration on
-        // the type lets a member anchor's tier report "empty" (the exact false
-        // negative this method exists to prevent).
         var effective = EffectiveSymbolIds;
         var declaring = TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Declares)], CancellationToken);
         var scope = effective
@@ -194,50 +408,4 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
 
     private List<string> ComputeEffectiveSymbolIds() =>
         SeedResolver.ResolveSeeds(TraversalGraph, SymbolId.Value, ImpactDirection.Upstream, null, CancellationToken).ToList();
-
-    internal CapsuleItem? BuildCapsuleItem(string symbolId, string edgeKind, string provenance, string? inclusionReason = null,
-        string? relationship = null, bool? direct = null)
-    {
-        ThrowIfCancellationRequested();
-        var info = GetSymbolInfo(symbolId);
-        if (info == null)
-            return symbolId.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal)
-                ? new CapsuleItem(symbolId, "Route", symbolId, provenance, edgeKind,
-                    inclusionReason: inclusionReason, relationship: relationship, direct: direct)
-                : null;
-
-        var source = DeclarationStore.GetSymbolSource(symbolId, SnapshotId, ViewKind.Declaration, IncludeGenerated);
-
-        if (!IncludeGenerated && source == null)
-        {
-            var hasGeneratedOnly = DeclarationStore.GetSymbolSource(symbolId, SnapshotId, ViewKind.Declaration, true) != null;
-            if (hasGeneratedOnly)
-                return null;
-        }
-
-        var location = GetDeclarationLocation(symbolId);
-        return new CapsuleItem(symbolId, info.Kind.ToString(),
-            info.FullyQualifiedName ?? symbolId,
-            provenance,
-            edgeKind,
-            source,
-            location,
-            inclusionReason,
-            relationship,
-            direct);
-    }
-
-    private DeclarationLocation? GetDeclarationLocation(string symbolId)
-    {
-        // The same symbol recurs across tiers (direct callers, second-degree
-        // context, registered implementations, change sites); memoize per
-        // symbol so the declaration-location lookup is not repeated per item.
-        var key = (symbolId, IncludeGenerated);
-        if (_locationCache.TryGetValue(key, out var location))
-            return location;
-
-        location = DeclarationStore.GetDeclarationLocations(symbolId, SnapshotId, IncludeGenerated).FirstOrDefault();
-        _locationCache[key] = location;
-        return location;
-    }
 }

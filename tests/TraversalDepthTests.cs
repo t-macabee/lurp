@@ -31,7 +31,7 @@ public sealed class TraversalDepthTests : IntegrationTestBase
         return declarations;
     }
 
-    private static List<CapsuleItem> BuildTier(IContextTierBuilder builder) => builder.Build();
+    private static List<CapsuleItem> BuildTier(IContextTierBuilder builder) => builder.Context.MaterializeCandidates(builder.Context.ListEligibleCandidates(builder));
 
     private static ContextTierContext TierContext(IEdgeStore edges, IDeclarationStore declarations, string anchorId,
         int maxHops, CancellationToken cancellationToken = default) =>

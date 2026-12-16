@@ -18,6 +18,8 @@ internal interface IContextTierBuilder
     /// </summary>
     TierBindingScope BindingScope { get; }
 
+    ContextTierContext Context { get; }
+
     string? EmptyReason => null;
-    List<CapsuleItem> Build();
+    IEnumerable<ContextTierCandidate> EnumerateCandidates();
 }

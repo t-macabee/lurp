@@ -13,9 +13,10 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
     string? IContextTierBuilder.EmptyReason =>
         context.HasUnmodeledRegistrations() ? "unmodeled_construct" : null;
 
-    List<CapsuleItem> IContextTierBuilder.Build()
+    ContextTierContext IContextTierBuilder.Context => context;
+
+    IEnumerable<ContextTierCandidate> IContextTierBuilder.EnumerateCandidates()
     {
-        var results = new List<CapsuleItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         var incomingKinds = new HashSet<string>
@@ -30,13 +31,6 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
             nameof(EdgeKind.Registers)
         };
 
-        // DI registration is a type-level fact: `AddHostedService<TPublisher>()`
-        // registers the type, never the member the capsule is anchored on. A
-        // member anchor must therefore also consult its declaring type, or the
-        // registration that put the anchor on the runtime path is invisible in
-        // the tier named after it (it would surface only as an uncertainty).
-        // The type-anchor direction is already covered: EffectiveSymbolIds
-        // expands a type anchor to its declared members.
         var scopeIds = RegistrationScopeIds();
         var incomingBySymbol = context.TraversalGraph.ReadIncoming(scopeIds, incomingKinds, context.CancellationToken);
         var outgoingBySymbol = context.TraversalGraph.ReadOutgoing(scopeIds, outgoingKinds, context.CancellationToken);
@@ -47,7 +41,15 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (dispatchSources.Count > 0)
+        {
             context.TraversalGraph.PrepareDeclaringTypes(dispatchSources, context.CancellationToken);
+            var ownerTypes = dispatchSources
+                .SelectMany(id => context.TraversalGraph.GetDeclaringTypeIds(id, context.CancellationToken))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (ownerTypes.Count > 0)
+                context.PrefetchSymbols(ownerTypes);
+        }
 
         foreach (var symbolId in scopeIds)
         {
@@ -59,13 +61,13 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
             incomingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: true));
             foreach (var edge in incomingEdges)
             {
+                context.ThrowIfCancellationRequested();
                 var sourceId = edge.SourceSymbolId;
                 if (!seen.Add(sourceId))
                     continue;
 
-                var item = context.BuildCapsuleItem(sourceId, edge.Kind, edge.Provenance,
+                yield return new ContextTierCandidate(sourceId, edge.Kind, edge.Provenance,
                     "Persisted runtime dispatch or registration source for the anchor.");
-                if (item != null) results.Add(item);
             }
 
             var outgoingEdges = outgoingBySymbol.GetValueOrDefault(symbolId, [])
@@ -74,17 +76,15 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
             outgoingEdges.Sort(static (left, right) => ContextTierContext.CompareEdgesByNeighbor(left, right, neighborIsSource: false));
             foreach (var edge in outgoingEdges)
             {
+                context.ThrowIfCancellationRequested();
                 var targetId = edge.TargetSymbolId;
                 if (!seen.Add(targetId))
                     continue;
 
-                var item = context.BuildCapsuleItem(targetId, edge.Kind, edge.Provenance,
+                yield return new ContextTierCandidate(targetId, edge.Kind, edge.Provenance,
                     "Persisted runtime dispatch, handler, or registration target of the anchor.");
-                if (item != null) results.Add(item);
             }
         }
-
-        return results;
     }
 
     private List<string> RegistrationScopeIds()

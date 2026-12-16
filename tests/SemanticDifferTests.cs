@@ -1511,8 +1511,21 @@ public sealed class SemanticDifferTests : IDisposable
         public IndexedSymbolInfo? GetSymbolInfo(string symbolId, string snapshotId) =>
             inner.GetSymbolInfo(symbolId, snapshotId);
 
-        public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
-            inner.GetAccessorsForSymbol(snapshotId, associatedSymbolId);
+        public Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds,
+            CancellationToken cancellationToken = default) =>
+            inner.GetSymbolInfos(snapshotId, symbolIds, cancellationToken);
+
+        public Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(string snapshotId,
+            IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default) =>
+            inner.GetAccessorsBySymbol(snapshotId, associatedSymbolIds, cancellationToken);
+
+        public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+
+        public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
+            IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
 
         public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
             inner.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
@@ -1581,8 +1594,21 @@ public sealed class SemanticDifferTests : IDisposable
             return inner.GetSymbolInfo(symbolId, snapshotId);
         }
 
-        public List<(string SymbolId, string AccessorKind)> GetAccessorsForSymbol(string snapshotId, string associatedSymbolId) =>
-            inner.GetAccessorsForSymbol(snapshotId, associatedSymbolId);
+        public Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds,
+            CancellationToken cancellationToken = default) =>
+            inner.GetSymbolInfos(snapshotId, symbolIds, cancellationToken);
+
+        public Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(string snapshotId,
+            IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default) =>
+            inner.GetAccessorsBySymbol(snapshotId, associatedSymbolIds, cancellationToken);
+
+        public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
+            bool includeGenerated, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+
+        public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
+            IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
 
         public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
         {
