@@ -528,6 +528,24 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 DROP TABLE IF EXISTS snapshot_build_inputs;
                 DROP TABLE snapshot_excluded_symbols;
                 DROP TABLE workspace_annotations;
+                DROP INDEX idx_snapshot_symbols_symbol;
+                DROP INDEX idx_snapshot_documents_version;
+                DROP INDEX idx_projects_snapshot;
+                DROP INDEX idx_project_references_project;
+                DROP INDEX idx_diagnostics_snapshot_project;
+                DROP INDEX idx_edges_target_kind_source;
+                CREATE TABLE symbol_target_frameworks (
+                    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+                    symbol_id TEXT NOT NULL,
+                    tfm TEXT NOT NULL,
+                    PRIMARY KEY (snapshot_id, symbol_id, tfm)
+                );
+                CREATE INDEX idx_symbol_tfm_snapshot_tfm ON symbol_target_frameworks(snapshot_id, tfm);
+                CREATE INDEX idx_snapshot_timings_step_name ON snapshot_timings(step_name);
+                CREATE INDEX idx_snapshot_graph_nodes_node_id ON snapshot_graph_nodes(node_id);
+                CREATE INDEX idx_diagnostics_project ON diagnostics(project_name);
+                CREATE INDEX idx_annotations_symbol_id ON annotations(symbol_id);
+                CREATE INDEX idx_edges_snapshot_target ON edges(snapshot_id, target_symbol_id);
                 ALTER TABLE snapshots DROP COLUMN analyzers_skipped;
                 ALTER TABLE snapshots DROP COLUMN configuration_hash;
                 ALTER TABLE projects DROP COLUMN excluded_documents_fingerprint;

@@ -316,9 +316,9 @@ test tiers: a generated caller cannot bridge to a handwritten one, and
 generated seeds, accessor bridges, dispatch markers and witness types do
 not count. A symbol with both generated and handwritten declarations stays,
 as do unknown external and route nodes. Structural ownership, the other
-tiers' own policies and the raw uncertainty neighborhood keep their
-existing reads, and `BuildCapsuleItem` stays as the final guard for those
-tiers; `direct_callees` uses the same visible edges as the walk.
+tiers' own policies and the scoped uncertainty evidence keep their own
+visibility rules, and candidate materialization stays as the final guard for
+those tiers; `direct_callees` uses the same visible edges as the walk.
 
 | Intent | Tier priority order (highest to lowest) |
 |---|---|

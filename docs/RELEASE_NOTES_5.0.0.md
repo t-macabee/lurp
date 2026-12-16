@@ -675,7 +675,7 @@ classification, and the timing rows keep copy work in `stale_data_removal`,
 pruning and scope in `change_scope`, collapse and classification in
 `orphan_edge_cleanup`, and extraction and replacement writes in `re_extraction`.
 
-### Cleanup, storage and upgrade move the database to schema 60
+### Cleanup, storage, grouped reads and upgrade move the database to schema 60
 
 Snapshot cleanup now deletes each victim's local rows first and runs one shared
 global sweep per nonempty batch before commit. The sweep removes unlinked
@@ -699,7 +699,37 @@ index. Project and reference loads keep their prior insertion order. The
 extractor also stops deriving the per-declaration target framework, because a
 union snapshot cannot tell whether a conditional member compiled in one or
 both frameworks; project target frameworks and all other retained facts stay.
-The wire contract and output schema do not change.
+
+Capsule and impact reads now batch and cache their storage work without
+changing order or counts. Incoming and outgoing edge reads fetch one grouped
+keyset block of at most 256 relations with lookahead, filtering kinds in SQL,
+instead of loading every stored relation for each parent; the public page
+order, cursors, totals, provenance, sites and truncation stay the same. One
+request graph owns those raw edge reads and shares them across the capsule
+tiers, impact and uncertainty detection. Kind-restricted views reuse the same
+cache, and support evidence requests its own needed kinds rather than using
+the expansion kinds. Declaration information, accessors, source parts and
+document contents are requested in batches by symbol and version, and source
+content is loaded only for the requested page window or capsule costing block.
+Tiers enumerate eligible candidates lazily: a standalone page computes the
+exact eligible total and then loads only its offset and limit window, while a
+capsule stops at the first candidate block that does not fit. Exact totals,
+reasons, order and byte limits are unchanged.
+
+Uncertainty detection now reads one scoped evidence projection for the emitted
+capsule roots and the raw incident anchor neighbors needed for generated
+classification, instead of expanding every anchor neighbor and reading each
+incident list. Warnings and verification suggestions keep their existing
+scope and order, including after a budget cut recomputes them from the
+surviving roots. Impact pages after the first count distinct first-hop triples
+without rebuilding group objects or complete paths; the first page still
+builds its groups and later pages keep the same total, window paths,
+sites, truncation flag and cursor. Annotation pages now apply raw cursor
+bounds in both the extractor and workspace branches while keeping the public
+ID order, filters and fingerprints. Outline pages compute the declaration
+ranking once per page in a materialized common table expression instead of
+twice, with the same total, items and next cursor. The wire contract and
+output schema do not change.
 
 Back up `index.db` and leave free disk space for the rebuilt indexes and
 write-ahead log before the upgrade. A writable open upgrades a schema 59
