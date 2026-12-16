@@ -659,12 +659,13 @@ public sealed class PruneBatchTests : IDisposable
             InsertInProgress(store, "a", workspaceId, baseTime.AddMinutes(1));
         }
 
+        var linkedSnapshot = reverseInsertion ? "a" : "b";
         ExecuteSql("""
             INSERT INTO symbols (symbol_id, doc_comment_id, assembly_identity, kind)
             VALUES ('z', '', 'asm', 'Type');
             INSERT INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json)
-            VALUES ('b', 'z', 'z', 'z', NULL);
-            """);
+            VALUES (@snapshotId, 'z', 'z', 'z', NULL);
+            """, ("@snapshotId", linkedSnapshot));
         Assert.Empty(ForeignKeyViolations());
 
         var statements = TraceOperation(store, store.DeleteIncompleteSnapshots);

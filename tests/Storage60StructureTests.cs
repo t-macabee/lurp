@@ -152,25 +152,33 @@ public sealed class Storage60StructureTests : IntegrationTestBase
         Assert.NotEqual(fullSnapshot, incrementalSnapshot);
 
         store.DeleteSnapshotData(fullSnapshot);
+        Assert.Null(store.LoadSnapshot(fullSnapshot));
 
         var latest = store.LoadLatestSnapshot() ?? throw new InvalidOperationException("No snapshot after incremental index.");
         const string stagingId = "staging-promotion";
         store.SaveSnapshot(MakeSnapshot(stagingId, latest.WorkspaceId, latest.GitRoot, latest.SolutionPath, DateTime.UtcNow.AddHours(1)));
         store.PromoteAndCompleteIndex(stagingId, incrementalSnapshot, CancellationToken.None);
+        Assert.Null(store.LoadSnapshot(stagingId));
+        Assert.NotNull(store.LoadSnapshot(incrementalSnapshot));
+        Assert.Equal(SnapshotStatusValues.Complete, store.GetSnapshotStatus(incrementalSnapshot, latest.WorkspaceId));
 
         var incomplete = MakeSnapshot("incomplete-probe", latest.WorkspaceId, latest.GitRoot, latest.SolutionPath, DateTime.UtcNow.AddHours(2));
         store.SaveSnapshot(incomplete);
         store.DeleteIncompleteSnapshots();
+        Assert.Null(store.LoadSnapshot("incomplete-probe"));
 
         var pruneOld = MakeSnapshot("prune-old", latest.WorkspaceId, latest.GitRoot, latest.SolutionPath, DateTime.UtcNow.AddDays(-1));
         store.SaveSnapshot(pruneOld);
         store.MarkSnapshotComplete(pruneOld.SnapshotId);
         store.PruneOldSnapshots(1);
+        Assert.Null(store.LoadSnapshot("prune-old"));
+        Assert.NotNull(store.LoadSnapshot(incrementalSnapshot));
 
         var statements = trace.Statements.ToList();
         Assert.DoesNotContain(statements, sql => RetiredTerms.Any(term => sql.Contains(term, StringComparison.Ordinal)));
         Assert.Contains(statements, sql => sql.Contains("snapshot_symbols", StringComparison.Ordinal));
         Assert.Contains(statements, sql => sql.Contains("snapshot_graph_nodes", StringComparison.Ordinal));
+        Assert.Contains(statements, sql => sql.StartsWith("DELETE FROM snapshots", StringComparison.Ordinal));
 
         trace.Clear();
         using (var command = connection.CreateCommand())
