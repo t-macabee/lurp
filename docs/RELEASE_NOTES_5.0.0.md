@@ -1,8 +1,8 @@
 # Lurp 5.0.0 (draft)
 
-5.0.0 corrects capsule assembly, MCP and storage behavior, and extraction.
-The database schema (59), the CLI/MCP contract (11) and the output schema
-(9) do not change.
+5.0.0 corrects capsule assembly, MCP, cleanup and storage behavior, and
+extraction. The database schema moves from v59 to v60; the CLI/MCP contract
+(11) and the output schema (9) do not change.
 
 Capsules now record `second_degree_context` as `depth_bounded` below a hop
 limit of two, list the nested siblings of a nested type in
@@ -51,7 +51,23 @@ re-extracts once and the corrected rows appear on the new snapshot.
 
 ## Upgrade
 
-Install 5.0.0. The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot identity: the next index run of an existing workspace rebuilds one new snapshot. An existing 1.16.0 snapshot stays readable under schema 59, and a persistent pin stays on it until you advance or clear the pin. Corrected rows appear only on the new snapshot. No manual migration or deletion of an index is needed.
+Back up `index.db` and make sure there is free disk space for the rebuilt
+indexes and write-ahead log before upgrading. Install 5.0.0. Opening a schema
+59 database through `--mode=index`, `--mode=pin-snapshot` or MCP
+`lurp_index` upgrades it in place to schema 60 in one atomic transaction. All
+retained rows and historical `database_schema_version` values are preserved.
+A lock, interruption or disk error rolls the pending migration back, and the
+whole upgrade can be retried. Read commands never migrate, and older Lurp
+builds refuse a schema 60 database, so update every reader before running a
+writable upgrade.
+
+The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot
+identity: the next index run of an existing workspace rebuilds one new
+snapshot. This extractor rebuild is separate from the schema upgrade and
+triggers no re-extraction by itself. An existing 1.16.0 snapshot stays
+readable in the upgraded database, and a persistent pin stays on it until you
+advance or clear the pin. Corrected rows appear only on the new snapshot. No
+manual migration or deletion of an index is needed.
 
 ## Changes
 
@@ -105,7 +121,7 @@ generated evidence the same way in both directions, and a generated-only
 anchor then does not resolve. Omitting the flag, or passing `null` or `false`
 over MCP, keeps the old inclusive result and cursor sequence; an excluded
 cursor carries the setting in its fingerprint and is rejected under the other
-setting. Receiver bounds stay relation-level, as schema 59 stores them per relation.
+setting. Receiver bounds stay relation-level, as the database stores them per relation.
 Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.
@@ -600,9 +616,9 @@ returns that value as both `structuredContent` and the `content[0].text`
 string. The two wire copies are byte for byte the same payload as before,
 including the capsule's omitted null fields, the explicit envelope nulls and
 the nested `detail` and diff `detail` objects. Error results, `isError`,
-output schemas and all tool parameters do not change. The database schema,
-the CLI/MCP contract and the output schema stay at v59, v11 and v9. No index
-run is needed.
+output schemas and all tool parameters do not change. The CLI/MCP contract and
+the output schema stay at v11 and v9; the database schema moves to v60 in this
+release's storage upgrade below. No re-extraction is needed.
 
 ### Read tools accept an optional whole-payload byte ceiling
 
@@ -619,9 +635,9 @@ reply is sized before the pin advances.
 `lurp_status` keeps its existing `max_bytes` meaning (a manifest-trimming
 target with a 40,000 default), and the write tools take no `max_bytes`.
 Existing page caps and trimming run first, so a byte-trimmed page is charged
-at its final size. The CLI is unchanged. No index run is needed, and the
-database schema, the CLI/MCP contract and the output schema stay at v59, v11
-and v9.
+at its final size. The CLI is unchanged. No re-extraction is needed, and the
+CLI/MCP contract and the output schema stay at v11 and v9; the database schema
+moves to v60 in this release's storage upgrade below.
 
 ### Incremental invalidation follows every evidence file of an edge
 
@@ -635,8 +651,9 @@ The reverse-edge wave now reads the projected source path and every
 `edge_sites` path of each matching edge, across all provenance grades, in the
 same batched indexed query. The null path signal, rows with no site and the
 declaration and containing-type fallbacks are unchanged. The evidence ladder,
-the database schema, the extractor version and the CLI/MCP contract do not
-change. No index run is needed. The wave query keeps one `UNION` for distinct
+the extractor version and the CLI/MCP contract do not change; no
+re-extraction is needed. The database schema moves to v60 in this release's
+storage upgrade below. The wave query keeps one `UNION` for distinct
 source/path pairs and removes the two branch-level `DISTINCT` modifiers, so
 SQLite performs no extra temp B-tree distinct work while returning the same
 rows and keeping the indexed target and site lookups.
@@ -648,7 +665,7 @@ and then deleted the stale rows, wrote replacement edges project by project, and
 removed orphan edges after the write. A removed symbol could therefore still
 have its edges and sites inserted and deleted in the same run. The writer now
 extracts affected projects first, then copies only surviving declarations,
-symbols, target frameworks, edges, diagnostics, annotations, binding-incompleteness
+symbols, edges, diagnostics, annotations, binding-incompleteness
 rows, full-text rows and edge sites in one transaction. It prunes symbols whose
 last declaration link disappeared, asks the shared edge filter for one decision
 over replacement relations and carried relations with pruned endpoints, and
@@ -657,6 +674,42 @@ and incremental writers share the same collapse, boundary membership and orphan
 classification, and the timing rows keep copy work in `stale_data_removal`,
 pruning and scope in `change_scope`, collapse and classification in
 `orphan_edge_cleanup`, and extraction and replacement writes in `re_extraction`.
+
+### Cleanup, storage and upgrade move the database to schema 60
+
+Snapshot cleanup now deletes each victim's local rows first and runs one shared
+global sweep per nonempty batch before commit. The sweep removes unlinked
+declarations, symbols with neither a declaration nor a snapshot-symbol link,
+document versions with neither a snapshot-document link nor a declaration, and
+documents with no version. A retained link keeps its parent, and the whole
+batch stays in the caller's transaction so a failure rolls it back. Retention,
+incomplete cleanup, promotion, pin handling and status updates keep their
+existing order and outcomes.
+
+Schema 60 retires the per-symbol target-framework map and the indexes that
+served no query: the symbol timings step, graph-node node-id, diagnostics
+project, annotation symbol and old edge target indexes. It replaces the
+diagnostics project index with `(snapshot_id, project_name)`, replaces the
+partial annotation extractor key with a non-partial unique index on the same
+columns, adds child-key indexes for `snapshot_symbols(symbol_id)`,
+`snapshot_documents(document_version_id)`, `projects(snapshot_id)` and
+`project_references(project_id)`, and replaces the old edge target index with
+a covering `(snapshot_id, target_symbol_id, kind, source_symbol_id, provenance)`
+index. Project and reference loads keep their prior insertion order. The
+extractor also stops deriving the per-declaration target framework, because a
+union snapshot cannot tell whether a conditional member compiled in one or
+both frameworks; project target frameworks and all other retained facts stay.
+The wire contract and output schema do not change.
+
+Back up `index.db` and leave free disk space for the rebuilt indexes and
+write-ahead log before the upgrade. A writable open upgrades a schema 59
+database to schema 60 in place and in one transaction, preserving every
+retained row and historical `database_schema_version` value. A lock,
+interruption or disk error rolls the pending migration back, and the upgrade
+can be retried. Read commands do not migrate, and older Lurp builds refuse a
+schema 60 database. The separate already-planned extractor rebuild from 1.16.0
+to 1.17.0 still runs once on the next index; the storage upgrade itself
+requires no re-extraction.
 
 The eNoteV2 eleven-cycle verification script separates correctness from timing.
 Correctness mode keeps its checkout checks, fails closed when a cleanliness
@@ -676,9 +729,9 @@ result against a fresh empty full build; other timed results are validated
 separately and the live result alone is carried to the next cycle. Later
 optimized and final phases replay each cycle from the frozen baseline seeds
 without feeding replay results into the live chain, and run one observer on the
-reserved copy with `R1_SCOPE_FILE` set only for that child. The database schema,
-extractor version, CLI/MCP contract and output schema stay at v59, v1.17.0, v11
-and v9.
+reserved copy with `R1_SCOPE_FILE` set only for that child. The extractor
+version, CLI/MCP contract and output schema stay at v1.17.0, v11 and v9; the
+database schema moves to v60 in this release's storage upgrade below.
 
 ### `nameof` records the complete overload group
 
@@ -701,8 +754,9 @@ The semantic check also distinguishes the compiler's name operation from an
 ordinary call to a user method named `nameof`. A user call records its normal
 `Calls` edge and keeps the argument's `Reads`/`Writes`, with no
 `ReflectionMemberRef`; invalid-name diagnostics for genuine name operations are
-preserved. The reflection rows change on the next index run. The database
-schema, the CLI/MCP contract and the output schema do not change.
+preserved. The reflection rows change on the next index run. The CLI/MCP
+contract and the output schema do not change; the database schema moves to v60
+in this release's storage upgrade below.
 
 ### Generic receiver bounds survive special constraints
 
@@ -811,8 +865,9 @@ unchanged.
 
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with reflection-v5 to v6,
 operation-shapes-v3 to v4, polymorphism-v3 to v4 and test-v6 to v7. Structural
-shares the aggregate label. Schema 59, CLI/MCP contract 11 and
-output schema 9 do not change. The next index run rebuilds once; old snapshots
+shares the aggregate label. The database schema move to 60 is separate from
+this extractor change; CLI/MCP contract 11 and output schema 9 do not change.
+The next index run rebuilds once; old snapshots
 remain readable and pins stay until advanced or cleared. A completed snapshot
 whose aggregate extractor version or producer edge labels are stale is rebuilt
 in place even when its deterministic snapshot id matches, including a
@@ -827,7 +882,7 @@ alone.
 | Component | 4.4.1 | 5.0.0 |
 | --- | --- | --- |
 | Tool | 4.4.1 | 5.0.0 |
-| Database schema | v59 | v59 |
+| Database schema | v59 | v60 |
 | Extractor | 1.16.0 | 1.17.0 |
 | CLI/MCP contract | v11 | v11 |
 | Output schema | v9 | v9 |

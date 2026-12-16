@@ -42,10 +42,6 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
         private readonly SqliteParameter _snapshotSymbolBareFqn;
         private readonly SqliteParameter _snapshotSymbolMetadataJson;
 
-        private readonly SqliteCommand _targetFramework;
-        private readonly SqliteParameter _targetFrameworkSymbolId;
-        private readonly SqliteParameter _targetFrameworkTfm;
-
         private readonly SqliteCommand _declaration;
         private readonly SqliteParameter _declarationSymbolId;
         private readonly SqliteParameter _declarationDocumentVersionId;
@@ -92,14 +88,6 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
             _snapshotSymbolFqn = _snapshotSymbol.Parameters.Add("@fqn", SqliteType.Text);
             _snapshotSymbolBareFqn = _snapshotSymbol.Parameters.Add("@bareFqn", SqliteType.Text);
             _snapshotSymbolMetadataJson = _snapshotSymbol.Parameters.Add("@metadataJson", SqliteType.Text);
-
-            _targetFramework = Create(connection, transaction, """
-                INSERT OR IGNORE INTO symbol_target_frameworks (snapshot_id, symbol_id, tfm)
-                VALUES (@snapshotId, @symbolId, @tfm);
-                """);
-            _targetFramework.Parameters.AddWithValue("@snapshotId", snapshotId);
-            _targetFrameworkSymbolId = _targetFramework.Parameters.Add("@symbolId", SqliteType.Text);
-            _targetFrameworkTfm = _targetFramework.Parameters.Add("@tfm", SqliteType.Text);
 
             _declaration = Create(connection, transaction, """
                 INSERT INTO declarations (symbol_id, document_version_id,full_start, full_end,signature_start, signature_end,body_start, body_end,name_start, name_end,is_partial,is_generated,generator_identity) VALUES (@symbolId, @documentVersionId,@fullStart, @fullEnd,@signatureStart, @signatureEnd,@bodyStart, @bodyEnd,@nameStart, @nameEnd,@isPartial,@isGenerated,@generatorIdentity)
@@ -156,10 +144,6 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
             _snapshotSymbolMetadataJson.Value = OrNull(decl.MetadataJson);
             _snapshotSymbol.ExecuteNonQuery();
 
-            _targetFrameworkSymbolId.Value = symbolId;
-            _targetFrameworkTfm.Value = decl.TargetFramework;
-            _targetFramework.ExecuteNonQuery();
-
             _declarationSymbolId.Value = symbolId;
             _declarationDocumentVersionId.Value = decl.DocumentVersionId;
             _declarationFullStart.Value = OrNull(decl.FullSpan.Start);
@@ -183,7 +167,6 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
         {
             _symbol.Dispose();
             _snapshotSymbol.Dispose();
-            _targetFramework.Dispose();
             _declaration.Dispose();
             _link.Dispose();
         }

@@ -6,9 +6,9 @@ public sealed class SymbolExtractor
 {
     private readonly SymbolExtractionContext _context;
 
-    internal SymbolExtractor(ProjectExtractionInputs inputs, WorkspaceInfo workspaceInfo, string targetFramework)
+    internal SymbolExtractor(ProjectExtractionInputs inputs, WorkspaceInfo workspaceInfo)
     {
-        _context = new SymbolExtractionContext(inputs, workspaceInfo, targetFramework);
+        _context = new SymbolExtractionContext(inputs, workspaceInfo);
     }
 
     public List<SymbolDeclaration> ExtractAll()

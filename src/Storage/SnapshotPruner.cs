@@ -8,7 +8,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
 
     private static readonly string[] SnapshotChildTables =
     [
-        "edges", "diagnostics", "snapshot_declarations", "snapshot_symbols", "symbol_target_frameworks",
+        "edges", "diagnostics", "snapshot_declarations", "snapshot_symbols",
         "projects", "snapshot_documents", "snapshot_build_inputs", "source_fts", "symbol_fts",
         "snapshot_excluded_symbols", "annotations", "snapshot_timings", "snapshot_metrics", "snapshot_graph_nodes", "binding_incompleteness"
     ];
@@ -58,6 +58,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
             cmd.Transaction = transaction;
 
             foreach (var sid in pruneIds) DeleteSnapshotData(cmd, sid);
+            SweepOrphanedFacts(cmd);
 
             transaction.Commit();
         }
@@ -166,6 +167,8 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
                 cmd.ExecuteNonQuery();
             }
 
+            SweepOrphanedFacts(cmd);
+
             transaction.Commit();
         }
         catch
@@ -186,6 +189,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
             DeleteSnapshotData(cmd, snapshotId);
+            SweepOrphanedFacts(cmd);
             transaction.Commit();
         }
         catch
@@ -203,6 +207,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         using var cmd = _connection.CreateCommand();
         cmd.Transaction = transaction;
         DeleteSnapshotData(cmd, snapshotId, preservePreviousPin: preservePreviousPin, purpose: PayloadPurpose.Rebuild);
+        SweepOrphanedFacts(cmd);
     }
 
     internal void PromoteSnapshot(string stagingId, string targetId, SqliteTransaction transaction)
@@ -256,10 +261,9 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
         cmd.CommandText = """
             DELETE FROM project_references
             WHERE project_id IN (
-                SELECT pr.project_id
-                FROM project_references pr
-                JOIN projects p ON p.project_id = pr.project_id
-                WHERE p.snapshot_id = @sid
+                SELECT project_id
+                FROM projects
+                WHERE snapshot_id = @sid
             );
             """;
         cmd.Parameters.Clear();
@@ -273,15 +277,18 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
             cmd.ExecuteNonQuery();
         }
 
-        // Clean up orphaned project references
-        cmd.CommandText = """
-            DELETE FROM project_references
-            WHERE project_id NOT IN (SELECT project_id FROM projects);
-            """;
+        cmd.CommandText = purpose == PayloadPurpose.Rebuild
+            ? "DELETE FROM semantic_changes WHERE to_snapshot_id = @sid;"
+            : "DELETE FROM semantic_changes WHERE from_snapshot_id = @sid OR to_snapshot_id = @sid;";
         cmd.Parameters.Clear();
+        cmd.Parameters.AddWithValue("@sid", snapshotId);
         cmd.ExecuteNonQuery();
+    }
 
-        // Clean up orphaned declarations that no snapshot links to
+    private static void SweepOrphanedFacts(SqliteCommand cmd)
+    {
+        cmd.Parameters.Clear();
+
         cmd.CommandText = """
             DELETE FROM declarations
             WHERE NOT EXISTS (
@@ -289,41 +296,41 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
                 WHERE sdecl.declaration_id = declarations.declaration_id
             );
             """;
-        cmd.Parameters.Clear();
         cmd.ExecuteNonQuery();
 
-        // Clean up orphaned symbols no longer referenced by any declaration
         cmd.CommandText = """
             DELETE FROM symbols
-            WHERE symbol_id NOT IN (SELECT DISTINCT symbol_id FROM declarations);
-            """;
-        cmd.ExecuteNonQuery();
-
-        cmd.CommandText = purpose == PayloadPurpose.Rebuild
-            ? "DELETE FROM semantic_changes WHERE to_snapshot_id = @sid;"
-            : "DELETE FROM semantic_changes WHERE from_snapshot_id = @sid OR to_snapshot_id = @sid;";
-        cmd.Parameters.Clear();
-        cmd.Parameters.AddWithValue("@sid", snapshotId);
-        cmd.ExecuteNonQuery();
-
-        // Foreign keys are enforced, but they declare no ON DELETE action, so document
-        // data that no retained snapshot references is reclaimed explicitly.
-        cmd.CommandText = """
-            DELETE FROM document_versions
-            WHERE document_version_id NOT IN (
-                SELECT DISTINCT document_version_id FROM snapshot_documents
+            WHERE NOT EXISTS (
+                SELECT 1 FROM declarations d
+                WHERE d.symbol_id = symbols.symbol_id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM snapshot_symbols ss
+                WHERE ss.symbol_id = symbols.symbol_id
             );
             """;
-        cmd.Parameters.Clear();
+        cmd.ExecuteNonQuery();
+
+        cmd.CommandText = """
+            DELETE FROM document_versions
+            WHERE NOT EXISTS (
+                SELECT 1 FROM snapshot_documents sd
+                WHERE sd.document_version_id = document_versions.document_version_id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM declarations d
+                WHERE d.document_version_id = document_versions.document_version_id
+            );
+            """;
         cmd.ExecuteNonQuery();
 
         cmd.CommandText = """
             DELETE FROM documents
-            WHERE document_id NOT IN (
-                SELECT DISTINCT document_id FROM document_versions
+            WHERE NOT EXISTS (
+                SELECT 1 FROM document_versions dv
+                WHERE dv.document_id = documents.document_id
             );
             """;
-        cmd.Parameters.Clear();
         cmd.ExecuteNonQuery();
     }
 

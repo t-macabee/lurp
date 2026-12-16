@@ -14,9 +14,6 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 {
     private readonly string _cleanRebuildDbPath;
 
-    private static readonly string[] Net10Only = ["net10.0"];
-    private static readonly string[] Net10AndNet9 = ["net10.0", "net9.0"];
-
     public IncrementalParityTests()
     {
         _cleanRebuildDbPath = Path.Combine(TestDir, "clean.db");
@@ -1912,16 +1909,49 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         }
     }
 
-    // ── Phase 7.8: per-symbol TFM attribution on a multi-target project ──────
+    private static void AssertMultiTargetSnapshotStorage(string dbPath, string snapshotId,
+        params string[] expectedDeclarationDocuments)
+    {
+        using var store = new SqliteIndexStore(dbPath);
+        store.Open();
+        try
+        {
+            Assert.NotNull(store.LoadSnapshot(snapshotId));
+            var projects = SnapshotAssertions.ReadProjects(dbPath, snapshotId)
+                .Where(p => p.Name.StartsWith("TestProject", StringComparison.Ordinal))
+                .ToList();
+            Assert.NotEmpty(projects);
+            Assert.All(projects, p => Assert.Equal("net9.0;net10.0", p.TargetFramework));
+            var declarations = SnapshotAssertions.ReadDeclarations(dbPath, snapshotId);
+            Assert.All(expectedDeclarationDocuments,
+                suffix => Assert.Contains(declarations, d => d.DocumentPath.EndsWith(suffix, StringComparison.Ordinal)));
+            Assert.True(store.GetDocumentVersionIdsByPath(snapshotId).Count >= expectedDeclarationDocuments.Length);
+        }
+        finally
+        {
+            store.Close();
+        }
+    }
 
-    /// <summary>
-    ///     7.8.3: the incremental TFM reset (7.4). v1 declares M() for both TFMs;
-    ///     v2 wraps M() in #if NET10_0. The copied-forward {net9.0, net10.0} set
-    ///     must be reset for the re-extracted symbol, so the increment matches the
-    ///     clean rebuild: M -> {net10.0}.
-    /// </summary>
+    private static void AssertEditedVersionChanged(string dbPath, string snapshotA, string snapshotB, string editedDocumentSuffix)
+    {
+        using var store = new SqliteIndexStore(dbPath);
+        store.Open();
+        try
+        {
+            var before = store.GetDocumentVersionIdsByPath(snapshotA);
+            var after = store.GetDocumentVersionIdsByPath(snapshotB);
+            var path = Assert.Single(before.Keys, key => key.EndsWith(editedDocumentSuffix, StringComparison.Ordinal));
+            Assert.NotEqual(before[path], after[path]);
+        }
+        finally
+        {
+            store.Close();
+        }
+    }
+
     [Fact]
-    public async Task ScenarioTfm1_WrapMemberInIf_ResetsCopiedForwardTargetFrameworks()
+    public async Task Scenario_ConditionalMemberAdded_MatchesCleanBuild()
     {
         CreateProject("TestProject",
             new Dictionary<string, string>
@@ -1939,8 +1969,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshotA = await RunFullIndexAsync(DbPath);
-        Assert.Equal(Net10AndNet9,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshotA, "M:TestProject.Types.M"));
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotA, "Types.cs");
 
         WriteFile("TestProject", "Types.cs", """
                                               namespace TestProject;
@@ -1957,20 +1986,15 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
 
         Assert.NotEqual(snapshotA, snapshotB);
+        AssertEditedVersionChanged(DbPath, snapshotA, snapshotB, "Types.cs");
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotA, "Types.cs");
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotB, "Types.cs");
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
-        Assert.Equal(Net10Only,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshotB, "M:TestProject.Types.M"));
-        Assert.Equal(Net10Only,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(_cleanRebuildDbPath, snapshotC, "M:TestProject.Types.M"));
+        AssertMultiTargetSnapshotStorage(_cleanRebuildDbPath, snapshotC, "Types.cs");
     }
 
-    /// <summary>
-    ///     7.8.4: the reverse edit. v1 wraps M() in #if NET10_0; v2 removes the
-    ///     guard so M() is declared for both TFMs again. The increment must recover
-    ///     {net9.0, net10.0}, not keep only the copied-forward net10.0 row.
-    /// </summary>
     [Fact]
-    public async Task ScenarioTfm2_RemoveIf_RecoversBothTargetFrameworks()
+    public async Task Scenario_ConditionalMemberRemoved_MatchesCleanBuild()
     {
         CreateProject("TestProject",
             new Dictionary<string, string>
@@ -1990,8 +2014,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshotA = await RunFullIndexAsync(DbPath);
-        Assert.Equal(Net10Only,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshotA, "M:TestProject.Types.M"));
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotA, "Types.cs");
 
         WriteFile("TestProject", "Types.cs", """
                                               namespace TestProject;
@@ -2006,21 +2029,15 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
 
         Assert.NotEqual(snapshotA, snapshotB);
+        AssertEditedVersionChanged(DbPath, snapshotA, snapshotB, "Types.cs");
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotA, "Types.cs");
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotB, "Types.cs");
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
-        Assert.Equal(Net10AndNet9,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshotB, "M:TestProject.Types.M"));
-        Assert.Equal(Net10AndNet9,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(_cleanRebuildDbPath, snapshotC, "M:TestProject.Types.M"));
+        AssertMultiTargetSnapshotStorage(_cleanRebuildDbPath, snapshotC, "Types.cs");
     }
 
-    /// <summary>
-    ///     7.8.5 (proves 7.9.1): a partial type with parts in two files on a
-    ///     multi-target project. Editing only file 1 must not lose the TFM rows the
-    ///     7.4 reset deletes, because the type's parts are re-extracted together:
-    ///     the class keeps {net9.0, net10.0}.
-    /// </summary>
     [Fact]
-    public async Task ScenarioTfm3_PartialTypeAcrossFiles_KeepsAllTargetFrameworks()
+    public async Task Scenario_PartialTypeEdit_MatchesCleanBuild()
     {
         CreateProject("TestProject",
             new Dictionary<string, string>
@@ -2046,8 +2063,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 
         RestoreSolution();
         var snapshotA = await RunFullIndexAsync(DbPath);
-        Assert.Equal(Net10AndNet9,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshotA, "T:TestProject.Calc"));
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotA, "Calc.Part1.cs", "Calc.Part2.cs");
 
         WriteFile("TestProject", "Calc.Part1.cs", """
                                                   namespace TestProject;
@@ -2063,9 +2079,11 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
 
         Assert.NotEqual(snapshotA, snapshotB);
+        AssertEditedVersionChanged(DbPath, snapshotA, snapshotB, "Calc.Part1.cs");
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotA, "Calc.Part1.cs", "Calc.Part2.cs");
+        AssertMultiTargetSnapshotStorage(DbPath, snapshotB, "Calc.Part1.cs", "Calc.Part2.cs");
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
-        Assert.Equal(Net10AndNet9,
-            SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshotB, "T:TestProject.Calc"));
+        AssertMultiTargetSnapshotStorage(_cleanRebuildDbPath, snapshotC, "Calc.Part1.cs", "Calc.Part2.cs");
     }
 
     [Fact]

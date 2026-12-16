@@ -157,7 +157,6 @@ public sealed class DeclarationSpanTests : IntegrationTestBase
         Assert.Equal(2, store.GetSymbolInfo(id, snapshot)!.DeclarationCount);
         var shared = Assert.Single(outline.Items, item => SymbolId.DocCommentIdOf(item.SymbolId) == "M:C.Shared");
         Assert.Equal(1, store.GetSymbolInfo(shared.SymbolId, snapshot)!.DeclarationCount);
-        Assert.Equal(["net10.0", "net9.0"], SnapshotAssertions.ReadTargetFrameworksForSymbol(DbPath, snapshot, "M:C.Version"));
 
         // Two TFM variants can start at the same token and end on different lines.
         var paged = new List<(int StartLine, int EndLine)>();

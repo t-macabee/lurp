@@ -708,7 +708,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
             SELECT pr.project_id, pr.referenced_project_name
             FROM project_references pr
             JOIN projects p ON p.project_id = pr.project_id
-            WHERE p.snapshot_id = @snapshotId;
+            WHERE p.snapshot_id = @snapshotId
+            ORDER BY pr.project_id, pr.rowid;
             """;
         refCommand.Parameters.AddWithValue("@snapshotId", snapshotId);
         using (var refReader = refCommand.ExecuteReader())
@@ -731,7 +732,8 @@ SELECT f.snapshot_id, f.failure_reason_code, f.failure_message, f.built_at_utc
         projectCommand.CommandText = """
             SELECT project_id, name, target_framework, metadata_reference_identities, compilation_options_fingerprint, document_paths_json, assembly_name, internals_visible_to, project_path, excluded_documents_fingerprint
             FROM projects
-            WHERE snapshot_id = @snapshotId;
+            WHERE snapshot_id = @snapshotId
+            ORDER BY project_id;
             """;
         projectCommand.Parameters.AddWithValue("@snapshotId", snapshotId);
         using (var projectReader = projectCommand.ExecuteReader())

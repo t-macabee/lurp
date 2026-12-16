@@ -113,22 +113,11 @@ public static class CompilationFactExtractor
             .ToList();
         var ctx = new StageContext(projectName, failures, incompleteness, documents);
 
-        var targetFramework = WorkspaceInfo.UnknownValue;
-        var open = projectName.LastIndexOf('(');
-        if (open >= 0 && projectName.EndsWith(')') && open < projectName.Length - 2)
-        {
-            targetFramework = projectName[(open + 1)..^1];
-        }
-        else if (workspaceInfo.TargetFrameworks.TryGetValue(projectName, out var mappedTfm) && !mappedTfm.Contains(';'))
-        {
-            targetFramework = mappedTfm;
-        }
-
         var inputs = new ProjectExtractionInputs(
             compilation, snapshotId, locations,
             scopeDocuments, incompleteness, [], GetSolutionAssemblyIdentities(compilation, workspaceInfo));
 
-        var symbolExtractor = new SymbolExtractor(inputs, workspaceInfo, targetFramework);
+        var symbolExtractor = new SymbolExtractor(inputs, workspaceInfo);
 
         DeclarationTestFault.Value?.Invoke(projectName);
         var declarations = Measure("SymbolExtractor", measurements, symbolExtractor.ExtractAll);

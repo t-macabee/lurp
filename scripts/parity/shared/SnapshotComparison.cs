@@ -53,8 +53,7 @@ public static class SnapshotComparison
             ["name", "assembly_name", "target_framework", "metadata_reference_identities", "compilation_options_fingerprint",
              "document_paths_json", "internals_visible_to", "project_path", "excluded_documents_fingerprint"],
             ["project_id", "snapshot_id"]),
-        ["project_references"] = (["referenced_project_name"], ["project_id"]),
-        ["symbol_target_frameworks"] = (["symbol_id", "tfm"], ["snapshot_id"])
+        ["project_references"] = (["referenced_project_name"], ["project_id"])
     };
 
     private static readonly HashSet<string> ExcludedTables = new(StringComparer.Ordinal)
@@ -87,8 +86,6 @@ public static class SnapshotComparison
         CompareRows("snapshot_symbols", ReadSymbols(dbPathA, snapshotA), ReadSymbols(dbPathB, snapshotB));
         CompareRows("snapshot_documents", ReadDocuments(dbPathA, snapshotA), ReadDocuments(dbPathB, snapshotB));
         CompareRows("snapshot_declarations", ReadDeclarations(dbPathA, snapshotA), ReadDeclarations(dbPathB, snapshotB));
-        CompareRows("symbol_target_frameworks", ReadSymbolTargetFrameworks(dbPathA, snapshotA),
-            ReadSymbolTargetFrameworks(dbPathB, snapshotB));
         CompareRows("edges", ReadEdges(storeA, snapshotA), ReadEdges(storeB, snapshotB));
         CompareRows("edge_sites", ReadEdgeSites(dbPathA, snapshotA), ReadEdgeSites(dbPathB, snapshotB));
         CompareRows("diagnostics", ReadDiagnostics(storeA, snapshotA), ReadDiagnostics(storeB, snapshotB));
@@ -530,47 +527,6 @@ public static class SnapshotComparison
         return result;
     }
 
-    public static List<string> ReadTargetFrameworksForSymbol(string dbPath, string snapshotId, string docCommentId)
-    {
-        using var connection = OpenConnection(dbPath);
-
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT stf.tfm
-            FROM symbol_target_frameworks stf
-            JOIN symbols s ON s.symbol_id = stf.symbol_id
-            WHERE stf.snapshot_id = @snapshotId AND s.doc_comment_id = @docCommentId
-            ORDER BY stf.tfm;
-            """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        command.Parameters.AddWithValue("@docCommentId", docCommentId);
-
-        var result = new List<string>();
-        using var reader = command.ExecuteReader();
-        while (reader.Read()) result.Add(reader.GetString(0));
-        return result;
-    }
-
-    private static List<SymbolTargetFrameworkSnapshot> ReadSymbolTargetFrameworks(string dbPath, string snapshotId)
-    {
-        using var connection = OpenConnection(dbPath);
-
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT symbol_id, tfm
-            FROM symbol_target_frameworks
-            WHERE snapshot_id = @snapshotId
-            ORDER BY symbol_id, tfm;
-            """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-
-        var result = new List<SymbolTargetFrameworkSnapshot>();
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-            result.Add(new SymbolTargetFrameworkSnapshot(reader.GetString(0), reader.GetString(1)));
-        return result;
-    }
-
     private static List<SourceFtsSnapshot> ReadSourceFts(string dbPath, string snapshotId)
     {
         using var connection = OpenConnection(dbPath);
@@ -687,8 +643,6 @@ public static class SnapshotComparison
     private sealed record SymbolIdentity(string SymbolId, string? DocCommentId, string? AssemblyIdentity, string? Kind);
 
     public sealed record SymbolSnapshot(string SymbolId, string? FullyQualifiedName, string? MetadataJson, string? BareFqn);
-
-    private sealed record SymbolTargetFrameworkSnapshot(string SymbolId, string Tfm);
 
     public sealed record DeclarationSnapshot(
         string SymbolId,

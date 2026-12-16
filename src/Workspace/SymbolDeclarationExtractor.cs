@@ -212,8 +212,7 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 IsPartial = isPartial,
                 MetadataJson = metadataJson,
                 IsGenerated = isGenerated,
-                GeneratorIdentity = generatorIdentity,
-                TargetFramework = context.TargetFramework
+                GeneratorIdentity = generatorIdentity
             });
         }
     }

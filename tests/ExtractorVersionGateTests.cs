@@ -121,7 +121,7 @@ public sealed class ExtractorVersionGateTests(
         Join(d.SymbolId.Value, d.Kind, path, hash,
             SpanRow(d.FullSpan, lineStarts), SpanRow(d.SignatureSpan, lineStarts),
             SpanRow(d.BodySpan, lineStarts), SpanRow(d.NameSpan, lineStarts),
-            d.IsPartial, d.MetadataJson, d.IsGenerated, d.GeneratorIdentity, d.TargetFramework);
+            d.IsPartial, d.MetadataJson, d.IsGenerated, d.GeneratorIdentity);
 
     private static string SpanRow(DeclarationSpan span, int[] lineStarts) =>
         Join(Position(span.Start, lineStarts), Position(span.End, lineStarts));

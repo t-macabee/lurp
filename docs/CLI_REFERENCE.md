@@ -19,7 +19,7 @@ This creates `./out/index.db` containing all indexed symbols, edges, and source 
 
 **Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=`; see [Environment Variables](#environment-variables).
 
-**This document describes the CLI as of <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->.** Run `lurp --version` to compare.
+**This document describes the CLI as of <!-- generated:versions -->tool 4.4.1, schema v60, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->.** Run `lurp --version` to compare.
 
 `--mode=index` always indexes the entire solution named by `--solution=`; there is
 no per-project or per-directory scoping flag. To point Lurp at one part of a larger
@@ -990,7 +990,7 @@ Index complete. Snapshot: 2c67b79f357b4f489be0d5b6bb0c77af
 
 ### Schema version of the database
 
-Read commands never write to `index.db`. Every read mode, and the MCP server at session start and on the read connection of every tool call (including `lurp_refresh`, `lurp_diff` and `lurp_retract_annotation`), first checks the database schema version on that same connection, before it reads any snapshot metadata. It must equal the version this build needs (`lurp --version` prints it as `schema vN`). A schema change made while an MCP session is running is reported the same way on the next call, instead of a database column error. When the database is older, the command fails with `ERROR: Index database at <path> uses schema v<n>; this Lurp needs v<m>. Run 'lurp --mode=index' to update it.` When it is newer, the error says to update Lurp instead. Only `--mode=index`, `--mode=pin-snapshot` and MCP `lurp_index` migrate an older database; they refuse a newer database with the same message before they write. `--mode=status` reports the mismatch and does not fail (see [`--mode=status`](#--modestatus)).
+Read commands never write to `index.db`. Every read mode, and the MCP server at session start and on the read connection of every tool call (including `lurp_refresh`, `lurp_diff` and `lurp_retract_annotation`), first checks the database schema version on that same connection, before it reads any snapshot metadata. It must equal the version this build needs (`lurp --version` prints it as `schema vN`). A schema change made while an MCP session is running is reported the same way on the next call, instead of a database column error. When the database is older, the command fails with `ERROR: Index database at <path> uses schema v<n>; this Lurp needs v<m>. Run 'lurp --mode=index' to update it.` When it is newer, the error says to update Lurp instead. Only `--mode=index`, `--mode=pin-snapshot` and MCP `lurp_index` migrate an older database; they refuse a newer database with the same message before they write. Opening a schema 59 database through one of those writable paths upgrades it in place to schema 60 in one transaction. Back up `index.db` and make sure there is free disk space for the rebuilt indexes and write-ahead log first. All retained rows and historical `database_schema_version` values are preserved. A lock, interruption or disk error rolls the pending migration back, and the whole upgrade can be retried. Older Lurp builds refuse a schema 60 database and must be updated. `--mode=status` reports the mismatch and does not fail (see [`--mode=status`](#--modestatus)).
 
 ## Environment Variables
 

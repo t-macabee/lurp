@@ -32,28 +32,6 @@ internal sealed class SnapshotSymbolStore(SqliteConnection connection)
         command.ExecuteNonQuery();
     }
 
-    internal void CopySurvivingTargetFrameworks(SqliteTransaction transaction, string fromSnapshotId,
-        string toSnapshotId, IReadOnlyCollection<string> changedOldSymbolIds)
-    {
-        using var command = _connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT OR IGNORE INTO symbol_target_frameworks (snapshot_id, symbol_id, tfm)
-            SELECT @toSnapshotId, tfm.symbol_id, tfm.tfm
-            FROM symbol_target_frameworks tfm
-            WHERE tfm.snapshot_id = @fromSnapshotId
-              AND tfm.symbol_id NOT IN (SELECT value FROM json_each(@changedOldSymbolIds))
-              AND EXISTS (
-                  SELECT 1 FROM snapshot_symbols ss
-                  WHERE ss.snapshot_id = @toSnapshotId AND ss.symbol_id = tfm.symbol_id
-              );
-            """;
-        command.Parameters.AddWithValue("@fromSnapshotId", fromSnapshotId);
-        command.Parameters.AddWithValue("@toSnapshotId", toSnapshotId);
-        SqlIdList.Bind(command, "@changedOldSymbolIds", changedOldSymbolIds);
-        command.ExecuteNonQuery();
-    }
-
     internal List<string> PruneUnlinkedSnapshotSymbols(SqliteTransaction transaction, string snapshotId,
         IReadOnlyCollection<string> candidateSymbolIds)
     {
@@ -96,24 +74,9 @@ internal sealed class SnapshotSymbolStore(SqliteConnection connection)
             deleteCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
             SqlIdList.Bind(deleteCmd, "@symbolIds", removedIds);
             deleteCmd.ExecuteNonQuery();
-
-            DeleteTargetFrameworkRows(deleteCmd, snapshotId, removedIds);
         }
 
         return removedIds;
-    }
-
-    private static void DeleteTargetFrameworkRows(SqliteCommand command, string snapshotId, IReadOnlyCollection<string> idList)
-    {
-        command.Parameters.Clear();
-        command.CommandText = """
-            DELETE FROM symbol_target_frameworks
-            WHERE snapshot_id = @snapshotId
-              AND symbol_id IN (SELECT value FROM json_each(@symbolIds));
-            """;
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-        SqlIdList.Bind(command, "@symbolIds", idList);
-        command.ExecuteNonQuery();
     }
 
     internal List<string> GetSymbolIdsInSnapshot(string snapshotId, CancellationToken cancellationToken = default)

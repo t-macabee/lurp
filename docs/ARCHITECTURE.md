@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.4.1, schema v60, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -67,9 +67,9 @@ A change to any of those inputs gives a new snapshot id. The latest snapshot of
 a workspace is the one that the most recent successful index run built or reused.
 Extractor version 1.17.0 moves the single aggregate label and the changed
 producer labels, so the next index run of an existing workspace builds a new
-snapshot once; the old 1.16.0 snapshot remains readable under schema 59, and a
-persistent pin remains on that snapshot until it is deliberately advanced or
-cleared. A completed snapshot whose aggregate extractor version or any producer
+snapshot once; the old 1.16.0 snapshot remains readable after the in-place
+upgrade to schema 60, and a persistent pin remains on that snapshot until it is
+deliberately advanced or cleared. A completed snapshot whose aggregate extractor version or any producer
 edge label is stale is rebuilt in place even when its deterministic snapshot id
 matches, including the historical snapshot selected for reuse; a pin blocks
 that rebuild until it is cleared. No manual migration or
@@ -142,8 +142,8 @@ snapshot of the workspace.
 
 The incremental writer extracts and saves declarations first, then prepares the
 destination snapshot in one SQLite transaction: it copies only surviving
-declaration links, linked symbol metadata, target frameworks, unaffected
-diagnostics, annotations, binding-incompleteness rows, unchanged full-text rows,
+declaration links, linked symbol metadata, unaffected diagnostics, annotations,
+binding-incompleteness rows, unchanged full-text rows,
 and eligible old edges with their retained sites, while pruning symbols whose
 last declaration link was removed in the scope. The same shared
 `FilterIndexEdges` / `OrphanEdgeClassifier` decision filters replacement
@@ -296,7 +296,7 @@ its container. Accessor inheritance follows one role table: a getter or raise ac
 `Reads` edges from its property or event, a setter, init, add or remove accessor takes
 `Writes`, and every accessor also takes reflection edges that name its member. A dispatch
 marker never inherits, so a write through a virtual property does not reach its getter.
-Schema 59 stores event subscription as `Writes` without distinguishing add from remove, so
+The database stores event subscription as `Writes` without distinguishing add from remove, so
 both accessors take `Writes` conservatively. For each reached symbol it records the
 depth, one witness path, a shortest-path count (the number of shortest symbol routes;
 parallel edges between two symbols count once, saturating at `long.MaxValue`)
@@ -460,7 +460,7 @@ entry, not a new extractor.
 | `minimal_api_endpoints` | Minimal API routes are modeled for Map, MapGet, MapPost, MapPut, MapDelete, MapPatch, MapMethods and MapFallback with MapGroup prefixes. Lurp reads constants, static readonly field initializers, single-assignment locals, and the arguments of statically bound solution methods and the group prefixes returned by them. A route part that it cannot read is the segment `?`. No route is recorded when the handler is a delegate value that Lurp cannot resolve, or when the registration is reached only through a virtual or interface call, a delegate or reflection. Lurp records the route of the bound call, not the route that a source-generator interceptor registers. Filters added with AddEndpointFilter<T> are modeled; filter instances, filter delegates and filter factories are not. |
 | `aspnetcore_other_endpoints` | SignalR hubs (MapHub), gRPC services (MapGrpcService), health checks (MapHealthChecks), Razor Pages, static assets, other library endpoint extensions, and conventional controller routes (MapControllerRoute) are not modeled: no RoutesTo edge is recorded for them. |
 | `http_pipeline_tests` | A test that starts the app through `WebApplicationFactory<TEntryPoint>`, or a type derived from it, gets a `TestedBy` edge from `TEntryPoint`. Assembly setup and namespace setup can also start the factory. Handlers, controllers and services that the test reaches only through an HTTP request get no `TestedBy` edge from it: a request URL does not bind statically to its handler. |
-| `multi_target_union` | Multi-target projects are indexed as one union snapshot over every declared target framework: the declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but reads do not surface the per-symbol set, so a construct present in only one target framework cannot be told apart by a consumer from one present in all of them. |
+| `multi_target_union` | Multi-target projects are indexed as one union snapshot over every declared target framework: the declared TFM list is recorded per project, and declarations and symbols from all target frameworks are stored together in one snapshot. The index does not record which target framework a declaration came from, so a construct present in only one target framework cannot be told apart by a consumer from one present in all of them. |
 | `non_csharp_projects` | F# and VB projects are out of scope: MSBuildWorkspace skips non-C# languages and the skip is reported as a warning, so symbols and relationships declared in those projects are absent from the graph. |
 | `intermediate_redirect_not_applied` | A project's build files set the intermediate output path after Lurp's redirect (or assign CustomBeforeMicrosoftCommonTargets in the project file), so its design-time build files are written under its own obj/ directory in the target tree. The project's own build hooks do take effect; the indexed compilation is not affected. |
 | `static_abstract_dispatch` | Static-abstract interface dispatch is not modeled as a direct edge to the implementation: a generic method constrained to an interface with a static abstract member is extracted as a Calls edge to the interface member, but the implementing type selected at dispatch time is not emitted as a relation. |

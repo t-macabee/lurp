@@ -168,7 +168,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 - **ASP.NET Core endpoints.** Lurp models attribute-routed controller actions and Minimal API routes, and uses `?` for a route part it cannot read. It does not model SignalR, gRPC, health checks, Razor Pages or conventional controller routes.
 - **Windows and Linux only**: macOS is not tested.
-- **Multi-target projects are indexed as a union**: one snapshot per index run holds every target framework the solution declares. The declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but CLI/MCP reads do not surface the per-symbol set, so a member present in only one target framework cannot be told apart by a consumer from one present in all of them.
+- **Multi-target projects are indexed as a union**: one snapshot per index run holds every target framework the solution declares. The declared TFM list is recorded per project, and declarations and symbols from all target frameworks are stored together in one snapshot. The index does not record which target framework a declaration came from, so a member present in only one target framework cannot be told apart by a consumer from one present in all of them.
 - **Source generators.** Lurp indexes C# output from source generators as generated documents; `--include-generated` shows them in reads that hide generated code by default. Lurp indexes gitignored compile items. The generator, analyzer and Razor gaps are in [Declared boundaries](docs/ARCHITECTURE.md#61-declared-boundaries).
 - **Additional files.** A change to a project's additional files changes the configuration identity and forces a full rebuild.
 - **Reflection string-literal candidates are `name_candidate`**, not `compiler_proved`.
@@ -188,7 +188,7 @@ Measured on 2026-12-08 with Lurp 4.4.1 (Release build from `a6859c9` with the 4.
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.4.1, schema v59, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.4.1, schema v60, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
 [Documentation & license](#documentation--license). The draft 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit

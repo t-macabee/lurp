@@ -211,7 +211,8 @@ public class MigrationRunner
             new Migration_056_SnapshotConfigurationHash(),
             new Migration_057_WorkspaceAnnotations(),
             new Migration_058_DocumentOriginAndGeneratedCompleteness(),
-            new Migration_059_QueryIndexes()
+            new Migration_059_QueryIndexes(),
+            new Migration_060_StorageIndexes()
         ];
     }
 }

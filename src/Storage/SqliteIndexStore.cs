@@ -947,7 +947,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
             scopeSw.Stop();
 
             copySw.Start();
-            _symbols!.CopySurvivingTargetFrameworks(transaction, previousSnapshotId, newSnapshotId, oldScopeSymbolSet);
             _diagnostics!.CopyUnaffectedDiagnostics(transaction, previousSnapshotId, newSnapshotId, affected);
             _annotations!.CopySurvivingAnnotations(transaction, previousSnapshotId, newSnapshotId, scopePaths);
             _bindingIncompletenessStore!.CopyBindingIncompletenessExcludingDocuments(

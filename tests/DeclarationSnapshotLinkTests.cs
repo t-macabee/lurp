@@ -54,8 +54,7 @@ public sealed class DeclarationSnapshotLinkTests : IDisposable
             FullSpan = new DeclarationSpan(fullStart, fullEnd),
             SignatureSpan = new DeclarationSpan(fullStart, fullEnd),
             BodySpan = new DeclarationSpan(fullStart, fullEnd),
-            NameSpan = new DeclarationSpan(fullStart, fullStart + 1),
-            TargetFramework = "net10.0"
+            NameSpan = new DeclarationSpan(fullStart, fullStart + 1)
         };
     }
 
@@ -75,8 +74,7 @@ public sealed class DeclarationSnapshotLinkTests : IDisposable
             NameSpan = new DeclarationSpan(signatureStart, signatureStart is null ? null : signatureStart + 1),
             IsPartial = isPartial,
             IsGenerated = isGenerated,
-            GeneratorIdentity = generatorIdentity,
-            TargetFramework = "net10.0"
+            GeneratorIdentity = generatorIdentity
         };
     }
 

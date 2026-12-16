@@ -1,6 +1,5 @@
 using Lurp.Storage;
 using Microsoft.Data.Sqlite;
-using SQLitePCL;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -68,11 +67,11 @@ public sealed class ReverseEdgeClosureQueryPlanTests : IntegrationTestBase
         };
 
         var edgePlan = QueryPlanFixture.Explain(connection, EdgeOperationsStore.IncomingEdgeSourcesSql, parameters);
-        Assert.Equal(2, edgePlan.Count(detail =>
-            detail.Contains("USING INDEX idx_edges_snapshot_target", StringComparison.Ordinal)));
+        Assert.Equal(1, edgePlan.Count(detail =>
+            detail.StartsWith("SEARCH edges USING INDEX idx_edges_target_kind_source (snapshot_id=? AND target_symbol_id=?)", StringComparison.Ordinal)));
+        Assert.Equal(1, edgePlan.Count(detail =>
+            detail.StartsWith("SEARCH e USING COVERING INDEX idx_edges_target_kind_source (snapshot_id=? AND target_symbol_id=?)", StringComparison.Ordinal)));
         Assert.DoesNotContain(edgePlan, detail => detail.Contains("USE TEMP B-TREE FOR DISTINCT", StringComparison.Ordinal));
-        Assert.Contains(edgePlan, detail =>
-            detail.StartsWith("SEARCH edges USING INDEX idx_edges_snapshot_target (snapshot_id=? AND target_symbol_id=?)", StringComparison.Ordinal));
         Assert.Contains(edgePlan, detail =>
             detail.StartsWith("SEARCH es USING", StringComparison.Ordinal) &&
             detail.Contains("edge_id=?", StringComparison.Ordinal));
@@ -83,24 +82,5 @@ public sealed class ReverseEdgeClosureQueryPlanTests : IntegrationTestBase
         Assert.NotEmpty(declarationPlan);
         Assert.Matches(@"^SEARCH d USING (COVERING )?INDEX idx_declarations_unique \(symbol_id=\?", declarationPlan[0]);
         Assert.DoesNotContain(declarationPlan, TableScan.IsMatch);
-    }
-
-    private sealed class StatementTrace : IDisposable
-    {
-        private readonly SqliteConnection _connection;
-        private readonly List<string> _statements = [];
-        private readonly strdelegate_trace _callback;
-
-        public StatementTrace(SqliteConnection connection)
-        {
-            _connection = connection;
-            _callback = (_, statement) => _statements.Add(statement);
-        }
-
-        public List<string> Statements => _statements;
-
-        public void Start() => raw.sqlite3_trace(_connection.Handle, _callback, new object());
-
-        public void Dispose() => raw.sqlite3_trace(_connection.Handle, (strdelegate_trace)null!, new object());
     }
 }

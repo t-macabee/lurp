@@ -9,7 +9,9 @@ public sealed class SnapshotAssertionsTests : IntegrationTestBase
     [Theory]
     [InlineData("graph_node")]
     [InlineData("project_column")]
+    [InlineData("project_framework")]
     [InlineData("project_reference")]
+    [InlineData("union_link")]
     [InlineData("annotation_path")]
     [InlineData("edge_site")]
     [InlineData("document_version")]
@@ -33,6 +35,11 @@ public sealed class SnapshotAssertionsTests : IntegrationTestBase
                         "UPDATE projects SET compilation_options_fingerprint = 'changed' WHERE snapshot_id = @snapshotId AND name = 'App';";
                     command.Parameters.AddWithValue("@snapshotId", snapshotId);
                     break;
+                case "project_framework":
+                    command.CommandText =
+                        "UPDATE projects SET target_framework = 'wrong' WHERE snapshot_id = @snapshotId AND name = 'App';";
+                    command.Parameters.AddWithValue("@snapshotId", snapshotId);
+                    break;
                 case "project_reference":
                     command.CommandText = """
                         DELETE FROM project_references
@@ -44,6 +51,13 @@ public sealed class SnapshotAssertionsTests : IntegrationTestBase
                 case "annotation_path":
                     command.CommandText =
                         "UPDATE annotations SET document_path = 'src/App/Other.cs' WHERE snapshot_id = @snapshotId;";
+                    command.Parameters.AddWithValue("@snapshotId", snapshotId);
+                    break;
+                case "union_link":
+                    command.CommandText = """
+                        DELETE FROM snapshot_declarations
+                        WHERE rowid = (SELECT MIN(rowid) FROM snapshot_declarations WHERE snapshot_id = @snapshotId);
+                        """;
                     command.Parameters.AddWithValue("@snapshotId", snapshotId);
                     break;
                 case "edge_site":

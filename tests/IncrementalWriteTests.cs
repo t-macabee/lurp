@@ -327,8 +327,15 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         Assert.NotEmpty(store.SearchSource("SideModel", snapshotA, 10));
         Assert.NotEmpty(store.SearchSymbolsPage("Api", snapshotA, 10, false, null, null).Items);
 
+        var libraryProject = Assert.Single(SnapshotAssertions.ReadProjects(DbPath, snapshotA), p => p.Name == Step3ScaleFixture.Library);
+        Assert.Equal("net10.0", libraryProject.TargetFramework);
+        var partialDeclarations = SnapshotAssertions.ReadDeclarations(DbPath, snapshotA)
+            .Where(d => SymbolId.DocCommentIdOf(d.SymbolId) == "T:Lib.PartialThing")
+            .ToList();
+        Assert.Contains(partialDeclarations, d => d.DocumentPath.EndsWith("PartialOne.cs", StringComparison.Ordinal));
+        Assert.Contains(partialDeclarations, d => d.DocumentPath.EndsWith("PartialTwo.cs", StringComparison.Ordinal));
+
         var connection = WriteObserver.GetStoreConnection(store);
-        Assert.True(Count(connection, "SELECT COUNT(*) FROM symbol_target_frameworks WHERE snapshot_id = @snapshotId;", snapshotA) > 0);
         Assert.True(Count(connection, "SELECT COUNT(*) FROM snapshot_graph_nodes WHERE snapshot_id = @snapshotId;", snapshotA) > 0);
         Assert.True(Count(connection, "SELECT COUNT(*) FROM source_fts WHERE snapshot_id = @snapshotId;", snapshotA) > 0);
         Assert.True(Count(connection, "SELECT COUNT(*) FROM symbol_fts WHERE snapshot_id = @snapshotId;", snapshotA) > 0);
@@ -632,20 +639,21 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         Assert.NotEmpty(carryEdges);
         Assert.DoesNotContain(carryEdges, evt => evt.TransactionId == replacementTxId);
 
-        var lastDeclaration = run.Statements
+        var declarationWrites = run.Statements
             .Where(s => s.Kind == "write" && (s.Sql.Contains("INTO snapshot_declarations", StringComparison.Ordinal)
                                                || s.Sql.Contains("INTO declarations", StringComparison.Ordinal)
                                                || s.Sql.Contains("INTO snapshot_symbols", StringComparison.Ordinal)
-                                               || s.Sql.Contains("INTO symbols", StringComparison.Ordinal)
-                                               || s.Sql.Contains("INTO symbol_target_frameworks", StringComparison.Ordinal)))
+                                               || s.Sql.Contains("INTO symbols", StringComparison.Ordinal)))
             .Select(s => s.Index)
-            .DefaultIfEmpty(-1)
-            .Max();
-        var lastExcluded = run.Statements
+            .ToList();
+        Assert.NotEmpty(declarationWrites);
+        var lastDeclaration = declarationWrites.Max();
+        var exclusionWrites = run.Statements
             .Where(s => s.Kind == "write" && s.Sql.Contains("snapshot_excluded_symbols", StringComparison.Ordinal))
             .Select(s => s.Index)
-            .DefaultIfEmpty(-1)
-            .Max();
+            .ToList();
+        Assert.NotEmpty(exclusionWrites);
+        var lastExcluded = exclusionWrites.Max();
         Assert.True(replacementTx.BeginStatement > lastDeclaration,
             $"Replacement write transaction began at {replacementTx.BeginStatement}, before the last declaration write at {lastDeclaration}");
         Assert.True(replacementTx.BeginStatement > lastExcluded,
@@ -2192,7 +2200,7 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         {
             AssertIndexedPlans(connection);
             using var analyze = connection.CreateCommand();
-            analyze.CommandText = "ANALYZE;";
+            analyze.CommandText = "PRAGMA analysis_limit=1000; ANALYZE;";
             analyze.ExecuteNonQuery();
         }
         using (var statsConnection = TestDatabase.Open(largePath))

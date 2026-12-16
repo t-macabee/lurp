@@ -1,6 +1,5 @@
 using Lurp.Storage;
 using Microsoft.Data.Sqlite;
-using SQLitePCL;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -1237,25 +1236,6 @@ public sealed class EdgeWritePathTests : IDisposable
             && edge.TypeArgumentsJson == """[["TA"],["TB"]]"""
             && edge.Provenance == Provenance.CompilerProved
             && edge.SourceDocumentPath == null));
-    }
-
-    private sealed class StatementTrace : IDisposable
-    {
-        private readonly SqliteConnection _connection;
-        private readonly List<string> _statements = [];
-        private readonly strdelegate_trace _callback;
-
-        public StatementTrace(SqliteConnection connection)
-        {
-            _connection = connection;
-            _callback = (_, statement) => _statements.Add(statement);
-        }
-
-        public List<string> Statements => _statements;
-
-        public void Start() => raw.sqlite3_trace(_connection.Handle, _callback, new object());
-
-        public void Dispose() => raw.sqlite3_trace(_connection.Handle, (strdelegate_trace)null!, new object());
     }
 
     private static int JsonPayloadCount(string statement)

@@ -100,9 +100,10 @@ internal static class DeclaredBoundaries
         new(
             "multi_target_union",
             "Multi-target projects are indexed as one union snapshot over every declared target framework: the " +
-            "declared TFM list is recorded per project and the per-symbol TFM set is recorded per snapshot, but " +
-            "reads do not surface the per-symbol set, so a construct present in only one target framework cannot " +
-            "be told apart by a consumer from one present in all of them."
+            "declared TFM list is recorded per project, and declarations and symbols from all target frameworks " +
+            "are stored together in one snapshot. The index does not record which target framework a declaration " +
+            "came from, so a construct present in only one target framework cannot be told apart by a consumer " +
+            "from one present in all of them."
         ),
         new(
             "non_csharp_projects",

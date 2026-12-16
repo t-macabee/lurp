@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using Lurp.Storage;
 using Lurp.Storage.Migrations;
 using Lurp.Workspace;
@@ -245,17 +246,22 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
     [Fact]
     public void RoundTrip_Migration036_EdgeIndexSet()
     {
-        var runner = new MigrationRunner(_dbPath);
-        runner.RunMigrations();
+        CreateDatabaseAtVersion(59);
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_kind', 'idx_edges_snapshot_target', 'ux_edges_relation');";
+            Assert.Equal(3L, (long)command.ExecuteScalar()!);
+        }
 
-        using var connection = TestDatabase.Open(_dbPath);
+        new MigrationRunner(_dbPath).RunMigrations();
+        using var migrated = TestDatabase.OpenReadOnly(_dbPath);
+        using var query = migrated.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_kind', 'idx_edges_target_kind_source', 'ux_edges_relation');";
+        Assert.Equal(3L, (long)query.ExecuteScalar()!);
 
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_kind', 'idx_edges_snapshot_target', 'ux_edges_relation');";
-        Assert.Equal(3L, (long)command.ExecuteScalar()!);
-
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_source', 'idx_edges_target', 'idx_edges_document');";
-        Assert.Equal(0L, (long)command.ExecuteScalar()!);
+        query.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_edges_snapshot_target', 'idx_edges_source', 'idx_edges_target', 'idx_edges_document');";
+        Assert.Equal(0L, (long)query.ExecuteScalar()!);
     }
 
     [Fact]
@@ -1066,7 +1072,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
             using var idxReader = idxCmd.ExecuteReader();
             Assert.True(idxReader.Read());
             Assert.Equal(1L, idxReader.GetInt64(0));
-            Assert.Equal(1L, idxReader.GetInt64(1));
+            Assert.Equal(0L, idxReader.GetInt64(1));
         }
         finally
         {
@@ -1562,14 +1568,241 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
             FullSpan = new DeclarationSpan(3, 6),
             SignatureSpan = new DeclarationSpan(3, 6),
             BodySpan = new DeclarationSpan(null, null),
-            NameSpan = new DeclarationSpan(3, 6),
-            TargetFramework = "net10.0"
+            NameSpan = new DeclarationSpan(3, 6)
         };
         store.SaveDeclarations("s2", [alternate, alternate]);
         Assert.Equal("123", store.GetSymbolSource(alternate.SymbolId.Value, "s1", ViewKind.Declaration));
         Assert.Equal("456", store.GetSymbolSource(alternate.SymbolId.Value, "s2", ViewKind.Declaration));
         Assert.Equal(1, store.GetSymbolInfo(alternate.SymbolId.Value, "s1")!.DeclarationCount);
         Assert.Equal(1, store.GetSymbolInfo(alternate.SymbolId.Value, "s2")!.DeclarationCount);
+    }
+
+    [Fact]
+    public void AllKeptFacts_PreserveOrderedTypedRowsAndRetireOnlyTheFrameworkMap()
+    {
+        Storage60PlanTests.CreateSeededDatabase(_dbPath, 59);
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, selected_at_utc, status, failure_reason_code, payload_pruned, database_schema_version)
+                VALUES ('s-failed', 'w', '2026-02-01T00:00:00Z', '2026-02-02T00:00:00Z', 'failed', 'index_failed', 0, 59),
+                       ('s-progress', 'w', '2026-02-03T00:00:00Z', '2026-02-04T00:00:00Z', 'in_progress', NULL, 0, 59);
+                INSERT INTO project_references (project_id, referenced_project_name)
+                SELECT project_id, 'proj-extra' FROM projects WHERE project_id <= 3;
+                INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column, end_line, end_column, extractor_version, is_cross_generated)
+                SELECT edge_id, provenance, source_document_path, source_start_line, source_start_column, source_end_line, source_end_column, extractor_version, is_cross_generated
+                FROM edges WHERE edge_id <= 50;
+                INSERT INTO binding_incompleteness (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version)
+                VALUES ('s1', 'proj-1', 'src/doc-1.cs', 'compiler_error', 2, '1.0.0');
+                INSERT INTO snapshot_excluded_symbols (snapshot_id, project_name, symbol_id)
+                VALUES ('s1', 'proj-1', 'sym-excluded');
+                INSERT INTO snapshot_build_inputs (snapshot_id, normalized_path, sha256)
+                VALUES ('s1', 'src/doc-1.cs', 'abc');
+                INSERT INTO snapshot_metrics (snapshot_id, metric_name, value)
+                VALUES ('s1', 'peak_working_set_bytes', 123456);
+                INSERT INTO snapshot_pins (workspace_id, pinned_snapshot_id, pinned_at_utc, previous_pinned_snapshot_id)
+                VALUES ('w', 's1', '2026-01-05T00:00:00Z', 's2');
+                INSERT INTO workspace_annotations (workspace_id, symbol_id, kind, value)
+                VALUES ('w', 'sym-1', 'note', 'user note');
+                INSERT INTO semantic_changes (from_snapshot_id, to_snapshot_id, change_type, symbol_id, detail_json, created_at_utc)
+                VALUES ('s1', 's2', 'symbol_changed', 'sym-1', NULL, '2026-01-01T00:00:00Z');
+                INSERT INTO source_fts (snapshot_id, document_path, content)
+                SELECT 's1', relative_path, 'class C body' FROM documents WHERE document_id = 'doc-1';
+                INSERT INTO symbol_fts (snapshot_id, symbol_id, fqn, doc_comment_id, kind, simple_name, name_tokens, container_tokens, kind_rank, is_test)
+                VALUES ('s1', 'sym-1', 'global::C1', NULL, 'Type', 'C1', 'c1', 'global', 0, 0);
+                INSERT INTO extractors (name, version) VALUES ('probe-extractor', '1.0.0');
+                """;
+            command.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+
+        var beforeData = DumpData(_dbPath, skipTables: ["symbol_target_frameworks", "schema_metadata"]);
+        var beforeSchema = SchemaObjects(_dbPath);
+        Assert.NotEmpty(beforeData);
+
+        var runner = new MigrationRunner(_dbPath);
+        runner.RunMigrations();
+        Assert.Equal(60, runner.GetCurrentSchemaVersion());
+
+        var afterData = DumpData(_dbPath, skipTables: ["symbol_target_frameworks", "schema_metadata"]);
+        Assert.Equal(beforeData.Keys.Order(StringComparer.Ordinal), afterData.Keys.Order(StringComparer.Ordinal));
+        foreach (var table in beforeData.Keys)
+            Assert.Equal(beforeData[table], afterData[table]);
+
+        using (var connection = TestDatabase.OpenReadOnly(_dbPath))
+        {
+            using var marker = connection.CreateCommand();
+            marker.CommandText = "SELECT version, migration_id FROM schema_metadata ORDER BY version;";
+            using var reader = marker.ExecuteReader();
+            var rows = new List<(long Version, string Migration)>();
+            while (reader.Read()) rows.Add((reader.GetInt64(0), reader.GetString(1)));
+            Assert.Equal((60L, "Migration_060_StorageIndexes"), rows[^1]);
+            Assert.Equal(2, rows.Count);
+            Assert.Equal(2L, Convert.ToInt64(Scalar(connection, "SELECT COUNT(*) FROM snapshots WHERE snapshot_id IN ('s-failed','s-progress') AND database_schema_version = 59;"), CultureInfo.InvariantCulture));
+            Assert.Equal("ok", Scalar(connection, "PRAGMA integrity_check;"));
+            using var fk = connection.CreateCommand();
+            fk.CommandText = "PRAGMA foreign_key_check;";
+            using var fkReader = fk.ExecuteReader();
+            Assert.False(fkReader.Read());
+        }
+
+        var schemaAfter = SchemaObjects(_dbPath);
+        Assert.DoesNotContain(schemaAfter, item => item.Name == "symbol_target_frameworks");
+        Assert.NotEqual(beforeSchema.Count, schemaAfter.Count);
+
+        var markerCount = DumpData(_dbPath, skipTables: [] )["schema_metadata"].Count;
+        Assert.True(markerCount > 0);
+        SqliteConnection.ClearAllPools();
+        runner.RunMigrations();
+        using (var connection = TestDatabase.OpenReadOnly(_dbPath))
+            Assert.Equal((long)markerCount, Convert.ToInt64(Scalar(connection, "SELECT COUNT(*) FROM schema_metadata;"), CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void AtomicUpgrade_RollsBackCollisionAndMarkerAbortThenRetries()
+    {
+        Storage60PlanTests.CreateSeededDatabase(_dbPath, 59);
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "CREATE INDEX idx_edges_target_kind_source ON edges(edge_id);";
+            command.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+        var before = DumpData(_dbPath, skipTables: [] );
+        var beforeSchema = SchemaObjects(_dbPath);
+        Assert.Throws<SqliteException>(() => new MigrationRunner(_dbPath).RunMigrations());
+        Assert.Equal(59, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        Assert.Equal(beforeSchema, SchemaObjects(_dbPath));
+        Assert.Equal(before, DumpData(_dbPath, skipTables: [] ));
+
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "DROP INDEX idx_edges_target_kind_source;";
+            command.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+        new MigrationRunner(_dbPath).RunMigrations();
+        Assert.Equal(60, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+
+        var second = Path.Combine(Path.GetTempPath(), $"lurp-storage60-marker-{Guid.NewGuid():N}.db");
+        try
+        {
+            Storage60PlanTests.CreateSeededDatabase(second, 59);
+            using (var connection = TestDatabase.Open(second))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    CREATE TRIGGER abort_marker BEFORE INSERT ON schema_metadata
+                    WHEN NEW.version = 60
+                    BEGIN
+                        SELECT RAISE(ABORT, 'marker abort');
+                    END;
+                    """;
+                command.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            var markerBefore = DumpData(second, skipTables: [] );
+            var markerSchema = SchemaObjects(second);
+            Assert.Throws<SqliteException>(() => new MigrationRunner(second).RunMigrations());
+            Assert.Equal(59, new MigrationRunner(second).GetCurrentSchemaVersion());
+            Assert.Equal(markerSchema, SchemaObjects(second));
+            Assert.Equal(markerBefore, DumpData(second, skipTables: [] ));
+            using (var connection = TestDatabase.Open(second))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DROP TRIGGER abort_marker;";
+                command.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            new MigrationRunner(second).RunMigrations();
+            Assert.Equal(60, new MigrationRunner(second).GetCurrentSchemaVersion());
+        }
+        finally
+        {
+            TestDatabase.Delete(second);
+        }
+    }
+
+    [Fact]
+    public void Refuse61_LeavesTheDatabaseBytesAndReadsUnchangedUntilLurpIsUpdated()
+    {
+        Storage60PlanTests.CreateSeededDatabase(_dbPath, 60);
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES (61, '2030-01-01T00:00:00Z', 'Future');";
+            command.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+        var bytesBefore = SHA256.HashData(File.ReadAllBytes(_dbPath));
+        var ex = Assert.Throws<NewerSchemaException>(() => new MigrationRunner(_dbPath).RunMigrations());
+        Assert.Equal(SchemaVersionMessages.Newer(_dbPath, 61, 60), ex.Message);
+        Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(_dbPath)));
+        Assert.Equal(61, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+    }
+
+    private static object? Scalar(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+
+    private static List<(string Type, string Name, string? Sql)> SchemaObjects(string path)
+    {
+        using var connection = TestDatabase.OpenReadOnly(path);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT type, name, sql FROM sqlite_master ORDER BY type, name;";
+        var rows = new List<(string, string, string?)>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            rows.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        return rows;
+    }
+
+    private static Dictionary<string, List<string>> DumpData(string path, HashSet<string> skipTables)
+    {
+        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        using var connection = TestDatabase.OpenReadOnly(path);
+        var tables = new List<string>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) tables.Add(reader.GetString(0));
+        }
+        foreach (var table in tables)
+        {
+            if (skipTables.Contains(table))
+                continue;
+            var rows = new List<string>();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT * FROM \"{table}\";";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var cells = new List<string>(reader.FieldCount);
+                for (var i = 0; i < reader.FieldCount; i++)
+                {
+                    if (reader.IsDBNull(i))
+                        cells.Add("N");
+                    else
+                    {
+                        var value = reader.GetValue(i);
+                        cells.Add(value is byte[] blob
+                            ? "B:" + Convert.ToHexString(blob)
+                            : $"{value.GetType().Name}:{Convert.ToString(value, CultureInfo.InvariantCulture)}");
+                    }
+                }
+                rows.Add(string.Join("\u001f", cells));
+            }
+            rows.Sort(StringComparer.Ordinal);
+            result[table] = rows;
+        }
+        return result;
     }
 
     private void CreateDatabaseAtVersion(int version)

@@ -31,7 +31,4 @@ internal static class SnapshotAssertions
 
     internal static List<SnapshotComparison.ProjectReferenceSnapshot> ReadProjectReferences(string dbPath, string snapshotId) =>
         SnapshotComparison.ReadProjectReferences(dbPath, snapshotId);
-
-    internal static List<string> ReadTargetFrameworksForSymbol(string dbPath, string snapshotId, string docCommentId) =>
-        SnapshotComparison.ReadTargetFrameworksForSymbol(dbPath, snapshotId, docCommentId);
 }

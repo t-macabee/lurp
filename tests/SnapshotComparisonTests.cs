@@ -114,6 +114,29 @@ public sealed class SnapshotComparisonTests : IntegrationTestBase
             SnapshotComparison.Compare(DbPath, snapshot, copy, snapshot));
     }
 
+    [Theory]
+    [InlineData("project_framework")]
+    [InlineData("union_link")]
+    public async Task Compare_ReportsRetainedFrameworkOrUnionLinkDifference(string differenceKind)
+    {
+        var (snapshot, copy) = await IndexAndCopyAsync();
+        using (var connection = TestDatabase.Open(copy))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = differenceKind switch
+            {
+                "project_framework" => "UPDATE projects SET target_framework = 'wrong' WHERE snapshot_id = @snapshot AND name = 'App';",
+                "union_link" => "DELETE FROM snapshot_declarations WHERE rowid = (SELECT MIN(rowid) FROM snapshot_declarations WHERE snapshot_id = @snapshot);",
+                _ => throw new ArgumentOutOfRangeException(nameof(differenceKind), differenceKind, null)
+            };
+            command.Parameters.AddWithValue("@snapshot", snapshot);
+            Assert.True(command.ExecuteNonQuery() > 0);
+        }
+
+        var difference = Assert.Single(SnapshotComparison.Compare(DbPath, snapshot, copy, snapshot));
+        Assert.StartsWith(differenceKind == "project_framework" ? "projects:" : "snapshot_declarations:", difference, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Compare_ReportsAStoredSymbolIdentityDifference()
     {

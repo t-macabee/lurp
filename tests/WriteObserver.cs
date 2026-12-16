@@ -62,7 +62,7 @@ internal sealed class WriteObserver : IDisposable
 
     private static readonly string[] ObservedTables =
     [
-        "snapshot_declarations", "snapshot_symbols", "symbol_target_frameworks", "edges", "edge_sites",
+        "snapshot_declarations", "snapshot_symbols", "edges", "edge_sites",
         "snapshot_graph_nodes", "diagnostics", "annotations", "binding_incompleteness", "source_fts", "symbol_fts"
     ];
 
@@ -79,7 +79,6 @@ internal sealed class WriteObserver : IDisposable
         ["declarations"] = ["declaration_id"],
         ["snapshot_declarations"] = ["snapshot_id", "declaration_id"],
         ["snapshot_symbols"] = ["snapshot_id", "symbol_id"],
-        ["symbol_target_frameworks"] = ["snapshot_id", "symbol_id", "tfm"],
         ["edges"] = ["snapshot_id", "source_symbol_id", "target_symbol_id", "kind"],
         ["edge_sites"] = ["edge_id", "provenance", "document_path", "start_line", "start_column", "end_line", "end_column"],
         ["snapshot_graph_nodes"] = ["snapshot_id", "node_id"],
