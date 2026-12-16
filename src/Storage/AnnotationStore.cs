@@ -69,22 +69,31 @@ internal sealed class AnnotationStore
         return Convert.ToInt64(id, CultureInfo.InvariantCulture);
     }
 
-    private const string AnnotationRows = """
-        SELECT 2 * annotation_id AS annotation_id, symbol_id, kind, value, document_path, snapshot_id
-        FROM annotations WHERE snapshot_id = @snapshotId
-        UNION ALL
-        SELECT 2 * u.annotation_id - 1, u.symbol_id, u.kind, u.value, NULL, s.snapshot_id
-        FROM workspace_annotations u
-        JOIN snapshots s ON s.workspace_id = u.workspace_id
-        JOIN snapshot_symbols ss ON ss.snapshot_id = s.snapshot_id AND ss.symbol_id = u.symbol_id
-        WHERE s.snapshot_id = @snapshotId
-        """;
+    private static string BuildAnnotationRowsSql(bool includeRawCursorBounds)
+    {
+        var extractorCursor = includeRawCursorBounds
+            ? " AND annotation_id > @lastExtractorAnnotationId"
+            : string.Empty;
+        var workspaceCursor = includeRawCursorBounds
+            ? " AND u.annotation_id > @lastWorkspaceAnnotationId"
+            : string.Empty;
+        return $"""
+            SELECT 2 * annotation_id AS annotation_id, symbol_id, kind, value, document_path, snapshot_id
+            FROM annotations WHERE snapshot_id = @snapshotId{extractorCursor}
+            UNION ALL
+            SELECT 2 * u.annotation_id - 1, u.symbol_id, u.kind, u.value, NULL, s.snapshot_id
+            FROM workspace_annotations u
+            JOIN snapshots s ON s.workspace_id = u.workspace_id
+            JOIN snapshot_symbols ss ON ss.snapshot_id = s.snapshot_id AND ss.symbol_id = u.symbol_id
+            WHERE s.snapshot_id = @snapshotId{workspaceCursor}
+            """;
+    }
 
     public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null)
     {
         using var command = _connection.CreateCommand();
         var where = BuildAnnotationsFilterWhereClause(command, snapshotId, symbolId, null, null, null);
-        command.CommandText = $"SELECT annotation_id, symbol_id, kind, value, document_path FROM ({AnnotationRows}) {where} ORDER BY annotation_id;";
+        command.CommandText = $"SELECT annotation_id, symbol_id, kind, value, document_path FROM ({BuildAnnotationRowsSql(false)}) {where} ORDER BY annotation_id;";
         return ReadAnnotations(command);
     }
 
@@ -154,21 +163,28 @@ internal sealed class AnnotationStore
         using (var countCmd = _connection.CreateCommand())
         {
             var where = BuildAnnotationsFilterWhereClause(countCmd, snapshotId, symbolId, documentPath, kind, cursor: null);
-            countCmd.CommandText = $"SELECT COUNT(*) FROM ({AnnotationRows}) {where};";
+            countCmd.CommandText = $"SELECT COUNT(*) FROM ({BuildAnnotationRowsSql(false)}) {where};";
             totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
+        var includeRawCursorBounds = cursor != null && cursor.LastAnnotationId >= 0;
         using var cmd = _connection.CreateCommand();
         var whereClause = BuildAnnotationsFilterWhereClause(cmd, snapshotId, symbolId, documentPath, kind, cursor);
 
         cmd.CommandText = $"""
             SELECT annotation_id, symbol_id, kind, value, document_path
-            FROM ({AnnotationRows})
+            FROM ({BuildAnnotationRowsSql(includeRawCursorBounds)})
             {whereClause}
             ORDER BY annotation_id
             LIMIT @limitPlusOne;
             """;
         cmd.Parameters.AddWithValue("@limitPlusOne", limit + 1);
+        if (includeRawCursorBounds)
+        {
+            var last = cursor!.LastAnnotationId;
+            cmd.Parameters.AddWithValue("@lastExtractorAnnotationId", last / 2);
+            cmd.Parameters.AddWithValue("@lastWorkspaceAnnotationId", last / 2 + last % 2);
+        }
 
         var rows = new List<(long Id, AnnotationRecord Rec)>();
         using (var reader = cmd.ExecuteReader())
