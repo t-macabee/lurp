@@ -100,8 +100,19 @@ internal static class ImpactPaging
         var windowPaths = window.Select(symbol => reachability.WitnessPath(symbol.SymbolId)).ToList();
         siteLoader.PopulateSites(windowPaths.SelectMany(static path => path));
 
-        var allGroups = BuildFirstHopGroups(allSymbols, reachability, direction);
-        var firstPageGroups = offset == 0 ? allGroups.Take(MaxFirstPageGroups).ToList() : [];
+        int groupCountTotal;
+        List<ImpactSymbolGroup> firstPageGroups;
+        if (offset == 0)
+        {
+            var allGroups = BuildFirstHopGroups(allSymbols, reachability, direction);
+            groupCountTotal = allGroups.Count;
+            firstPageGroups = allGroups.Take(MaxFirstPageGroups).ToList();
+        }
+        else
+        {
+            groupCountTotal = CountFirstHopGroups(allSymbols, reachability);
+            firstPageGroups = [];
+        }
         var causes = semanticCauses.Select(SemanticCauseJson.From).ToList();
         var frontierCount = allSymbols.Count(static symbol => symbol.IsFrontier);
 
@@ -131,9 +142,9 @@ internal static class ImpactPaging
                 symbol_count_total: allSymbols.Count,
                 frontier_count: frontierCount,
                 offset: offset,
-                group_count_total: allGroups.Count,
+                group_count_total: groupCountTotal,
                 // A later page carries no groups; the flag still describes the first page.
-                groups_truncated: allGroups.Count > (offset == 0 ? groupCount : MaxFirstPageGroups),
+                groups_truncated: groupCountTotal > (offset == 0 ? groupCount : MaxFirstPageGroups),
                 groups: firstPageGroups.Take(groupCount).ToList(),
                 semantic_causes: causes.Take(causeCount).ToList(),
                 semantic_causes_truncated: causeCount < causes.Count,
@@ -206,6 +217,14 @@ internal static class ImpactPaging
         return (hops, result);
     }
 
+    private static EdgeRecord FirstHopEdge(ImpactReachabilityResult reachability, string symbolId)
+    {
+        EdgeRecord? firstHop = null;
+        foreach (var edge in reachability.WitnessEdges(symbolId))
+            firstHop = edge;
+        return firstHop ?? throw new InvalidOperationException("Reached symbol has no witness path.");
+    }
+
     /// <summary>
     ///     Groups by the first hop of each symbol's witness path over ALL reached
     ///     symbols, before the page cut. The deterministic core order makes the
@@ -217,10 +236,8 @@ internal static class ImpactPaging
         var byFirstHop = new Dictionary<(string Source, string Target, string Kind), (string Provenance, int Count, int MaxDepth)>();
         foreach (var symbol in symbols)
         {
-            // Every reached symbol has a non-empty witness path: the anchor is the
-            // only symbol without a parent hop and it is not in Symbols.
-            var firstHop = reachability.WitnessPath(symbol.SymbolId)[0];
-            var key = (firstHop.SourceSymbolId, firstHop.TargetSymbolId, firstHop.EdgeKind);
+            var firstHop = FirstHopEdge(reachability, symbol.SymbolId);
+            var key = (firstHop.SourceSymbolId, firstHop.TargetSymbolId, firstHop.Kind);
             if (byFirstHop.TryGetValue(key, out var aggregate))
                 byFirstHop[key] = (aggregate.Provenance, aggregate.Count + 1, Math.Max(aggregate.MaxDepth, symbol.Depth));
             else
@@ -242,6 +259,18 @@ internal static class ImpactPaging
             .ThenBy(group => direction == ImpactDirection.Downstream ? group.first_hop_source_symbol_id : group.first_hop_target_symbol_id, StringComparer.Ordinal)
             .ThenBy(group => group.edge_kind, StringComparer.Ordinal)
             .ToList();
+    }
+
+    private static int CountFirstHopGroups(IReadOnlyList<ImpactReachedSymbol> symbols,
+        ImpactReachabilityResult reachability)
+    {
+        var triples = new HashSet<(string Source, string Target, string Kind)>();
+        foreach (var symbol in symbols)
+        {
+            var firstHop = FirstHopEdge(reachability, symbol.SymbolId);
+            triples.Add((firstHop.SourceSymbolId, firstHop.TargetSymbolId, firstHop.Kind));
+        }
+        return triples.Count;
     }
 
     private static ImpactHopJson ToHopJson(ImpactHop hop, int siteCap) =>

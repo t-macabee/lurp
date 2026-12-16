@@ -268,24 +268,29 @@ public sealed class ImpactReachabilityResult
     {
         ArgumentNullException.ThrowIfNull(symbolId);
 
-        if (!_witnesses.TryGetValue(symbolId, out var current))
-            return [];
-
         var hops = new List<ImpactHop>();
+        foreach (var edge in WitnessEdges(symbolId))
+            hops.Add(ImpactReachability.BuildHop(edge, _includeSource));
+        hops.Reverse();
+        return hops;
+    }
+
+    internal IEnumerable<EdgeRecord> WitnessEdges(string symbolId)
+    {
+        if (!_witnesses.TryGetValue(symbolId, out var current))
+            yield break;
+
         var access = MemberAccess.None;
         (EdgeRecord Edge, MemberAccess ParentAccess)? support = null;
         while (!_seeds.Contains(current.SymbolId))
         {
             var witness = _parents[current];
             var (edge, parentAccess) = support ?? witness.HopFor(access);
-            hops.Add(ImpactReachability.BuildHop(edge, _includeSource));
+            yield return edge;
             access = parentAccess;
             support = witness.Support;
             current = witness.Parent;
         }
-
-        hops.Reverse();
-        return hops;
     }
 
     /// <summary>
