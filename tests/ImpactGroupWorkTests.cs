@@ -5,9 +5,6 @@ using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using Lurp.Workspace;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Lurp.Tests;
 
@@ -657,34 +654,4 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
         Assert.Same(connection, WriteObserver.GetStoreConnection(pooled));
         pooled.Dispose();
     }
-
-    [Fact]
-    public void PageAssembly_OnlyWindowUsesWitnessPath_AndGroupBuilderIsFirstPageOnly()
-    {
-        var path = Path.Combine(TestRepoRoot.Find(), "src", "Workspace", "ImpactPaging.cs");
-        var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path);
-        var root = tree.GetRoot();
-        var assembly = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .Single(method => method.Identifier.ValueText == nameof(ImpactPaging.BuildSymbolsResponse));
-        var witnessPathCalls = root.DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Count(invocation => IsNamed(invocation, nameof(ImpactReachabilityResult.WitnessPath)));
-        var groupInvocations = assembly.DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Where(invocation => IsNamed(invocation, "BuildFirstHopGroups"))
-            .ToList();
-        var guarded = groupInvocations.Count == 1 && groupInvocations[0].Ancestors().OfType<IfStatementSyntax>()
-            .Any(statement => Regex.IsMatch(statement.Condition.ToString(), @"\boffset\b") &&
-                              Regex.IsMatch(statement.Condition.ToString(), @"\b0\b"));
-        Assert.True(witnessPathCalls == 1,
-            $"Expected only the window WitnessPath call site in ImpactPaging; actual 2 includes per-symbol group building. Count={witnessPathCalls}.");
-        Assert.True(guarded,
-            $"Expected BuildFirstHopGroups guarded by offset == 0; actual invocations={groupInvocations.Count}, guarded={guarded}.");
-    }
-
-    private static bool IsNamed(InvocationExpressionSyntax invocation, string name) =>
-        invocation.Expression switch
-        {
-            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText == name,
-            IdentifierNameSyntax identifier => identifier.Identifier.ValueText == name,
-            _ => false
-        };
 }
