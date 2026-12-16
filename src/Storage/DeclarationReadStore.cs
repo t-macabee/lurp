@@ -783,56 +783,53 @@ internal sealed class DeclarationReadStore
 
         var owners = ProjectFacts.Load(_connection, snapshotId).GetDocumentOwners(relativePath);
         // Pick one representative for each declaration before counting or applying the cursor.
-        var outlineRows = $"""
-            WITH outline_rows AS (
-                SELECT d.symbol_id, s.kind, ss.fqn, d.full_start, d.full_end, d.signature_start, d.name_start,
-                       COALESCE(d.is_partial, 0) AS is_partial, COALESCE(d.is_generated, 0) AS is_generated,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY d.full_start, d.full_end, s.doc_comment_id
-                           ORDER BY (
-                               s.assembly_identity COLLATE {AssemblySimpleNameCollation}
-                               IN (SELECT value FROM json_each(@owners))
-                           ) DESC, d.symbol_id
-                       ) AS copy_rank
-                FROM declarations d
-                {SnapshotDeclarationLink.Join("d", "sdecl")}
-                JOIN symbols s ON s.symbol_id = d.symbol_id
-                JOIN snapshot_symbols ss ON ss.symbol_id = s.symbol_id AND ss.snapshot_id = sdecl.snapshot_id
-                WHERE d.document_version_id = @docVersionId
-                  AND d.full_start IS NOT NULL AND d.full_end IS NOT NULL
-                  AND {SymbolMetadata.NotImplicitlyDeclaredSql("ss")}
-                  {(includeGenerated ? string.Empty : "AND COALESCE(d.is_generated, 0) = 0")}
-            )
-            """;
-
-        void BindOutlineParameters(SqliteCommand command)
-        {
-            command.Parameters.AddWithValue("@snapshotId", snapshotId);
-            command.Parameters.AddWithValue("@docVersionId", docVersionId);
-            SqlIdList.Bind(command, "@owners", owners);
-        }
-
-        int totalCount;
-        using (var countCmd = _connection.CreateCommand())
-        {
-            countCmd.CommandText = outlineRows + " SELECT COUNT(*) FROM outline_rows WHERE copy_rank = 1;";
-            BindOutlineParameters(countCmd);
-            totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
-        }
-
-        using var cmd = _connection.CreateCommand();
         var whereCursor = cursor != null
-            ? "AND (full_start, symbol_id, full_end) > (@lastFullStart, @lastSymbolId, @lastFullEnd)"
+            ? "WHERE (full_start, symbol_id, full_end) > (@lastFullStart, @lastSymbolId, @lastFullEnd)"
             : string.Empty;
-        cmd.CommandText = outlineRows + "\n" + $"""
-            SELECT symbol_id, kind, fqn, full_start, full_end, signature_start, name_start, is_partial, is_generated
-            FROM outline_rows
-            WHERE copy_rank = 1
-            {whereCursor}
-            ORDER BY full_start, symbol_id, full_end
-            LIMIT @limitPlusOne;
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = $"""
+            WITH winners AS MATERIALIZED (
+                SELECT symbol_id, kind, fqn, full_start, full_end, signature_start, name_start, is_partial, is_generated
+                FROM (
+                    SELECT d.symbol_id, s.kind, ss.fqn, d.full_start, d.full_end, d.signature_start, d.name_start,
+                           COALESCE(d.is_partial, 0) AS is_partial, COALESCE(d.is_generated, 0) AS is_generated,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY d.full_start, d.full_end, s.doc_comment_id
+                               ORDER BY (
+                                   s.assembly_identity COLLATE {AssemblySimpleNameCollation}
+                                   IN (SELECT value FROM json_each(@owners))
+                               ) DESC, d.symbol_id
+                           ) AS copy_rank
+                    FROM declarations d
+                    {SnapshotDeclarationLink.Join("d", "sdecl")}
+                    JOIN symbols s ON s.symbol_id = d.symbol_id
+                    JOIN snapshot_symbols ss ON ss.symbol_id = s.symbol_id AND ss.snapshot_id = sdecl.snapshot_id
+                    WHERE d.document_version_id = @docVersionId
+                      AND d.full_start IS NOT NULL AND d.full_end IS NOT NULL
+                      AND {SymbolMetadata.NotImplicitlyDeclaredSql("ss")}
+                      {(includeGenerated ? string.Empty : "AND COALESCE(d.is_generated, 0) = 0")}
+                )
+                WHERE copy_rank = 1
+            ),
+            total AS (
+                SELECT COUNT(*) AS total_count FROM winners
+            ),
+            bounded AS (
+                SELECT symbol_id, kind, fqn, full_start, full_end, signature_start, name_start, is_partial, is_generated
+                FROM winners
+                {whereCursor}
+                ORDER BY full_start, symbol_id, full_end
+                LIMIT @limitPlusOne
+            )
+            SELECT t.total_count, b.symbol_id, b.kind, b.fqn, b.full_start, b.full_end,
+                   b.signature_start, b.name_start, b.is_partial, b.is_generated
+            FROM total t
+            LEFT JOIN bounded b ON 1 = 1
+            ORDER BY b.full_start, b.symbol_id, b.full_end;
             """;
-        BindOutlineParameters(cmd);
+        cmd.Parameters.AddWithValue("@snapshotId", snapshotId);
+        cmd.Parameters.AddWithValue("@docVersionId", docVersionId);
+        SqlIdList.Bind(cmd, "@owners", owners);
         cmd.Parameters.AddWithValue("@limitPlusOne", limit + 1);
         if (cursor != null)
         {
@@ -843,21 +840,25 @@ internal sealed class DeclarationReadStore
 
         var rows = new List<DeclarationOutlineEntry>();
         var lastFullEnd = 0;
+        var totalCount = 0;
         using (var reader = cmd.ExecuteReader())
         {
             while (reader.Read())
             {
-                var symbolId = reader.GetString(0);
-                var kind = reader.GetString(1);
-                var fqn = reader.IsDBNull(2) ? null : reader.GetString(2);
-                var fullStart = reader.GetInt32(3);
-                var fullEnd = reader.GetInt32(4);
+                totalCount = Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture);
+                if (reader.IsDBNull(1))
+                    continue;
+                var symbolId = reader.GetString(1);
+                var kind = reader.GetString(2);
+                var fqn = reader.IsDBNull(3) ? null : reader.GetString(3);
+                var fullStart = reader.GetInt32(4);
+                var fullEnd = reader.GetInt32(5);
                 if (rows.Count < limit)
                     lastFullEnd = fullEnd;
-                var sigStart = reader.IsDBNull(5) ? (int?)null : reader.GetInt32(5);
-                var nameStart = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
-                var isPartial = reader.GetInt32(7) == 1;
-                var isGenerated = reader.GetInt32(8) == 1;
+                var sigStart = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
+                var nameStart = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7);
+                var isPartial = reader.GetInt32(8) == 1;
+                var isGenerated = reader.GetInt32(9) == 1;
 
                 int startLine, endLine;
                 int? sigStartLine = null, nameStartLine = null;
