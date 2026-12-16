@@ -1,11 +1,15 @@
 using System.Text.Json;
 using Lurp.Storage;
 using Lurp.Storage.Migrations;
+using Lurp.Workspace;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Data.Sqlite;
 
 namespace Lurp.Tests;
 
-public sealed class Storage60StructureTests : IDisposable
+public sealed class Storage60StructureTests : IntegrationTestBase
 {
     private static readonly string[] RetiredTerms =
     [
@@ -17,10 +21,6 @@ public sealed class Storage60StructureTests : IDisposable
 
     private static readonly string[] PlanProbeSymbols = ["sym-1"];
 
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"lurp-storage60-structure-{Guid.NewGuid():N}.db");
-
-    public void Dispose() => TestDatabase.Delete(_dbPath);
-
     [Fact]
     public void OneRegisteredVersionAndOnlyTheCurrentStorageObjects()
     {
@@ -28,8 +28,8 @@ public sealed class Storage60StructureTests : IDisposable
         Assert.Single(MigrationRunner.MigrationVersions, version => version == 60);
         Assert.Equal(Enumerable.Range(1, 60), MigrationRunner.MigrationVersions.Order());
 
-        new MigrationRunner(_dbPath).RunMigrations();
-        using var connection = TestDatabase.OpenReadOnly(_dbPath);
+        new MigrationRunner(DbPath).RunMigrations();
+        using var connection = TestDatabase.OpenReadOnly(DbPath);
 
         Assert.Equal(0L, Scalar(connection,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'symbol_target_frameworks';"));
@@ -61,8 +61,8 @@ public sealed class Storage60StructureTests : IDisposable
     [Fact]
     public void ForcedIndexHintsPrepareAndUseTheIntendedIndexes()
     {
-        Storage60PlanTests.CreateSeededDatabase(_dbPath, 60);
-        using var connection = TestDatabase.Open(_dbPath);
+        Storage60PlanTests.CreateSeededDatabase(DbPath, 60);
+        using var connection = TestDatabase.Open(DbPath);
         _ = new EdgeOperationsStore(connection);
 
         var byKindPlan = QueryPlanFixture.Explain(connection, EdgeOperationsStore.EdgesByKindSql,
@@ -109,35 +109,175 @@ public sealed class Storage60StructureTests : IDisposable
     }
 
     [Fact]
-    public void NoActiveSourceReferencesRetiredStorage()
+    public void RetiredNamesInProductionConstants()
     {
-        var root = TestRepoRoot.Find();
-        var files = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
-            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}Migrations{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Append(Path.Combine(root, "scripts", "parity", "shared", "SnapshotComparison.cs"));
-        var references = FindRetiredReferences(files);
-        Assert.Empty(references);
+        var allTrees = SourceTrees();
+        var compilation = BuildCompilation(allTrees);
+        var productionTrees = allTrees.Where(tree =>
+            !tree.Path.Contains($"{Path.DirectorySeparatorChar}Migrations{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
+        Assert.Empty(FindRetiredStrings(productionTrees, compilation));
 
-        var migrations = Directory.EnumerateFiles(
-            Path.Combine(root, "src", "Storage", "Migrations"), "*.cs", SearchOption.AllDirectories);
-        var control = FindRetiredReferences(migrations);
-        Assert.Contains(control, item => item.Contains("symbol_target_frameworks", StringComparison.Ordinal));
-        Assert.Contains(control, item => item.Contains("idx_edges_snapshot_target", StringComparison.Ordinal));
+        var synthetic = CSharpSyntaxTree.ParseText("""
+            namespace Synthetic;
+            public static class Names
+            {
+                public const string A = "symbol_target_" + "frameworks";
+                public const string B = $"{"idx_edges_snapshot"}_target";
+            }
+            """, path: "Synthetic.cs");
+        var syntheticCompilation = BuildCompilation(allTrees.Append((synthetic.FilePath, synthetic)));
+        var syntheticHits = FindRetiredStrings([(synthetic.FilePath, synthetic)], syntheticCompilation);
+        Assert.Equal(2, syntheticHits.Count);
+
+        var migrationTrees = allTrees.Where(tree =>
+            tree.Path.Contains($"{Path.DirectorySeparatorChar}Migrations{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
+        var migrationHits = FindRetiredStrings(migrationTrees, compilation);
+        Assert.Contains(migrationHits, hit => hit.Contains("symbol_target_frameworks", StringComparison.Ordinal));
+        Assert.Contains(migrationHits, hit => hit.Contains("idx_edges_snapshot_target", StringComparison.Ordinal));
     }
 
-    private static List<string> FindRetiredReferences(IEnumerable<string> files)
+    [Fact]
+    public async Task LiveStatementsNeverNameRetiredObjects()
     {
-        var result = new List<string>();
-        foreach (var file in files)
+        Step3ScaleFixture.Create(this);
+        using var store = OpenStore(DbPath);
+        var connection = WriteObserver.GetStoreConnection(store);
+        using var trace = new StatementTrace(connection);
+        trace.Start();
+
+        var sink = new CapturingOutputSink();
+        var fullSnapshot = await IndexRunner.RunAsync(store, SolutionPath, [], "full", false, sink, false, false, CancellationToken.None);
+        Step3ScaleFixture.EditV2(this);
+        var incrementalSnapshot = await IndexRunner.RunAsync(store, SolutionPath, [], "incremental", false, sink, false, false, CancellationToken.None);
+        Assert.NotEqual(fullSnapshot, incrementalSnapshot);
+
+        store.DeleteSnapshotData(fullSnapshot);
+
+        var latest = store.LoadLatestSnapshot() ?? throw new InvalidOperationException("No snapshot after incremental index.");
+        const string stagingId = "staging-promotion";
+        store.SaveSnapshot(MakeSnapshot(stagingId, latest.WorkspaceId, latest.GitRoot, latest.SolutionPath, DateTime.UtcNow.AddHours(1)));
+        store.PromoteAndCompleteIndex(stagingId, incrementalSnapshot, CancellationToken.None);
+
+        var incomplete = MakeSnapshot("incomplete-probe", latest.WorkspaceId, latest.GitRoot, latest.SolutionPath, DateTime.UtcNow.AddHours(2));
+        store.SaveSnapshot(incomplete);
+        store.DeleteIncompleteSnapshots();
+
+        var pruneOld = MakeSnapshot("prune-old", latest.WorkspaceId, latest.GitRoot, latest.SolutionPath, DateTime.UtcNow.AddDays(-1));
+        store.SaveSnapshot(pruneOld);
+        store.MarkSnapshotComplete(pruneOld.SnapshotId);
+        store.PruneOldSnapshots(1);
+
+        var statements = trace.Statements.ToList();
+        Assert.DoesNotContain(statements, sql => RetiredTerms.Any(term => sql.Contains(term, StringComparison.Ordinal)));
+        Assert.Contains(statements, sql => sql.Contains("snapshot_symbols", StringComparison.Ordinal));
+        Assert.Contains(statements, sql => sql.Contains("snapshot_graph_nodes", StringComparison.Ordinal));
+
+        trace.Clear();
+        using (var command = connection.CreateCommand())
         {
-            var text = File.ReadAllText(file);
-            foreach (var term in RetiredTerms)
-                if (text.Contains(term, StringComparison.Ordinal))
-                    result.Add($"{Path.GetFileName(file)}: {term}");
+            command.CommandText = "SELECT 1 AS symbol_target_frameworks;";
+            command.ExecuteScalar();
         }
-        return result;
+        Assert.Contains(trace.Statements, sql => RetiredTerms.Any(term => sql.Contains(term, StringComparison.Ordinal)));
+    }
+
+    private static List<(string Path, SyntaxTree Tree)> SourceTrees()
+    {
+        var root = TestRepoRoot.Find();
+        return Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Append(Path.Combine(root, "scripts", "parity", "shared", "SnapshotComparison.cs"))
+            .Select(path => (Path: path, Tree: CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path)))
+            .ToList();
+    }
+
+    private static CSharpCompilation BuildCompilation(IEnumerable<(string Path, SyntaxTree Tree)> trees)
+    {
+        var references = new List<MetadataReference>();
+        var trusted = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
+        if (!string.IsNullOrEmpty(trusted))
+            references.AddRange(trusted.Split(Path.PathSeparator).Where(File.Exists)
+                .Select(static path => MetadataReference.CreateFromFile(path)));
+        foreach (var path in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")
+                     .Where(static path => !Path.GetFileName(path).StartsWith("Lurp.Tests", StringComparison.Ordinal)))
+            references.Add(MetadataReference.CreateFromFile(path));
+        references.Add(MetadataReference.CreateFromFile(typeof(SqliteIndexStore).Assembly.Location));
+        var lurpAssembly = Path.Combine(Path.GetDirectoryName(typeof(SqliteIndexStore).Assembly.Location)!, "Lurp.dll");
+        if (File.Exists(lurpAssembly))
+            references.Add(MetadataReference.CreateFromFile(lurpAssembly));
+        var globalUsings = CSharpSyntaxTree.ParseText("""
+            global using System;
+            global using System.Collections.Generic;
+            global using System.Globalization;
+            global using System.IO;
+            global using System.Linq;
+            global using System.Reflection;
+            global using System.Text;
+            global using System.Text.Json;
+            global using System.Threading;
+            global using System.Threading.Tasks;
+            global using Lurp.Adapters;
+            global using Lurp.Helpers;
+            global using Lurp.Mcp;
+            global using Lurp.Shared;
+            global using Lurp.Storage;
+            global using Lurp.Workspace;
+            """);
+        return CSharpCompilation.Create("Lurp.Storage60Structure",
+            trees.Select(static tree => tree.Tree).Append(globalUsings), references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+    }
+
+    private static List<string> FindRetiredStrings(IEnumerable<(string Path, SyntaxTree Tree)> trees, CSharpCompilation compilation)
+    {
+        var hits = new List<string>();
+        foreach (var (path, tree) in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var node in tree.GetRoot().DescendantNodes())
+            {
+                string? value = null;
+                if (node is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression))
+                    value = literal.Token.Value as string;
+                else if (node is InterpolatedStringTextSyntax text)
+                    value = text.TextToken.ValueText;
+                else if (node is ExpressionSyntax expression)
+                {
+                    var constant = model.GetConstantValue(expression);
+                    if (constant.HasValue && constant.Value is string constantValue)
+                        value = constantValue;
+                }
+                if (value is null)
+                    continue;
+                foreach (var term in RetiredTerms)
+                    if (value.Contains(term, StringComparison.Ordinal))
+                        hits.Add($"{Path.GetFileName(path)}: {term}");
+            }
+        }
+        return hits;
+    }
+
+    private static SnapshotRow MakeSnapshot(string id, string workspaceId, string gitRoot, string solutionPath, DateTime createdAtUtc)
+    {
+        return new SnapshotRow
+        {
+            SnapshotId = id,
+            WorkspaceId = workspaceId,
+            GitRoot = gitRoot,
+            SolutionPath = solutionPath,
+            SdkVersion = "10.0.100",
+            CompilerVersion = "4.0",
+            CreatedAtUtc = createdAtUtc,
+            DatabaseSchemaVersion = MigrationRunner.LatestVersion,
+            OutputSchemaVersion = VersionConstants.OutputSchemaVersion,
+            ExtractorVersion = VersionConstants.ExtractorVersion,
+            ToolVersion = VersionConstants.ToolVersion,
+            PreviousSnapshotId = null,
+            Projects = [],
+            Documents = [],
+            SkippedAdapters = []
+        };
     }
 
     private static object? Scalar(SqliteConnection connection, string sql)

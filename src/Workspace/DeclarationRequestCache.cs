@@ -162,6 +162,9 @@ internal sealed class DeclarationRequestCache
 
     internal List<DeclarationLocation> GetLocations(string symbolId, CancellationToken cancellationToken)
     {
+        // The same symbol recurs across tiers (direct callers, second-degree
+        // context, registered implementations, change sites); memoize per
+        // symbol so the declaration-location lookup is not repeated per item.
         if (_locations.TryGetValue(symbolId, out var cached))
             return cached;
         var parts = GetParts(symbolId, cancellationToken);

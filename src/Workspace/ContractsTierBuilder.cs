@@ -2,6 +2,16 @@ using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Workspace;
 
+/// <summary>
+///     Surfaces the anchor's contracts: base types, implemented interfaces, and
+///     overridden members. Member-level contract edges (Overrides) are reached
+///     through the effective anchor scope, so a type anchor surfaces the same
+///     contracts its members carry. Targets declared outside the snapshot (e.g.
+///     framework base types from referenced assemblies) are surfaced as items
+///     derived from the persisted edge instead of being dropped, so an external
+///     contract is never reported as absent; the inclusion reason marks them as
+///     external.
+/// </summary>
 internal sealed class ContractsTierBuilder(ContextTierContext context) : IContextTierBuilder
 {
     private static readonly HashSet<string> _allowedKinds =

@@ -718,8 +718,11 @@ public sealed class PruneBatchTests : IDisposable
             retainedWorkspace = "ws-pin-other";
             victimWorkspace = "ws-victim";
             InsertComplete(store, "b", retainedWorkspace, baseTime);
+            for (var i = 1; i < 4; i++)
+                InsertComplete(store, $"b-{i}", retainedWorkspace, baseTime.AddHours(i));
             for (var i = 0; i < 4; i++)
                 InsertComplete(store, $"a-{i}", victimWorkspace, baseTime.AddMinutes(i));
+            store.SetPinnedSnapshot("b");
         }
 
         using (var connection = OpenFixtureConnection())
@@ -766,7 +769,20 @@ public sealed class PruneBatchTests : IDisposable
                 store.PruneOldSnapshots(3);
         });
 
-        Assert.Null(store.LoadSnapshot("a"));
+        if (!pinnedInOtherWorkspace)
+        {
+            Assert.Null(store.LoadSnapshot("a"));
+        }
+        else
+        {
+            Assert.Null(store.LoadSnapshot("a-0"));
+            for (var i = 1; i < 4; i++)
+                Assert.NotNull(store.LoadSnapshot($"a-{i}"));
+            for (var i = 0; i < 4; i++)
+                Assert.NotNull(store.LoadSnapshot(i == 0 ? "b" : $"b-{i}"));
+            Assert.Equal("b", store.GetPinnedSnapshot(retainedWorkspace)?.PinnedSnapshotId);
+        }
+
         Assert.NotNull(store.LoadSnapshot("b"));
         Assert.Equal(1L, Convert.ToInt64(ExecuteScalarSql("SELECT COUNT(*) FROM symbols WHERE symbol_id = 'z';"), CultureInfo.InvariantCulture));
         Assert.Equal(1L, Convert.ToInt64(ExecuteScalarSql("SELECT COUNT(*) FROM symbols WHERE symbol_id = 'y';"), CultureInfo.InvariantCulture));
@@ -779,7 +795,7 @@ public sealed class PruneBatchTests : IDisposable
         if (pinnedInOtherWorkspace)
         {
             store.ClearPinnedSnapshot(retainedWorkspace);
-            Assert.Equal("b", store.GetSnapshotIds(retainedWorkspace).Single());
+            Assert.Contains("b", store.GetSnapshotIds(retainedWorkspace));
         }
 
         store.DeleteSnapshotData("b");

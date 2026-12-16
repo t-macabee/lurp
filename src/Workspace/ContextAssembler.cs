@@ -98,6 +98,8 @@ internal sealed class ContextAssembler
             snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken);
         context.PrefetchSymbols([SymbolId.Value]);
         context.PrefetchDeclarationFacts([SymbolId.Value]);
+        // The spans of the anchor source, before the budget pass can cut it. The sibling tier
+        // leaves out the members whose source these spans already deliver.
         context.AnchorSourceSpans = context.GetDeclarationSourceSpans([SymbolId.Value])
             .GetValueOrDefault(SymbolId.Value) ?? [];
         var anchor = BuildAnchor(context, snapshotMetadata?.ExtractorVersion ?? string.Empty);

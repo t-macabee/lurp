@@ -579,6 +579,14 @@ internal sealed class EdgeOperationsStore
         return ReadEdgeRecords(command);
     }
 
+    /// <summary>
+    ///     The distinct source symbol ID and document path of every incoming edge evidence of the
+    ///     target IDs: the projected edge path and each site path of every grade. One query for a
+    ///     whole reverse-closure wave; the caller reads the rows as a set, so the query has no order.
+    ///     INDEXED BY: without planner statistics, SQLite prefers <c>ux_edges_relation
+    ///     (snapshot_id=?)</c> with a bloom filter on the target list, which reads every edge of the
+    ///     snapshot.
+    /// </summary>
     internal const string IncomingEdgeSourcesSql = """
         SELECT source_symbol_id, source_document_path
         FROM edges INDEXED BY idx_edges_target_kind_source

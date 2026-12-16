@@ -115,6 +115,7 @@ internal sealed class DeclarationReadStore
             return result;
 
         cancellationToken.ThrowIfCancellationRequested();
+        // Scope the metadata lookup to the declaring type's members.
         using var command = _connection.CreateCommand();
         command.CommandText = AccessorsBySymbolSql;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);

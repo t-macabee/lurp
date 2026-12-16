@@ -17,10 +17,24 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     internal CancellationToken CancellationToken { get; } = cancellationToken;
     internal ProjectFacts? ProjectFacts { get; } = projectFacts;
 
+    /// <summary>
+    ///     The spans of the anchor source that an assembled capsule delivers, read before the
+    ///     budget pass. Null on a standalone tier page, which carries no anchor source.
+    /// </summary>
     internal IReadOnlyList<DeclarationSourceSpan>? AnchorSourceSpans { get; set; }
 
+    // Tier builders call this at each loop that reads the store, so a cancelled
+    // request stops inside the assembly. The context is per request and never
+    // shared, so holding the token here is safe.
     internal void ThrowIfCancellationRequested() => CancellationToken.ThrowIfCancellationRequested();
 
+    // Member-level facts (Calls, Constructs, MayDispatchTo, TestedBy) are
+    // persisted on member symbol IDs; a type anchor carries none of them. Tier
+    // builders therefore query an effective scope: the anchor id plus, for a
+    // type anchor, its directly declared members, or for a property or event
+    // anchor, its accessors. Each id is queried independently and results
+    // keep the originating edge's kind and provenance, so no type-level edges
+    // are synthesized and member multiplicity is preserved.
     internal IReadOnlyList<string> EffectiveSymbolIds => field ??= ComputeEffectiveSymbolIds();
 
     internal ContextUpstreamProjection Upstream => field ??= new ContextUpstreamProjection(this);
@@ -365,6 +379,10 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         if (_hasUnmodeledRegistrations.HasValue)
             return _hasUnmodeledRegistrations.Value;
 
+        // Registration is a type-level fact, so a member anchor must also
+        // consider its declaring type; otherwise an unmodeled registration on
+        // the type lets a member anchor's tier report "empty" (the exact false
+        // negative this method exists to prevent).
         var effective = EffectiveSymbolIds;
         var declaring = TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Declares)], CancellationToken);
         var scope = effective

@@ -27,6 +27,14 @@ internal sealed class DeadCandidateStore
         WHERE d.symbol_id IN (SELECT value FROM json_each(@symbolIds));
         """;
 
+    /// <summary>
+    ///     The incoming-edge query of <see cref="FetchIncomingEdgesBatched" />, for one
+    ///     edge-kind list and one JSON array of symbol ids. It selects only the columns that the
+    ///     classification reads: endpoints, kind and provenance. The unary <c>+</c> keeps the kind
+    ///     filter off the index choice: without planner statistics SQLite rates the literal
+    ///     kind list as more selective than the JSON list and seeks
+    ///     <c>idx_edges_snapshot_kind</c>, which reads every edge of those kinds.
+    /// </summary>
     internal static string IncomingEdgesSql(IReadOnlyList<string> kinds)
     {
         var kindList = string.Join(",", kinds.Select(k => $"'{k}'"));
@@ -39,6 +47,13 @@ internal sealed class DeadCandidateStore
             """;
     }
 
+    /// <summary>
+    ///     The convention assembly-scan edge query of <see cref="FetchAssemblyScanOwners" />.
+    ///     Uses a binary range seek (<c>&gt;=</c> / <c>&lt;</c>) instead of <c>LIKE @prefix</c>
+    ///     so SQLite probes <c>idx_edges_target_kind_source</c> on both columns (under default
+    ///     case-insensitive LIKE rules, a bound LIKE parameter cannot use a BINARY index and
+    ///     treats <c>_</c> as a wildcard).
+    /// </summary>
     internal static string AssemblyScanOwnersSql() => """
         SELECT source_symbol_id, target_symbol_id
         FROM edges
@@ -731,6 +746,8 @@ internal sealed class DeadCandidateStore
     {
         var result = new Dictionary<string, List<EdgeRecord>>(StringComparer.Ordinal);
         if (symbolIds.Count == 0) return result;
+        // edge_id is selected so each target's list can be ordered by it in C#.
+        // Order still matters: GetStrongestWeak resolves equal-rank ties by first occurrence.
         var byTarget = new Dictionary<string, List<(long EdgeId, EdgeRecord Record)>>(StringComparer.Ordinal);
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = IncomingEdgesSql(edgeKinds);

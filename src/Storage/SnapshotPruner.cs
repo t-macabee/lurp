@@ -289,6 +289,7 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
     {
         cmd.Parameters.Clear();
 
+        // Clean up orphaned declarations that no snapshot links to
         cmd.CommandText = """
             DELETE FROM declarations
             WHERE NOT EXISTS (
@@ -311,6 +312,8 @@ internal sealed class SnapshotPruner(SqliteConnection connection)
             """;
         cmd.ExecuteNonQuery();
 
+        // Foreign keys are enforced, but they declare no ON DELETE action, so document
+        // data that no retained snapshot references is reclaimed explicitly.
         cmd.CommandText = """
             DELETE FROM document_versions
             WHERE NOT EXISTS (

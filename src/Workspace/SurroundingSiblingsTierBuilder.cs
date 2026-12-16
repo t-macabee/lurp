@@ -13,6 +13,11 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
 
     TierBindingScope IContextTierBuilder.BindingScope => TierBindingScope.AnchorDocuments;
 
+    /// <summary>
+    ///     The number of siblings that the last <see cref="IContextTierBuilder.EnumerateCandidates" /> left out
+    ///     because the anchor source already holds all of their source. Always 0 on a standalone
+    ///     tier page, which has no anchor source.
+    /// </summary>
     internal int AnchorCoveredCount { get; private set; }
 
     ContextTierContext IContextTierBuilder.Context => context;
@@ -30,6 +35,11 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
         var includeContains = true;
         if (context.SymbolId.IsType)
         {
+            // A type anchor's surrounding/local source is its own declared
+            // members (and the nested types it contains). Namespaces are not
+            // graph nodes, so no namespace sibling relationship is invented.
+            // Nested types retain distinct Contains semantics: a nested type's
+            // siblings are the other nested types of its containing type.
             parentId = FirstParent(anchorIncoming, edge => edge.Kind == nameof(EdgeKind.Contains) &&
                                                            SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..]);
             if (parentId != null)
@@ -39,6 +49,9 @@ internal sealed class SurroundingSiblingsTierBuilder(ContextTierContext context)
         }
         else
         {
+            // A member anchor resolves its containing type through the incoming
+            // Declares edge (type -> member); Contains is accepted where it carries
+            // distinct nested-type containment semantics.
             parentId = FirstParent(anchorIncoming, edge => edge.Kind == nameof(EdgeKind.Declares) || edge.Kind == nameof(EdgeKind.Contains));
             if (parentId != null)
                 outgoingOwners.Add(parentId);

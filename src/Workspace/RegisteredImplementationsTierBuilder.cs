@@ -31,6 +31,13 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
             nameof(EdgeKind.Registers)
         };
 
+        // DI registration is a type-level fact: `AddHostedService<TPublisher>()`
+        // registers the type, never the member the capsule is anchored on. A
+        // member anchor must therefore also consult its declaring type, or the
+        // registration that put the anchor on the runtime path is invisible in
+        // the tier named after it (it would surface only as an uncertainty).
+        // The type-anchor direction is already covered: EffectiveSymbolIds
+        // expands a type anchor to its declared members.
         var scopeIds = RegistrationScopeIds();
         var incomingBySymbol = context.TraversalGraph.ReadIncoming(scopeIds, incomingKinds, context.CancellationToken);
         var outgoingBySymbol = context.TraversalGraph.ReadOutgoing(scopeIds, outgoingKinds, context.CancellationToken);
@@ -54,6 +61,7 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
         foreach (var symbolId in scopeIds)
         {
             context.ThrowIfCancellationRequested();
+            // D134: a self edge (a type registered as its own implementation) is no neighbour.
             var incomingEdges = incomingBySymbol.GetValueOrDefault(symbolId, [])
                 .Where(edge => incomingKinds.Contains(edge.Kind) && edge.SourceSymbolId != symbolId &&
                                !context.IsProvedInterfaceDispatch(edge))

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
+using Lurp.Handlers;
 using Lurp.Storage;
 using Lurp.Storage.Migrations;
 using Lurp.Workspace;
@@ -1727,21 +1729,235 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
     }
 
     [Fact]
-    public void Refuse61_LeavesTheDatabaseBytesAndReadsUnchangedUntilLurpIsUpdated()
+    public void AtomicUpgrade_RollsBackFinalForeignKeyFailureThenRetries()
     {
-        Storage60PlanTests.CreateSeededDatabase(_dbPath, 60);
+        Storage60PlanTests.CreateSeededDatabase(_dbPath, 59);
         using (var connection = TestDatabase.Open(_dbPath))
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES (61, '2030-01-01T00:00:00Z', 'Future');";
+            command.CommandText = """
+                PRAGMA foreign_keys = OFF;
+                INSERT INTO snapshot_symbols (snapshot_id, symbol_id, fqn, bare_fqn, metadata_json)
+                VALUES ('orphan-snapshot', 'sym-1', 'global::C1', 'global::C1', NULL);
+                """;
             command.ExecuteNonQuery();
         }
         SqliteConnection.ClearAllPools();
-        var bytesBefore = SHA256.HashData(File.ReadAllBytes(_dbPath));
-        var ex = Assert.Throws<NewerSchemaException>(() => new MigrationRunner(_dbPath).RunMigrations());
-        Assert.Equal(SchemaVersionMessages.Newer(_dbPath, 61, 60), ex.Message);
-        Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(_dbPath)));
-        Assert.Equal(61, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        var before = DumpData(_dbPath, skipTables: []);
+        var beforeSchema = SchemaObjects(_dbPath);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new MigrationRunner(_dbPath).RunMigrations());
+        Assert.Contains("Foreign key check failed after the migrations", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(59, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        Assert.Equal(beforeSchema, SchemaObjects(_dbPath));
+        Assert.Equal(before, DumpData(_dbPath, skipTables: []));
+
+        using (var connection = TestDatabase.Open(_dbPath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "DELETE FROM snapshot_symbols WHERE snapshot_id = 'orphan-snapshot';";
+            command.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+        new MigrationRunner(_dbPath).RunMigrations();
+        Assert.Equal(60, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+    }
+
+    [Fact]
+    public async Task AtomicUpgrade_RollsBackChildInterruptionAfterDropsThenRetries()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"lurp-storage60-interrupt-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "index.db");
+        try
+        {
+            Storage60PlanTests.CreateSeededDatabase(path, 59);
+            using (var connection = TestDatabase.Open(path))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    WITH RECURSIVE a(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM a WHERE x < 1000),
+                                   b(y) AS (SELECT 1 UNION ALL SELECT y + 1 FROM b WHERE y < 100)
+                    INSERT OR IGNORE INTO edges
+                        (snapshot_id, source_symbol_id, target_symbol_id, kind, provenance, extractor_version)
+                    SELECT 's' || (((b.y - 1) % 10) + 1),
+                           'sym-' || a.x,
+                           'sym-' || b.y,
+                           'Calls', 'compiler_proved', '1.0.0'
+                    FROM a CROSS JOIN b;
+
+                    CREATE TABLE stall(x INTEGER);
+                    WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 2000)
+                    INSERT INTO stall(x) SELECT x FROM s;
+
+                    CREATE TRIGGER stall_marker BEFORE INSERT ON schema_metadata
+                    WHEN NEW.version = 60
+                    BEGIN
+                        SELECT count(*) FROM stall a, stall b, stall c;
+                    END;
+                    """;
+                command.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            var before = DumpData(path, skipTables: []);
+            var beforeSchema = SchemaObjects(path);
+
+            var argv = LurpTool.Argv("--mode=pin-snapshot", $"--output-dir={dir}", "--clear");
+            var psi = new ProcessStartInfo
+            {
+                FileName = argv[0],
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            foreach (var arg in argv[1..])
+                psi.ArgumentList.Add(arg);
+            using var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start child.");
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            try
+            {
+                var walPath = path + "-wal";
+                var deadline = Stopwatch.StartNew();
+                while (true)
+                {
+                    if (process.HasExited)
+                        throw new InvalidOperationException($"Child exited before lock detection: exit={process.ExitCode}, stderr={await stderr}");
+                    var walLength = File.Exists(walPath) ? new FileInfo(walPath).Length : 0;
+                    if (walLength > 0 && IsWriteLocked(path))
+                        break;
+                    if (deadline.Elapsed > TimeSpan.FromSeconds(60))
+                        throw new TimeoutException("Child did not hold the write lock with a nonempty WAL within 60 s.");
+                    Thread.Sleep(10);
+                }
+                var recordedWalSize = new FileInfo(walPath).Length;
+                Assert.True(recordedWalSize > 0);
+                process.Kill(entireProcessTree: true);
+                Assert.True(process.WaitForExit(60_000));
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(60_000);
+                }
+                await Task.WhenAll(stdout, stderr);
+            }
+            SqliteConnection.ClearAllPools();
+
+            Assert.Equal(59, new MigrationRunner(path).GetCurrentSchemaVersion());
+            Assert.Equal(beforeSchema, SchemaObjects(path));
+            Assert.Equal(before, DumpData(path, skipTables: []));
+            using (var connection = TestDatabase.OpenReadOnly(path))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "PRAGMA integrity_check;";
+                Assert.Equal("ok", command.ExecuteScalar());
+            }
+
+            using (var connection = TestDatabase.Open(path))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DROP TRIGGER stall_marker; DROP TABLE stall;";
+                command.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            new MigrationRunner(path).RunMigrations();
+            Assert.Equal(60, new MigrationRunner(path).GetCurrentSchemaVersion());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TestDatabase.DeleteDirectory(dir);
+        }
+    }
+
+    private static bool IsWriteLocked(string path)
+    {
+        try
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false
+            }.ConnectionString);
+            connection.Open();
+            SQLitePCL.raw.sqlite3_busy_timeout(connection.Handle, 0);
+            var rc = SQLitePCL.raw.sqlite3_prepare_v2(connection.Handle, "BEGIN IMMEDIATE;", out var statement, out _);
+            if (rc == SQLitePCL.raw.SQLITE_BUSY)
+                return true;
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                return false;
+            try
+            {
+                rc = SQLitePCL.raw.sqlite3_step(statement);
+            }
+            finally
+            {
+                SQLitePCL.raw.sqlite3_finalize(statement);
+            }
+            if (rc == SQLitePCL.raw.SQLITE_BUSY)
+                return true;
+            if (rc != SQLitePCL.raw.SQLITE_DONE)
+                return false;
+            using var rollback = connection.CreateCommand();
+            rollback.CommandText = "ROLLBACK;";
+            rollback.ExecuteNonQuery();
+            return false;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 5)
+        {
+            return true;
+        }
+    }
+
+    [Fact]
+    public async Task Refuse61_LeavesTheDatabaseBytesAndReadsUnchangedUntilLurpIsUpdated()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"lurp-refuse61-{Guid.NewGuid():N}");
+        var outputDir = Path.Combine(root, "output");
+        var dbPath = Path.Combine(outputDir, "index.db");
+        Directory.CreateDirectory(outputDir);
+        try
+        {
+            Storage60PlanTests.CreateSeededDatabase(dbPath, 60);
+            using (var connection = TestDatabase.Open(dbPath))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES (61, '2030-01-01T00:00:00Z', 'Future');";
+                command.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            var bytesBefore = SHA256.HashData(File.ReadAllBytes(dbPath));
+            var expected = SchemaVersionMessages.Newer(dbPath, 61, MigrationRunner.LatestVersion);
+            var handlerMessage = "ERROR: " + expected;
+
+            var ex = Assert.Throws<NewerSchemaException>(() => new MigrationRunner(dbPath).RunMigrations());
+            Assert.Equal(expected, ex.Message);
+            Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(dbPath)));
+            Assert.Equal(61, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
+
+            var readEx = Assert.Throws<CliExitException>(() =>
+                GrepHandler.Run([$"--output-dir={outputDir}", "--query=Foo"], new CapturingOutputSink()));
+            Assert.Equal(handlerMessage, readEx.Message);
+            Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(dbPath)));
+            Assert.Equal(61, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
+
+            var slnPath = Path.Combine(root, "x.sln");
+            File.WriteAllText(slnPath, string.Empty);
+            var writeEx = await Assert.ThrowsAsync<CliExitException>(() =>
+                IndexHandler.Run([$"--output-dir={outputDir}", $"--solution={slnPath}"], new CapturingOutputSink()));
+            Assert.Equal(handlerMessage, writeEx.Message);
+            Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(dbPath)));
+            Assert.Equal(61, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
+        }
+        finally
+        {
+            TestDatabase.DeleteDirectory(root);
+        }
     }
 
     private static object? Scalar(SqliteConnection connection, string sql)
