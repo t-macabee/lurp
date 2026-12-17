@@ -38,7 +38,7 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
         // the tier named after it (it would surface only as an uncertainty).
         // The type-anchor direction is already covered: EffectiveSymbolIds
         // expands a type anchor to its declared members.
-        var scopeIds = RegistrationScopeIds();
+        var scopeIds = context.RegistrationScopeIds;
         var incomingBySymbol = context.TraversalGraph.ReadIncoming(scopeIds, incomingKinds, context.CancellationToken);
         var outgoingBySymbol = context.TraversalGraph.ReadOutgoing(scopeIds, outgoingKinds, context.CancellationToken);
         var dispatchSources = incomingBySymbol.Values
@@ -93,30 +93,5 @@ internal sealed class RegisteredImplementationsTierBuilder(ContextTierContext co
                     "Persisted runtime dispatch, handler, or registration target of the anchor.");
             }
         }
-    }
-
-    private List<string> RegistrationScopeIds()
-    {
-        var ids = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var effective = context.EffectiveSymbolIds;
-        var declaring = context.TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Declares)], context.CancellationToken);
-
-        foreach (var symbolId in effective)
-        {
-            context.ThrowIfCancellationRequested();
-            if (seen.Add(symbolId))
-                ids.Add(symbolId);
-
-            foreach (var owner in declaring.GetValueOrDefault(symbolId, [])
-                         .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
-                         .Select(edge => edge.SourceSymbolId)
-                         .Distinct(StringComparer.Ordinal)
-                         .Order(StringComparer.Ordinal))
-                if (seen.Add(owner))
-                    ids.Add(owner);
-        }
-
-        return ids;
     }
 }

@@ -949,6 +949,17 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
 
         var input = SnapshotIdentityInput.FromWorkspace(await LoadWorkspaceInfoAsync(), new HashSet<string>());
 
+        Assert.Equal("di-v4", input.ExtractorVersions["Dependency Injection"]);
+        var old = input with
+        {
+            ExtractorVersions = new Dictionary<string, string>(input.ExtractorVersions, StringComparer.Ordinal)
+            {
+                ["Dependency Injection"] = "di-v3"
+            }
+        };
+        Assert.NotEqual(SnapshotIdentity.Create(old), SnapshotIdentity.Create(input));
+        Assert.NotEqual(SnapshotIdentity.CreateConfigurationHash(old), SnapshotIdentity.CreateConfigurationHash(input));
+
         // Only one per-extractor version changes. Only the ExtractorVersions map can make the ids differ.
         var versions = new Dictionary<string, string>(input.ExtractorVersions, StringComparer.Ordinal);
         var name = versions.Keys.OrderBy(k => k, StringComparer.Ordinal).First();

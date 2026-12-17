@@ -15,6 +15,7 @@ internal sealed record CarriedEdgeRow(
 
 internal sealed class CarriedEdgeSelection
 {
+    internal HashSet<string> AffectedSources { get; } = new(StringComparer.Ordinal);
     internal List<CarriedEdgeRow> Eligible { get; } = [];
     internal Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), CarriedEdgeRow> ByKey { get; } = new();
     internal List<long> ProjectLocatedEdgeIds { get; } = [];
@@ -58,6 +59,7 @@ internal sealed class EdgeOperationsStore
     {
         _connection = connection ?? throw new ArgumentNullException(nameof(connection));
         // Use the same UTF-16 path order as EdgeMerge.CompareSites.
+        _connection.CreateFunction<string?, string?, string?>("lurp_merge_registration", RegistrationFacts.Merge, isDeterministic: true);
         _connection.CreateCollation("lurp_ordinal", string.CompareOrdinal);
         _connection.CreateFunction<string?, int>("lurp_provenance_rank", EdgeMerge.ProvenanceRank, isDeterministic: true);
     }
@@ -473,11 +475,7 @@ internal sealed class EdgeOperationsStore
                         WHEN excluded.catch_filter_json IS NULL THEN edge_sites.catch_filter_json
                         WHEN excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal
                         THEN excluded.catch_filter_json ELSE edge_sites.catch_filter_json END,
-                    registration_json = CASE
-                        WHEN edge_sites.registration_json IS NULL THEN excluded.registration_json
-                        WHEN excluded.registration_json IS NULL THEN edge_sites.registration_json
-                        WHEN excluded.registration_json COLLATE lurp_ordinal < edge_sites.registration_json COLLATE lurp_ordinal
-                        THEN excluded.registration_json ELSE edge_sites.registration_json END,
+                    registration_json = lurp_merge_registration(edge_sites.registration_json, excluded.registration_json),
                     type_arguments_json = CASE
                         WHEN edge_sites.type_arguments_json IS NULL THEN excluded.type_arguments_json
                         WHEN excluded.type_arguments_json IS NULL THEN edge_sites.type_arguments_json
@@ -495,7 +493,8 @@ internal sealed class EdgeOperationsStore
                        AND excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal)
                    OR (edge_sites.registration_json IS NULL AND excluded.registration_json IS NOT NULL)
                    OR (edge_sites.registration_json IS NOT NULL AND excluded.registration_json IS NOT NULL
-                       AND excluded.registration_json COLLATE lurp_ordinal < edge_sites.registration_json COLLATE lurp_ordinal)
+                       AND excluded.registration_json <> edge_sites.registration_json
+                       AND lurp_merge_registration(edge_sites.registration_json, excluded.registration_json) <> edge_sites.registration_json)
                    OR (edge_sites.type_arguments_json IS NULL AND excluded.type_arguments_json IS NOT NULL)
                    OR (edge_sites.type_arguments_json IS NOT NULL AND excluded.type_arguments_json IS NOT NULL
                        AND excluded.type_arguments_json COLLATE lurp_ordinal < edge_sites.type_arguments_json COLLATE lurp_ordinal)
@@ -642,16 +641,18 @@ internal sealed class EdgeOperationsStore
     ///     (snapshot_id=?)</c> with a bloom filter on the target list, which reads every edge of the
     ///     snapshot.
     /// </summary>
-    internal const string IncomingEdgeSourcesSql = """
+    internal static string IncomingEdgeSourcesSql => $"""
         SELECT source_symbol_id, source_document_path
         FROM edges INDEXED BY idx_edges_target_kind_source
         WHERE snapshot_id = @snapshotId
+          AND {RegistrationFacts.NeighborSql()}
           AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
         UNION
         SELECT e.source_symbol_id, es.document_path
         FROM edges e INDEXED BY idx_edges_target_kind_source
         CROSS JOIN edge_sites es
         WHERE e.snapshot_id = @snapshotId
+          AND {RegistrationFacts.NeighborSql("e.")}
           AND e.target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
           AND es.edge_id = e.edge_id;
         """;
@@ -708,7 +709,7 @@ internal sealed class EdgeOperationsStore
         """;
 
     internal static string OutgoingPageOwnersSql(bool filterKinds) => $"""
-        SELECT {EdgeRecordColumns}
+        SELECT {EdgeRecordColumns}, {RegistrationFacts.VisibilitySql("edges.")}
         FROM edges
         WHERE snapshot_id = @snapshotId
           AND source_symbol_id IN (SELECT value FROM json_each(@owners))
@@ -718,7 +719,7 @@ internal sealed class EdgeOperationsStore
         """;
 
     internal static string OutgoingPageSameOwnerSql(bool filterKinds) => $"""
-        SELECT {EdgeRecordColumns}
+        SELECT {EdgeRecordColumns}, {RegistrationFacts.VisibilitySql("edges.")}
         FROM edges
         WHERE snapshot_id = @snapshotId
           AND source_symbol_id = @owner
@@ -845,7 +846,7 @@ internal sealed class EdgeOperationsStore
             if (filterKinds)
                 SqlIdList.Bind(command, "@kinds", kindList!);
             command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
-            ReadPageRows(command, records, cancellationToken);
+            ReadPageRows(command, records, cancellationToken, outgoing: true);
         }
 
         if (after is not { } continuation)
@@ -866,7 +867,7 @@ internal sealed class EdgeOperationsStore
                 if (filterKinds)
                     SqlIdList.Bind(command, "@kinds", kindList!);
                 command.Parameters.AddWithValue("@limit", EdgePageSize + 1 - records.Count);
-                ReadPageRows(command, records, cancellationToken);
+                ReadPageRows(command, records, cancellationToken, outgoing: true);
             }
 
             var laterOwners = owners
@@ -893,11 +894,11 @@ internal sealed class EdgeOperationsStore
         anchor_neighbors(scope_id) AS (
             SELECT source_symbol_id
             FROM edges INDEXED BY idx_edges_target_kind_source
-            WHERE snapshot_id = @snapshotId AND target_symbol_id = @anchorSymbolId
+            WHERE {RegistrationFacts.NeighborSql()} AND snapshot_id = @snapshotId AND target_symbol_id = @anchorSymbolId
             UNION
             SELECT target_symbol_id
             FROM edges INDEXED BY ux_edges_relation
-            WHERE snapshot_id = @snapshotId AND source_symbol_id = @anchorSymbolId
+            WHERE {RegistrationFacts.NeighborSql()} AND snapshot_id = @snapshotId AND source_symbol_id = @anchorSymbolId
         ),
         scope(scope_id, is_root, is_anchor_neighbor) AS (
             SELECT roots.scope_id, 1, CASE WHEN anchor_neighbors.scope_id IS NULL THEN 0 ELSE 1 END
@@ -908,13 +909,25 @@ internal sealed class EdgeOperationsStore
             FROM anchor_neighbors
             WHERE anchor_neighbors.scope_id NOT IN (SELECT scope_id FROM roots)
         ),
+        markers AS MATERIALIZED (
+            SELECT e.source_symbol_id, {RegistrationFacts.VisibilitySql("e.")} AS visibility
+            FROM edges e INDEXED BY ux_edges_relation
+            WHERE e.snapshot_id = @snapshotId AND e.source_symbol_id IN (SELECT scope_id FROM scope)
+              AND NOT {RegistrationFacts.NeighborSql("e.")}
+        ),
         evidence AS (
+            SELECT source_symbol_id, source_symbol_id AS target_symbol_id, 'Registers' AS kind,
+                   'runtime_unknown' AS provenance, NULL AS receiver_type_constraints_json,
+                   2 - visibility AS is_cross_generated, 0 AS has_visible_dispatch_target
+            FROM markers WHERE visibility >= 2 - @includeGenerated
+            UNION ALL
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind, COALESCE(e.provenance, '') AS provenance,
                    e.receiver_type_constraints_json, e.is_cross_generated,
                    CASE WHEN e.kind = '{nameof(EdgeKind.Calls)}' THEN 1 ELSE 0 END AS has_visible_dispatch_target
             FROM edges e INDEXED BY ux_edges_relation
             WHERE e.snapshot_id = @snapshotId
               AND e.source_symbol_id IN (SELECT scope_id FROM scope)
+              AND {RegistrationFacts.NeighborSql("e.")}
               AND (@includeGenerated = 1 OR e.is_cross_generated = 0)
               AND (
                   e.kind IN ('{nameof(EdgeKind.ReflectionNameCandidate)}', '{nameof(EdgeKind.ReflectionTargetUnknown)}')
@@ -935,6 +948,7 @@ internal sealed class EdgeOperationsStore
             FROM edges e INDEXED BY idx_edges_target_kind_source
             WHERE e.snapshot_id = @snapshotId
               AND e.target_symbol_id IN (SELECT scope_id FROM scope)
+              AND {RegistrationFacts.NeighborSql("e.")}
               AND (@includeGenerated = 1 OR e.is_cross_generated = 0)
               AND (
                   e.kind IN ('{nameof(EdgeKind.ReflectionNameCandidate)}', '{nameof(EdgeKind.ReflectionTargetUnknown)}')
@@ -1026,14 +1040,14 @@ internal sealed class EdgeOperationsStore
         return groups;
     }
 
-    private static void ReadPageRows(SqliteCommand command, List<EdgeRecord> records, CancellationToken cancellationToken)
+    private static void ReadPageRows(SqliteCommand command, List<EdgeRecord> records, CancellationToken cancellationToken, bool outgoing = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            records.Add(EdgeRecordReader.Read(reader, 0));
+            records.Add(EdgeRecordReader.Read(reader, 0, outgoing));
         }
     }
 
@@ -1127,6 +1141,8 @@ internal sealed class EdgeOperationsStore
                 reader.IsDBNull(4) ? null : reader.GetString(4),
                 Convert.ToInt32(reader.GetInt64(5), CultureInfo.InvariantCulture),
                 Convert.ToInt32(reader.GetInt64(6), CultureInfo.InvariantCulture));
+            if (row.TotalSites > row.RetainedSites)
+                selection.AffectedSources.Add(row.SourceSymbolId);
             var unlocated = row.SourceDocumentPath == null;
             var hasRetained = row.RetainedSites > 0;
             var changedSource = changedOldSymbolIds.Contains(row.SourceSymbolId);

@@ -116,7 +116,8 @@ public sealed class ExtractorVersionGateTests(
         Join(e.SourceSymbolId, e.TargetSymbolId, e.Kind, e.Provenance, e.SourceDocumentPath,
             e.SourceStartLine, e.SourceStartColumn, e.SourceEndLine, e.SourceEndColumn, e.IsCrossGenerated,
             e.TypeArgumentsJson, e.ReceiverTypeConstraintsJson, e.SourceIsBoundary, e.TargetIsBoundary) +
-        (e.CatchFilterJson is null ? "" : "\u001fC\u001f" + e.CatchFilterJson);
+        (e.CatchFilterJson is null ? "" : "\u001fC\u001f" + e.CatchFilterJson) +
+        (e.RegistrationJson is null ? "" : "\u001fR\u001f" + e.RegistrationJson);
 
     private static string DeclarationRow(SymbolDeclaration d, string path, string hash, int[] lineStarts) =>
         Join(d.SymbolId.Value, d.Kind, path, hash,
@@ -168,6 +169,30 @@ public sealed class ExtractorVersionGateLineEndingTests
         var lf = ComputeRows("// Generated\nclass C\n{\n}\n", 13, 20, 21, 24);
         var crlf = ComputeRows("// Generated\r\nclass C\r\n{\r\n}\r\n", 14, 21, 23, 27);
         Assert.Equal(lf, crlf);
+    }
+
+    [Fact]
+    public void ComputeRows_DetectsRegistrationOnlyChange()
+    {
+        static Dictionary<string, string> Hashes(string form)
+        {
+            var edge = new EdgeRecord
+            {
+                SourceSymbolId = "T:App.Service|App",
+                TargetSymbolId = "T:App.Service|App",
+                Kind = "Registers",
+                Provenance = Provenance.FrameworkDerived,
+                ExtractorVersion = "di-v4",
+                RegistrationJson = "[{\"form\":\"" + form + "\"}]"
+            };
+            return ExtractorVersionGateTests.ComputeRows(
+                [new CompilationFactExtractor.ExtractionResult([], [edge], [], [], [], [], [])],
+                new Dictionary<string, (string Path, byte[] Content)>(), []).ToDictionary(row => row.Name, row => row.Hash);
+        }
+        var type = Hashes("type");
+        var instance = Hashes("instance");
+        Assert.NotEqual(type["Dependency Injection"], instance["Dependency Injection"]);
+        Assert.NotEqual(type[ExtractorVersionGateTests.AggregateName], instance[ExtractorVersionGateTests.AggregateName]);
     }
 
     [Fact]

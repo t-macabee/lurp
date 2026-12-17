@@ -60,22 +60,25 @@ public class SemanticDiffer
         return ComputeDiffInternal(fromSnapshotId, toSnapshotId, null, targetToSnapshotId, cancellationToken);
     }
 
-    public (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiff(string fromSnapshotId, string toSnapshotId, HashSet<string> changedSymbolIds, string? targetToSnapshotId = null, CancellationToken cancellationToken = default)
+    public (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiff(string fromSnapshotId, string toSnapshotId, HashSet<string> changedSymbolIds, string? targetToSnapshotId = null, CancellationToken cancellationToken = default) =>
+        ComputeDiff(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId, null, cancellationToken);
+
+    internal (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiff(string fromSnapshotId, string toSnapshotId, HashSet<string> changedSymbolIds, string? targetToSnapshotId, HashSet<string>? affectedSources, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (changedSymbolIds.Count == 0)
+        if (changedSymbolIds.Count == 0 && affectedSources is not { Count: > 0 })
             return ([], 0);
 
-        return ComputeDiffInternal(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId, cancellationToken);
+        return ComputeDiffInternal(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId, cancellationToken, affectedSources);
     }
 
-    private (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiffInternal(string fromSnapshotId, string toSnapshotId, HashSet<string>? changedSymbolIds, string? targetToSnapshotId, CancellationToken cancellationToken)
+    private (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiffInternal(string fromSnapshotId, string toSnapshotId, HashSet<string>? changedSymbolIds, string? targetToSnapshotId, CancellationToken cancellationToken, HashSet<string>? affectedSources = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var interruptScope = _store.BeginCancellationInterrupt(cancellationToken);
         try
         {
-            return ComputeDiffCore(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId, cancellationToken);
+            return ComputeDiffCore(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId, cancellationToken, affectedSources);
         }
         catch (SqliteException ex) when (SqliteInterruptScope.IsTokenInterrupt(ex, cancellationToken))
         {
@@ -83,7 +86,7 @@ public class SemanticDiffer
         }
     }
 
-    private (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiffCore(string fromSnapshotId, string toSnapshotId, HashSet<string>? changedSymbolIds, string? targetToSnapshotId, CancellationToken cancellationToken)
+    private (List<SemanticChange> Changes, int SkippedComparisons) ComputeDiffCore(string fromSnapshotId, string toSnapshotId, HashSet<string>? changedSymbolIds, string? targetToSnapshotId, CancellationToken cancellationToken, HashSet<string>? affectedSources = null)
     {
         var changes = new List<SemanticChange>();
         var skippedComparisons = 0;
@@ -162,13 +165,16 @@ public class SemanticDiffer
         MatchTransitions(changes, fromSnapshotId, toSnapshotId, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
+        var edgeIds = affectedSources == null || changedSymbolIds == null
+            ? changedSymbolIds
+            : changedSymbolIds.Concat(affectedSources).ToHashSet(StringComparer.Ordinal);
         List<EdgeRecord> fromEdges;
         List<EdgeRecord> toEdges;
-        if (scope != null)
+        if (edgeIds != null && edgeIds.Count * ScopedReadDivisor < fromSymbols.Count + toSymbols.Count)
         {
-            fromEdges = _edgeStore.GetEdgesTouchingSymbols(fromSnapshotId, scope, cancellationToken);
+            fromEdges = _edgeStore.GetEdgesTouchingSymbols(fromSnapshotId, edgeIds, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            toEdges = _edgeStore.GetEdgesTouchingSymbols(toSnapshotId, scope, cancellationToken);
+            toEdges = _edgeStore.GetEdgesTouchingSymbols(toSnapshotId, edgeIds, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
         }
         else
@@ -177,10 +183,10 @@ public class SemanticDiffer
             cancellationToken.ThrowIfCancellationRequested();
             toEdges = _edgeStore.GetEdges(toSnapshotId, cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (changedSymbolIds != null)
+            if (edgeIds != null)
             {
-                fromEdges = [.. fromEdges.Where(e => changedSymbolIds.Contains(e.SourceSymbolId) || changedSymbolIds.Contains(e.TargetSymbolId))];
-                toEdges = [.. toEdges.Where(e => changedSymbolIds.Contains(e.SourceSymbolId) || changedSymbolIds.Contains(e.TargetSymbolId))];
+                fromEdges = [.. fromEdges.Where(e => edgeIds.Contains(e.SourceSymbolId) || edgeIds.Contains(e.TargetSymbolId))];
+                toEdges = [.. toEdges.Where(e => edgeIds.Contains(e.SourceSymbolId) || edgeIds.Contains(e.TargetSymbolId))];
                 cancellationToken.ThrowIfCancellationRequested();
             }
         }

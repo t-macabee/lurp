@@ -227,7 +227,7 @@ internal sealed class UncertaintyDetector
             if (edge.Provenance != Provenance.RuntimeUnknown)
                 continue;
 
-            AddRelationUncertainty(capsule, relations, edge, DeclaredBoundaries.UncertaintyDescription(edge.Kind));
+            AddRelationUncertainty(capsule, relations, edge, DeclaredBoundaries.UncertaintyDescription(edge.Kind, edge.SourceSymbolId == edge.TargetSymbolId));
         }
     }
 

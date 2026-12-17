@@ -16,9 +16,9 @@ internal static class SemanticDiffStep
         string fromSnapshotId,
         string toSnapshotId,
         HashSet<string>? changedSymbolIds,
-        List<SnapshotTimingRow> timings)
+        List<SnapshotTimingRow> timings, HashSet<string>? affectedSources = null)
     {
-        Run(store, output, fromSnapshotId, toSnapshotId, targetToSnapshotId: null, changedSymbolIds, timings,
+        Run(store, output, fromSnapshotId, toSnapshotId, targetToSnapshotId: null, changedSymbolIds, timings, affectedSources,
             changes => store.SaveSemanticChanges(fromSnapshotId, toSnapshotId, changes));
     }
 
@@ -33,9 +33,9 @@ internal static class SemanticDiffStep
         string stagingSnapshotId,
         string targetToSnapshotId,
         HashSet<string>? changedSymbolIds,
-        List<SnapshotTimingRow> timings)
+        List<SnapshotTimingRow> timings, HashSet<string>? affectedSources = null)
     {
-        return Run(store, output, fromSnapshotId, stagingSnapshotId, targetToSnapshotId, changedSymbolIds, timings, persist: null);
+        return Run(store, output, fromSnapshotId, stagingSnapshotId, targetToSnapshotId, changedSymbolIds, timings, affectedSources, persist: null);
     }
 
     private static List<SemanticChange> Run(
@@ -46,6 +46,7 @@ internal static class SemanticDiffStep
         string? targetToSnapshotId,
         HashSet<string>? changedSymbolIds,
         List<SnapshotTimingRow> timings,
+        HashSet<string>? affectedSources,
         Action<IReadOnlyList<SemanticChange>>? persist)
     {
         var sw = Stopwatch.StartNew();
@@ -53,7 +54,7 @@ internal static class SemanticDiffStep
 
         var differ = new SemanticDiffer(store, store, store);
         var (diffChanges, skippedComparisons) = changedSymbolIds != null
-            ? differ.ComputeDiff(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId)
+            ? differ.ComputeDiff(fromSnapshotId, toSnapshotId, changedSymbolIds, targetToSnapshotId, affectedSources: affectedSources)
             : differ.ComputeDiff(fromSnapshotId, toSnapshotId, targetToSnapshotId);
 
         persist?.Invoke(diffChanges);

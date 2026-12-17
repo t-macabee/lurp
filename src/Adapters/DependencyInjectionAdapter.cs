@@ -32,7 +32,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
     };
 
     public string Name => "Dependency Injection";
-    public string Version => "di-v3";
+    public string Version => "di-v4";
     public string Description => "Dependency injection registrations (MS.DI, options, hosted services, Scrutor scans)";
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
@@ -75,9 +75,8 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
             if (ownerId == null)
                 return;
 
-            var call = new RegistrationCall(context, version, _edges, ownerId, _annotations);
             foreach (var invocation in root.Invocations)
-                ReadInvocation(invocation, call);
+                ReadInvocation(invocation, new RegistrationCall(context, version, _edges, ownerId, _annotations, invocation.TargetMethod));
         }
 
         public void OnComplete()
@@ -106,15 +105,15 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         else if (FrameworkTypes.Is(declaringType, HostedServiceExtensionsType))
         {
             // di_hosted_service: the hosted type is known, the host lifecycle is not modeled.
-            call.Unknown(call.OwnerId, location);
+            call.Unknown(call.OwnerId, location, "hosted");
             if (Argument(invocation.Arguments, "implementationFactory") == null)
-                call.OwnerClaim(method.TypeArguments, location);
+                call.OwnerClaim(method.TypeArguments, location, "hosted");
         }
         else if (FrameworkTypes.Is(declaringType, OptionsExtensionsType) || FrameworkTypes.Is(declaringType, OptionsConfigurationExtensionsType))
         {
             // di_options: the options type is known, the configuration binding is not modeled.
-            call.Unknown(call.OwnerId, location);
-            call.OwnerClaim(method.TypeArguments, location);
+            call.Unknown(call.OwnerId, location, "options");
+            call.OwnerClaim(method.TypeArguments, location, "options");
             if (method.Name is "Configure" or "AddOptions" && method.TypeArguments is [var options])
                 call.OptionsBinding(options, location);
         }
@@ -124,13 +123,13 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         }
         else if (IsExternalServiceCollectionMethod(method, call.Context))
         {
-            call.Unknown(call.OwnerId, location);
+            call.Unknown(call.OwnerId, location, "external");
             var declared = method.ReducedFrom ?? method;
             if (declared.IsExtensionMethod && FrameworkTypes.Is(declared.Parameters[0].Type, ServiceCollectionType) &&
                 !IsMediatRMethod(declared) &&
                 !ReadExternalScan(invocation, location, call) && method.TypeArguments.Length == 1)
             {
-                call.OwnerClaim(method.TypeArguments, location);
+                call.OwnerClaim(method.TypeArguments, location, "external");
             }
         }
     }
@@ -179,7 +178,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
 
         foreach (var assembly in assemblies)
             call.Add(call.OwnerId, GraphNodeIds.AssemblyScanConventionPrefix + assembly.Identity.GetDisplayName(),
-                Provenance.Convention, location, targetIsBoundary: true);
+                Provenance.Convention, location, targetIsBoundary: true, form: "external");
 
         return scans.Count > 0;
     }
@@ -262,7 +261,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         if (Argument(arguments, "descriptor") is { } descriptor)
             ReadDescriptor(descriptor, location, call);
         else if (Argument(arguments, "descriptors") != null)
-            call.Unknown(call.OwnerId, location);
+            call.Unknown(call.OwnerId, location, "descriptor_unknown");
         else if (method.Name.StartsWith("TryAdd", StringComparison.Ordinal))
             ReadRegistration(method, arguments, location, call);
     }
@@ -282,7 +281,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
                 ReadRegistration(constructor, creation.Arguments, location, call);
                 break;
             default:
-                call.Unknown(call.OwnerId, location);
+                call.Unknown(call.OwnerId, location, "descriptor_unknown");
                 break;
         }
     }
@@ -298,6 +297,8 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         ITypeSymbol? implementation = null;
         var serviceUnknown = false;
         var implementationUnknown = false;
+        IOperation? factory = null;
+        var form = "type";
 
         for (var i = 0; i < method.TypeParameters.Length; i++)
         {
@@ -327,9 +328,10 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
                     implementationUnknown = implementation == null;
                     break;
                 case "implementationFactory" or "factory":
-                    implementationUnknown = true;
+                    factory = argument.Value;
                     break;
                 case "implementationInstance" or "instance":
+                    form = "instance";
                     implementation = InstanceType(argument.Value);
                     implementationUnknown = implementation == null;
                     break;
@@ -339,25 +341,25 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         var serviceId = service == null ? null : call.Context.MakeSymbolId(service);
         if (serviceUnknown || serviceId == null)
         {
-            call.Unknown(call.OwnerId, location);
+            call.Unknown(call.OwnerId, location, "service_unknown");
             return;
         }
 
-        if (implementationUnknown)
+        if (factory != null)
         {
-            call.Unknown(serviceId, location);
-            return;
+            implementation = DirectFactory(factory, service!, call.Context.Compilation, out form);
+            implementationUnknown = implementation == null;
         }
 
-        var implementationId = call.Context.MakeSymbolId(implementation ?? service!);
+        var implementationId = implementationUnknown ? null : call.Context.MakeSymbolId(implementation ?? service!);
         if (implementationId == null)
         {
-            call.Unknown(serviceId, location);
+            call.Unknown(serviceId, location, factory == null ? "implementation_unknown" : "factory_unknown", serviceId);
             return;
         }
 
-        call.Add(serviceId, implementationId, Provenance.FrameworkDerived, location);
-        call.Add(call.OwnerId, implementationId, Provenance.FrameworkDerived, location);
+        call.Add(serviceId, implementationId, Provenance.FrameworkDerived, location, service: serviceId, implementation: implementationId, form: form);
+        call.Add(call.OwnerId, implementationId, Provenance.FrameworkDerived, location, service: serviceId, implementation: implementationId, form: form);
     }
 
     /// <summary><c>ICollection&lt;ServiceDescriptor&gt;.Add</c> and <c>IList&lt;ServiceDescriptor&gt;.Insert</c> on a service collection.</summary>
@@ -389,6 +391,47 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
         return arguments.FirstOrDefault(argument => argument.Parameter?.Name == parameterName)?.Value;
     }
 
+    private static IOperation? Unwrap(IOperation? value)
+    {
+        while (ExtractionUtils.WithoutImplicitConversions(value) is IParenthesizedOperation parenthesized)
+            value = parenthesized.Operand;
+        return ExtractionUtils.WithoutImplicitConversions(value);
+    }
+
+    private static ITypeSymbol? DirectFactory(IOperation value, ITypeSymbol service, Compilation compilation, out string form)
+    {
+        form = "factory_unknown";
+        var root = Unwrap(value);
+        if (root is IDelegateCreationOperation creation)
+            root = Unwrap(creation.Target);
+        if (root is not IAnonymousFunctionOperation { Symbol.IsAsync: false, Body.Operations: [IReturnOperation { IsImplicit: true } result] } lambda ||
+            lambda.Syntax is not Microsoft.CodeAnalysis.CSharp.Syntax.LambdaExpressionSyntax { ExpressionBody: not null })
+            return null;
+
+        var operation = Unwrap(result.ReturnedValue);
+        if (operation?.Type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } type ||
+            !Closed(type) || !compilation.ClassifyCommonConversion(type, service).IsImplicit)
+            return null;
+        if (operation is IObjectCreationOperation { Constructor: not null })
+            form = "factory_new";
+        else if (operation is IInvocationOperation { TargetMethod: { Name: "GetRequiredService", Arity: 1 } method, Arguments: [var provider] } &&
+                 FrameworkTypes.Is(method.ContainingType, "Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions", "Microsoft.Extensions.DependencyInjection.Abstractions") &&
+                 Unwrap(provider.Value) is IParameterReferenceOperation parameter &&
+                 SymbolEqualityComparer.Default.Equals(parameter.Parameter, lambda.Symbol.Parameters[0]))
+            form = "factory_get_required_service";
+        else
+            return null;
+        return type;
+
+        static bool Closed(ITypeSymbol symbol) => symbol switch
+        {
+            IArrayTypeSymbol array => Closed(array.ElementType),
+            INamedTypeSymbol named => !named.IsUnboundGenericType && named.TypeKind != TypeKind.Error &&
+                (named.ContainingType == null || Closed(named.ContainingType)) && named.TypeArguments.All(Closed),
+            _ => false
+        };
+    }
+
     private static ITypeSymbol? KnownType(ITypeSymbol? type)
     {
         return type is null or { TypeKind: TypeKind.Error or TypeKind.TypeParameter } ? null : type;
@@ -413,16 +456,25 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
     }
 
     /// <summary>The edge sink of one D8 owner.</summary>
-    internal sealed class RegistrationCall(
-        AdapterExtractionContext context, string version, List<EdgeRecord> edges, string ownerId, List<AnnotationRecord> annotations)
+    internal readonly struct RegistrationCall(
+        AdapterExtractionContext context, string version, List<EdgeRecord> edges, string ownerId, List<AnnotationRecord> annotations, IMethodSymbol method)
     {
         internal AdapterExtractionContext Context => context;
         internal string OwnerId => ownerId;
 
-        internal void Add(string sourceId, string targetId, string provenance, Location location, bool targetIsBoundary = false)
+        internal void Add(string sourceId, string targetId, string provenance, Location location, bool targetIsBoundary = false,
+            string? service = null, string? implementation = null, string form = "scan")
         {
+            var descriptor = System.Text.Json.JsonSerializer.Serialize(new[] { new
+            {
+                owner_id = ownerId,
+                service_id = service ?? (sourceId != ownerId ? sourceId : null),
+                implementation_id = implementation ?? (sourceId != ownerId && sourceId != targetId ? targetId : null),
+                method_id = (method.ReducedFrom ?? method).OriginalDefinition.GetDocumentationCommentId(),
+                form
+            } });
             edges.Add(context.MakeEdge(sourceId, targetId, nameof(EdgeKind.Registers), provenance, version,
-                context.LocationResolver.Resolve(location), targetIsBoundary: targetIsBoundary));
+                context.LocationResolver.Resolve(location), targetIsBoundary: targetIsBoundary, registrationJson: descriptor));
         }
 
         internal void OptionsBinding(ITypeSymbol options, Location location)
@@ -431,19 +483,18 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
                 annotations.Add(new AnnotationRecord(id, "options_binding", "configured", context.LocationResolver.Resolve(location).path));
         }
 
-        /// <summary>A registration that Lurp cannot read: source → the runtime-unknown node.</summary>
-        internal void Unknown(string sourceId, Location location)
+        internal void Unknown(string sourceId, Location location, string form = "scan", string? service = null)
         {
-            Add(sourceId, GraphNodeIds.RuntimeUnknown, Provenance.RuntimeUnknown, location, targetIsBoundary: true);
+            Add(sourceId, sourceId, Provenance.RuntimeUnknown, location, service: service, form: form);
         }
 
         /// <summary>The owner → each named type of an unmodeled registration form, <c>runtime_unknown</c>.</summary>
-        internal void OwnerClaim(ImmutableArray<ITypeSymbol> types, Location location)
+        internal void OwnerClaim(ImmutableArray<ITypeSymbol> types, Location location, string form)
         {
             foreach (var type in types)
             {
                 if (KnownType(type) is { } known && context.MakeSymbolId(known) is { } typeId)
-                    Add(ownerId, typeId, Provenance.RuntimeUnknown, location);
+                    Add(ownerId, typeId, Provenance.RuntimeUnknown, location, service: typeId, form: form);
             }
         }
     }

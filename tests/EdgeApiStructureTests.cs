@@ -57,6 +57,55 @@ public sealed class EdgeApiStructureTests : IntegrationTestBase
     }
 
     [Fact]
+    public void RegistrationFactTests_NoSinkProducer()
+    {
+        var trees = SourceTrees();
+        var probe = CSharpSyntaxTree.ParseText("""
+            class Forbidden
+            {
+                const string Target = "runtime:" + "unknown";
+                void Emit(AdapterExtractionContext context, string owner) =>
+                    context.MakeEdge(owner, Target, "Registers", "runtime_unknown", "fixture", default);
+            }
+            """);
+        var compilation = Compilation(trees).AddSyntaxTrees(probe);
+        var ids = compilation.Assembly.GetTypeByMetadataName("Lurp.Storage.GraphNodeIds");
+        Assert.NotNull(ids);
+        Assert.Contains(ids.GetMembers().OfType<IFieldSymbol>(), field => field.ConstantValue is "route://");
+        Assert.DoesNotContain(ids.GetMembers().OfType<IFieldSymbol>(), field => field.ConstantValue is "runtime:unknown");
+        var calls = new List<(string Owner, string Method)>();
+        foreach (var tree in trees.Select(item => item.Tree).Append(probe))
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                var name = invocation.Expression switch
+                {
+                    MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+                    IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+                    _ => null
+                };
+                if (name is not ("MakeEdge" or "WriteCollapsed" or "ReadRawOutgoing" or "IsNeighbor" or "NeighborSql"))
+                    continue;
+                if (model.GetOperation(invocation) is not Microsoft.CodeAnalysis.Operations.IInvocationOperation operation)
+                    continue;
+                var owner = model.GetEnclosingSymbol(invocation.SpanStart)!.ContainingType.Name;
+                var method = operation.TargetMethod;
+                calls.Add((owner, method.Name));
+                var forbidden = operation.Arguments.Any(argument => argument.Value.ConstantValue is { HasValue: true, Value: "runtime:unknown" });
+                Assert.Equal(tree == probe, forbidden);
+            }
+        }
+        Assert.Contains(("Forbidden", "MakeEdge"), calls);
+        Assert.Contains(("RegistrationCall", "MakeEdge"), calls);
+        Assert.Contains(("EdgeOperationsStore", "WriteCollapsed"), calls);
+        Assert.Contains(("ContextTierContext", "ReadRawOutgoing"), calls);
+        Assert.Contains(("TraversalGraph", "IsNeighbor"), calls);
+        Assert.Contains(("EdgeOperationsStore", "NeighborSql"), calls);
+        Assert.Contains(("DeadCandidateStore", "NeighborSql"), calls);
+    }
+
+    [Fact]
     public void PageMethods_BindOnlyToGraphAndStoreImplementation()
     {
         var trees = SourceTrees();

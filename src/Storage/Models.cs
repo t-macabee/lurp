@@ -118,6 +118,8 @@ public sealed class EdgeRecord
     public bool TargetIsBoundary { get; init; }
     public IReadOnlyList<EdgeSite> Sites { get; init; } = [];
     internal IReadOnlyList<EdgeSiteEvidence> Evidence { get; init; } = [];
+    internal int? MarkerVisibility { get; init; }
+    internal string? RegistrationJson { get; init; }
     internal string? CatchFilterJson { get; init; }
 
     /// <summary>
@@ -181,6 +183,7 @@ public sealed class EdgeRecord
             SourceIsBoundary = SourceIsBoundary,
             TargetIsBoundary = TargetIsBoundary,
             CatchFilterJson = CatchFilterJson,
+            RegistrationJson = RegistrationJson,
             Evidence = evidence,
             Sites = sites
         };

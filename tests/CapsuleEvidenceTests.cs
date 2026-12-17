@@ -145,7 +145,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
                 nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved));
             edges.Add(Edge(snapshotId, NeighborId(0), "M:Evidence.RouteTarget|Evidence",
                 nameof(EdgeKind.RoutesTo), Provenance.Convention));
-            edges.Add(Edge(snapshotId, NeighborId(1), GraphNodeIds.RuntimeUnknown,
+            edges.Add(Edge(snapshotId, NeighborId(1), NeighborId(1),
                 nameof(EdgeKind.Registers), Provenance.RuntimeUnknown));
             store.SaveAnnotations(snapshotId,
                 [new AnnotationRecord(anchorId, "unmodeled_mediatr_pattern", "IStreamRequestHandler")]);
@@ -350,7 +350,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
             Edge("snap", anchor, callTarget, nameof(EdgeKind.Calls)),
             Edge("snap", callTarget, dispatchTarget, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
             Edge("snap", anchor, routeTarget, nameof(EdgeKind.RoutesTo), Provenance.Convention),
-            Edge("snap", anchor, GraphNodeIds.RuntimeUnknown, nameof(EdgeKind.Registers), Provenance.RuntimeUnknown),
+            Edge("snap", anchor, anchor, nameof(EdgeKind.Registers), Provenance.RuntimeUnknown),
             Edge("snap", generatedId, anchor, nameof(EdgeKind.TestedBy)),
             Edge("snap", droppedItem, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
             Edge("snap", keptItem, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
@@ -404,7 +404,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
         Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.RoutesTo) &&
                                          entry.SymbolIds.SequenceEqual([anchor, routeTarget]));
         Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.Registers) &&
-                                         entry.SymbolIds.SequenceEqual([anchor, GraphNodeIds.RuntimeUnknown]));
+                                         entry.SymbolIds.SequenceEqual([anchor, anchor]));
         Assert.Contains(before, entry => entry.RelationshipKind == "unmodeled_mediatr_pattern");
         Assert.Contains(before, entry => entry.RelationshipKind == "generated_excluded" &&
                                          entry.SymbolIds.SequenceEqual([generatedId]));

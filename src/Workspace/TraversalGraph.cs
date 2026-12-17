@@ -413,7 +413,7 @@ internal sealed class TraversalGraph
                 if (_state.Visible.ContainsKey(key) || pending.ContainsKey(key))
                     continue;
                 var ordered = state.Rows.Values.SelectMany(static list => list)
-                    .Where(edge => edge.Kind == kind)
+                    .Where(edge => edge.Kind == kind && RegistrationFacts.IsNeighbor(edge))
                     .OrderBy(static edge => edge, Comparer<EdgeRecord>.Create((left, right) => CompareRelation(left, right, direction)))
                     .ToList();
                 pending[key] = ordered;
@@ -604,7 +604,8 @@ internal sealed class TraversalGraph
             foreach (var edge in rows)
             {
                 token.ThrowIfCancellationRequested();
-                ensureIds.Add(NeighborOf(edge, direction));
+                if (RegistrationFacts.IsNeighbor(edge))
+                    ensureIds.Add(NeighborOf(edge, direction));
             }
         EnsureGeneratedOnly(ensureIds, token);
         ReadEdges(owners, direction, _expansionKinds, token);

@@ -182,10 +182,10 @@ public sealed class AdapterExtractionContext
         string extractorVersion,
         (string? path, int? sl, int? sc, int? el, int? ec) location,
         bool sourceIsBoundary = false,
-        bool targetIsBoundary = false)
+        bool targetIsBoundary = false, string? registrationJson = null)
     {
         return _workspace.MakeEdge(sourceId, targetId, kind, extractorVersion, location, provenance,
-            sourceIsBoundary: sourceIsBoundary, targetIsBoundary: targetIsBoundary);
+            sourceIsBoundary: sourceIsBoundary, targetIsBoundary: targetIsBoundary, registrationJson: registrationJson);
     }
 
     private sealed class AdapterWorkspaceContext(ProjectExtractionInputs inputs) : ExtractionContextBase(inputs);

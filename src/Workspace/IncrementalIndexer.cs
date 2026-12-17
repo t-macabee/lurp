@@ -286,7 +286,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
                 new SnapshotPair(previousSnapshotId, buildSnapshotId),
                 changeScope);
             orphanEdgesDropped = prepared.ReplacementBatch.Dropped;
-            FinalizeSnapshot(finalizationContext, prepared.OrphanCleanupElapsedMs, timings,
+            FinalizeSnapshot(finalizationContext, prepared.AffectedSources, prepared.OrphanCleanupElapsedMs, timings,
                 isRebuild ? newSnapshotIdStr : null, cancellationToken);
         }
         catch (FullRebuildRequiredException)
@@ -474,6 +474,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
 
     private void FinalizeSnapshot(
         SnapshotFinalizationContext context,
+        HashSet<string> affectedSources,
         long preparedOrphanCleanupMs,
         List<SnapshotTimingRow> timings,
         string? rebuildTargetId,
@@ -498,10 +499,10 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             var (fromSnapshotId, toSnapshotId) = (context.Snapshots.FromSnapshotId, context.Snapshots.ToSnapshotId);
             var changedSymbolIds = (HashSet<string>)context.Changes.DiffAndSearchSymbolIds;
             if (rebuildTargetId is null)
-                SemanticDiffStep.ComputeAndPersist(_store, _output, fromSnapshotId, toSnapshotId, changedSymbolIds, timings);
+                SemanticDiffStep.ComputeAndPersist(_store, _output, fromSnapshotId, toSnapshotId, changedSymbolIds, timings, affectedSources);
             else
                 pendingChanges = (fromSnapshotId, SemanticDiffStep.ComputeForRebuild(
-                    _store, _output, fromSnapshotId, toSnapshotId, rebuildTargetId, changedSymbolIds, timings));
+                    _store, _output, fromSnapshotId, toSnapshotId, rebuildTargetId, changedSymbolIds, timings, affectedSources));
         }
 
         cancellationToken.ThrowIfCancellationRequested();

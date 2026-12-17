@@ -116,7 +116,7 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
                            public static class Setup
                            {
                                public static void Register(IServiceCollection services) =>
-                                   services.AddSingleton<IFoo>(_ => new Foo());
+                                   services.AddSingleton<IFoo>(_ => { return new Foo(); });
                            }
                            """
         }, frameworkReferences: ["Microsoft.AspNetCore.App"]);

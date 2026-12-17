@@ -43,6 +43,7 @@ internal sealed class DeadCandidateStore
             FROM edges
             WHERE snapshot_id = @snapshotId
               AND target_symbol_id IN (SELECT value FROM json_each(@symbolIds))
+              AND {RegistrationFacts.NeighborSql()}
               AND +kind IN ({kindList});
             """;
     }
@@ -501,12 +502,13 @@ internal sealed class DeadCandidateStore
 
     // INDEXED BY: see ContainsChildrenSql. CROSS JOIN keeps the recursive queue outer: without
     // planner statistics SQLite otherwise reads every edge of the snapshot in each step.
-    internal const string ConventionFactsSql = """
+    internal static string ConventionFactsSql => $"""
         WITH RECURSIVE
             convention_edges(kind, source_id, target_id) AS MATERIALIZED (
                 SELECT kind, source_symbol_id, target_symbol_id
                 FROM edges INDEXED BY idx_edges_snapshot_kind
                 WHERE snapshot_id = @snapshotId AND kind IN (@mapsTo, @registers, @handles)
+                  AND {RegistrationFacts.NeighborSql()}
             ),
             mappings(source_id, target_id) AS MATERIALIZED (
                 SELECT source_id, target_id FROM convention_edges WHERE kind = @mapsTo

@@ -201,7 +201,7 @@ public sealed class LazyTierTests
             {
                 SnapshotId = "snap",
                 SourceSymbolId = anchor,
-                TargetSymbolId = GraphNodeIds.RuntimeUnknown,
+                TargetSymbolId = anchor,
                 Kind = nameof(EdgeKind.Registers),
                 Provenance = Provenance.RuntimeUnknown,
                 ExtractorVersion = "1.0.0"
@@ -215,6 +215,6 @@ public sealed class LazyTierTests
         Assert.Equal("unmodeled_construct", Assert.Single(runtime.OmittedTiers).Reason);
         Assert.Empty(runtime.RegisteredImplementations);
         Assert.DoesNotContain(runtimeDeclarations.PartsRequests.SelectMany(request => request),
-            id => id == GraphNodeIds.RuntimeUnknown);
+            id => id == "runtime:unknown");
     }
 }

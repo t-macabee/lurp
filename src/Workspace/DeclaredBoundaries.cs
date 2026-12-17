@@ -131,8 +131,10 @@ internal static class DeclaredBoundaries
         return Known.FirstOrDefault(entry => entry.Id == id);
     }
 
-    internal static string UncertaintyDescription(string edgeKind)
+    internal static string UncertaintyDescription(string edgeKind, bool local = false)
     {
+        if (local)
+            return "Unmodeled construct: this registration has unresolved runtime behavior at its source.";
         return $"Unmodeled construct: a '{edgeKind}' edge carries 'runtime_unknown' provenance because the " +
                "construct is listed in DeclaredBoundaries.Known as deliberately not fully modeled. " +
                "The concrete type was resolved but the runtime activation/registration semantics are not captured. " +

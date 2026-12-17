@@ -383,45 +383,44 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         // consider its declaring type; otherwise an unmodeled registration on
         // the type lets a member anchor's tier report "empty" (the exact false
         // negative this method exists to prevent).
+        var scope = RegistrationScopeIds;
+        var incoming = TraversalGraph.ReadIncoming(scope, [nameof(EdgeKind.Registers)], CancellationToken);
+        var owners = scope.Concat(incoming.Values.SelectMany(rows => rows).Select(edge => edge.SourceSymbolId))
+            .Distinct(StringComparer.Ordinal).ToList();
+        var outgoing = TraversalGraph.ReadRawOutgoing(owners, [nameof(EdgeKind.Registers)], CancellationToken);
+        var threshold = TraversalGraph.IncludeGenerated ? 1 : 2;
+        var found = outgoing.Values.SelectMany(rows => rows).Any(edge => RegistrationFacts.Visibility(edge) >= threshold);
+        _hasUnmodeledRegistrations = found;
+        return found;
+    }
+
+    internal List<string> RegistrationScopeIds => _registrationScope ??= ComputeRegistrationScope();
+
+    private List<string>? _registrationScope;
+
+    private List<string> ComputeRegistrationScope()
+    {
+        var ids = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var effective = EffectiveSymbolIds;
         var declaring = TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Declares)], CancellationToken);
-        var scope = effective
-            .Concat(effective.SelectMany(id => declaring.GetValueOrDefault(id, []))
-                .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
-                .Select(edge => edge.SourceSymbolId))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        var incoming = TraversalGraph.ReadIncoming(scope, null, CancellationToken);
-        var sources = incoming.Values
-            .SelectMany(static rows => rows)
-            .Select(static edge => edge.SourceSymbolId)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        var outgoingOwners = scope.Concat(sources).Distinct(StringComparer.Ordinal).ToList();
-        var outgoing = TraversalGraph.ReadOutgoing(outgoingOwners, [nameof(EdgeKind.Registers)], CancellationToken);
 
-        foreach (var symbolId in scope)
+        foreach (var symbolId in effective)
         {
-            foreach (var edge in incoming.GetValueOrDefault(symbolId, []))
-            {
-                var sourceOutgoing = outgoing.GetValueOrDefault(edge.SourceSymbolId, []);
-                if (sourceOutgoing.Any(e => e.Kind == nameof(EdgeKind.Registers) && e.TargetSymbolId == GraphNodeIds.RuntimeUnknown))
-                {
-                    _hasUnmodeledRegistrations = true;
-                    return true;
-                }
-            }
+            ThrowIfCancellationRequested();
+            if (seen.Add(symbolId))
+                ids.Add(symbolId);
 
-            var symbolOutgoing = outgoing.GetValueOrDefault(symbolId, []);
-            if (symbolOutgoing.Any(e => e.Kind == nameof(EdgeKind.Registers) && e.TargetSymbolId == GraphNodeIds.RuntimeUnknown))
-            {
-                _hasUnmodeledRegistrations = true;
-                return true;
-            }
+            foreach (var owner in declaring.GetValueOrDefault(symbolId, [])
+                         .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
+                         .Select(edge => edge.SourceSymbolId)
+                         .Distinct(StringComparer.Ordinal)
+                         .Order(StringComparer.Ordinal))
+                if (seen.Add(owner))
+                    ids.Add(owner);
         }
 
-        _hasUnmodeledRegistrations = false;
-        return false;
+        return ids;
     }
 
     private List<string> ComputeEffectiveSymbolIds() =>

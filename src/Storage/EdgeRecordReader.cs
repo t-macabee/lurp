@@ -4,10 +4,11 @@ namespace Lurp.Storage;
 
 internal static class EdgeRecordReader
 {
-    internal static EdgeRecord Read(SqliteDataReader reader, int offset)
+    internal static EdgeRecord Read(SqliteDataReader reader, int offset, bool outgoing = false)
     {
         return new EdgeRecord
         {
+            MarkerVisibility = outgoing ? reader.GetInt32(offset + 14) : null,
             SourceSymbolId = reader.GetString(offset),
             TargetSymbolId = reader.GetString(offset + 1),
             Kind = reader.GetString(offset + 2),

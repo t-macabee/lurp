@@ -181,6 +181,15 @@ public sealed class Upgrade61Tests : IDisposable
         runner.RunMigrations();
         Assert.Equal(61, runner.GetCurrentSchemaVersion());
 
+        using (var upgraded = new SqliteIndexStore(path))
+        {
+            upgraded.Open();
+            var evidence = upgraded.ReadScopedEvidence("s1", "sym-1", [], false);
+            Assert.DoesNotContain(evidence.Scope, item => item.SymbolId == "runtime:unknown");
+            Assert.Contains(evidence.Edges, edge => edge.SourceSymbolId == "sym-1" && edge.TargetSymbolId == "sym-1" &&
+                edge.Kind == "Registers" && edge.Provenance == "runtime_unknown");
+            Assert.Contains(upgraded.GetEdgesByKind("s1", "Registers"), edge => edge.TargetSymbolId == "runtime:unknown");
+        }
         var after = DumpHistorical(path, skip);
         Assert.Equal(before.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
         foreach (var table in before.Keys)

@@ -951,6 +951,12 @@ including when no DI edges exist, adapters are disabled, the aggregate extractor
 version matches or a workspace load would otherwise skip, and a pin blocks that
 rebuild until cleared.
 
+### Dependency injection keeps unresolved registrations local
+
+The dependency injection extractor moves from `di-v3` to `di-v4`. A direct expression lambda can construct a concrete implementation or resolve it through the provider parameter with `GetRequiredService<T>`. Both the service and the registering member link to the implementation. Each registration site records its form and bound symbols.
+
+An unresolved registration stays on its service or registering member. It cannot connect unrelated setups or make a method uncertain just because setup calls it. Readers also isolate the shared unknown target in older snapshots. Self-registrations remain available for comparison without adding a neighbor.
+
 ### Extractor identity advances once to 1.17.0
 
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with reflection-v5 to v6,

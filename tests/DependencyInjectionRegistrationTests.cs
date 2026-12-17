@@ -7,14 +7,12 @@ namespace Lurp.Tests;
 ///     Options and Hosting assemblies of the test host. Each expected edge is derived by hand from the
 ///     MS.DI documentation of the called method (service type, implementation type, factory, instance)
 ///     and from D8 (the owner is the member that runs the call). Symbols are named by their
-///     documentation-comment id (C# specification, annex D); <c>runtime:unknown</c> is the
-///     runtime-unknown node.
+///     documentation-comment id (C# specification, annex D).
 /// </summary>
 public sealed class DependencyInjectionRegistrationTests : InMemoryTestBase
 {
     private const string FrameworkDerived = Provenance.FrameworkDerived;
     private const string RuntimeUnknown = Provenance.RuntimeUnknown;
-    private const string Unknown = "runtime:unknown";
     private const string Collection = "Microsoft.Extensions.DependencyInjection.IServiceCollection";
 
     private const string Types = """
@@ -90,10 +88,9 @@ public sealed class DependencyInjectionRegistrationTests : InMemoryTestBase
     }
 
     /// <summary>
-    ///     S02-F5, D26, D146: a factory, an instance whose static type does not name the run-time type,
+    ///     S02-F5, D26, D146: an instance whose static type does not name the run-time type,
     ///     a <c>Type</c> value that is not a <c>typeof</c> and a descriptor that is not built in place
-    ///     give no implementation claim. The service → runtime-unknown edge is written when the service
-    ///     is static, the owner → runtime-unknown edge when it is not.
+    ///     give no implementation claim.
     /// </summary>
     [Fact]
     public async Task UnreadableImplementations_GiveRuntimeUnknown()
@@ -117,13 +114,13 @@ public sealed class DependencyInjectionRegistrationTests : InMemoryTestBase
         }, runAdapters: true);
 
         Assert.Equal(Sorted(
-            ("T:N.ID", Unknown, RuntimeUnknown),
+            ("T:N.ID", "T:N.D", FrameworkDerived), ($"M:N.Reg.Factory({Collection})", "T:N.D", FrameworkDerived),
             ($"M:N.Reg.Instance({Collection})", "T:N.E", FrameworkDerived), ("T:N.IE", "T:N.E", FrameworkDerived),
-            ("T:N.IG", Unknown, RuntimeUnknown),
-            ("T:N.IH", Unknown, RuntimeUnknown),
-            ("T:N.IK", Unknown, RuntimeUnknown),
-            ($"M:N.Reg.UnknownService({Collection},System.Type)", Unknown, RuntimeUnknown),
-            ($"M:N.Reg.DescriptorVariable({Collection},Microsoft.Extensions.DependencyInjection.ServiceDescriptor)", Unknown, RuntimeUnknown)),
+            ("T:N.IG", "T:N.IG", RuntimeUnknown),
+            ("T:N.IH", "T:N.IH", RuntimeUnknown),
+            ("T:N.IK", "T:N.IK", RuntimeUnknown),
+            ($"M:N.Reg.UnknownService({Collection},System.Type)", $"M:N.Reg.UnknownService({Collection},System.Type)", RuntimeUnknown),
+            ($"M:N.Reg.DescriptorVariable({Collection},Microsoft.Extensions.DependencyInjection.ServiceDescriptor)", $"M:N.Reg.DescriptorVariable({Collection},Microsoft.Extensions.DependencyInjection.ServiceDescriptor)", RuntimeUnknown)),
             Registers(extraction));
     }
 
@@ -165,8 +162,8 @@ public sealed class DependencyInjectionRegistrationTests : InMemoryTestBase
     /// <summary>
     ///     S02-F4, S02-F6, D26: a method that only has a registration name gives nothing; an MS.DI
     ///     method that registers nothing gives nothing; an external method that takes the collection
-    ///     gives owner → runtime-unknown (<c>di_external_extension</c>); a hosted service and an
-    ///     options registration give owner → runtime-unknown and owner → the named type, both
+    ///     gives local evidence (<c>di_external_extension</c>); a hosted service and an
+    ///     options registration give local evidence and owner → the named type, both
     ///     <c>runtime_unknown</c> (<c>di_hosted_service</c>, <c>di_options</c>).
     /// </summary>
     [Fact]
@@ -188,10 +185,10 @@ public sealed class DependencyInjectionRegistrationTests : InMemoryTestBase
         }, runAdapters: true);
 
         Assert.Equal(Sorted(
-            ($"M:N.Reg.External({Collection})", Unknown, RuntimeUnknown),
-            ($"M:N.Reg.Hosted({Collection})", Unknown, RuntimeUnknown), ($"M:N.Reg.Hosted({Collection})", "T:N.Worker", RuntimeUnknown),
-            ($"M:N.Reg.Options({Collection})", Unknown, RuntimeUnknown), ($"M:N.Reg.Options({Collection})", "T:N.Opts", RuntimeUnknown),
-            ($"M:N.Reg.ConfigureOptions({Collection})", Unknown, RuntimeUnknown), ($"M:N.Reg.ConfigureOptions({Collection})", "T:N.Opts", RuntimeUnknown)),
+            ($"M:N.Reg.External({Collection})", $"M:N.Reg.External({Collection})", RuntimeUnknown),
+            ($"M:N.Reg.Hosted({Collection})", $"M:N.Reg.Hosted({Collection})", RuntimeUnknown), ($"M:N.Reg.Hosted({Collection})", "T:N.Worker", RuntimeUnknown),
+            ($"M:N.Reg.Options({Collection})", $"M:N.Reg.Options({Collection})", RuntimeUnknown), ($"M:N.Reg.Options({Collection})", "T:N.Opts", RuntimeUnknown),
+            ($"M:N.Reg.ConfigureOptions({Collection})", $"M:N.Reg.ConfigureOptions({Collection})", RuntimeUnknown), ($"M:N.Reg.ConfigureOptions({Collection})", "T:N.Opts", RuntimeUnknown)),
             Registers(extraction));
     }
 

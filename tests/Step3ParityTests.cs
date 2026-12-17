@@ -16,6 +16,49 @@ public sealed class Step3ParityTests : IntegrationTestBase
     private string CleanDbPath => Path.Combine(TestDir, "clean.db");
     private string Workspace => WorkspaceId.Create(TestDir, Path.GetFullPath(SolutionPath)).Value;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RegistrationFactTests_RetireOneGrade(bool removeUnknown)
+    {
+        CreateProject(App, new Dictionary<string, string>
+        {
+            ["Service.cs"] = "namespace App; public class Service { }",
+            ["Known.cs"] = "using Microsoft.Extensions.DependencyInjection; namespace App; public static class Known { public static void Add(IServiceCollection s) => s.AddSingleton<Service>(); }",
+            ["Unknown.cs"] = "using Microsoft.Extensions.DependencyInjection; namespace App; public static class Unknown { public static void Add(IServiceCollection s) => s.AddSingleton<Service>(_ => { return new Service(); }); }"
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var before = await RunFullIndexAsync(DbPath);
+        using (var initial = OpenStore(DbPath))
+            Check(initial, before, true, true);
+
+        DeleteFile(App, removeUnknown ? "Unknown.cs" : "Known.cs");
+        var (after, _, events) = await RunIncrementalAsync();
+        Assert.True(events > 0);
+        Assert.NotEqual(before, after);
+        var clean = await RunFullIndexAsync(CleanDbPath);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, after, CleanDbPath, clean);
+        AssertDeadCandidatesEqual(DbPath, after, CleanDbPath, clean);
+        using var store = OpenStore(DbPath);
+        Assert.Equal(SnapshotBuildStrategies.Incremental, store.LoadSnapshotMetadata(after)!.BuildStrategy);
+        Check(store, after, removeUnknown, !removeUnknown);
+        var full = new SemanticDiffer(store, store, store).ComputeDiff(before, after).Changes;
+        Assert.Equal(full.Select(c => c.ChangeId).Order(), store.GetSemanticChanges(before, after).Select(c => c.ChangeId).Order());
+
+        static void Check(SqliteIndexStore db, string id, bool known, bool unknown)
+        {
+            var rows = db.GetEdgesByKind(id, "Registers");
+            var self = Assert.Single(rows, e => e.SourceSymbolId == e.TargetSymbolId);
+            Assert.StartsWith("T:App.Service|", self.SourceSymbolId, StringComparison.Ordinal);
+            Assert.Equal(known ? "framework_derived" : "runtime_unknown", self.Provenance);
+            Assert.Equal(known, rows.Any(e => e.SourceSymbolId != self.SourceSymbolId && e.TargetSymbolId == self.SourceSymbolId));
+            var evidence = db.ReadScopedEvidence(id, self.SourceSymbolId, [], false);
+            Assert.Equal(unknown, evidence.Edges.Any(e => e.Kind == "Registers" && e.Provenance == "runtime_unknown"));
+            var sites = db.GetNonGeneratedEdgesAtSites(id, [self]).Single().Value;
+            Assert.Equal(known, sites.Any(e => e.SourceDocumentPath == "src/App/Known.cs"));
+            Assert.Equal(unknown, sites.Any(e => e.SourceDocumentPath == "src/App/Unknown.cs"));
+        }
+    }
+
     private void CreateFixture()
     {
         CreateProject(Library, new Dictionary<string, string>

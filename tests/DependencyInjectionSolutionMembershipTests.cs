@@ -5,7 +5,7 @@ namespace Lurp.Tests;
 /// <summary>
 ///     L20: a solution membership rule for DI extensions. An <c>IServiceCollection</c> extension
 ///     method of another project in the solution is not external to the solution, so its caller
-///     keeps the compiler-proved call and gets no <c>runtime:unknown</c> claim. A metadata reference
+///     keeps the compiler-proved call and gets no unresolved registration claim. A metadata reference
 ///     is still external. The sibling body keeps its own claim, because the type parameter that it
 ///     registers is open.
 /// </summary>
@@ -91,7 +91,7 @@ public sealed class DependencyInjectionSolutionMembershipTests : IntegrationTest
 
         // A metadata-reference extension is still external to the solution.
         var external = Assert.Single(claims, edge => edge.SourceSymbolId == externalCallerId);
-        Assert.Equal(GraphNodeIds.RuntimeUnknown, external.TargetSymbolId);
+        Assert.Equal(external.SourceSymbolId, external.TargetSymbolId);
 
         // A sibling-project extension and a same-project extension are not external.
         Assert.DoesNotContain(claims, edge => edge.SourceSymbolId == siblingCallerId);
@@ -99,7 +99,7 @@ public sealed class DependencyInjectionSolutionMembershipTests : IntegrationTest
 
         // The sibling body registers its own open type parameter: that claim is its own.
         var openParameter = Assert.Single(claims, edge => edge.SourceSymbolId == siblingBodyId);
-        Assert.Equal(GraphNodeIds.RuntimeUnknown, openParameter.TargetSymbolId);
+        Assert.Equal(openParameter.SourceSymbolId, openParameter.TargetSymbolId);
 
         Assert.Equal(2, claims.Count);
     }

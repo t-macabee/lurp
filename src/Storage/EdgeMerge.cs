@@ -154,13 +154,13 @@ public static class EdgeMerge
 
         private void AddSite(EdgeRecord edge, EdgeSite site, bool primary) =>
             _evidence.Add(new EdgeSiteEvidence(site, edge.Provenance ?? "", edge.ExtractorVersion ?? "", edge.IsCrossGenerated,
-                primary ? edge.CatchFilterJson : null));
+                primary ? edge.CatchFilterJson : null, primary ? edge.RegistrationJson : null));
 
         private static EdgeSiteEvidence MergeSitePayload(EdgeSiteEvidence left, EdgeSiteEvidence right) =>
             left with
             {
                 CatchFilterJson = Coalesce(left.CatchFilterJson, right.CatchFilterJson),
-                RegistrationJson = Coalesce(left.RegistrationJson, right.RegistrationJson),
+                RegistrationJson = RegistrationFacts.Merge(left.RegistrationJson, right.RegistrationJson),
                 TypeArgumentsJson = Coalesce(left.TypeArgumentsJson, right.TypeArgumentsJson),
                 ReceiverTypeConstraintsJson = Coalesce(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson)
             };

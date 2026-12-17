@@ -161,5 +161,11 @@ public sealed class EdgeBatchQueryPlanTests : IDisposable
             detail.Contains($"INDEX {index} ({constrainedTerm}", StringComparison.Ordinal));
         Assert.DoesNotContain(plan, detail => detail.Contains("TEMP B-TREE FOR ORDER BY", StringComparison.Ordinal));
         Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN edges", StringComparison.Ordinal));
+        if (index == "ux_edges_relation")
+        {
+            var sites = plan.Where(detail => detail.StartsWith("SEARCH s USING", StringComparison.Ordinal)).ToList();
+            Assert.Equal(3, sites.Count);
+            Assert.All(sites, detail => Assert.Contains("edge_id=?", detail, StringComparison.Ordinal));
+        }
     }
 }

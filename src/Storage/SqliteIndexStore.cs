@@ -8,6 +8,7 @@ internal sealed record PreparedIncrementalSnapshot(
     IReadOnlyList<string> PrunedSymbolIds,
     HashSet<string> DiffAndSearchSymbolIds,
     FilteredEdgeBatch ReplacementBatch,
+    HashSet<string> AffectedSources,
     long CopyElapsedMs,
     long ScopeElapsedMs,
     long OrphanCleanupElapsedMs);
@@ -1024,10 +1025,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
 
             cancellationToken.ThrowIfCancellationRequested();
             transaction.Commit();
+            selection.AffectedSources.UnionWith(replacementBatch.Survivors.Select(edge => edge.SourceSymbolId));
             return new PreparedIncrementalSnapshot(
                 prunedSymbolIds,
                 diffAndSearchSymbolIds,
                 replacementBatch,
+                selection.AffectedSources,
                 copySw.ElapsedMilliseconds,
                 scopeSw.ElapsedMilliseconds,
                 orphanSw.ElapsedMilliseconds);

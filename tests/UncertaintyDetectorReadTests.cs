@@ -27,7 +27,7 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
                                   public static class Setup
                                   {
                                       public static void Register(IServiceCollection services) =>
-                                          services.AddSingleton<IFoo>(_ => new Foo());
+                                          services.AddSingleton<IFoo>(_ => { return new Foo(); });
 
                                       public static void Use(IFoo foo)
                                       {

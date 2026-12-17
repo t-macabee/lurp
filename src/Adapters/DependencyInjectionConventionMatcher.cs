@@ -21,7 +21,7 @@ internal static class DependencyInjectionConventionMatcher
     ///     then <c>AddClasses()</c> or <c>AddClasses(bool)</c>, then <c>AsImplementedInterfaces()</c>,
     ///     then at most one lifetime call, gives the interface → class pairs that Scrutor registers.
     ///     Every other scan gives the <c>convention:assembly_scan:&lt;assembly&gt;</c> placeholder for
-    ///     each assembly it names statically, and the runtime-unknown node when it scans an assembly
+    ///     each assembly it names statically, and local evidence when it scans an assembly
     ///     that is not known statically.
     /// </summary>
     internal static void ReadScan(IInvocationOperation scan, Location location, DependencyInjectionAdapter.RegistrationCall call)

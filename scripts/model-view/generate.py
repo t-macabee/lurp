@@ -178,8 +178,6 @@ class Names:
     def short(self, node):
         if node.startswith("route://"):
             return node[len("route://"):]
-        if node == "runtime:unknown":
-            return "runtime:unknown"
         if node.startswith("convention:assembly_scan:"):
             return "assembly scan: " + node[len("convention:assembly_scan:"):].split(",", 1)[0]
         parts = split_top_level(self.fqn(node))
@@ -242,7 +240,8 @@ class Index:
             "WHERE sd.snapshot_id = ? GROUP BY d.relative_path ORDER BY 2 DESC, 1", (sid,)).fetchall()
 
     def of_kind(self, kind):
-        return [(s, t, p) for s, t, k, p in self.edges if k == kind]
+        return [(s, t, p) for s, t, k, p in self.edges if k == kind
+                and (k != "Registers" or (s != t and t != "runtime:unknown"))]
 
     def close(self):
         self.conn.close()

@@ -104,7 +104,7 @@ internal static class FakeEdgePages
         var snapshotEdges = edges.Where(edge => edge.SnapshotId == snapshotId).ToList();
         var roots = rootSymbolIds.Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         roots.Add(anchorSymbolId);
-        var anchorNeighbors = snapshotEdges
+        var anchorNeighbors = snapshotEdges.Where(RegistrationFacts.IsNeighbor)
             .Where(edge => edge.TargetSymbolId == anchorSymbolId || edge.SourceSymbolId == anchorSymbolId)
             .SelectMany(edge => new[] { edge.SourceSymbolId, edge.TargetSymbolId })
             .Where(id => id != anchorSymbolId)
@@ -115,12 +115,21 @@ internal static class FakeEdgePages
             .Select(id => new ScopedEvidenceSymbol(id, roots.Contains(id), anchorNeighbors.Contains(id)))
             .ToList();
 
-        var visibleEdges = snapshotEdges.Where(edge => includeGenerated || !edge.IsCrossGenerated).ToList();
+        var visibleEdges = snapshotEdges.Where(RegistrationFacts.IsNeighbor).Where(edge => includeGenerated || !edge.IsCrossGenerated).ToList();
         var dispatchSources = visibleEdges
             .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))
             .Select(edge => edge.SourceSymbolId)
             .ToHashSet(StringComparer.Ordinal);
         var result = new Dictionary<(string Source, string Target, string Kind), ScopedEvidenceEdge>();
+        foreach (var edge in snapshotEdges.Where(edge => scopeSet.Contains(edge.SourceSymbolId)))
+        {
+            var visibility = RegistrationFacts.Visibility(edge);
+            if (visibility < (includeGenerated ? 1 : 2))
+                continue;
+            var source = edge.SourceSymbolId;
+            result[(source, source, edge.Kind)] = new ScopedEvidenceEdge(source, source, edge.Kind,
+                Provenance.RuntimeUnknown, null, visibility == 1, roots.Contains(source), roots.Contains(source), false);
+        }
         foreach (var edge in visibleEdges)
         {
             var incident = IsIncidentEvidence(edge);

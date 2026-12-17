@@ -144,7 +144,7 @@ public sealed class DependencyInjectionScanTests : IntegrationTestBase
     ///     S02-F6, D28: a scan outside the modeled chain gives the placeholder of each assembly that it
     ///     names statically, from the Scan call only (the assembly of <c>ServiceCollection</c> is
     ///     Microsoft.Extensions.DependencyInjection.Abstractions in .NET 10); a scan of an assembly
-    ///     that is not known statically gives the runtime-unknown node; a method named <c>Scan</c>
+    ///     that is not known statically gives local evidence; a method named <c>Scan</c>
     ///     that is not Scrutor's gives nothing.
     /// </summary>
     [Fact]
@@ -177,7 +177,7 @@ public sealed class DependencyInjectionScanTests : IntegrationTestBase
         Assert.Equal(Sorted(
                 ($"M:App.Registration.Predicate({collection})", "convention:assembly_scan:App", Provenance.Convention),
                 ($"M:App.Registration.External({collection})", "convention:assembly_scan:Microsoft.Extensions.DependencyInjection.Abstractions", Provenance.Convention),
-                ($"M:App.Registration.Calling({collection})", "runtime:unknown", Provenance.RuntimeUnknown)),
+                ($"M:App.Registration.Calling({collection})", $"M:App.Registration.Calling({collection})", Provenance.RuntimeUnknown)),
             Registers(snapshotId));
     }
 
