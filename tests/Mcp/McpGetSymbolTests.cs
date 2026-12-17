@@ -84,6 +84,50 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task GetSymbol_ExplicitSourceViews_MatchCliAndKeepLegacyViews()
+    {
+        var snap = await IndexFixtureAsync();
+        string barId;
+        using (var store = OpenStore(DbPath))
+            barId = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("SymProj.Foo.Bar") == true);
+        await using var session = CreateSession();
+        var tool = new GetSymbolTool(session);
+
+        var expected = new Dictionary<string, string>
+        {
+            ["signature"] = "public void Bar()",
+            ["body"] = "{}",
+            ["declaration"] = "public void Bar() {}"
+        };
+        foreach (var (view, sourceText) in expected)
+        {
+            var json = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: view, context_lines: 5));
+            using var doc = JsonDocument.Parse(json);
+            Assert.Equal(sourceText, doc.RootElement.GetProperty("source").GetString());
+            Assert.Equal(sourceText, await CliModeRunner.RunAsync("get-symbol",
+                [$"--output-dir={Path.GetDirectoryName(DbPath)!}", $"--symbol={barId}", $"--view={view}", "--quiet"]));
+        }
+
+        var surrounding = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "surrounding", context_lines: 0));
+        using var surroundingDoc = JsonDocument.Parse(surrounding);
+        Assert.Equal("        public void Bar() {}\n", surroundingDoc.RootElement.GetProperty("source").GetString());
+
+        var source = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source"));
+        using var sourceDoc = JsonDocument.Parse(source);
+        Assert.Equal("public void Bar() {}", sourceDoc.RootElement.GetProperty("source").GetString());
+        var all = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "all", context_lines: 0));
+        using var allDoc = JsonDocument.Parse(all);
+        Assert.Equal("        public void Bar() {}\n", allDoc.RootElement.GetProperty("source").GetString());
+
+        foreach (var view in new[] { "metadata", "containing-type" })
+        {
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: view)));
+            Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+            Assert.Equal("view must be one of: summary, source, all, signature, body, declaration, surrounding.", ex.Message);
+        }
+    }
+
+    [Fact]
     public async Task GetSymbol_SnapshotMismatch_AndInvalidView()
     {
         var snap = await IndexFixtureAsync();
@@ -103,8 +147,15 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         Assert.Equal(McpErrorCode.InvalidParams, ex3.ErrorCode);
     }
 
-    [Fact]
-    public async Task GetSymbol_NegativeContextLines_NamesContextLines()
+    [Theory]
+    [InlineData("summary")]
+    [InlineData("source")]
+    [InlineData("all")]
+    [InlineData("signature")]
+    [InlineData("body")]
+    [InlineData("declaration")]
+    [InlineData("surrounding")]
+    public async Task GetSymbol_NegativeContextLines_NamesContextLines(string view)
     {
         var snap = await IndexFixtureAsync();
         string barId;
@@ -113,7 +164,7 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new GetSymbolTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, context_lines: -1)));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: view, context_lines: -1)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("context_lines must be a non-negative integer.", ex.Message);
     }

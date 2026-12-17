@@ -13,6 +13,8 @@ Source views now separate constructor and accessor bodies, property and event
 accessor lists, and field and enum initializers from their signatures. Diffs
 attribute edits to the member even when header spacing also changes. Existing
 snapshots keep their ranges. The differ can recover older bodies from stored text.
+MCP `lurp_get_symbol` now accepts the CLI's `signature`, `body`, `declaration`
+and `surrounding` views; `metadata` and `containing-type` remain CLI-only.
 
 Capsules now record `second_degree_context` as `depth_bounded` below a hop
 limit of two, list the nested siblings of a nested type in
@@ -961,6 +963,21 @@ rebuild until cleared.
 The dependency injection extractor moves from `di-v3` to `di-v4`. A direct expression lambda can construct a concrete implementation or resolve it through the provider parameter with `GetRequiredService<T>`. Both the service and the registering member link to the implementation. Each registration site records its form and bound symbols.
 
 An unresolved registration stays on its service or registering member. It cannot connect unrelated setups or make a method uncertain just because setup calls it. Readers also isolate the shared unknown target in older snapshots. Self-registrations remain available for comparison without adding a neighbor.
+
+### Explicit source views on `lurp_get_symbol`
+
+`lurp_get_symbol` now accepts the four explicit source views `signature`,
+`body`, `declaration` and `surrounding`, matching the CLI's
+`--mode=get-symbol --view=` names. The CLI keeps `metadata` and
+`containing-type`; the MCP tool rejects them. `summary`, `source` and `all`
+behave as before, including the `context_lines` fallback of `source` and `all`
+to `declaration` when surrounding lines are unavailable. The explicit views
+select only their own view regardless of `context_lines`; `surrounding`
+defaults to 3 lines and accepts zero, and every view rejects a negative
+`context_lines`. Missing requested text returns InvalidParams naming the symbol
+and view instead of substituting another view. The accepted values are
+additive; the CLI/MCP contract stays v11 and the output schema v9, and no
+stored fact or version changes.
 
 ### Extractor identity advances once to 1.17.0
 

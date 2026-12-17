@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Xml.Linq;
 using Lurp.Handlers;
 using Lurp.Mcp;
+using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol.Server;
@@ -79,6 +81,20 @@ public sealed class CliMcpContractSnapshotTests
         Assert.Contains("Catches", request.AllowedKinds);
         var rejected = ImpactRequest.Parse("T:X|A", "downstream", ["Banana"], null, null, null, null);
         Assert.Null(rejected.Request);
+    }
+
+    [Fact]
+    public void GetSymbolMcpViews_AcceptFourExplicitSourceViews()
+    {
+        var explicitViews = new[] { "signature", "body", "declaration", "surrounding" };
+        Assert.Equal(["summary", "source", "all", .. explicitViews], GetSymbolHandler.McpViewNames);
+        foreach (var view in explicitViews)
+            Assert.Contains(view, GetSymbolHandler.ViewNames);
+        Assert.DoesNotContain("metadata", GetSymbolHandler.McpViewNames);
+        Assert.DoesNotContain("containing-type", GetSymbolHandler.McpViewNames);
+        var description = typeof(GetSymbolTool).GetMethod(nameof(GetSymbolTool.LurpGetSymbol))!
+            .GetCustomAttribute<DescriptionAttribute>()!.Description;
+        Assert.Contains("summary|source|all|signature|body|declaration|surrounding", description);
     }
 
     [Fact]

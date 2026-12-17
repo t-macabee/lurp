@@ -8,6 +8,8 @@ internal static class GetSymbolHandler
     internal const int DefaultContextLines = 3;
 
     internal static readonly string[] ViewNames = ["metadata", "signature", "body", "declaration", "containing-type", "surrounding"];
+    internal static readonly string[] ExplicitSourceViews = [.. ViewNames.Where(static name => name is "signature" or "body" or "declaration" or "surrounding")];
+    internal static readonly string[] McpViewNames = ["summary", "source", "all", .. ExplicitSourceViews];
     public static void Run(string[] args, IOutputSink output)
     {
         var symbolArg = HandlerBootstrap.RequireFlag(args, FlagCatalog.Symbol, "get-symbol");
@@ -33,26 +35,25 @@ internal static class GetSymbolHandler
     internal static ViewSelection ResolveViewSelection(string viewArg, string? contextLinesArg)
     {
         var contextLines = HandlerBootstrap.ParseNonNegativeIntArg(contextLinesArg, "--context-lines=") ?? DefaultContextLines;
-        switch (viewArg.ToLowerInvariant())
-        {
-            case "metadata":
-                return new ViewSelection(ViewKind.Declaration, true, false, false, DefaultContextLines);
-            case "signature":
-                return new ViewSelection(ViewKind.Signature, false, false, false, DefaultContextLines);
-            case "body":
-                return new ViewSelection(ViewKind.Body, false, false, false, DefaultContextLines);
-            case "declaration":
-                return new ViewSelection(ViewKind.Declaration, false, false, false, DefaultContextLines);
-            case "containing-type":
-                return new ViewSelection(ViewKind.Declaration, false, true, false, DefaultContextLines);
-            case "surrounding":
-                return new ViewSelection(ViewKind.Declaration, false, false, true, contextLines);
-            default:
-                HandlerBootstrap.Fail($"ERROR: Unknown view kind '{viewArg}'." + Environment.NewLine +
-                                      "  Valid values: metadata, signature, body, declaration, containing-type, surrounding");
-                return new ViewSelection(ViewKind.Declaration, false, false, false, 3);
-        }
+        var selection = TrySelectView(viewArg, contextLines);
+        if (selection != null)
+            return selection;
+
+        HandlerBootstrap.Fail($"ERROR: Unknown view kind '{viewArg}'." + Environment.NewLine +
+                              "  Valid values: metadata, signature, body, declaration, containing-type, surrounding");
+        return new ViewSelection(ViewKind.Declaration, false, false, false, 3);
     }
+
+    internal static ViewSelection? TrySelectView(string viewArg, int contextLines) => viewArg.ToLowerInvariant() switch
+    {
+        "metadata" => new ViewSelection(ViewKind.Declaration, true, false, false, DefaultContextLines),
+        "signature" => new ViewSelection(ViewKind.Signature, false, false, false, DefaultContextLines),
+        "body" => new ViewSelection(ViewKind.Body, false, false, false, DefaultContextLines),
+        "declaration" => new ViewSelection(ViewKind.Declaration, false, false, false, DefaultContextLines),
+        "containing-type" => new ViewSelection(ViewKind.Declaration, false, true, false, DefaultContextLines),
+        "surrounding" => new ViewSelection(ViewKind.Declaration, false, false, true, contextLines),
+        _ => null
+    };
 
     private static void WriteRequestedView(IDeclarationStore store, ViewSelection view, string symbolArg, string snapshotId, string viewArg, bool includeGenerated, FreshnessStamp freshness, IOutputSink output)
     {

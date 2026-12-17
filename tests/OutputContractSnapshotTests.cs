@@ -386,9 +386,9 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream"));
         ExtractToolShape("lurp_diff", () => new DiffTool(session).LurpDiff(from_snapshot: fixture.SnapshotA, to_snapshot: fixture.SnapshotB));
 
-        // lurp_get_symbol: every view the tool accepts (summary, source, all).
+        // lurp_get_symbol: every view the tool accepts.
         var getSymbolTool = new GetSymbolTool(session);
-        foreach (var view in new[] { "summary", "source", "all" })
+        foreach (var view in new[] { "summary", "source", "all", "signature", "body", "declaration", "surrounding" })
             ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.CallerSymbolId, view: view));
 
         // Type anchor (T11), CLI/MCP parity.

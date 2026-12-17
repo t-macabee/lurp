@@ -18,7 +18,7 @@ internal sealed class GetSymbolTool
 
     [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpGetSymbolResponse))]
-    [Description("Get symbol metadata and optional source. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|all controls payload.")]
+    [Description("Get symbol metadata and optional source. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|all|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only.")]
     public CallToolResult LurpGetSymbol(
         [McpRequired] string? symbol = null,
         string? view = null,
@@ -35,8 +35,8 @@ internal sealed class GetSymbolTool
                 throw new McpProtocolException("symbol is required.", McpErrorCode.InvalidParams);
 
             var viewArg = string.IsNullOrEmpty(view) ? "summary" : view.ToLowerInvariant();
-            if (viewArg != "summary" && viewArg != "source" && viewArg != "all")
-                throw new McpProtocolException("view must be one of: summary, source, all.", McpErrorCode.InvalidParams);
+            if (!GetSymbolHandler.McpViewNames.Contains(viewArg, StringComparer.Ordinal))
+                throw new McpProtocolException($"view must be one of: {string.Join(", ", GetSymbolHandler.McpViewNames)}.", McpErrorCode.InvalidParams);
 
             if (context_lines.HasValue && context_lines.Value < 0)
                 throw new McpProtocolException("context_lines must be a non-negative integer.", McpErrorCode.InvalidParams);
@@ -62,6 +62,23 @@ internal sealed class GetSymbolTool
                 else
                 {
                     source = store.GetSymbolSource(info.SymbolId.Value, snapshotId, ViewKind.Declaration, includeGenerated);
+                }
+            }
+            else if (viewArg != "summary")
+            {
+                var selection = GetSymbolHandler.TrySelectView(viewArg, contextLines)
+                                ?? throw new McpProtocolException($"view must be one of: {string.Join(", ", GetSymbolHandler.McpViewNames)}.", McpErrorCode.InvalidParams);
+                if (selection.IsSurrounding)
+                {
+                    source = store.GetSurroundingLines(info.SymbolId.Value, snapshotId, selection.ContextLines, includeGenerated);
+                    if (source == null)
+                        throw new McpProtocolException($"Surrounding lines not found for symbol '{info.SymbolId.Value}' with view '{viewArg}'.", McpErrorCode.InvalidParams);
+                }
+                else
+                {
+                    source = store.GetSymbolSource(info.SymbolId.Value, snapshotId, selection.ViewKind, includeGenerated);
+                    if (source == null)
+                        throw new McpProtocolException($"Source not found for symbol '{info.SymbolId.Value}' with view '{viewArg}'.", McpErrorCode.InvalidParams);
                 }
             }
 
