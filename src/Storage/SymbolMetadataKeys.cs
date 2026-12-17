@@ -20,6 +20,7 @@ public static class SymbolMetadataKeys
     public const string IsReadOnly = "is_read_only";
     public const string IsWriteOnly = "is_write_only";
     public const string IsConst = "is_const";
+    public const string ConstantValue = "constant_value";
     public const string IsVolatile = "is_volatile";
     public const string Attributes = "attributes";
     public const string IsEntryPoint = "is_entry_point";

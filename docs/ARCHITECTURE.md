@@ -100,6 +100,14 @@ BuildHost child processes are not counted.
 
 ## 4. Indexing Pipeline
 
+For constant fields, Roslyn supplies the evaluated value, including values
+folded from other declarations. The extractor stores it in the snapshot’s
+`metadata_json` under `constant_value` when `HasConstantValue` is true.
+A changed constant can affect unchanged files, so incremental indexing
+rechecks dependent declarations. The semantic diff emits a separate
+`metadata_changed` entry for this field when both snapshots supply the key
+and the scalar changes. JSON null counts as a supplied value.
+
 ```text
 WorkspaceLoader.LoadAsync
   → WorkspaceInfo (solution identity, compilation inputs)

@@ -260,6 +260,14 @@ An empty `--document=` counts as omitted: it filters nothing and echoes `documen
 
 Look up symbol metadata or source by view kind.
 
+For a constant field or enum member, the metadata view and `find-symbol` include
+`metadata.constant_value` when the compiler knows the value. For example,
+`const int MaxCount = 4 * 5` returns `20`. Enum members use their underlying
+numbers. Characters and strings use JSON strings. Booleans and finite numbers
+keep their JSON types. Nonfinite numbers use `"NaN"`, `"Infinity"` or
+`"-Infinity"`. A known null appears as JSON `null`. A missing key means the
+snapshot has no known constant value. The same rules apply to MCP symbol lookups.
+
 ```
 --mode=get-symbol --symbol=<id> --view=<kind> --output-dir=<path> [options]
 ```

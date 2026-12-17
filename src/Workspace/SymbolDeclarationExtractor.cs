@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using System.Buffers;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using SymKind = Lurp.Storage.IndexedSymbolKind;
@@ -335,6 +336,13 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                 metadata[SymbolMetadataKeys.IsStatic] = field.IsStatic;
                 metadata[SymbolMetadataKeys.IsReadOnly] = field.IsReadOnly;
                 metadata[SymbolMetadataKeys.IsConst] = field.IsConst;
+                if (field.IsConst && field.HasConstantValue)
+                    metadata[SymbolMetadataKeys.ConstantValue] = field.ConstantValue switch
+                    {
+                        float f when !float.IsFinite(f) => f.ToString(CultureInfo.InvariantCulture),
+                        double d when !double.IsFinite(d) => d.ToString(CultureInfo.InvariantCulture),
+                        var value => value
+                    };
                 metadata[SymbolMetadataKeys.IsVolatile] = field.IsVolatile;
                 metadata[SymbolMetadataKeys.Accessibility] = field.DeclaredAccessibility.ToString();
                 metadata[SymbolMetadataKeys.EffectiveAccessibility] = ComputeEffectiveAccessibility(field).ToString();

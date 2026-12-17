@@ -27,6 +27,7 @@ public class SemanticDiffer
         new(SymbolMetadataKeys.IsReadOnly, ChangeType.MetadataChanged, MetadataComparisonKind.Scalar),
         new(SymbolMetadataKeys.IsWriteOnly, ChangeType.MetadataChanged, MetadataComparisonKind.Scalar),
         new(SymbolMetadataKeys.IsConst, ChangeType.MetadataChanged, MetadataComparisonKind.Scalar),
+        new(SymbolMetadataKeys.ConstantValue, ChangeType.MetadataChanged, MetadataComparisonKind.Scalar),
         new(SymbolMetadataKeys.IsVolatile, ChangeType.MetadataChanged, MetadataComparisonKind.Scalar),
         new(SymbolMetadataKeys.Attributes, ChangeType.AttributeChanged, MetadataComparisonKind.Array, AbsentMeansEmpty: true)
     ];

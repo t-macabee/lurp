@@ -4,6 +4,11 @@
 extraction. The database schema moves from v59 to v61; the CLI/MCP contract
 (11) and the output schema (9) do not change.
 
+CLI and MCP symbol lookups now expose `metadata.constant_value` for known
+field and enum constants. A known null appears as JSON null. Older snapshots
+keep their original metadata. Diffs report `metadata_changed` for a changed
+constant only when both snapshots contain the value.
+
 Capsules now record `second_degree_context` as `depth_bounded` below a hop
 limit of two, list the nested siblings of a nested type in
 `surrounding_source`, recover inherited dispatch candidates in
