@@ -9,6 +9,11 @@ field and enum constants. A known null appears as JSON null. Older snapshots
 keep their original metadata. Diffs report `metadata_changed` for a changed
 constant only when both snapshots contain the value.
 
+Source views now separate constructor and accessor bodies, property and event
+accessor lists, and field and enum initializers from their signatures. Diffs
+attribute edits to the member even when header spacing also changes. Existing
+snapshots keep their ranges. The differ can recover older bodies from stored text.
+
 Capsules now record `second_degree_context` as `depth_bounded` below a hop
 limit of two, list the nested siblings of a nested type in
 `surrounding_source`, recover inherited dispatch candidates in

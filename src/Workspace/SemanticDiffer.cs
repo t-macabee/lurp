@@ -1,3 +1,5 @@
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -252,16 +254,13 @@ public class SemanticDiffer
         var metaChanges = CompareMetadata(symbolId, fromInfo.MetadataJson, toInfo.MetadataJson, fromSnapshotId, toSnapshotId);
         changes.AddRange(metaChanges);
 
-        // Equal declaration document-version sets of one symbol still mean equal rows
-        // (declarations is keyed by symbol_id + document_version_id, and the reader returns
-        // only the linked rows of each snapshot), so source text and paths cannot differ.
-        // Skip the per-symbol blob reads entirely.
         var sharedDeclarationDocuments = fromDocumentVersionIds != null && toDocumentVersionIds != null &&
             fromDocumentVersionIds.SequenceEqual(toDocumentVersionIds, StringComparer.Ordinal);
 
         if (!sharedDeclarationDocuments)
         {
-            var (sourceChanges, sourceSkipped) = CompareSource(symbolId, fromSnapshotId, toSnapshotId, cancellationToken);
+            var (sourceChanges, sourceSkipped) = CompareSource(symbolId, fromSnapshotId, toSnapshotId,
+                fromInfo.Kind, toInfo.Kind, metaChanges.Any(change => change.ChangeType == ChangeType.SignatureChanged), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             changes.AddRange(sourceChanges);
             skippedComparisons += sourceSkipped;
@@ -449,7 +448,7 @@ public class SemanticDiffer
     private SymbolDiffInfo? ReadSymbolDiffInfo(string symbolId, string snapshotId)
     {
         var info = _declarationStore.GetSymbolInfo(symbolId, snapshotId);
-        return info == null ? null : new SymbolDiffInfo(info.SymbolId.DocCommentId, info.FullyQualifiedName, info.MetadataJson);
+        return info == null ? null : new SymbolDiffInfo(info.SymbolId.DocCommentId, info.FullyQualifiedName, info.MetadataJson, info.Kind);
     }
 
     private static List<SemanticChange> CompareMetadata(string symbolId, string? fromJson, string? toJson, string fromSnapshotId, string toSnapshotId)
@@ -515,7 +514,8 @@ public class SemanticDiffer
         return dictionary;
     }
 
-    private (List<SemanticChange> Changes, int Skipped) CompareSource(string symbolId, string fromSnapshotId, string toSnapshotId, CancellationToken cancellationToken)
+    private (List<SemanticChange> Changes, int Skipped) CompareSource(string symbolId, string fromSnapshotId, string toSnapshotId,
+        IndexedSymbolKind fromKind, IndexedSymbolKind toKind, bool signatureChanged, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var changes = new List<SemanticChange>();
@@ -535,8 +535,7 @@ public class SemanticDiffer
             return (changes, 1);
         }
 
-        // A changed signature ends the comparison: the body is compared only under an equal signature.
-        if (fromSig != toSig)
+        if (signatureChanged)
             return (changes, 0);
 
         var fromBody = _declarationStore.GetSymbolSource(symbolId, fromSnapshotId, ViewKind.Body);
@@ -544,10 +543,71 @@ public class SemanticDiffer
         var toBody = _declarationStore.GetSymbolSource(symbolId, toSnapshotId, ViewKind.Body);
         cancellationToken.ThrowIfCancellationRequested();
 
+        if ((fromSig != toSig || fromBody != toBody) &&
+            (!TryNormalizeBody(fromKind, fromSig, ref fromBody) || !TryNormalizeBody(toKind, toSig, ref toBody)))
+        {
+            changes.Add(MakeChange(fromSnapshotId, toSnapshotId, ChangeType.ComparisonUnavailable, symbolId,
+                new { reason = "Cannot separate the stored member body from its signature." }));
+            return (changes, 1);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         if (fromBody != toBody)
             changes.Add(MakeChange(fromSnapshotId, toSnapshotId, ChangeType.BodyOnlyChanged, symbolId, new { note = "signature unchanged, body differs" }));
 
         return (changes, 0);
+    }
+
+    private static bool TryNormalizeBody(IndexedSymbolKind kind, string source, ref string? body)
+    {
+        if (body != null || kind is not (IndexedSymbolKind.Field or IndexedSymbolKind.Event or
+            IndexedSymbolKind.Method or IndexedSymbolKind.Property))
+            return true;
+
+        if (kind == IndexedSymbolKind.Method && source.StartsWith('('))
+            return !SyntaxFactory.ParseParameterList(source).ContainsDiagnostics;
+
+        var member = ParseStoredMember(kind, source);
+        if (member == null)
+            return false;
+
+        if (DeclarationSpanComputer.BodyRange(member) is { } range)
+            body = member.SyntaxTree.GetText().ToString(range);
+        return true;
+    }
+
+    private static Microsoft.CodeAnalysis.SyntaxNode? ParseStoredMember(IndexedSymbolKind kind, string source)
+    {
+        if (SyntaxFactory.ParseMemberDeclaration(source) is { ContainsDiagnostics: false } member)
+            return member;
+
+        if (kind is IndexedSymbolKind.Field or IndexedSymbolKind.Event)
+        {
+            if (SyntaxFactory.ParseMemberDeclaration("int " + source + ";") is
+                FieldDeclarationSyntax { ContainsDiagnostics: false, Declaration.Variables.Count: 1 } field)
+                return field.Declaration.Variables[0];
+
+            if (kind == IndexedSymbolKind.Field && SyntaxFactory.ParseMemberDeclaration("enum E { " + source + " }") is
+                EnumDeclarationSyntax { ContainsDiagnostics: false, Members.Count: 1 } enumeration)
+                return enumeration.Members[0];
+        }
+
+        if (kind == IndexedSymbolKind.Method)
+        {
+            if (source.StartsWith("=>", StringComparison.Ordinal) &&
+                SyntaxFactory.ParseMemberDeclaration("int P " + source + ";") is
+                    PropertyDeclarationSyntax { ContainsDiagnostics: false, ExpressionBody: not null } property)
+                return property;
+
+            foreach (var header in new[] { "int P", "event Action E" })
+            {
+                if (SyntaxFactory.ParseMemberDeclaration(header + " { " + source + " }") is
+                    BasePropertyDeclarationSyntax { ContainsDiagnostics: false, AccessorList.Accessors.Count: 1 } owner)
+                    return owner.AccessorList.Accessors[0];
+            }
+        }
+
+        return null;
     }
 
     private static string? GetMetaString(Dictionary<string, JsonElement> meta, string key)

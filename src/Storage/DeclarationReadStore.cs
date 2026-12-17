@@ -566,7 +566,7 @@ internal sealed class DeclarationReadStore
         cancellationToken.ThrowIfCancellationRequested();
         using var command = _connection.CreateCommand();
         command.CommandText = """
-            SELECT s.symbol_id, s.doc_comment_id, ss.fqn, ss.metadata_json
+            SELECT s.symbol_id, s.doc_comment_id, ss.fqn, ss.metadata_json, s.kind
             FROM snapshot_symbols ss
             JOIN symbols s ON s.symbol_id = ss.symbol_id
             WHERE ss.snapshot_id = @snapshotId;
@@ -581,7 +581,8 @@ internal sealed class DeclarationReadStore
             result.Add(reader.GetString(0), new SymbolDiffInfo(
                 reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
-                reader.IsDBNull(3) ? null : reader.GetString(3)));
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                Enum.TryParse<IndexedSymbolKind>(reader.GetString(4), true, out var kind) ? kind : IndexedSymbolKind.Unknown));
         }
 
         return result;

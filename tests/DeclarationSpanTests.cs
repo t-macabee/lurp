@@ -8,6 +8,98 @@ namespace Lurp.Tests;
 
 public sealed class DeclarationSpanTests : IntegrationTestBase
 {
+    [Fact]
+    public void IndividualParts()
+    {
+        const string source = """
+            class C(int n) {
+                int a = 1, b, c = 3;
+                int P { get => a; init { a = value; } }
+                event Action E { add { } remove => Run(); }
+                int Q { get; set; }
+            }
+            enum E { First = 5, Second }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var offsets = Utf8OffsetMap.Create(tree.GetText());
+        var nodes = tree.GetRoot().DescendantNodes().Where(node =>
+            node is VariableDeclaratorSyntax or AccessorDeclarationSyntax or EnumMemberDeclarationSyntax or ParameterListSyntax);
+        var expected = new (string Header, string? Body, string Name)[]
+        {
+            ("(int n)", null, "C"), ("a", "= 1", "a"), ("b", null, "b"), ("c", "= 3", "c"),
+            ("get", "=> a", "get"), ("init", "{ a = value; }", "init"), ("add", "{ }", "add"),
+            ("remove", "=> Run()", "remove"), ("get;", null, "get"), ("set;", null, "set"),
+            ("First", "= 5", "First"), ("Second", null, "Second")
+        };
+        Assert.Equal(expected.Length, nodes.Count());
+        foreach (var (node, part) in nodes.Zip(expected))
+        {
+            var spans = DeclarationSpanComputer.ComputeSpans(node, offsets);
+            Assert.Equal(node.ToString(), Read(spans.Full));
+            Assert.Equal(part.Header, Read(spans.Signature));
+            Assert.Equal(part.Body, Read(spans.Body));
+            Assert.Equal(part.Name, Read(spans.Name));
+        }
+
+        string? Read(DeclarationSpan span) => span.Start is int start ? source[start..span.End!.Value] : null;
+    }
+
+    [Theory]
+    [InlineData("void M() {")]
+    [InlineData("int P => 1")]
+    [InlineData("int P { get;")]
+    public void MissingDelimiter(string source)
+    {
+        var member = SyntaxFactory.ParseMemberDeclaration(source)!;
+        Assert.True(member.ContainsDiagnostics);
+        var spans = DeclarationSpanComputer.ComputeSpans(member, Utf8OffsetMap.Create(member.SyntaxTree.GetText()));
+        Assert.Equal((0, source.Length), (spans.Signature.Start, spans.Signature.End));
+        Assert.Null(spans.Body.Start);
+        Assert.Null(spans.Body.End);
+    }
+
+    [Fact]
+    public async Task MemberSpanTests_AttendanceCli()
+    {
+        const string source = """
+            enum AttendanceStatus {}
+            class Attendance
+            {
+                int StudentId, LectureId;
+                AttendanceStatus AttendanceStatus;
+
+                protected Attendance()
+                {
+                }
+
+                public Attendance(int studentId, int lectureId, AttendanceStatus status)
+                {
+                    StudentId = studentId;
+                    LectureId = lectureId;
+                    AttendanceStatus = status;
+                }
+            }
+            """;
+        CreateProject("App", new Dictionary<string, string> { ["Attendance.cs"] = source });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var outline = store.GetDeclarationsOutline("src/App/Attendance.cs", snapshot, false, 100, null)!.Items;
+        var lines = source.Split('\n');
+        foreach (var (suffix, start, end) in new[] { ("", 7, 9), ("(System.Int32,System.Int32,AttendanceStatus)", 11, 16) })
+        {
+            var member = Assert.Single(outline, item => SymbolId.DocCommentIdOf(item.SymbolId) == "M:Attendance.#ctor" + suffix);
+            Assert.Equal((start, end), (member.StartLine, member.EndLine));
+            var signature = lines[start - 1].TrimStart();
+            var body = string.Join('\n', lines[start..end]).TrimStart();
+            Assert.Equal(signature, await Read("signature"));
+            Assert.Equal(body, await Read("body"));
+            Assert.Equal(signature + "\n    " + body, await Read("declaration"));
+
+            Task<string> Read(string view) => CliModeRunner.RunAsync("get-symbol",
+                [$"--output-dir={TestDir}", $"--symbol={member.SymbolId}", $"--view={view}", "--quiet"]);
+        }
+    }
+
     [Theory]
     [InlineData("class Café(int value) : Base(value)", "\r\n    ", "{ }")]
     [InlineData("enum E : byte", "\n", "{ A }")]

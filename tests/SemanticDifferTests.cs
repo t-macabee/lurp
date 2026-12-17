@@ -14,6 +14,29 @@ namespace Lurp.Tests;
 /// </summary>
 public sealed class SemanticDifferTests : IDisposable
 {
+    [Theory]
+    [InlineData("C() : base(1) {}", "C() : base(2) {}", ChangeType.BodyOnlyChanged)]
+    [InlineData("C() {}", "C( ) {}", null)]
+    [InlineData("get => 1;", "get => 2;", ChangeType.BodyOnlyChanged)]
+    [InlineData("=> 1", "=> 2", ChangeType.BodyOnlyChanged)]
+    [InlineData("add { A(); }", "add { B(); }", ChangeType.BodyOnlyChanged)]
+    [InlineData("C() {", "C() {}", ChangeType.ComparisonUnavailable)]
+    public void MemberSpanTests_LegacyMethods(string before, string after, string? expected)
+    {
+        using var store = OpenStore();
+        foreach (var (id, text) in new[] { ("old", before), ("new", after) })
+        {
+            CreateSnapshotWithDocument(store, id, text);
+            store.SaveDeclarations(id, [MakeDecl("M:C.M", "asm", IndexedSymbolKind.Method, "doc-" + id + ":hash1",
+                0, text.Length, 0, text.Length, null, null, 0, 1)]);
+            Assert.Null(store.GetSymbolSource("M:C.M|asm", id, ViewKind.Body));
+        }
+
+        var (changes, skipped) = MakeDiffer(store).ComputeDiff("old", "new");
+        Assert.Equal(expected == ChangeType.ComparisonUnavailable ? 1 : 0, skipped);
+        Assert.Equal(expected == null ? [] : new[] { expected }, changes.Select(change => change.ChangeType));
+    }
+
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"lurp-semantic-differ-{Guid.NewGuid():N}.db");
 
     public void Dispose()

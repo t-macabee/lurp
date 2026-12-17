@@ -64,4 +64,4 @@ public sealed class IndexedSymbolInfo
 }
 
 /// <summary>The per-snapshot symbol fields that the semantic differ compares.</summary>
-public sealed record SymbolDiffInfo(string DocCommentId, string? FullyQualifiedName, string? MetadataJson);
+public sealed record SymbolDiffInfo(string DocCommentId, string? FullyQualifiedName, string? MetadataJson, IndexedSymbolKind Kind);

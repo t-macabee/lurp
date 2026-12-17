@@ -133,7 +133,7 @@ A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A 
 
 **Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`, tier-page `path:start_line`).
 
-**Declaration spans.** Outline, navigation, and symbol locations start at the first attached comment or declaration token and end on the line containing the final token. Byte offsets and end columns mark the exclusive end of the span. Outline's `signature_start_line` is the same as `start_line`, while `name_start_line` identifies the declared name. A field or field-like event stores only its variable declarator span, so the modifiers and type are outside it. An indexer has no identifier name span, so its `name_start_line` equals `start_line`. Use the reported line range with `get-source` or use `get-symbol --view=declaration` for the exact span.
+**Declaration spans.** Outline, navigation, and symbol locations start at the first attached comment or declaration token and end on the line containing the final token. Byte offsets and end columns mark the exclusive end of the span. Outline's `signature_start_line` is the same as `start_line`, while `name_start_line` identifies the declared name. A single field or field-like event includes its type and modifiers. When several variables share a declaration, each owns only its name and initializer. An indexer uses the `this` token for its name. Use the reported line range with `get-source` or use `get-symbol --view=declaration` for the exact span.
 
 **Column-number base:** unlike line numbers, column numbers are **not** converted to 1-based. `diagnostics`' `start_column`/`end_column` are the raw Roslyn `LinePosition.Character` values and are **0-based**. There is no CLI or MCP input that takes a column, so this only affects how you read the output.
 
@@ -259,6 +259,8 @@ An empty `--document=` counts as omitted: it filters nothing and echoes `documen
 ### `--mode=get-symbol`
 
 Look up symbol metadata or source by view kind.
+
+The signature ends before the body. A constructor body includes its `base` or `this` initializer. Properties, indexers and custom events include their accessor list and any trailing initializer in the body. Individual accessors have their own ranges. Expression bodies start at `=>`. Field, event and enum initializers start at `=`. The declaration keeps the final semicolon. Bodyless members have no body view. Older snapshots keep their stored ranges.
 
 For a constant field or enum member, the metadata view and `find-symbol` include
 `metadata.constant_value` when the compiler knows the value. For example,
@@ -398,6 +400,8 @@ When no indexed declaration contains the line (for example a `using` directive, 
 ### `--mode=diff`
 
 Show semantic changes between two snapshots.
+
+A body or initializer edit produces `body_only_changed` on the member when its semantic signature stays the same. A header comment or spacing change alone produces no such event. A containing type can also change. Editing a constant can independently produce `metadata_changed`. When comparing older unsplit declarations, the differ recovers the body from stored text. If it cannot separate the member, it reports `comparison_unavailable` and counts one skipped comparison.
 
 ```
 --mode=diff --from-snapshot=<id> --to-snapshot=<id> --output-dir=<path>

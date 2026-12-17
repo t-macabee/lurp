@@ -9,6 +9,45 @@ namespace Lurp.Tests;
 
 public sealed class EdgeApiStructureTests : IntegrationTestBase
 {
+    [Fact]
+    public void MemberSpanTests_OneSpanRule()
+    {
+        var trees = SourceTrees();
+        var probe = CSharpSyntaxTree.ParseText("""
+            namespace Lurp.Storage;
+            class ForbiddenReader
+            {
+                object Parse(string text) => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.ParseMemberDeclaration(text);
+            }
+            """);
+        var compilation = Compilation(trees).AddSyntaxTrees(probe);
+        var calls = new HashSet<(string Owner, string Target)>();
+        foreach (var tree in trees.Select(t => t.Tree).Append(probe))
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (model.GetSymbolInfo(call).Symbol is not IMethodSymbol target)
+                    continue;
+                var owner = model.GetEnclosingSymbol(call.SpanStart)?.ContainingType;
+                if (owner == null)
+                    continue;
+                calls.Add((owner.Name, target.ContainingType.Name + "." + target.Name));
+                if (owner.ContainingNamespace.ToDisplayString() == "Lurp.Storage" &&
+                    target.ContainingNamespace.ToDisplayString().StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal))
+                    Assert.Same(probe, tree);
+            }
+        }
+
+        Assert.Contains(("ForbiddenReader", "SyntaxFactory.ParseMemberDeclaration"), calls);
+        Assert.Contains(("SymbolDeclarationExtractor", "EdgeLocationResolver.DeclarationNode"), calls);
+        Assert.Contains(("SymbolDeclarationExtractor", "DeclarationSpanComputer.ComputeSpans"), calls);
+        Assert.Contains(("DeclarationSpanComputer", "DeclarationSpanComputer.BodyRange"), calls);
+        Assert.Contains(("SemanticDiffer", "DeclarationSpanComputer.BodyRange"), calls);
+        Assert.Contains(("SemanticDiffer", "IDeclarationStore.GetSymbolSource"), calls);
+        Assert.Contains(("DeclarationReadStore", "SourceLineMap.SliceUtf8"), calls);
+    }
+
     private static List<(string Path, SyntaxTree Tree)> SourceTrees()
     {
         var root = TestRepoRoot.Find();

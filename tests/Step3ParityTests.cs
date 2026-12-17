@@ -16,6 +16,51 @@ public sealed class Step3ParityTests : IntegrationTestBase
     private string CleanDbPath => Path.Combine(TestDir, "clean.db");
     private string Workspace => WorkspaceId.Create(TestDir, Path.GetFullPath(SolutionPath)).Value;
 
+    [Fact]
+    public async Task MemberSpanTests_MemberAttribution()
+    {
+        const string source = "public class C { public const int MaxCount = 20; public C() { _ = 1; } }";
+        CreateProject(App, new Dictionary<string, string>
+        {
+            ["C.cs"] = source,
+            ["Stable.cs"] = "public class Stable { public int Value => 42; }"
+        });
+        var before = await RunFullIndexAsync(DbPath);
+        WriteFile(App, "C.cs", source.Replace("20", "25", StringComparison.Ordinal)
+            .Replace("C() { _ = 1", "C( ) { _ = 2", StringComparison.Ordinal));
+        var (after, _, events) = await RunIncrementalAsync();
+        Assert.True(events > 0);
+        var clean = await RunFullIndexAsync(CleanDbPath);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, after, CleanDbPath, clean);
+        AssertDeadCandidatesEqual(DbPath, after, CleanDbPath, clean);
+        using var store = OpenStore(DbPath);
+        Assert.Equal(SnapshotBuildStrategies.Incremental, store.LoadSnapshotMetadata(after)!.BuildStrategy);
+        var (changes, skipped) = new SemanticDiffer(store, store, store).ComputeDiff(before, after);
+        Assert.Equal(0, skipped);
+        foreach (var (doc, oldBody, newBody) in new[]
+                 {
+                     ("M:C.#ctor", "{ _ = 1; }", "{ _ = 2; }"),
+                     ("F:C.MaxCount", "= 20", "= 25"),
+                     ("T:C", source[15..], "{ public const int MaxCount = 25; public C( ) { _ = 2; } }")
+                 })
+        {
+            var id = Assert.Single(store.GetSymbolIdsInSnapshot(before), s => SymbolId.DocCommentIdOf(s) == doc);
+            Assert.Contains(id, store.GetSymbolIdsInSnapshot(after));
+            Assert.Equal(oldBody, store.GetSymbolSource(id, before, ViewKind.Body));
+            Assert.Equal(newBody, store.GetSymbolSource(id, after, ViewKind.Body));
+            Assert.Single(changes, c => c.SymbolId == id && c.ChangeType == ChangeType.BodyOnlyChanged);
+        }
+        Assert.Equal(5, changes.Count);
+        var moved = Assert.Single(changes, c => c.ChangeType == ChangeType.EdgeLocationChanged);
+        Assert.Equal("T:C", SymbolId.DocCommentIdOf(moved.SymbolId));
+        Assert.Contains("\"end_column\":70", moved.DetailJson);
+        Assert.Contains("\"end_column\":71", moved.DetailJson);
+        var scalar = Assert.Single(changes, c => c.ChangeType == ChangeType.MetadataChanged);
+        Assert.Equal("F:C.MaxCount", SymbolId.DocCommentIdOf(scalar.SymbolId));
+        Assert.Equal(changes.Select(c => c.ChangeId).Order(), store.GetSemanticChanges(before, after).Select(c => c.ChangeId).Order());
+    }
+
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -37,6 +37,12 @@ Four responsibilities:
 A semantic fact has this shape: `subject + relationship + object + source
 location + provenance + snapshot identity + extractor version`. Source retrieval
 uses the same identity: `symbol ID → document version → exact source span`.
+
+Extraction stores separate UTF-8 ranges for the declaration, signature, body
+and name. A single field owns its header. Siblings in a shared declaration
+own separate variable ranges. Source views slice the stored bytes. Only the
+differ parses older unsplit members to compare their bodies. A semantic
+signature change takes precedence over a body change for the same symbol.
 There is no translation layer between a symbol ID and its source.
 
 ## 3. Storage

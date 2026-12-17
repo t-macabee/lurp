@@ -10,16 +10,25 @@ internal static class DeclarationSpanComputer
     public static (DeclarationSpan Full, DeclarationSpan Signature, DeclarationSpan Body, DeclarationSpan Name)
         ComputeSpans(SyntaxNode node, Utf8OffsetMap offsets)
     {
+        var original = node;
+        if (node is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Variables.Count: 1, Parent: BaseFieldDeclarationSyntax field } })
+            node = field;
+
         var fullCharSpan = TextSpan.FromBounds(FindFullStart(node), node.Span.End);
         var fullStart = offsets.ToByteOffset(fullCharSpan.Start);
         var fullEnd = offsets.ToByteOffset(fullCharSpan.End);
         var full = new DeclarationSpan(fullStart, fullEnd);
 
-        var name = ComputeNameSpan(node, offsets, full);
-        var (body, signatureCharEnd) = ComputeBodyAndSignatureEnd(node, offsets, fullCharSpan);
-        var signature = new DeclarationSpan(fullStart, offsets.ToByteOffset(signatureCharEnd));
+        var name = ComputeNameSpan(original, offsets, full);
+        if (BodyRange(node) is { Length: > 0 } range && node.Span.Contains(range))
+        {
+            var previous = node.FindToken(range.Start).GetPreviousToken();
+            if (previous.Span.End > node.SpanStart && previous.Span.End <= range.Start)
+                return (full, new DeclarationSpan(fullStart, offsets.ToByteOffset(previous.Span.End)),
+                    SpanFromCharSpan(offsets, range), name);
+        }
 
-        return (full, signature, body, name);
+        return (full, full, new DeclarationSpan(null, null), name);
     }
 
     private static int FindFullStart(SyntaxNode node)
@@ -68,6 +77,11 @@ internal static class DeclarationSpanComputer
                 BaseTypeDeclarationSyntax t => t.Identifier,
                 MethodDeclarationSyntax m => m.Identifier,
                 ConstructorDeclarationSyntax c => c.Identifier,
+                DestructorDeclarationSyntax d => d.Identifier,
+                OperatorDeclarationSyntax op => op.OperatorToken,
+                ConversionOperatorDeclarationSyntax conversion => conversion.Type.GetFirstToken(),
+                AccessorDeclarationSyntax accessor => accessor.Keyword,
+                IndexerDeclarationSyntax indexer => indexer.ThisKeyword,
                 PropertyDeclarationSyntax p => p.Identifier,
                 EventDeclarationSyntax e => e.Identifier,
                 VariableDeclaratorSyntax v => v.Identifier,
@@ -78,31 +92,36 @@ internal static class DeclarationSpanComputer
         }
     }
 
-    private static (DeclarationSpan Body, int SignatureCharEnd) ComputeBodyAndSignatureEnd(SyntaxNode node, Utf8OffsetMap offsets, TextSpan fullCharSpan)
+    internal static TextSpan? BodyRange(SyntaxNode node)
     {
-        (TextSpan Span, SyntaxToken StartToken)? body = node switch
+        if (node is not (BaseTypeDeclarationSyntax or NamespaceDeclarationSyntax) && node.ContainsDiagnostics &&
+            node.DescendantTokens().Any(token => token.IsMissing))
+            return null;
+
+        return node switch
         {
-            MethodDeclarationSyntax { Body: { } block } => (block.Span, block.OpenBraceToken),
-            MethodDeclarationSyntax { ExpressionBody: { } expression } => (expression.Span, expression.ArrowToken),
-            PropertyDeclarationSyntax { AccessorList: null, ExpressionBody: { } expression } => (expression.Span, expression.ArrowToken),
-            BaseTypeDeclarationSyntax type when IsPresent(type.OpenBraceToken) =>
-                (TextSpan.FromBounds(type.OpenBraceToken.SpanStart, type.CloseBraceToken.Span.End), type.OpenBraceToken),
-            NamespaceDeclarationSyntax ns when IsPresent(ns.OpenBraceToken) =>
-                (TextSpan.FromBounds(ns.OpenBraceToken.SpanStart, ns.CloseBraceToken.Span.End), ns.OpenBraceToken),
+            ConstructorDeclarationSyntax { Initializer: { } init } ctor =>
+                Through(init, ctor.Body ?? (SyntaxNode?)ctor.ExpressionBody),
+            BaseMethodDeclarationSyntax method => method.Body?.Span ?? method.ExpressionBody?.Span,
+            AccessorDeclarationSyntax accessor => accessor.Body?.Span ?? accessor.ExpressionBody?.Span,
+            PropertyDeclarationSyntax { AccessorList: { } list, Initializer: { } value } => Through(list, value),
+            BasePropertyDeclarationSyntax { AccessorList: { } list } => list.Span,
+            PropertyDeclarationSyntax property => property.ExpressionBody?.Span,
+            IndexerDeclarationSyntax indexer => indexer.ExpressionBody?.Span,
+            BaseFieldDeclarationSyntax field when field.Declaration.Variables.Count == 1 =>
+                field.Declaration.Variables[0].Initializer?.Span,
+            VariableDeclaratorSyntax variable => variable.Initializer?.Span,
+            EnumMemberDeclarationSyntax member => member.EqualsValue?.Span,
+            BaseTypeDeclarationSyntax type => Braces(type.OpenBraceToken, type.CloseBraceToken),
+            NamespaceDeclarationSyntax ns => Braces(ns.OpenBraceToken, ns.CloseBraceToken),
             _ => null
         };
 
-        if (body is not { } sourceBody)
-            return (new DeclarationSpan(null, null), fullCharSpan.End);
+        static TextSpan? Through(SyntaxNode first, SyntaxNode? last) =>
+            last == null ? null : TextSpan.FromBounds(first.SpanStart, last.Span.End);
 
-        var lastSignatureToken = sourceBody.StartToken.GetPreviousToken();
-        var signatureEnd = lastSignatureToken.Span.End;
-        if (signatureEnd <= node.SpanStart)
-            signatureEnd = fullCharSpan.End;
-
-        return (SpanFromCharSpan(offsets, sourceBody.Span), signatureEnd);
-
-        static bool IsPresent(SyntaxToken token) => !token.IsMissing && !token.IsKind(SyntaxKind.None);
+        static TextSpan? Braces(SyntaxToken open, SyntaxToken close) =>
+            open.Span.Length > 0 && close.Span.Length > 0 ? TextSpan.FromBounds(open.SpanStart, close.Span.End) : null;
     }
 
     private static DeclarationSpan SpanFromCharSpan(Utf8OffsetMap offsets, TextSpan charSpan)
