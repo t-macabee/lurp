@@ -79,7 +79,7 @@ public sealed class OutlineEvaluationTests : IDisposable
     public void RankingRunsOnce_WithSingleMaterializedProducer()
     {
         var path = NewPath();
-        CreateSeededDatabase(path, 60, 4);
+        CreateSeededDatabase(path, 61, 4);
         using var store = new SqliteIndexStore(path);
         store.Open();
         var statements = CaptureOutlineStatements(store, RelativePath, false, 2, null, out var page);
@@ -102,7 +102,7 @@ public sealed class OutlineEvaluationTests : IDisposable
     public void StatementCount_IsOneDocumentOneOwnerLookupAndOneRanking(int declarationCount)
     {
         var path = NewPath();
-        CreateSeededDatabase(path, 60, declarationCount);
+        CreateSeededDatabase(path, 61, declarationCount);
         using var store = new SqliteIndexStore(path);
         store.Open();
         var statements = CaptureOutlineStatements(store, RelativePath, false, 25, null, out var page);
@@ -121,15 +121,15 @@ public sealed class OutlineEvaluationTests : IDisposable
     public void ThreeStatisticsStates_OneWinnerMaterializationAndOneRankingProducer()
     {
         var freshNoStats = NewPath();
-        CreateSeededDatabase(freshNoStats, 60, 64);
+        CreateSeededDatabase(freshNoStats, 61, 64);
         var freshStats = NewPath();
-        CreateSeededDatabase(freshStats, 60, 64);
+        CreateSeededDatabase(freshStats, 61, 64);
         ApplyProductStatistics(freshStats);
         var upgraded = NewPath();
         CreateSeededDatabase(upgraded, 59, 64);
         ApplyProductStatistics(upgraded);
         new MigrationRunner(upgraded).RunMigrations();
-        Assert.Equal(60, new MigrationRunner(upgraded).GetCurrentSchemaVersion());
+        Assert.Equal(61, new MigrationRunner(upgraded).GetCurrentSchemaVersion());
 
         var states = new[]
         {

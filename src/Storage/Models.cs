@@ -82,7 +82,11 @@ internal readonly record struct EdgeSiteEvidence(
     EdgeSite Site,
     string Provenance,
     string ExtractorVersion,
-    bool IsCrossGenerated);
+    bool IsCrossGenerated,
+    string? CatchFilterJson = null,
+    string? RegistrationJson = null,
+    string? TypeArgumentsJson = null,
+    string? ReceiverTypeConstraintsJson = null);
 
 public sealed class EdgeRecord
 {
@@ -114,6 +118,7 @@ public sealed class EdgeRecord
     public bool TargetIsBoundary { get; init; }
     public IReadOnlyList<EdgeSite> Sites { get; init; } = [];
     internal IReadOnlyList<EdgeSiteEvidence> Evidence { get; init; } = [];
+    internal string? CatchFilterJson { get; init; }
 
     /// <summary>
     ///     Returns a copy of this edge with <see cref="Sites" /> (and the primary location
@@ -175,6 +180,7 @@ public sealed class EdgeRecord
             ReceiverTypeConstraintsJson = receiverTypeConstraintsJson,
             SourceIsBoundary = SourceIsBoundary,
             TargetIsBoundary = TargetIsBoundary,
+            CatchFilterJson = CatchFilterJson,
             Evidence = evidence,
             Sites = sites
         };

@@ -1,5 +1,6 @@
 using Lurp.Storage;
 using Lurp.Workspace;
+using Microsoft.Data.Sqlite;
 using System.Text.Json;
 
 namespace Lurp.Tests;
@@ -2805,5 +2806,67 @@ public sealed class IncrementalParityTests : IntegrationTestBase
         {
             store.Close();
         }
+    }
+
+    [Fact]
+    public async Task Scenario_CatchFilterCarriesAndUpdatesWithFullParity()
+    {
+        const string handlerV1 = """
+            namespace TestProject;
+            public class Handler
+            {
+                public static bool Flag;
+                public static bool IsUniqueViolation(System.Exception e) => Flag;
+                public void Run()
+                {
+                    try { }
+                    catch (LocalException e) when (
+                        Flag &&
+                        IsUniqueViolation(e))
+                    {
+                    }
+                }
+            }
+            public class LocalException : System.Exception { }
+            """;
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Handler.cs"] = handlerV1,
+            ["Other.cs"] = "namespace TestProject; public class Other { public int Value => 1; }"
+        });
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        string? FilterValue(string dbPath, string snapshot)
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT es.catch_filter_json
+                FROM edges e JOIN edge_sites es ON es.edge_id = e.edge_id
+                WHERE e.snapshot_id = @s AND e.kind = 'Catches' AND e.source_symbol_id LIKE 'M:TestProject.Handler.Run|%';
+                """;
+            command.Parameters.AddWithValue("@s", snapshot);
+            return command.ExecuteScalar() as string;
+        }
+        var filterA = FilterValue(DbPath, snapshotA);
+        Assert.NotNull(filterA);
+
+        WriteFile("TestProject", "Other.cs", "namespace TestProject; public class Other { public int Value => 2; }");
+        Touch(Path.Combine(TestDir, "src", "TestProject", "Other.cs"));
+        var snapshotB = await RunIncrementalIndexAsync();
+        var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+        Assert.Equal(filterA, FilterValue(DbPath, snapshotB));
+
+        WriteFile("TestProject", "Handler.cs", handlerV1.Replace("catch (LocalException e) when (", "catch (LocalException e) when (\n                    Flag &&", StringComparison.Ordinal));
+        Touch(Path.Combine(TestDir, "src", "TestProject", "Handler.cs"));
+        var snapshotD = await RunIncrementalIndexAsync();
+        var snapshotE = await RunFullIndexAsync(Path.Combine(TestDir, "clean2.db"));
+        var clean2 = Path.Combine(TestDir, "clean2.db");
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotD, clean2, snapshotE);
+        var filterD = FilterValue(DbPath, snapshotD);
+        Assert.NotNull(filterD);
+        Assert.NotEqual(filterA, filterD);
+        Assert.Equal(filterD, FilterValue(DbPath, snapshotE));
     }
 }

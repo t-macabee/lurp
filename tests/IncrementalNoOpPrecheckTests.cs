@@ -551,6 +551,13 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 ALTER TABLE projects DROP COLUMN excluded_documents_fingerprint;
                 ALTER TABLE document_versions DROP COLUMN origin;
                 ALTER TABLE snapshots DROP COLUMN generated_trees_included;
+                DROP INDEX idx_declarations_unique;
+                CREATE UNIQUE INDEX idx_declarations_unique
+                ON declarations(symbol_id, document_version_id, COALESCE(full_start, -1), COALESCE(full_end, -1));
+                ALTER TABLE edge_sites DROP COLUMN catch_filter_json;
+                ALTER TABLE edge_sites DROP COLUMN registration_json;
+                ALTER TABLE edge_sites DROP COLUMN type_arguments_json;
+                ALTER TABLE edge_sites DROP COLUMN receiver_type_constraints_json;
                 DELETE FROM schema_metadata WHERE version > 52;
                 UPDATE snapshots SET database_schema_version = 52;
                 """;

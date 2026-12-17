@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.4.1, schema v60, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.4.1, schema v61, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -68,8 +68,12 @@ a workspace is the one that the most recent successful index run built or reused
 Extractor version 1.17.0 moves the single aggregate label and the changed
 producer labels, so the next index run of an existing workspace builds a new
 snapshot once; the old 1.16.0 snapshot remains readable after the in-place
-upgrade to schema 60, and a persistent pin remains on that snapshot until it is
-deliberately advanced or cleared. A completed snapshot whose aggregate extractor version or any producer
+upgrade to schema 61, and a persistent pin remains on that snapshot until it is
+deliberately advanced or cleared. Schema 61 adds the catch-filter, registration,
+type-argument and receiver-constraint site columns and the full declaration-key
+index. A snapshot whose stored `database_schema_version` is below the minimum
+fact generation 61 is rebuilt once on the next index even when its extractor
+labels match, because missing exception facts stay unknown. A completed snapshot whose aggregate extractor version or any producer
 edge label is stale is rebuilt in place even when its deterministic snapshot id
 matches, including the historical snapshot selected for reuse; a pin blocks
 that rebuild until it is cleared. No manual migration or
@@ -239,7 +243,8 @@ is the executable form of these rules for the kinds that the golden compares.
 | `Reads` | Code reads a field, property, indexer or event. | owner → member | `compiler_proved` |
 | `Writes` | Code writes a field, property, indexer or event. A compound assignment, `??=`, `++`, `--` and a `ref` use are a read and a write. | owner → member | `compiler_proved` |
 | `Returns` | A method returns a source type. A delegate type owns the return type of its `Invoke`. | method or delegate type → type | `compiler_proved` |
-| `Throws` | A `throw` names an exception type. | owner → exception type | `compiler_proved` |
+| `Throws` | A `throw` names an exception type, after implicit conversions. A rethrow or untyped null gives no edge. An external definition retains its boundary graph node for this target only. | owner → exception type | `compiler_proved` |
+| `Catches` | A typed `catch` names an exception type, with or without a `when` filter; a filter stores its `when` clause span in the site's internal filter column. A bare catch or erroneous binding gives no edge. An external definition retains its boundary graph node for this target only. | owner → exception type | `compiler_proved` |
 | `Declares` | A type declares a member, also a compiler-made member that Lurp stores (the synthesized members of a record, the members of a delegate). | type → member | `compiler_proved` |
 | `MayDispatchTo` | A call on a virtual, abstract or interface member can run this implementation at run time. Every member of an override chain points to every override below it. An interface member with an explicit default implementation points to that implementation in its declaring interface. Reabstractions, ordinary defaults with no overridden member and identity edges give no edge; exact duplicate evidence at the same site with the same payload is written once, while distinct generic specializations stay distinct. Traversal follows this edge past an access only when the access supports that implementation (see the evidence ladder); a lookup that starts at the dispatch member follows it without an access claim. | dispatch member → implementation | `compiler_proved`; `possible` when only a derived type maps the member to an inherited implementation |
 | `StaticallyCalls` | An access whose target can dispatch at run time. It sits next to the `Calls`, `Reads` or `Writes` edge of the same access. A `base.` access and a method group get none. The marker supports a dispatch hop only together with that access for the same source and static target; alone it proves no receiver bound and no accessor role. | owner → dispatch member | `compiler_proved` |

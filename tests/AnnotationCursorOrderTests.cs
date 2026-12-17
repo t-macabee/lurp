@@ -382,7 +382,7 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
 
     private static List<string> MeasurePageStatements(string path, int count)
     {
-        Storage60PlanTests.CreateSeededDatabase(path, 60);
+        Storage60PlanTests.CreateSeededDatabase(path, 61);
         using (var connection = TestDatabase.Open(path))
         using (var command = connection.CreateCommand())
         {

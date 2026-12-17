@@ -91,7 +91,11 @@ internal sealed class DeclarationWriteStore(SqliteConnection connection)
 
             _declaration = Create(connection, transaction, """
                 INSERT INTO declarations (symbol_id, document_version_id,full_start, full_end,signature_start, signature_end,body_start, body_end,name_start, name_end,is_partial,is_generated,generator_identity) VALUES (@symbolId, @documentVersionId,@fullStart, @fullEnd,@signatureStart, @signatureEnd,@bodyStart, @bodyEnd,@nameStart, @nameEnd,@isPartial,@isGenerated,@generatorIdentity)
-                ON CONFLICT(symbol_id, document_version_id, COALESCE(full_start, -1), COALESCE(full_end, -1))
+                ON CONFLICT(symbol_id, document_version_id,
+                    COALESCE(full_start, -1), COALESCE(full_end, -1),
+                    COALESCE(signature_start, -1), COALESCE(signature_end, -1),
+                    COALESCE(body_start, -1), COALESCE(body_end, -1),
+                    COALESCE(name_start, -1), COALESCE(name_end, -1))
                 DO UPDATE SET
                     signature_start   = excluded.signature_start,
                     signature_end     = excluded.signature_end,

@@ -1625,7 +1625,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
 
         var runner = new MigrationRunner(_dbPath);
         runner.RunMigrations();
-        Assert.Equal(60, runner.GetCurrentSchemaVersion());
+        Assert.Equal(61, runner.GetCurrentSchemaVersion());
 
         var afterData = DumpData(_dbPath, skipTables: ["symbol_target_frameworks", "schema_metadata"]);
         Assert.Equal(beforeData.Keys.Order(StringComparer.Ordinal), afterData.Keys.Order(StringComparer.Ordinal));
@@ -1639,8 +1639,10 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
             using var reader = marker.ExecuteReader();
             var rows = new List<(long Version, string Migration)>();
             while (reader.Read()) rows.Add((reader.GetInt64(0), reader.GetString(1)));
-            Assert.Equal((60L, "Migration_060_StorageIndexes"), rows[^1]);
-            Assert.Equal(2, rows.Count);
+            Assert.Equal((61L, "Migration_061_ExtractionFacts"), rows[^1]);
+            Assert.Equal(3, rows.Count);
+            Assert.Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM edge_sites WHERE catch_filter_json IS NOT NULL OR registration_json IS NOT NULL OR type_arguments_json IS NOT NULL OR receiver_type_constraints_json IS NOT NULL;"));
+            Assert.Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM schema_metadata WHERE version = 61 AND migration_id = 'Migration_061_ExtractionFacts';"));
             Assert.Equal(2L, Convert.ToInt64(Scalar(connection, "SELECT COUNT(*) FROM snapshots WHERE snapshot_id IN ('s-failed','s-progress') AND database_schema_version = 59;"), CultureInfo.InvariantCulture));
             Assert.Equal("ok", Scalar(connection, "PRAGMA integrity_check;"));
             using var fk = connection.CreateCommand();
@@ -1687,7 +1689,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
         }
         SqliteConnection.ClearAllPools();
         new MigrationRunner(_dbPath).RunMigrations();
-        Assert.Equal(60, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        Assert.Equal(61, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
 
         var second = Path.Combine(Path.GetTempPath(), $"lurp-storage60-marker-{Guid.NewGuid():N}.db");
         try
@@ -1720,7 +1722,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
             }
             SqliteConnection.ClearAllPools();
             new MigrationRunner(second).RunMigrations();
-            Assert.Equal(60, new MigrationRunner(second).GetCurrentSchemaVersion());
+            Assert.Equal(61, new MigrationRunner(second).GetCurrentSchemaVersion());
         }
         finally
         {
@@ -1760,7 +1762,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
         }
         SqliteConnection.ClearAllPools();
         new MigrationRunner(_dbPath).RunMigrations();
-        Assert.Equal(60, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+        Assert.Equal(61, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
     }
 
     [Fact]
@@ -1865,7 +1867,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
             }
             SqliteConnection.ClearAllPools();
             new MigrationRunner(path).RunMigrations();
-            Assert.Equal(60, new MigrationRunner(path).GetCurrentSchemaVersion());
+            Assert.Equal(61, new MigrationRunner(path).GetCurrentSchemaVersion());
         }
         finally
         {
@@ -1915,36 +1917,38 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
     }
 
     [Fact]
-    public async Task Refuse61_LeavesTheDatabaseBytesAndReadsUnchangedUntilLurpIsUpdated()
+    public async Task Refuse62_LeavesTheDatabaseBytesAndReadsUnchangedUntilLurpIsUpdated()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"lurp-refuse61-{Guid.NewGuid():N}");
+        var root = Path.Combine(Path.GetTempPath(), $"lurp-refuse62-{Guid.NewGuid():N}");
         var outputDir = Path.Combine(root, "output");
         var dbPath = Path.Combine(outputDir, "index.db");
         Directory.CreateDirectory(outputDir);
         try
         {
-            Storage60PlanTests.CreateSeededDatabase(dbPath, 60);
+            Storage60PlanTests.CreateSeededDatabase(dbPath, 61);
             using (var connection = TestDatabase.Open(dbPath))
             using (var command = connection.CreateCommand())
             {
-                command.CommandText = "INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES (61, '2030-01-01T00:00:00Z', 'Future');";
+                command.CommandText = "INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES (62, '2030-01-01T00:00:00Z', 'Future');";
+                command.ExecuteNonQuery();
+                command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
                 command.ExecuteNonQuery();
             }
             SqliteConnection.ClearAllPools();
             var bytesBefore = SHA256.HashData(File.ReadAllBytes(dbPath));
-            var expected = SchemaVersionMessages.Newer(dbPath, 61, MigrationRunner.LatestVersion);
+            var expected = SchemaVersionMessages.Newer(dbPath, 62, MigrationRunner.LatestVersion);
             var handlerMessage = "ERROR: " + expected;
 
             var ex = Assert.Throws<NewerSchemaException>(() => new MigrationRunner(dbPath).RunMigrations());
             Assert.Equal(expected, ex.Message);
             Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(dbPath)));
-            Assert.Equal(61, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
+            Assert.Equal(62, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
 
             var readEx = Assert.Throws<CliExitException>(() =>
                 GrepHandler.Run([$"--output-dir={outputDir}", "--query=Foo"], new CapturingOutputSink()));
             Assert.Equal(handlerMessage, readEx.Message);
             Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(dbPath)));
-            Assert.Equal(61, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
+            Assert.Equal(62, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
 
             var slnPath = Path.Combine(root, "x.sln");
             File.WriteAllText(slnPath, string.Empty);
@@ -1952,7 +1956,7 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
                 IndexHandler.Run([$"--output-dir={outputDir}", $"--solution={slnPath}"], new CapturingOutputSink()));
             Assert.Equal(handlerMessage, writeEx.Message);
             Assert.Equal(bytesBefore, SHA256.HashData(File.ReadAllBytes(dbPath)));
-            Assert.Equal(61, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
+            Assert.Equal(62, new MigrationRunner(dbPath).GetCurrentSchemaVersion());
         }
         finally
         {
@@ -1996,7 +2000,9 @@ public sealed class SchemaMigrationRoundTripTests : IDisposable
                 continue;
             var rows = new List<string>();
             using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT * FROM \"{table}\";";
+            command.CommandText = table == "edge_sites"
+                ? "SELECT edge_id, provenance, document_path, start_line, start_column, end_line, end_column, extractor_version, is_cross_generated FROM edge_sites;"
+                : $"SELECT * FROM \"{table}\";";
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {

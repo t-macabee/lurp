@@ -81,13 +81,14 @@ internal sealed class EdgeOperationsStore
         IReadOnlySet<string> excludedSymbolIds,
         IReadOnlySet<string>? declaredSymbolIds,
         IReadOnlyList<CarriedEdgeKey>? carriedEdges,
-        IReadOnlySet<string>? carriedBoundaryIds)
+        IReadOnlySet<string>? carriedBoundaryIds,
+        IReadOnlySet<string>? generalCarriedBoundaryIds = null)
     {
         ArgumentNullException.ThrowIfNull(excludedSymbolIds);
         var collapsed = EdgeMerge.CollapseBatch(edges);
         var declared = declaredSymbolIds ?? ReadDeclaredSymbolIds(transaction, snapshotId);
         return OrphanEdgeClassifier.Filter(collapsed, declared, excludedSymbolIds,
-            carriedEdges ?? [], carriedBoundaryIds);
+            carriedEdges ?? [], carriedBoundaryIds, generalCarriedBoundaryIds);
     }
 
     /// <summary>Writes the surviving relations, their sites and their graph nodes in one transaction.</summary>
@@ -442,6 +443,10 @@ internal sealed class EdgeOperationsStore
         private readonly SqliteParameter _provenance;
         private readonly SqliteParameter _version;
         private readonly SqliteParameter _crossGenerated;
+        private readonly SqliteParameter _catchFilter;
+        private readonly SqliteParameter _registration;
+        private readonly SqliteParameter _typeArguments;
+        private readonly SqliteParameter _receiverConstraints;
 
         public SiteWriteSession(SqliteConnection connection, SqliteTransaction transaction)
         {
@@ -449,12 +454,54 @@ internal sealed class EdgeOperationsStore
             _insertCmd.Transaction = transaction;
             _insertCmd.CommandText = """
                 INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column, end_line, end_column,
-                                        extractor_version, is_cross_generated)
-                VALUES (@edgeId, @provenance, @doc, @sl, @sc, @el, @ec, @version, @crossGenerated)
+                                        extractor_version, is_cross_generated,
+                                        catch_filter_json, registration_json, type_arguments_json, receiver_type_constraints_json)
+                VALUES (@edgeId, @provenance, @doc, @sl, @sc, @el, @ec, @version, @crossGenerated,
+                        @catchFilter, @registration, @typeArguments, @receiverConstraints)
                 ON CONFLICT (edge_id, provenance, document_path, start_line, start_column, end_line, end_column)
-                DO UPDATE SET extractor_version = excluded.extractor_version, is_cross_generated = excluded.is_cross_generated
+                DO UPDATE SET
+                    extractor_version = CASE
+                        WHEN (excluded.extractor_version COLLATE lurp_ordinal, excluded.is_cross_generated)
+                             < (edge_sites.extractor_version COLLATE lurp_ordinal, edge_sites.is_cross_generated)
+                        THEN excluded.extractor_version ELSE edge_sites.extractor_version END,
+                    is_cross_generated = CASE
+                        WHEN (excluded.extractor_version COLLATE lurp_ordinal, excluded.is_cross_generated)
+                             < (edge_sites.extractor_version COLLATE lurp_ordinal, edge_sites.is_cross_generated)
+                        THEN excluded.is_cross_generated ELSE edge_sites.is_cross_generated END,
+                    catch_filter_json = CASE
+                        WHEN edge_sites.catch_filter_json IS NULL THEN excluded.catch_filter_json
+                        WHEN excluded.catch_filter_json IS NULL THEN edge_sites.catch_filter_json
+                        WHEN excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal
+                        THEN excluded.catch_filter_json ELSE edge_sites.catch_filter_json END,
+                    registration_json = CASE
+                        WHEN edge_sites.registration_json IS NULL THEN excluded.registration_json
+                        WHEN excluded.registration_json IS NULL THEN edge_sites.registration_json
+                        WHEN excluded.registration_json COLLATE lurp_ordinal < edge_sites.registration_json COLLATE lurp_ordinal
+                        THEN excluded.registration_json ELSE edge_sites.registration_json END,
+                    type_arguments_json = CASE
+                        WHEN edge_sites.type_arguments_json IS NULL THEN excluded.type_arguments_json
+                        WHEN excluded.type_arguments_json IS NULL THEN edge_sites.type_arguments_json
+                        WHEN excluded.type_arguments_json COLLATE lurp_ordinal < edge_sites.type_arguments_json COLLATE lurp_ordinal
+                        THEN excluded.type_arguments_json ELSE edge_sites.type_arguments_json END,
+                    receiver_type_constraints_json = CASE
+                        WHEN edge_sites.receiver_type_constraints_json IS NULL THEN excluded.receiver_type_constraints_json
+                        WHEN excluded.receiver_type_constraints_json IS NULL THEN edge_sites.receiver_type_constraints_json
+                        WHEN excluded.receiver_type_constraints_json COLLATE lurp_ordinal < edge_sites.receiver_type_constraints_json COLLATE lurp_ordinal
+                        THEN excluded.receiver_type_constraints_json ELSE edge_sites.receiver_type_constraints_json END
                 WHERE (excluded.extractor_version COLLATE lurp_ordinal, excluded.is_cross_generated)
-                    < (edge_sites.extractor_version COLLATE lurp_ordinal, edge_sites.is_cross_generated);
+                        < (edge_sites.extractor_version COLLATE lurp_ordinal, edge_sites.is_cross_generated)
+                   OR (edge_sites.catch_filter_json IS NULL AND excluded.catch_filter_json IS NOT NULL)
+                   OR (edge_sites.catch_filter_json IS NOT NULL AND excluded.catch_filter_json IS NOT NULL
+                       AND excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal)
+                   OR (edge_sites.registration_json IS NULL AND excluded.registration_json IS NOT NULL)
+                   OR (edge_sites.registration_json IS NOT NULL AND excluded.registration_json IS NOT NULL
+                       AND excluded.registration_json COLLATE lurp_ordinal < edge_sites.registration_json COLLATE lurp_ordinal)
+                   OR (edge_sites.type_arguments_json IS NULL AND excluded.type_arguments_json IS NOT NULL)
+                   OR (edge_sites.type_arguments_json IS NOT NULL AND excluded.type_arguments_json IS NOT NULL
+                       AND excluded.type_arguments_json COLLATE lurp_ordinal < edge_sites.type_arguments_json COLLATE lurp_ordinal)
+                   OR (edge_sites.receiver_type_constraints_json IS NULL AND excluded.receiver_type_constraints_json IS NOT NULL)
+                   OR (edge_sites.receiver_type_constraints_json IS NOT NULL AND excluded.receiver_type_constraints_json IS NOT NULL
+                       AND excluded.receiver_type_constraints_json COLLATE lurp_ordinal < edge_sites.receiver_type_constraints_json COLLATE lurp_ordinal);
                 """;
             _edgeId = _insertCmd.Parameters.Add(new SqliteParameter("@edgeId", 0L));
             _doc = _insertCmd.Parameters.Add(new SqliteParameter("@doc", null));
@@ -465,6 +512,10 @@ internal sealed class EdgeOperationsStore
             _provenance = _insertCmd.Parameters.Add(new SqliteParameter("@provenance", null));
             _version = _insertCmd.Parameters.Add(new SqliteParameter("@version", null));
             _crossGenerated = _insertCmd.Parameters.Add(new SqliteParameter("@crossGenerated", false));
+            _catchFilter = _insertCmd.Parameters.Add(new SqliteParameter("@catchFilter", null));
+            _registration = _insertCmd.Parameters.Add(new SqliteParameter("@registration", null));
+            _typeArguments = _insertCmd.Parameters.Add(new SqliteParameter("@typeArguments", null));
+            _receiverConstraints = _insertCmd.Parameters.Add(new SqliteParameter("@receiverConstraints", null));
         }
 
         public void WriteSites(long edgeId, IReadOnlyList<EdgeSiteEvidence> evidence)
@@ -480,6 +531,10 @@ internal sealed class EdgeOperationsStore
                 _provenance.Value = row.Provenance;
                 _version.Value = row.ExtractorVersion;
                 _crossGenerated.Value = row.IsCrossGenerated;
+                _catchFilter.Value = (object?)row.CatchFilterJson ?? DBNull.Value;
+                _registration.Value = (object?)row.RegistrationJson ?? DBNull.Value;
+                _typeArguments.Value = (object?)row.TypeArgumentsJson ?? DBNull.Value;
+                _receiverConstraints.Value = (object?)row.ReceiverTypeConstraintsJson ?? DBNull.Value;
                 _insertCmd.ExecuteNonQuery();
             }
         }
@@ -1017,9 +1072,11 @@ internal sealed class EdgeOperationsStore
 
     internal const string CopyCarriedEdgeSitesSql = """
         INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column,
-                                          end_line, end_column, extractor_version, is_cross_generated)
+                                          end_line, end_column, extractor_version, is_cross_generated,
+                                          catch_filter_json, registration_json, type_arguments_json, receiver_type_constraints_json)
         SELECT new_e.edge_id, es.provenance, es.document_path, es.start_line, es.start_column,
-               es.end_line, es.end_column, es.extractor_version, es.is_cross_generated
+               es.end_line, es.end_column, es.extractor_version, es.is_cross_generated,
+               es.catch_filter_json, es.registration_json, es.type_arguments_json, es.receiver_type_constraints_json
         FROM edges old_e
         JOIN edge_sites es ON es.edge_id = old_e.edge_id
         JOIN edges new_e ON new_e.snapshot_id = @toSnapshotId

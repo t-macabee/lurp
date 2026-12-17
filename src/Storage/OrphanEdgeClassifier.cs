@@ -116,17 +116,42 @@ public static class OrphanEdgeClassifier
         IReadOnlySet<string> declaredSymbolIds,
         IReadOnlySet<string> excludedSymbolIds,
         IReadOnlyList<CarriedEdgeKey> carriedEdges,
-        IReadOnlySet<string>? carriedBoundaryIds)
+        IReadOnlySet<string>? carriedBoundaryIds,
+        IReadOnlySet<string>? generalCarriedBoundaryIds = null)
     {
-        var boundaryIds = new HashSet<string>(StringComparer.Ordinal);
+        var carriedBoundary = new HashSet<string>(StringComparer.Ordinal);
         if (carriedBoundaryIds != null)
             foreach (var id in carriedBoundaryIds)
                 if (!excludedSymbolIds.Contains(id))
-                    boundaryIds.Add(id);
+                    carriedBoundary.Add(id);
+
+        var generalCarried = new HashSet<string>(StringComparer.Ordinal);
+        if (generalCarriedBoundaryIds != null)
+        {
+            foreach (var id in generalCarriedBoundaryIds)
+                if (!excludedSymbolIds.Contains(id))
+                    generalCarried.Add(id);
+        }
+        else
+        {
+            foreach (var carried in carriedEdges)
+            {
+                if (IsExceptionRelation(carried.Kind))
+                    continue;
+                if (carriedBoundary.Contains(carried.SourceSymbolId))
+                    generalCarried.Add(carried.SourceSymbolId);
+                if (carriedBoundary.Contains(carried.TargetSymbolId))
+                    generalCarried.Add(carried.TargetSymbolId);
+            }
+        }
+
+        var generalBoundaryIds = new HashSet<string>(generalCarried, StringComparer.Ordinal);
         foreach (var edge in collapsed)
         {
-            if (edge.SourceIsBoundary && !excludedSymbolIds.Contains(edge.SourceSymbolId)) boundaryIds.Add(edge.SourceSymbolId);
-            if (edge.TargetIsBoundary && !excludedSymbolIds.Contains(edge.TargetSymbolId)) boundaryIds.Add(edge.TargetSymbolId);
+            if (edge.SourceIsBoundary && !excludedSymbolIds.Contains(edge.SourceSymbolId))
+                generalBoundaryIds.Add(edge.SourceSymbolId);
+            if (!IsExceptionRelation(edge.Kind) && edge.TargetIsBoundary && !excludedSymbolIds.Contains(edge.TargetSymbolId))
+                generalBoundaryIds.Add(edge.TargetSymbolId);
         }
 
         HashSet<string>? inScopeAssemblies = null;
@@ -139,8 +164,9 @@ public static class OrphanEdgeClassifier
         foreach (var edge in collapsed)
         {
             var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
-            var sourceInvalid = !IsValid(edge.SourceSymbolId);
-            var targetInvalid = !IsValid(edge.TargetSymbolId);
+            var sourceInvalid = !generalBoundaryIds.Contains(edge.SourceSymbolId) && !declaredSymbolIds.Contains(edge.SourceSymbolId);
+            var targetInvalid = !generalBoundaryIds.Contains(edge.TargetSymbolId) && !declaredSymbolIds.Contains(edge.TargetSymbolId) &&
+                !(IsExceptionRelation(edge.Kind) && edge.TargetIsBoundary && !excludedSymbolIds.Contains(edge.TargetSymbolId));
             if (sourceInvalid || targetInvalid)
             {
                 inScopeAssemblies ??= InScopeAssemblies(declaredSymbolIds);
@@ -153,8 +179,9 @@ public static class OrphanEdgeClassifier
 
             classified[key] = (true, default);
             survivors.Add(edge);
-            AddGraphNode(edge.SourceSymbolId);
-            AddGraphNode(edge.TargetSymbolId);
+            AddGraphNode(edge.SourceSymbolId, generalBoundaryIds.Contains(edge.SourceSymbolId));
+            AddGraphNode(edge.TargetSymbolId, generalBoundaryIds.Contains(edge.TargetSymbolId) ||
+                (IsExceptionRelation(edge.Kind) && edge.TargetIsBoundary));
         }
 
         foreach (var carried in carriedEdges)
@@ -167,8 +194,14 @@ public static class OrphanEdgeClassifier
                 continue;
             }
 
-            var sourceInvalid = !IsValid(carried.SourceSymbolId);
-            var targetInvalid = !IsValid(carried.TargetSymbolId);
+            var exception = IsExceptionRelation(carried.Kind);
+            var sourceInvalid = !generalBoundaryIds.Contains(carried.SourceSymbolId) &&
+                !generalCarried.Contains(carried.SourceSymbolId) &&
+                !declaredSymbolIds.Contains(carried.SourceSymbolId);
+            var targetInvalid = !generalBoundaryIds.Contains(carried.TargetSymbolId) &&
+                !generalCarried.Contains(carried.TargetSymbolId) &&
+                !declaredSymbolIds.Contains(carried.TargetSymbolId) &&
+                !(exception && carriedBoundary.Contains(carried.TargetSymbolId));
             if (sourceInvalid || targetInvalid)
             {
                 inScopeAssemblies ??= InScopeAssemblies(declaredSymbolIds);
@@ -181,8 +214,9 @@ public static class OrphanEdgeClassifier
             }
 
             classified[key] = (true, default);
-            AddGraphNode(carried.SourceSymbolId);
-            AddGraphNode(carried.TargetSymbolId);
+            AddGraphNode(carried.SourceSymbolId, generalBoundaryIds.Contains(carried.SourceSymbolId));
+            AddGraphNode(carried.TargetSymbolId, generalBoundaryIds.Contains(carried.TargetSymbolId) ||
+                (exception && carriedBoundary.Contains(carried.TargetSymbolId)));
         }
 
         return new FilteredEdgeBatch(survivors, graphNodeIds, collapsed.Count, Summarize(buckets))
@@ -190,14 +224,15 @@ public static class OrphanEdgeClassifier
             RejectedCarriedEdgeIds = rejectedCarriedEdgeIds
         };
 
-        bool IsValid(string id) => declaredSymbolIds.Contains(id) || boundaryIds.Contains(id);
-
-        void AddGraphNode(string id)
+        void AddGraphNode(string id, bool boundary)
         {
-            if (boundaryIds.Contains(id) && !declaredSymbolIds.Contains(id) && writtenNodeIds.Add(id))
+            if (boundary && !declaredSymbolIds.Contains(id) && !excludedSymbolIds.Contains(id) && writtenNodeIds.Add(id))
                 graphNodeIds.Add(id);
         }
     }
+
+    private static bool IsExceptionRelation(string kind) =>
+        kind is nameof(EdgeKind.Throws) or nameof(EdgeKind.Catches);
 
     public static OrphanEdgeDropSummary Summarize(IEnumerable<OrphanEdgeBucket> buckets)
     {

@@ -515,7 +515,7 @@ public sealed class DeclarationBatchTests : IDisposable
         var path = Path.Combine(Path.GetTempPath(), $"lurp-decl-plan-{Guid.NewGuid():N}.db");
         try
         {
-            Storage60PlanTests.CreateSeededDatabase(path, 60);
+            Storage60PlanTests.CreateSeededDatabase(path, 61);
             using var connection = TestDatabase.Open(path);
             var symbolIds = JsonSerializer.Serialize(PlanSymbolIds);
             var symbolPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.SymbolInfosSql,

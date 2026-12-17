@@ -156,7 +156,8 @@ internal abstract class ExtractionContextBase
         string? typeArgumentsJson = null,
         bool sourceIsBoundary = false,
         bool targetIsBoundary = false,
-        string? receiverTypeConstraintsJson = null)
+        string? receiverTypeConstraintsJson = null,
+        string? catchFilterJson = null)
     {
         var sourceDocumentPath = location?.path;
         return new EdgeRecord
@@ -174,6 +175,7 @@ internal abstract class ExtractionContextBase
             SourceEndColumn = location?.ec,
             TypeArgumentsJson = typeArgumentsJson,
             ReceiverTypeConstraintsJson = receiverTypeConstraintsJson,
+            CatchFilterJson = catchFilterJson,
             IsCrossGenerated = IsGenerated(sourceDocumentPath),
             SourceIsBoundary = sourceIsBoundary,
             TargetIsBoundary = targetIsBoundary

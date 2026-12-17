@@ -19,6 +19,7 @@ public enum EdgeKind
     Writes,
     Returns,
     Throws,
+    Catches,
     Declares,
     MayDispatchTo,
     StaticallyCalls,

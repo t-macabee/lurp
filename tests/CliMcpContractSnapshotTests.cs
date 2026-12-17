@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Xml.Linq;
+using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Storage;
 using Lurp.Workspace;
@@ -66,6 +67,18 @@ public sealed class CliMcpContractSnapshotTests
         HelpText.PrintHelp(sink);
 
         Assert.Contains("List compiler and analyzer diagnostics captured at index time", sink.Output.ToString());
+    }
+
+    [Fact]
+    public void ImpactKinds_AcceptCatches()
+    {
+        Assert.Contains("Catches", FlagCatalog.Kinds.AllowedValues!);
+        var (request, error) = ImpactRequest.Parse("T:X|A", "downstream", ["Catches"], null, null, null, null);
+        Assert.Null(error);
+        Assert.Equal(["Catches"], request!.CanonicalKinds);
+        Assert.Contains("Catches", request.AllowedKinds);
+        var rejected = ImpactRequest.Parse("T:X|A", "downstream", ["Banana"], null, null, null, null);
+        Assert.Null(rejected.Request);
     }
 
     [Fact]

@@ -107,8 +107,12 @@ public static class EdgeMerge
                 {
                     var current = _evidence[i];
                     var previous = _evidence[count - 1];
-                    if (current.Site != previous.Site || current.Provenance != previous.Provenance)
-                        _evidence[count++] = current;
+                    if (current.Site == previous.Site && current.Provenance == previous.Provenance)
+                    {
+                        _evidence[count - 1] = MergeSitePayload(previous, current);
+                        continue;
+                    }
+                    _evidence[count++] = current;
                 }
                 _evidence.RemoveRange(count, _evidence.Count - count);
             }
@@ -130,12 +134,16 @@ public static class EdgeMerge
                 _evidence.AddRange(edge.Evidence);
             else if (edge.Sites.Count > 0)
             {
-                foreach (var site in edge.Sites)
-                    AddSite(edge, site);
+                var hasPrimary = TryGetPrimarySite(edge, out var primarySite);
+                for (var index = 0; index < edge.Sites.Count; index++)
+                {
+                    var site = edge.Sites[index];
+                    AddSite(edge, site, hasPrimary ? site == primarySite : index == 0);
+                }
             }
             else if (TryGetPrimarySite(edge, out var site))
             {
-                AddSite(edge, site);
+                AddSite(edge, site, true);
                 return;
             }
 
@@ -144,8 +152,25 @@ public static class EdgeMerge
                 _unlocated = edge;
         }
 
-        private void AddSite(EdgeRecord edge, EdgeSite site) =>
-            _evidence.Add(new EdgeSiteEvidence(site, edge.Provenance ?? "", edge.ExtractorVersion ?? "", edge.IsCrossGenerated));
+        private void AddSite(EdgeRecord edge, EdgeSite site, bool primary) =>
+            _evidence.Add(new EdgeSiteEvidence(site, edge.Provenance ?? "", edge.ExtractorVersion ?? "", edge.IsCrossGenerated,
+                primary ? edge.CatchFilterJson : null));
+
+        private static EdgeSiteEvidence MergeSitePayload(EdgeSiteEvidence left, EdgeSiteEvidence right) =>
+            left with
+            {
+                CatchFilterJson = Coalesce(left.CatchFilterJson, right.CatchFilterJson),
+                RegistrationJson = Coalesce(left.RegistrationJson, right.RegistrationJson),
+                TypeArgumentsJson = Coalesce(left.TypeArgumentsJson, right.TypeArgumentsJson),
+                ReceiverTypeConstraintsJson = Coalesce(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson)
+            };
+
+        private static string? Coalesce(string? left, string? right)
+        {
+            if (left == null) return right;
+            if (right == null) return left;
+            return string.CompareOrdinal(left, right) <= 0 ? left : right;
+        }
 
         private static string? MergePayload(string? left, string? right, ref bool leftNormalized)
         {

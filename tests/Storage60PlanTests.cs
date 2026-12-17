@@ -72,7 +72,7 @@ public sealed class Storage60PlanTests : IDisposable
         }
 
         new MigrationRunner(path).RunMigrations();
-        Assert.Equal(60, new MigrationRunner(path).GetCurrentSchemaVersion());
+        Assert.Equal(61, new MigrationRunner(path).GetCurrentSchemaVersion());
 
         using var upgraded = TestDatabase.OpenReadOnly(path);
         Assert.Equal(0L, Scalar(upgraded,
@@ -120,11 +120,11 @@ public sealed class Storage60PlanTests : IDisposable
     public void NewIndexesAreSearchedInFreshNoStatsFreshProductStatsAndUpgradedStates()
     {
         var freshNoStats = NewPath();
-        CreateSeededDatabase(freshNoStats, 60);
+        CreateSeededDatabase(freshNoStats, 61);
         using (var connection = TestDatabase.Open(freshNoStats)) AssertPlans(connection);
 
         var freshStats = NewPath();
-        CreateSeededDatabase(freshStats, 60);
+        CreateSeededDatabase(freshStats, 61);
         using (var store = new SqliteIndexStore(freshStats))
         {
             store.Open();
@@ -161,7 +161,7 @@ public sealed class Storage60PlanTests : IDisposable
     public void AnnotationUniquenessAndNullPathsSurviveTheNonPartialIndex()
     {
         var path = NewPath();
-        CreateSeededDatabase(path, 60);
+        CreateSeededDatabase(path, 61);
         using var connection = TestDatabase.Open(path);
         using var command = connection.CreateCommand();
         command.CommandText = """

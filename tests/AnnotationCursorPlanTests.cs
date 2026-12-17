@@ -63,7 +63,7 @@ public sealed class AnnotationCursorPlanTests : IDisposable
     private static string CreateFreshNoStats()
     {
         var path = Path.Combine(Path.GetTempPath(), $"lurp-annotation-plan-{Guid.NewGuid():N}.db");
-        CreateSeededDatabase(path, 60);
+        CreateSeededDatabase(path, 61);
         return path;
     }
 
@@ -145,11 +145,11 @@ public sealed class AnnotationCursorPlanTests : IDisposable
     public void LateCursorPlans_StartIndexSearchesInThreeStatisticsStates()
     {
         var freshNoStats = NewPath();
-        CreateSeededDatabase(freshNoStats, 60);
+        CreateSeededDatabase(freshNoStats, 61);
         Assert.Equal(0L, StatisticsRows(freshNoStats, "idx_annotations_extractor_fact"));
 
         var freshStats = NewPath();
-        CreateSeededDatabase(freshStats, 60);
+        CreateSeededDatabase(freshStats, 61);
         ApplyProductStatistics(freshStats);
         Assert.True(StatisticsRows(freshStats, "idx_annotations_extractor_fact") > 0);
 

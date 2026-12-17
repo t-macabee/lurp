@@ -74,7 +74,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
 
     private static void SeedOutlineFixture(string path, bool reverse)
     {
-        Storage60PlanTests.CreateSeededDatabase(path, 60);
+        Storage60PlanTests.CreateSeededDatabase(path, 61);
         using var connection = TestDatabase.Open(path);
         using var transaction = connection.BeginTransaction();
         using (var command = connection.CreateCommand())
@@ -82,7 +82,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO snapshots (snapshot_id, workspace_id, built_at_utc, selected_at_utc, status, database_schema_version)
-                VALUES ('outline-snapshot', 'w', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'complete', 60);
+                VALUES ('outline-snapshot', 'w', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'complete', 61);
 
                 INSERT INTO projects (snapshot_id, name, target_framework, assembly_name, project_path)
                 VALUES ('outline-snapshot', 'AOwner', 'net10.0', 'AOwner', 'src/Shared/AOwner.csproj'),

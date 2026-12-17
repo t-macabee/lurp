@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using System.Text.Json;
 using EdgeKind = Lurp.Storage.EdgeKind;
 using Provenance = Lurp.Storage.Provenance;
 
@@ -193,6 +194,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 
                 case ICatchClauseOperation catchClause:
                     AddTypeUses(ownerId, catchClause.ExceptionType, operation.Syntax, edges);
+                    AddCatch(ownerId, catchClause, operation.Syntax, model, edges);
                     break;
 
                 case IDefaultValueOperation defaultValue when defaultValue.Syntax is DefaultExpressionSyntax:
@@ -555,10 +557,44 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         if (thrown.Type is not INamedTypeSymbol { TypeKind: not TypeKind.Error } exceptionType)
             return;
 
-        context.RecordFilteredExternal(exceptionType, thrown.Syntax);
         var targetId = context.MakeSymbolId(exceptionType);
         if (targetId != null)
-            Emit(edges, ownerId, targetId, nameof(EdgeKind.Throws), throwSyntax, exceptionType);
+            Emit(edges, ownerId, targetId, nameof(EdgeKind.Throws), throwSyntax, exceptionType,
+                targetIsBoundary: context.IsOutsideSolution(exceptionType));
+    }
+
+    private void AddCatch(
+        string ownerId,
+        ICatchClauseOperation catchClause,
+        SyntaxNode syntax,
+        SemanticModel model,
+        List<EdgeRecord> edges)
+    {
+        if (syntax is not CatchClauseSyntax { Declaration.Type: { } typeSyntax } catchSyntax)
+            return;
+        if (catchClause.ExceptionType is not INamedTypeSymbol { TypeKind: not TypeKind.Error } exceptionType)
+            return;
+        if (model.GetSymbolInfo(typeSyntax).Symbol is not INamedTypeSymbol { TypeKind: not TypeKind.Error })
+            return;
+        var targetId = context.MakeSymbolId(exceptionType);
+        if (targetId == null)
+            return;
+
+        string? catchFilterJson = null;
+        if (catchSyntax.Filter is { } filter)
+        {
+            var span = filter.GetLocation().GetLineSpan();
+            catchFilterJson = JsonSerializer.Serialize(new[]
+            {
+                span.StartLinePosition.Line,
+                span.StartLinePosition.Character,
+                span.EndLinePosition.Line,
+                span.EndLinePosition.Character
+            });
+        }
+
+        Emit(edges, ownerId, targetId, nameof(EdgeKind.Catches), catchSyntax, exceptionType,
+            targetIsBoundary: context.IsOutsideSolution(exceptionType), catchFilterJson: catchFilterJson);
     }
 
     /// <summary>
@@ -1033,7 +1069,9 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         ISymbol targetSymbol,
         string? receiverConstraintsJson = null,
         string provenance = Provenance.CompilerProved,
-        AccessorAccess accessorAccess = AccessorAccess.None)
+        AccessorAccess accessorAccess = AccessorAccess.None,
+        bool targetIsBoundary = false,
+        string? catchFilterJson = null)
     {
         _bodyTargetObserver?.Invoke(kind, targetSymbol, accessorAccess);
         if (_suppressEdgeConstruction)
@@ -1043,7 +1081,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             : ((string? path, int? sl, int? sc, int? el, int? ec)?)null;
         edges.Add(context.MakeEdge(
             sourceId, targetId, kind, ExtractorConstants.OperationShapesExtractor, location, provenance,
-            receiverTypeConstraintsJson: receiverConstraintsJson));
+            targetIsBoundary: targetIsBoundary, receiverTypeConstraintsJson: receiverConstraintsJson,
+            catchFilterJson: catchFilterJson));
     }
 }
 

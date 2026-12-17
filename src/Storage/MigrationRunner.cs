@@ -59,15 +59,18 @@ public class MigrationRunner
         var migrations = GetMigrations().OrderBy(m => m.Version).ToList();
         var pending = migrations.Where(m => m.Version > currentVersion).ToList();
 
-        foreach (var migration in pending)
+        if (pending.Count > 0)
         {
             using var transaction = connection.BeginTransaction();
             try
             {
-                migration.Up(connection);
-                UpdateSchemaVersion(connection, migration.Version, migration.GetType().Name, transaction);
-                if (ReferenceEquals(migration, pending[^1]))
-                    ThrowOnForeignKeyViolation(connection, transaction);
+                foreach (var migration in pending)
+                {
+                    migration.Up(connection);
+                    UpdateSchemaVersion(connection, migration.Version, migration.GetType().Name, transaction);
+                }
+
+                ThrowOnForeignKeyViolation(connection, transaction);
                 transaction.Commit();
             }
             catch
@@ -212,7 +215,8 @@ public class MigrationRunner
             new Migration_057_WorkspaceAnnotations(),
             new Migration_058_DocumentOriginAndGeneratedCompleteness(),
             new Migration_059_QueryIndexes(),
-            new Migration_060_StorageIndexes()
+            new Migration_060_StorageIndexes(),
+            new Migration_061_ExtractionFacts()
         ];
     }
 }

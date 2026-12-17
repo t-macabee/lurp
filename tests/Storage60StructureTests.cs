@@ -24,9 +24,9 @@ public sealed class Storage60StructureTests : IntegrationTestBase
     [Fact]
     public void OneRegisteredVersionAndOnlyTheCurrentStorageObjects()
     {
-        Assert.Equal(60, MigrationRunner.LatestVersion);
-        Assert.Single(MigrationRunner.MigrationVersions, version => version == 60);
-        Assert.Equal(Enumerable.Range(1, 60), MigrationRunner.MigrationVersions.Order());
+        Assert.Equal(61, MigrationRunner.LatestVersion);
+        Assert.Single(MigrationRunner.MigrationVersions, version => version == 61);
+        Assert.Equal(Enumerable.Range(1, 61), MigrationRunner.MigrationVersions.Order());
 
         new MigrationRunner(DbPath).RunMigrations();
         using var connection = TestDatabase.OpenReadOnly(DbPath);
@@ -61,7 +61,7 @@ public sealed class Storage60StructureTests : IntegrationTestBase
     [Fact]
     public void ForcedIndexHintsPrepareAndUseTheIntendedIndexes()
     {
-        Storage60PlanTests.CreateSeededDatabase(DbPath, 60);
+        Storage60PlanTests.CreateSeededDatabase(DbPath, 61);
         using var connection = TestDatabase.Open(DbPath);
         _ = new EdgeOperationsStore(connection);
 

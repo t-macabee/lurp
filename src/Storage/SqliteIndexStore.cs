@@ -994,12 +994,22 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
                 eligibleEndpoints.Add(row.TargetSymbolId);
             }
             var carriedBoundaryIds = oldGraphNodes.Where(eligibleEndpoints.Contains).ToHashSet(StringComparer.Ordinal);
+            var generalCarriedBoundaryIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in selection.Eligible)
+            {
+                if (row.Kind is nameof(EdgeKind.Throws) or nameof(EdgeKind.Catches))
+                    continue;
+                if (carriedBoundaryIds.Contains(row.SourceSymbolId))
+                    generalCarriedBoundaryIds.Add(row.SourceSymbolId);
+                if (carriedBoundaryIds.Contains(row.TargetSymbolId))
+                    generalCarriedBoundaryIds.Add(row.TargetSymbolId);
+            }
             var declaredSymbolIds = _edgeOps.ReadDeclaredSymbolIds(transaction, newSnapshotId);
             var atRiskCarried = _edgeOps.ReadAtRiskCarriedEdges(
                 transaction, previousSnapshotId, selection, prunedSymbolIds, cancellationToken);
             var replacementBatch = _edgeOps.FilterIndexEdges(
                 transaction, newSnapshotId, replacementEdges, excludedSymbolIds, declaredSymbolIds,
-                atRiskCarried, carriedBoundaryIds);
+                atRiskCarried, carriedBoundaryIds, generalCarriedBoundaryIds);
             orphanSw.Stop();
 
             copySw.Start();

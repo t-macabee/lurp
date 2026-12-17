@@ -158,6 +158,7 @@ public static class WorkspaceFreshness
         mismatches.AddRange(CheckCompilationOptions(current, stored));
         mismatches.AddRange(CheckProjectDocumentMembership(current, stored));
         mismatches.AddRange(CheckExtractorVersion(current, stored));
+        mismatches.AddRange(CheckFactGeneration(stored));
 
         AddConfigurationMismatch(current, stored, stored.Completeness?.SkippedAdapters.ToHashSet(StringComparer.Ordinal), stored.Completeness?.AnalyzersSkipped ?? false, mismatches);
         return new FreshnessResult(mismatches.Count == 0, mismatches.AsReadOnly());
@@ -169,13 +170,14 @@ public static class WorkspaceFreshness
     public static IReadOnlyList<SnapshotMismatch> GetFullRebuildMismatches(WorkspaceInfo current, SnapshotManifest stored, IReadOnlySet<string>? skipAdapters = null, bool skipAnalyzers = false)
     {
         if (stored.Completeness?.GeneratedTreesIncluded != true)
-            return [MissingGeneratedInventory];
+            return [MissingGeneratedInventory, .. CheckFactGeneration(stored)];
 
         var membershipMismatches = CheckProjectDocumentMembership(current, stored).ToList();
         if (stored.ConfigurationHash != null && stored.ExcludedDocumentsFingerprints.Values.All(x => x != null) && current.ExcludedDocumentsFingerprints.Values.All(x => x != null) &&
             string.Equals(stored.ConfigurationHash, SnapshotIdentity.CreateConfigurationHash(current, skipAdapters, skipAnalyzers), StringComparison.Ordinal))
         {
             membershipMismatches.AddRange(CheckExtractorVersion(current, stored));
+            membershipMismatches.AddRange(CheckFactGeneration(stored));
             return membershipMismatches;
         }
 
@@ -191,6 +193,7 @@ public static class WorkspaceFreshness
         mismatches.AddRange(CheckCompilationOptions(current, stored));
         mismatches.AddRange(membershipMismatches);
         mismatches.AddRange(CheckExtractorVersion(current, stored));
+        mismatches.AddRange(CheckFactGeneration(stored));
         AddConfigurationMismatch(current, stored, skipAdapters, skipAnalyzers, mismatches);
         return mismatches;
     }
@@ -225,6 +228,7 @@ public static class WorkspaceFreshness
         try
         {
             if (!built.GeneratedTreesIncluded || built.ConfigurationHash == null || built.AnalyzersSkipped != skipAnalyzers ||
+                built.DatabaseSchemaVersion < VersionConstants.MinimumFactGeneration ||
                 !built.SkippedAdapters.ToHashSet(StringComparer.Ordinal).SetEquals(skipAdapters ?? new HashSet<string>(StringComparer.Ordinal)))
                 return null;
 
@@ -559,6 +563,13 @@ public static class WorkspaceFreshness
     {
         if (!string.Equals(current.ExtractorVersion, stored.ExtractorVersion, StringComparison.Ordinal))
             yield return new SnapshotMismatch(MismatchKind.VersionChanged, "Extractor version changed.", null, $"{stored.ExtractorVersion} → {current.ExtractorVersion}");
+    }
+
+    private static IEnumerable<SnapshotMismatch> CheckFactGeneration(SnapshotManifest stored)
+    {
+        if (stored.DatabaseSchemaVersion < VersionConstants.MinimumFactGeneration)
+            yield return new SnapshotMismatch(MismatchKind.VersionChanged, "Snapshot was built before the minimum extraction fact generation.", null,
+                $"schema v{stored.DatabaseSchemaVersion} → v{VersionConstants.MinimumFactGeneration}");
     }
 
     public sealed record FreshnessResult(bool IsFresh, IReadOnlyList<SnapshotMismatch> Mismatches);

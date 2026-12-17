@@ -211,7 +211,7 @@ public sealed class DeclarationSnapshotLinkTests : IDisposable
         store.MarkSnapshotComplete("s2");
 
         var first = MakeDeclaration("T:N.A", "global::N.A", dv1, null, null, 10, 20, false, false, null);
-        var refreshed = MakeDeclaration("T:N.A", "global::N.A", dv1, null, null, 11, 21, true, true, "gen-2");
+        var refreshed = MakeDeclaration("T:N.A", "global::N.A", dv1, null, null, 10, 20, true, true, "gen-2");
         var otherSpan = MakeDeclaration("T:N.A", "global::N.A", dv1, 5, 9, 6, 8, false, false, null);
         var onlyInA = MakeDeclaration("T:N.B", "global::N.B", dv1, 31, 48, 31, 48, false, false, null);
 
@@ -227,8 +227,8 @@ public sealed class DeclarationSnapshotLinkTests : IDisposable
         Assert.Equal("T:N.A|Asm", nullSpan[1]);
         Assert.Equal(DBNull.Value, nullSpan[2]);
         Assert.Equal(DBNull.Value, nullSpan[3]);
-        Assert.Equal(11L, nullSpan[4]);
-        Assert.Equal(21L, nullSpan[5]);
+        Assert.Equal(10L, nullSpan[4]);
+        Assert.Equal(20L, nullSpan[5]);
         Assert.Equal(1L, nullSpan[6]);
         Assert.Equal(1L, nullSpan[7]);
         Assert.Equal("gen-2", nullSpan[8]);
@@ -334,13 +334,13 @@ public sealed class DeclarationSnapshotLinkTests : IDisposable
             END;
             """);
 
-        var refreshed = MakeDeclaration("T:N.A", "global::N.A", dv1, null, null, 11, 21, true, false, null);
+        var refreshed = MakeDeclaration("T:N.A", "global::N.A", dv1, null, null, 10, 20, true, false, null);
         store.SaveDeclarations("s2", [refreshed]);
 
         var declarations = ReadRows(_dbPath, "SELECT declaration_id, full_start, signature_start FROM declarations;");
         var declaration = Assert.Single(declarations);
         Assert.Equal(777777L, declaration[1]);
-        Assert.Equal(11L, declaration[2]);
+        Assert.Equal(10L, declaration[2]);
 
         var linksS2 = ReadRows(_dbPath, "SELECT declaration_id FROM snapshot_declarations WHERE snapshot_id = 's2';");
         Assert.Equal([declaration[0]], linksS2.Select(row => row[0]).ToList());

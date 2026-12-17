@@ -506,12 +506,12 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
         try
         {
             var freshNoStats = NewPath();
-            Storage60PlanTests.CreateSeededDatabase(freshNoStats, 60);
+            Storage60PlanTests.CreateSeededDatabase(freshNoStats, 61);
             using (var connection = TestDatabase.Open(freshNoStats))
                 AssertPlans(connection);
 
             var freshStats = NewPath();
-            Storage60PlanTests.CreateSeededDatabase(freshStats, 60);
+            Storage60PlanTests.CreateSeededDatabase(freshStats, 61);
             using (var store = new SqliteIndexStore(freshStats))
             {
                 store.Open();

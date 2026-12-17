@@ -32,7 +32,7 @@ internal static class ExtractorRegistry
         ("Polymorphism", ExtractorConstants.PolymorphismExtractor, "MayDispatchTo edges from interface members and overridden members to their implementations and overrides"),
 
         // -- Member-body operation pass (S01-F22): every executable root, explicit and implicit shapes --
-        ("OperationShapes", ExtractorConstants.OperationShapesExtractor, "Member-body edges: calls, constructions, reads, writes, method groups, extension receivers, thrown types, body type uses and StaticallyCalls markers of accesses that can dispatch"),
+        ("OperationShapes", ExtractorConstants.OperationShapesExtractor, "Member-body edges: calls, constructions, reads, writes, method groups, extension receivers, thrown and caught types with catch-filter spans, body type uses and StaticallyCalls markers of accesses that can dispatch"),
 
         // -- Structural type-relationship extractor (uses VersionConstants.ExtractorVersion) --
         ("Structural", VersionConstants.ExtractorVersion, "Structural type edges (inherits, implements, contains, references)")

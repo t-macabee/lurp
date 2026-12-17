@@ -115,7 +115,8 @@ public sealed class ExtractorVersionGateTests(
     private static string EdgeRow(EdgeRecord e) =>
         Join(e.SourceSymbolId, e.TargetSymbolId, e.Kind, e.Provenance, e.SourceDocumentPath,
             e.SourceStartLine, e.SourceStartColumn, e.SourceEndLine, e.SourceEndColumn, e.IsCrossGenerated,
-            e.TypeArgumentsJson, e.ReceiverTypeConstraintsJson, e.SourceIsBoundary, e.TargetIsBoundary);
+            e.TypeArgumentsJson, e.ReceiverTypeConstraintsJson, e.SourceIsBoundary, e.TargetIsBoundary) +
+        (e.CatchFilterJson is null ? "" : "\u001fC\u001f" + e.CatchFilterJson);
 
     private static string DeclarationRow(SymbolDeclaration d, string path, string hash, int[] lineStarts) =>
         Join(d.SymbolId.Value, d.Kind, path, hash,
@@ -167,6 +168,43 @@ public sealed class ExtractorVersionGateLineEndingTests
         var lf = ComputeRows("// Generated\nclass C\n{\n}\n", 13, 20, 21, 24);
         var crlf = ComputeRows("// Generated\r\nclass C\r\n{\r\n}\r\n", 14, 21, 23, 27);
         Assert.Equal(lf, crlf);
+    }
+
+    [Fact]
+    public void ComputeRows_DetectsCatchFilterValueOnlyChange()
+    {
+        static EdgeRecord Edge(string? filter) => new()
+        {
+            SourceSymbolId = "M:App.Owner.Run|App",
+            TargetSymbolId = "T:App.MyEx|App",
+            Kind = "Catches",
+            Provenance = Provenance.CompilerProved,
+            ExtractorVersion = ExtractorConstants.OperationShapesExtractor,
+            SourceDocumentPath = "src/App/Catch.cs",
+            SourceStartLine = 1,
+            SourceStartColumn = 1,
+            SourceEndLine = 1,
+            SourceEndColumn = 2,
+            CatchFilterJson = filter
+        };
+        var left = ExtractorVersionGateTests.ComputeRows(
+            [new CompilationFactExtractor.ExtractionResult([], [Edge("[0,1,0,2]")], [], [], [], [], [])],
+            new Dictionary<string, (string Path, byte[] Content)>(), []);
+        var right = ExtractorVersionGateTests.ComputeRows(
+            [new CompilationFactExtractor.ExtractionResult([], [Edge("[0,1,0,3]")], [], [], [], [], [])],
+            new Dictionary<string, (string Path, byte[] Content)>(), []);
+        Assert.NotEqual(
+            left.Single(r => r.Name == "OperationShapes").Hash,
+            right.Single(r => r.Name == "OperationShapes").Hash);
+        Assert.NotEqual(
+            left.Single(r => r.Name == ExtractorVersionGateTests.AggregateName).Hash,
+            right.Single(r => r.Name == ExtractorVersionGateTests.AggregateName).Hash);
+        var absent = ExtractorVersionGateTests.ComputeRows(
+            [new CompilationFactExtractor.ExtractionResult([], [Edge(null)], [], [], [], [], [])],
+            new Dictionary<string, (string Path, byte[] Content)>(), []);
+        Assert.NotEqual(
+            left.Single(r => r.Name == "OperationShapes").Hash,
+            absent.Single(r => r.Name == "OperationShapes").Hash);
     }
 
     private static List<ExtractorVersionGateTests.GateRow> ComputeRows(

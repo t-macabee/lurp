@@ -66,16 +66,14 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 relatedIds.Add(candidate.Edge.TargetSymbolId);
             }
         }
-        if (relatedIds.Count > 0)
+        var supportKinds = new[]
         {
-            var supportKinds = new[]
-            {
-                nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs),
-                nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.MethodGroupRef),
-                nameof(EdgeKind.Throws), nameof(EdgeKind.StaticallyCalls)
-            };
+            nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs),
+            nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.MethodGroupRef),
+            nameof(EdgeKind.Throws), nameof(EdgeKind.Catches), nameof(EdgeKind.StaticallyCalls)
+        };
+        if (relatedIds.Count > 0)
             context.TraversalGraph.ReadOutgoing(relatedIds, supportKinds, context.CancellationToken);
-        }
 
         foreach (var (edge, memberAccess) in candidates)
         {
@@ -96,7 +94,7 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                     context.TraversalGraph.GetMayDispatchEdges(edge.TargetSymbolId, context.CancellationToken).Count != 0)
                     dispatchSources.Add(edge.TargetSymbolId);
                 if (dispatchSources.Count == 0 && !(hasMarker && accessors.Count > 0) &&
-                    !accessors.Any(id => context.TraversalGraph.ReadOutgoing(id, mainKinds, context.CancellationToken).Any(IsAccessorBodyEdge)))
+                    !accessors.Any(id => context.TraversalGraph.ReadOutgoing(id, supportKinds, context.CancellationToken).Any(IsAccessorBodyEdge)))
                     continue;
 
                 directEdges.Add((edge, true, dispatchSources));
@@ -325,5 +323,5 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
 
     private static bool IsAccessorBodyEdge(EdgeRecord edge) =>
         edge.Kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) or
-            nameof(EdgeKind.MethodGroupRef) or nameof(EdgeKind.Throws) or nameof(EdgeKind.StaticallyCalls);
+            nameof(EdgeKind.MethodGroupRef) or nameof(EdgeKind.Throws) or nameof(EdgeKind.Catches) or nameof(EdgeKind.StaticallyCalls);
 }

@@ -36,7 +36,8 @@ public static class SnapshotComparison
              "source_start_line", "source_start_column", "source_end_line", "source_end_column", "is_cross_generated",
              "type_arguments_json", "receiver_type_constraints_json"],
             ["edge_id", "snapshot_id"]),
-        ["edge_sites"] = (["provenance", "document_path", "start_line", "start_column", "end_line", "end_column", "extractor_version", "is_cross_generated"], ["edge_id"]),
+        ["edge_sites"] = (["provenance", "document_path", "start_line", "start_column", "end_line", "end_column", "extractor_version", "is_cross_generated",
+            "catch_filter_json", "registration_json", "type_arguments_json", "receiver_type_constraints_json"], ["edge_id"]),
         ["diagnostics"] = (
             ["project_name", "document_path", "severity", "id", "message", "start_line", "start_column", "end_line", "end_column"],
             ["diagnostic_id", "snapshot_id"]),
@@ -394,7 +395,8 @@ public static class SnapshotComparison
         command.CommandText = """
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind,
                    es.document_path, es.start_line, es.start_column, es.end_line, es.end_column,
-                   es.provenance, es.extractor_version, es.is_cross_generated
+                   es.provenance, es.extractor_version, es.is_cross_generated,
+                   es.catch_filter_json, es.registration_json, es.type_arguments_json, es.receiver_type_constraints_json
             FROM edge_sites es
             JOIN edges e ON e.edge_id = es.edge_id
             WHERE e.snapshot_id = @snapshotId
@@ -417,7 +419,11 @@ public static class SnapshotComparison
                 reader.GetInt32(7),
                 reader.GetString(8),
                 reader.GetString(9),
-                reader.GetBoolean(10)));
+                reader.GetBoolean(10),
+                reader.IsDBNull(11) ? null : reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.IsDBNull(13) ? null : reader.GetString(13),
+                reader.IsDBNull(14) ? null : reader.GetString(14)));
         return result;
     }
 
@@ -683,7 +689,11 @@ public static class SnapshotComparison
         int EndColumn,
         string Provenance,
         string ExtractorVersion,
-        bool IsCrossGenerated);
+        bool IsCrossGenerated,
+        string? CatchFilterJson,
+        string? RegistrationJson,
+        string? TypeArgumentsJson,
+        string? ReceiverTypeConstraintsJson);
 
     public sealed record ProjectSnapshot(
         string Name,
