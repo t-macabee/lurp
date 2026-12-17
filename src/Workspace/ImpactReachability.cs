@@ -121,21 +121,15 @@ public sealed class ImpactReachability
     public void PopulateSites(IEnumerable<ImpactHop> hops)
     {
         var hopList = hops as IReadOnlyList<ImpactHop> ?? [.. hops];
-        var triples = new HashSet<(string Source, string Target, string Kind)>();
-        foreach (var hop in hopList)
-            if (hop.SourceDocument != null)
-                triples.Add((hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind));
-
-        if (triples.Count == 0)
+        var relationships = hopList
+            .Where(static hop => hop.SourceDocument != null)
+            .Select(static hop => new EdgeSiteSelection.Relationship(
+                hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind, hop.Provenance, hop.SourceDocument))
+            .ToList();
+        if (relationships.Count == 0)
             return;
 
-        if (!_graph.IncludeGenerated)
-        {
-            PopulateVisibleSites(hopList);
-            return;
-        }
-
-        var sitesByTriple = _store.GetEdgeSites(_snapshotId, triples);
+        var sitesByTriple = EdgeSiteSelection.Read(_store, _snapshotId, _graph.IncludeGenerated, relationships);
         foreach (var hop in hopList)
         {
             if (hop.SourceDocument == null)
@@ -146,52 +140,6 @@ public sealed class ImpactReachability
 
             hop.SiteCount = sites.Count;
             hop.Sites = sites
-                .Take(ImpactHop.MaxSitesPerHop)
-                .Select(static s => new ImpactHopSite(
-                    s.DocumentPath,
-                    LineNumbers.ToOneBased(s.StartLine),
-                    s.StartColumn,
-                    LineNumbers.ToOneBased(s.EndLine),
-                    s.EndColumn))
-                .ToList();
-        }
-    }
-
-    private void PopulateVisibleSites(IReadOnlyList<ImpactHop> hopList)
-    {
-        var records = new List<EdgeRecord>();
-        foreach (var hop in hopList)
-        {
-            if (hop.SourceDocument == null)
-                continue;
-            records.Add(new EdgeRecord
-            {
-                SourceSymbolId = hop.SourceSymbolId,
-                TargetSymbolId = hop.TargetSymbolId,
-                Kind = hop.EdgeKind,
-                Provenance = hop.Provenance,
-                SnapshotId = _snapshotId,
-                ExtractorVersion = string.Empty,
-                SourceDocumentPath = hop.SourceDocument
-            });
-        }
-
-        if (records.Count == 0)
-            return;
-
-        var byTriple = _store.GetEdgesAtSites(_snapshotId, records, includeGenerated: false);
-        foreach (var hop in hopList)
-        {
-            if (hop.SourceDocument == null)
-                continue;
-
-            var key = (hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind);
-            if (!byTriple.TryGetValue(key, out var siteRecords) || siteRecords.Count == 0)
-                continue;
-
-            var selected = EdgeMerge.CollapseBatch(siteRecords)[0];
-            hop.SiteCount = selected.Sites.Count;
-            hop.Sites = selected.Sites
                 .Take(ImpactHop.MaxSitesPerHop)
                 .Select(static s => new ImpactHopSite(
                     s.DocumentPath,

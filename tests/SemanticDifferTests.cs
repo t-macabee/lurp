@@ -1593,8 +1593,8 @@ public sealed class SemanticDifferTests : IDisposable
             inner.GetAccessorsBySymbol(snapshotId, associatedSymbolIds, cancellationToken);
 
         public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
-            bool includeGenerated, CancellationToken cancellationToken = default) =>
-            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+            bool includeGenerated, ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, view, includeContent, cancellationToken);
 
         public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
             IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
@@ -1676,8 +1676,8 @@ public sealed class SemanticDifferTests : IDisposable
             inner.GetAccessorsBySymbol(snapshotId, associatedSymbolIds, cancellationToken);
 
         public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
-            bool includeGenerated, CancellationToken cancellationToken = default) =>
-            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+            bool includeGenerated, ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default) =>
+            inner.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, view, includeContent, cancellationToken);
 
         public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
             IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>

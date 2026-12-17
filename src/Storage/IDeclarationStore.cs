@@ -7,7 +7,7 @@ public interface IDeclarationStore
     Dictionary<string, IndexedSymbolInfo> GetSymbolInfos(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default);
     Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(string snapshotId, IEnumerable<string> associatedSymbolIds, CancellationToken cancellationToken = default);
     string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false);
-    Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, CancellationToken cancellationToken = default);
+    Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default);
     Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId, IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default);
 
     /// <summary>

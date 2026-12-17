@@ -205,11 +205,11 @@ public sealed class DeclarationBatchTests : IDisposable
             inner.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
 
         public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
-            bool includeGenerated, CancellationToken cancellationToken = default)
+            bool includeGenerated, ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default)
         {
             var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
             PartsRequests.Add(ids);
-            return inner.GetDeclarationParts(snapshotId, ids, includeGenerated, cancellationToken);
+            return inner.GetDeclarationParts(snapshotId, ids, includeGenerated, view, includeContent, cancellationToken);
         }
 
         public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
@@ -545,7 +545,7 @@ public sealed class DeclarationBatchTests : IDisposable
             Assert.Contains(accessorPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
                 detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
 
-            var partsPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.DeclarationPartsSql(false),
+            var partsPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.DeclarationPartsSql(false, "full_start", "full_end"),
                 new Dictionary<string, object> { ["@snapshotId"] = "s1", ["@symbolIds"] = symbolIds });
             Assert.StartsWith("SCAN j", partsPlan[0], StringComparison.Ordinal);
             Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&

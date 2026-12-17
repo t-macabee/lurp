@@ -568,10 +568,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetSymbolSource(symbolId, snapshotId, viewKind, includeGenerated);
     }
 
-    public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, CancellationToken cancellationToken = default)
+    public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return _declReader!.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, cancellationToken);
+        return _declReader!.GetDeclarationParts(snapshotId, symbolIds, includeGenerated, view, includeContent, cancellationToken);
     }
 
     public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId, IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default)
@@ -800,6 +800,18 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     {
         EnsureOpen();
         return _edgeOps!.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
+    }
+
+    public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return _edgeOps!.CountIncomingEdges(snapshotId, ownerIds, kinds, cancellationToken);
+    }
+
+    public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return _edgeOps!.CountOutgoingEdges(snapshotId, ownerIds, kinds, cancellationToken);
     }
 
     public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,

@@ -82,6 +82,12 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
             return FakeEdgePages.ReadOutgoingPage(edges, snapshotId, owners, kinds, after, cancellationToken);
         }
 
+        public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.CountIncoming(edges, snapshotId, ownerIds, kinds);
+
+        public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.CountOutgoing(edges, snapshotId, ownerIds, kinds);
+
         public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
             bool includeGenerated, CancellationToken cancellationToken = default)
         {

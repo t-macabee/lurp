@@ -1,0 +1,58 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Lurp.Workspace;
+
+namespace Lurp.Handlers;
+
+internal static class QueryHandler
+{
+    public static void Run(string[] args, IOutputSink output)
+    {
+        var (request, parseError) = QueryRequest.Parse(
+            HandlerBootstrap.GetArgValue(args, "--symbol="),
+            HandlerBootstrap.NormalizeDocumentPath(HandlerBootstrap.GetArgValue(args, "--file=")),
+            HandlerBootstrap.GetArgValue(args, "--line="),
+            args.Contains("--include-generated"));
+        if (parseError != null)
+            HandlerBootstrap.Fail(parseError.FormatCli());
+
+        var outputMode = HandlerBootstrap.ParseOutputMode(args);
+
+        HandlerBootstrap.WithStore(args, HandlerBootstrap.GetArgValue(args, "--snapshot="), (store, snapshotId) =>
+        {
+            var (binding, bindError) = request!.Bind(store, snapshotId);
+            if (bindError != null)
+                HandlerBootstrap.Fail(bindError.FormatCli());
+
+            var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated);
+            var anchor = engine.DescribeAnchor(binding!.ResolvedSymbolId, CancellationToken.None);
+            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
+            var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
+
+            var response = new QueryResponse(snapshotId, FreshnessJson.Cheap(freshness), null, anchor, facets.Facets, facets.Scan);
+
+            CliOutputWriter.Write(outputMode, output,
+                () => WriteSummary(response, output),
+                () => response,
+                () => BuildJsonlMeta(response),
+                CliOutputWriter.JsonlItemTypes["query"],
+                Array.Empty<object>());
+        }, output);
+    }
+
+    private static void WriteSummary(QueryResponse response, IOutputSink output)
+    {
+        var anchor = response.anchor;
+        output.WriteLine($"query {anchor.fqn ?? anchor.symbol_id}");
+        output.WriteLine($"  {anchor.kind} in {anchor.project}, {anchor.line_count} line(s) in {anchor.spans.Count} span(s)");
+        foreach (var span in anchor.spans)
+            output.WriteLine($"  {span.document}:{span.start_line}-{span.end_line}");
+        foreach (var facet in response.facets)
+            output.WriteLine($"  {facet.direction} {facet.relation}: {facet.symbols} symbol(s), {facet.relationships} relationship(s), {facet.sites} site(s){(facet.exact ? "" : " (lower bound)")}");
+        if (response.scan.stop_reason != null)
+            output.WriteLine($"  scan stopped: {response.scan.stop_reason}, {response.scan.pending_edges} edge(s) pending");
+    }
+
+    private static JsonObject BuildJsonlMeta(QueryResponse response) =>
+        JsonSerializer.SerializeToNode(response, HandlerBootstrap.CompactJson)!.AsObject();
+}

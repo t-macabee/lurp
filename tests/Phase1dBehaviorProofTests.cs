@@ -97,6 +97,12 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
             OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
             FakeEdgePages.ReadOutgoingPage(edges, snapshotId, ownerIds, kinds, after, cancellationToken);
 
+        public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.CountIncoming(edges, snapshotId, ownerIds, kinds);
+
+        public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            FakeEdgePages.CountOutgoing(edges, snapshotId, ownerIds, kinds);
+
         public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
             bool includeGenerated, CancellationToken cancellationToken = default) =>
             FakeEdgePages.ReadScopedEvidence(edges, snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);

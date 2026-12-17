@@ -297,6 +297,11 @@ the highest migration number; see
 [Schema version of the database](CLI_REFERENCE.md#schema-version-of-the-database)
 for the refusal and migration rules.
 
+`--mode=query` answers an anchor's spans and its relation facets through
+`GraphQueryEngine`, which runs one `ReachabilityWalk` per direction over one
+shared `TraversalGraph` and reads displayed sites through
+`EdgeSiteSelection.Read`.
+
 ### 5.1 Impact reachability
 
 `ImpactReachability` answers "what can this change reach?". It runs a

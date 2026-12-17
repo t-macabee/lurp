@@ -76,6 +76,7 @@ public sealed class TargetTreeIntegrityTests
             Cli(CliTimeout, "--mode=grep", "--query=FromQueryLambda", $"--solution={solutionPath}", "--output=json", "--quiet");
             Cli(CliTimeout, "--mode=navigate", "--file=App/ShapeCallers.cs", "--line=21", $"--solution={solutionPath}", "--quiet");
             Cli(CliTimeout, "--mode=impact", $"--symbol={symbolId}", "--direction=upstream", $"--solution={solutionPath}", "--output=json", "--quiet");
+            Cli(CliTimeout, "--mode=query", $"--symbol={symbolId}", $"--solution={solutionPath}", "--output=json", "--quiet");
             Cli(CliTimeout, "--mode=context", $"--symbol={symbolId}", $"--solution={solutionPath}", "--output=summary", "--quiet");
             Cli(CliTimeout, "--mode=timings", "--json", $"--solution={solutionPath}");
             Cli(CliTimeout, "--mode=diagnostics", "--limit=5", $"--solution={solutionPath}", "--output=json", "--quiet");

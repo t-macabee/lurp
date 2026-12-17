@@ -18,7 +18,8 @@ internal static class CliOutputWriter
             ["diagnostics"] = "diagnostic",
             ["get-annotations"] = "annotation",
             ["dead-candidates"] = "candidate",
-            ["context"] = "item"
+            ["context"] = "item",
+            ["query"] = "item"
         });
 
     public static void Write<TItem>(OutputMode mode, IOutputSink output, Action writeSummary,

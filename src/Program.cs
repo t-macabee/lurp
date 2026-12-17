@@ -97,6 +97,16 @@ public static class Program
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],
             Sync(ImpactHandler.Run)),
+        new("query", "Count an anchor's neighborhood: its spans and its relations by direction, without fetching the neighbors.",
+            [
+                FlagCatalog.Symbol with { Requirement = FlagRequirement.Conditional },
+                FlagCatalog.File with { Description = "Source file path (use with `--line`).", Requirement = FlagRequirement.Conditional },
+                FlagCatalog.Line with { Description = "Line number in the source file.", Requirement = FlagRequirement.Conditional },
+                FlagCatalog.IncludeGenerated,
+                FlagCatalog.Snapshot,
+                FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
+            ],
+            Sync(QueryHandler.Run)),
         new("context", "Assemble a context capsule for a symbol.",
             [
                 FlagCatalog.Symbol with { Requirement = FlagRequirement.Conditional },

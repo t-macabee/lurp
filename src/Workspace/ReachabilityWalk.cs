@@ -102,6 +102,12 @@ internal sealed class ReachabilityWalk
 
     private readonly record struct PairSupports(DispatchSupport Supports, List<SupportCandidate> Candidates);
 
+    internal sealed record Hooks(
+        Func<State, EdgeRecord, State, bool>? Continue = null,
+        Action<State, EdgeRecord, State>? Observe = null,
+        Func<State, IReadOnlySet<string>?>? KindsFor = null,
+        Func<bool>? StopRequested = null);
+
     private readonly TraversalGraph _graph;
     private readonly TraversalGraph _expansionGraph;
     private readonly string _anchorId;
@@ -111,6 +117,8 @@ internal sealed class ReachabilityWalk
     private readonly Policy _policy;
     private readonly CancellationToken _token;
     private readonly DispatchEligibility _eligibility;
+    private readonly Hooks? _hooks;
+    private readonly Dictionary<IReadOnlySet<string>, TraversalGraph> _graphsByKinds = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<State, int> _depthByState = [];
     private readonly Dictionary<State, Witness> _witnesses = [];
     private readonly Dictionary<State, long> _pathCounts = [];
@@ -121,9 +129,11 @@ internal sealed class ReachabilityWalk
     private bool _exhausted;
 
     internal ReachabilityWalk(TraversalGraph graph, string anchorId, ImpactDirection direction,
-        IReadOnlySet<string>? kinds, HashSet<string>? provenance, Policy policy, CancellationToken token)
+        IReadOnlySet<string>? kinds, HashSet<string>? provenance, Policy policy, CancellationToken token,
+        Hooks? hooks = null)
     {
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
+        _hooks = hooks;
         _expansionGraph = graph.WithExpansionKinds(kinds);
         _anchorId = string.IsNullOrEmpty(anchorId) ? throw new ArgumentException("Symbol id is required.", nameof(anchorId)) : anchorId;
         _direction = direction;
@@ -169,20 +179,42 @@ internal sealed class ReachabilityWalk
         }
     }
 
-    internal void PrepareLastLevel()
+    internal void Initialize() => EnsureInitialized(1);
+
+    internal void PrepareLastLevel() => PrepareParents(_lastLevel);
+
+    private void PrepareParents(List<State> parents)
     {
-        _expansionGraph.PrepareLevel(_lastLevel.Select(state => (state.SymbolId, state.Access)), _direction, _token);
+        if (_hooks?.KindsFor == null)
+        {
+            _expansionGraph.PrepareLevel(parents.Select(state => (state.SymbolId, state.Access)), _direction, _token);
+            return;
+        }
+
+        foreach (var group in parents.GroupBy(state => ExpansionContext(state).Graph, ReferenceEqualityComparer.Instance))
+            ((TraversalGraph)group.Key!).PrepareLevel(group.Select(state => (state.SymbolId, state.Access)), _direction, _token);
+    }
+
+    private (TraversalGraph Graph, IReadOnlySet<string>? Kinds) ExpansionContext(State state)
+    {
+        var kinds = _hooks?.KindsFor?.Invoke(state);
+        if (kinds == null)
+            return (_expansionGraph, _kinds);
+        if (!_graphsByKinds.TryGetValue(kinds, out var graph))
+            _graphsByKinds[kinds] = graph = _graph.WithExpansionKinds(kinds);
+        return (graph, kinds);
     }
 
     internal List<Expansion> LegalExpansions(State state)
     {
-        if (_kinds is { Count: 0 })
+        var (graph, kinds) = ExpansionContext(state);
+        if (kinds is { Count: 0 })
             return [];
 
         var expansions = new List<Expansion>();
-        foreach (var expansion in _expansionGraph.Expand(state.SymbolId, state, _direction, _policy, _token))
+        foreach (var expansion in graph.Expand(state.SymbolId, state, _direction, _policy, _token))
         {
-            if ((_kinds == null || _kinds.Contains(expansion.Edge.Kind)) &&
+            if ((kinds == null || kinds.Contains(expansion.Edge.Kind)) &&
                 (_provenance == null || _provenance.Contains(expansion.Edge.Provenance)))
                 expansions.Add(expansion);
         }
@@ -285,7 +317,7 @@ internal sealed class ReachabilityWalk
 
     private List<State> ExpandLevel(List<State> parents, int targetDepth)
     {
-        _expansionGraph.PrepareLevel(parents.Select(state => (state.SymbolId, state.Access)), _direction, _token);
+        PrepareParents(parents);
         var next = new List<State>();
         var orderedParents = parents.OrderBy(state => state, StateOrder).ToList();
         var expansionsByParent = new Dictionary<State, List<Expansion>>();
@@ -338,11 +370,15 @@ internal sealed class ReachabilityWalk
         foreach (var parent in orderedParents)
         {
             _token.ThrowIfCancellationRequested();
+            if (_hooks?.StopRequested?.Invoke() == true)
+                break;
             var expansions = expansionsByParent[parent];
 
             var parentWitness = _witnesses.GetValueOrDefault(parent);
             foreach (var group in expansions.GroupBy(expansion => NeighborOf(expansion.Edge), StringComparer.Ordinal))
             {
+                if (_hooks?.StopRequested?.Invoke() == true)
+                    break;
                 var neighborId = group.Key;
                 if (neighborId == parent.SymbolId || _seedIds.Contains(neighborId))
                     continue;
@@ -402,20 +438,22 @@ internal sealed class ReachabilityWalk
                 if (permitting.Count == 0)
                     continue;
 
+                if (_hooks?.Observe is { } observe)
+                    foreach (var permitted in permitting)
+                        observe(parent, permitted.Expansion.Edge, permitted.ResultState);
+
+                if (_hooks?.Continue is { } continuation)
+                {
+                    RecordPermittedStates(parent, parentWitness, permitting, read, write, supportsByPair, continuation,
+                        neighborId, targetDepth, next);
+                    continue;
+                }
+
                 var chosen = permitting[0];
                 Witness witness;
                 if (_policy == Policy.Impact)
                 {
-                    IReadOnlyList<SupportCandidate>? supportCandidates = null;
-                    if (_direction == ImpactDirection.Downstream && IsAccessKind(chosen.Expansion.Edge.Kind) &&
-                        supportsByPair != null &&
-                        supportsByPair.TryGetValue(
-                            (chosen.ResultState.GuardSourceId, chosen.ResultState.GuardTargetId), out var pairSupports))
-                        supportCandidates = pairSupports.Candidates;
-                    witness = new Witness(parent, chosen.Expansion.Edge, chosen.Expansion.ParentAccess,
-                        read is { } readEdge ? (readEdge.Edge, readEdge.ParentAccess) : null,
-                        write is { } writeEdge ? (writeEdge.Edge, writeEdge.ParentAccess) : null,
-                        Support: chosen.Support, SupportCandidates: supportCandidates);
+                    witness = ImpactWitness(parent, chosen, read, write, supportsByPair);
                 }
                 else
                 {
@@ -453,6 +491,72 @@ internal sealed class ReachabilityWalk
         }
 
         return next;
+    }
+
+    private Witness ImpactWitness(State parent, SupportAssessment assessment, Expansion? read, Expansion? write,
+        Dictionary<(string SourceId, string TargetId), PairSupports>? supportsByPair)
+    {
+        IReadOnlyList<SupportCandidate>? supportCandidates = null;
+        if (_direction == ImpactDirection.Downstream && IsAccessKind(assessment.Expansion.Edge.Kind) &&
+            supportsByPair != null &&
+            supportsByPair.TryGetValue(
+                (assessment.ResultState.GuardSourceId, assessment.ResultState.GuardTargetId), out var pairSupports))
+            supportCandidates = pairSupports.Candidates;
+        return new Witness(parent, assessment.Expansion.Edge, assessment.Expansion.ParentAccess,
+            read is { } readEdge ? (readEdge.Edge, readEdge.ParentAccess) : null,
+            write is { } writeEdge ? (writeEdge.Edge, writeEdge.ParentAccess) : null,
+            Support: assessment.Support, SupportCandidates: supportCandidates);
+    }
+
+    private void RecordPermittedStates(State parent, Witness? parentWitness, List<SupportAssessment> permitting,
+        Expansion? read, Expansion? write,
+        Dictionary<(string SourceId, string TargetId), PairSupports>? supportsByPair,
+        Func<State, EdgeRecord, State, bool> continuation, string neighborId, int targetDepth, List<State> next)
+    {
+        var byState = new Dictionary<State, (Witness Witness, bool Continues)>();
+        var order = new List<State>();
+        foreach (var assessment in permitting)
+        {
+            var candidate = _policy == Policy.Impact
+                ? ImpactWitness(parent, assessment, read, write, supportsByPair)
+                : CallerWitness(parent, parentWitness, assessment.Expansion, assessment.Support);
+            var continues = continuation(parent, assessment.Expansion.Edge, assessment.ResultState);
+            if (!byState.TryGetValue(assessment.ResultState, out var existing))
+            {
+                byState[assessment.ResultState] = (candidate, continues);
+                order.Add(assessment.ResultState);
+            }
+            else
+            {
+                var best = _policy == Policy.CallerTier && Compare(candidate, existing.Witness) < 0
+                    ? candidate
+                    : existing.Witness;
+                byState[assessment.ResultState] = (best, existing.Continues || continues);
+            }
+        }
+
+        foreach (var state in order)
+        {
+            var (witness, continues) = byState[state];
+            if (_depthByState.TryGetValue(state, out var existingDepth))
+            {
+                if (existingDepth == targetDepth)
+                {
+                    if (_policy == Policy.Impact)
+                        _pathCounts[state] = SaturatingAdd(_pathCounts[state], _pathCounts[parent]);
+                    else if (Compare(witness, _witnesses[state]) < 0)
+                        _witnesses[state] = witness;
+                }
+                continue;
+            }
+
+            _depthByState[state] = targetDepth;
+            _witnesses[state] = witness;
+            _pathCounts[state] = _pathCounts[parent];
+            _coverage.TryAdd(neighborId, targetDepth);
+            if (continues)
+                next.Add(state);
+        }
     }
 
     private static Witness CallerWitness(State parent, Witness? parentWitness, Expansion expansion,

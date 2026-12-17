@@ -87,6 +87,7 @@ own line as `{"type":"<t>","<t>":{...}}`, with the type listed below. For
 | `grep` | `meta` | `result` |
 | `find-symbol` | `meta` | `symbol` |
 | `impact` | `meta` | `symbol` |
+| `query` | `meta` | `item` |
 | `outline` | `meta` | `declaration` |
 | `diagnostics` | `meta` | `diagnostic` |
 | `get-annotations` | `meta` | `annotation` |
@@ -98,7 +99,7 @@ own line as `{"type":"<t>","<t>":{...}}`, with the type listed below. For
 Freshness is delivered in two tiers, because two payload shapes exist:
 
 - **Every read mode emits a freshness signal**: a stderr line reporting `state` (`fresh`, `stale`, `unknown`) and the `method` used to determine it, plus an exit code. `--require-fresh` exits `2` when the snapshot is not fresh, so a stale read is never presented as a current one.
-- **Modes whose payload is JSON additionally embed a `freshness` block** in the payload: `search`, `grep`, `find-symbol`, `impact`, `context` with `--tier=`, `navigate`, `get-symbol --view=metadata`, `outline`, `diagnostics`, `get-annotations`, and `dead-candidates`.
+- **Modes whose payload is JSON additionally embed a `freshness` block** in the payload: `search`, `grep`, `find-symbol`, `impact`, `query`, `context` with `--tier=`, `navigate`, `get-symbol --view=metadata`, `outline`, `diagnostics`, `get-annotations`, and `dead-candidates`.
 - **Raw-source modes cannot carry a block**: `get-source`, and the `signature`/`body`/`declaration`/`containing-type`/`surrounding` views of `get-symbol`, write source bytes to stdout verbatim by contract (consumers pipe them to files or compilers). Their signal is the stderr line plus the exit code; `--quiet` suppresses the line, never the exit code.
 
 The context capsule has no `freshness` block, because the capsule is also written to a file and must be the same bytes for the same snapshot. Its freshness is the stderr line and the `--require-fresh` exit code. `lurp_context` returns the capsule inside an envelope that carries `freshness`.
@@ -465,6 +466,36 @@ With `--exclude-generated`, generated evidence cannot seed, bridge or extend the
 Top-level fields: `snapshot_id`, `freshness`, `symbol_id`, `direction`, `max_depth`, `symbol_count_total` (reached symbols on all pages; the anchor is not included), `frontier_count` (reached symbols at `--max-depth` that have followable edges beyond their witness path), `offset`, `group_count_total`, `groups_truncated`, `groups`, `semantic_causes`, `semantic_causes_truncated`, `truncated` (`null`, or `{reason,returned,total,remaining,cursor}` with `reason` `limit` or `size`), `hops` and `symbols`. Symbols come in depth order, then symbol ID, and the cursor pages over that order. A cursor from a 1.x or 4.1.0 build is rejected.
 
 `--output=summary` prints a header line, then `symbols: <total> total, <returned> in this page (offset N); <groups> distinct first hop(s); <frontier> at max depth`, one row per group with display names, and the truncation hint. `--output=jsonl` prints one `{"type":"meta","meta":{...}}` record (the response without `symbols`, so with the `hops` table), then one `{"type":"symbol","symbol":{...}}` record per symbol on the page. The summary lists the groups of the first page and the number of first hops that it does not list.
+
+---
+
+### `--mode=query`
+
+Count an anchor's spans and its neighborhood by direction and relation, without fetching the neighbors.
+
+```
+--mode=query (--symbol=<id> | --file=<path> --line=<n>) --output-dir=<path> [options]
+```
+
+<!-- generated:flags:query -->
+| Argument | Required | Description |
+|---|---|---|
+| `--symbol=<id>` | Yes* | The symbol to look up. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. |
+| `--file=<path>` | Yes* | Source file path (use with `--line`). |
+| `--line=<n>` | Yes* | Line number in the source file. |
+| `--include-generated` | No | Include source-generated symbols. |
+| `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
+<!-- /generated:flags:query -->
+
+\* Either `--symbol` or both `--file` and `--line` must be provided.
+
+Also accepts the shared [read-command options](#read-command-options).
+
+Without `--direction=`, the response is the anchor-only view. `anchor` carries `symbol_id`, `fqn`, `kind`, `project`, `signature`, `spans` and `line_count`. `facets` has one row per direction and relation: `direction`, `relation`, `symbols`, `relationships`, `sites`, `exact` and `sites_exact`. `scan` reports `stop_reason`, `examined_edges`, `pending_edges` and `nodes`; `snapshot_id` and `freshness` are top-level. The walk uses the default impact relations and both direct and polymorphic dispatch. Recursion and edges whose far end is a seed are not rows. Sites come from the same displayed-site rule as impact.
+
+The caps apply per direction: 20,000 examined edges and 10,000 distinct nodes. When a scan stops, `scan.stop_reason` is `edge_cap` or `node_cap` (edge cap first when both apply), and the affected facet counts are lower bounds with `exact` or `sites_exact` false. `pending_edges` is the pre-count of the level that stopped a scan.
+
+`--output=summary` prints the anchor, its spans, one line per facet and the scan stop when one happened. `--output=jsonl` prints the `meta` record for an anchor-only request.
 
 ---
 

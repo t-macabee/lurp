@@ -136,9 +136,12 @@ internal sealed class DeclarationReadStore
         return result;
     }
 
-    internal static string DeclarationPartsSql(bool includeGenerated) => $"""
+    internal static string DeclarationPartsSql(bool includeGenerated, string viewStart, string viewEnd, bool includeContent = false)
+    {
+        return $"""
         SELECT d.symbol_id, d.document_version_id, doc.relative_path, COALESCE(d.is_generated, 0),
-               d.full_start, d.full_end
+               d.full_start, d.full_end, d.{viewStart}, d.{viewEnd},
+               {(includeContent ? "dv.content, dv.line_starts" : "length(dv.content)")}
         FROM json_each(@symbolIds) j
         CROSS JOIN snapshot_symbols ss ON ss.snapshot_id = @snapshotId AND ss.symbol_id = j.value
         CROSS JOIN declarations d ON d.symbol_id = ss.symbol_id
@@ -148,9 +151,28 @@ internal sealed class DeclarationReadStore
         {(includeGenerated ? "" : "WHERE COALESCE(d.is_generated, 0) = 0")}
         ORDER BY j.key, doc.relative_path, d.full_start, d.full_end;
         """;
+    }
+
+    internal static (string Start, string End) ViewColumns(ViewKind viewKind)
+    {
+        switch (viewKind)
+        {
+            case ViewKind.Declaration:
+                return ("full_start", "full_end");
+            case ViewKind.Signature:
+                return ("signature_start", "signature_end");
+            case ViewKind.Body:
+                return ("body_start", "body_end");
+            // default: ContainingType/Surrounding intentionally routed to GetContainingTypeSource/GetSurroundingLines — throw is intentional
+            default:
+                throw new ArgumentOutOfRangeException(nameof(viewKind), viewKind,
+                    "Use GetContainingTypeSource or GetSurroundingLines for this view kind.");
+        }
+    }
 
     internal Dictionary<string, List<DeclarationPart>> GetDeclarationParts(
-        string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated, CancellationToken cancellationToken = default)
+        string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated,
+        ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default)
     {
         var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
         var result = new Dictionary<string, List<DeclarationPart>>(StringComparer.Ordinal);
@@ -158,8 +180,9 @@ internal sealed class DeclarationReadStore
             return result;
 
         cancellationToken.ThrowIfCancellationRequested();
+        var (viewStart, viewEnd) = ViewColumns(view);
         using var command = _connection.CreateCommand();
-        command.CommandText = DeclarationPartsSql(includeGenerated);
+        command.CommandText = DeclarationPartsSql(includeGenerated, viewStart, viewEnd, includeContent);
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         SqlIdList.Bind(command, "@symbolIds", ids);
 
@@ -170,13 +193,33 @@ internal sealed class DeclarationReadStore
             var symbolId = reader.GetString(0);
             if (!result.TryGetValue(symbolId, out var parts))
                 result[symbolId] = parts = [];
+            var documentVersionId = reader.GetString(1);
+            byte[]? content = null;
+            int[]? lineStarts = null;
+            int? documentBytes;
+            if (includeContent)
+            {
+                content = reader.IsDBNull(8) ? null : (byte[])reader[8];
+                lineStarts = SourceLineMap.ParseLineStarts(reader.IsDBNull(9) ? null : reader.GetString(9), documentVersionId);
+                documentBytes = content?.Length;
+            }
+            else
+            {
+                documentBytes = reader.IsDBNull(8) ? null : reader.GetInt32(8);
+            }
+
             parts.Add(new DeclarationPart(
                 symbolId,
-                reader.GetString(1),
+                documentVersionId,
                 reader.GetString(2),
                 reader.GetInt32(3) == 1,
                 reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                reader.IsDBNull(5) ? null : reader.GetInt32(5)));
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                documentBytes,
+                content,
+                lineStarts));
         }
 
         return result;
@@ -225,29 +268,14 @@ internal sealed class DeclarationReadStore
 
     internal string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
     {
-        string startCol, endCol;
-        switch (viewKind)
-        {
-            case ViewKind.Declaration:
-                startCol = "full_start";
-                endCol = "full_end";
-                break;
-            case ViewKind.Signature:
-                startCol = "signature_start";
-                endCol = "signature_end";
-                break;
-            case ViewKind.Body:
-                startCol = "body_start";
-                endCol = "body_end";
-                break;
-            // default: ContainingType/Surrounding intentionally routed to GetContainingTypeSource/GetSurroundingLines — throw is intentional
-            default:
-                throw new ArgumentOutOfRangeException(nameof(viewKind), viewKind,
-                    "Use GetContainingTypeSource or GetSurroundingLines for this view kind.");
-        }
+        return ComposeSymbolSource(ReadSingleSymbolParts(symbolId, snapshotId, viewKind, includeGenerated)
+            .Select(static part => (part.Content, part.ViewStart, part.ViewEnd, part.DocumentVersionId)));
+    }
 
-        return ComposeSymbolSource(GetSymbolSpanContents(symbolId, snapshotId, startCol, endCol, includeGenerated)
-            .Select(static span => (span.Content, span.Start, span.End, span.DocumentVersionId)));
+    private List<DeclarationPart> ReadSingleSymbolParts(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated)
+    {
+        var parts = GetDeclarationParts(snapshotId, [symbolId], includeGenerated, viewKind, includeContent: true);
+        return parts.TryGetValue(symbolId, out var list) ? list : [];
     }
 
     internal static string? ComposeSymbolSource(
@@ -267,7 +295,7 @@ internal sealed class DeclarationReadStore
 
     /// <summary>
     ///     The query of <see cref="GetGeneratedOnlySourceSymbolIds" />: the rows that
-    ///     <see cref="GetSymbolSpanContents" /> reads for the full span of each listed symbol, with
+    ///     <see cref="GetDeclarationParts" /> reads for the full span of each listed symbol, with
     ///     <c>length(dv.content)</c> in place of the content blob. The CROSS JOINs fix the loop
     ///     order: id list, snapshot symbol, its declarations, then one link probe per
     ///     declaration. Otherwise SQLite can read every declaration link of the snapshot.
@@ -323,7 +351,7 @@ internal sealed class DeclarationReadStore
 
     /// <summary>
     ///     The query of <see cref="GetDeclarationSourceSpans" />: the declarations that
-    ///     <see cref="GetSymbolSpanContents" /> reads for the full span of each listed symbol, cut
+    ///     <see cref="GetDeclarationParts" /> reads for the full span of each listed symbol, cut
     ///     to those that <see cref="GetSymbolSource" /> slices (content and both endpoints present),
     ///     with no content blob. The CROSS JOINs fix the loop order as in
     ///     <see cref="GeneratedOnlySourceSql" />.
@@ -397,16 +425,16 @@ internal sealed class DeclarationReadStore
     internal string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated)
     {
         var views = new List<string>();
-        foreach (var span in GetSymbolSpanContents(symbolId, snapshotId, "full_start", "full_end", includeGenerated))
+        foreach (var span in ReadSingleSymbolParts(symbolId, snapshotId, ViewKind.Declaration, includeGenerated))
         {
-            if (span.Content == null || span.Start == null || span.End == null || span.LineStarts is not { Length: > 0 })
+            if (span.Content == null || span.ViewStart == null || span.ViewEnd == null || span.LineStarts is not { Length: > 0 })
                 continue;
 
             // These are 0-based indexes into line_starts (never consumer-facing
             // line numbers); names carry the Index suffix to keep the boundary
             // with the 1-based DeclarationLocation values self-documenting.
-            var startLineIndex = SourceLineMap.FindLineIndex(span.LineStarts, span.Start.Value);
-            var endLineIndex = SourceLineMap.FindEndLineIndex(span.LineStarts, span.Start.Value, span.End.Value);
+            var startLineIndex = SourceLineMap.FindLineIndex(span.LineStarts, span.ViewStart.Value);
+            var endLineIndex = SourceLineMap.FindEndLineIndex(span.LineStarts, span.ViewStart.Value, span.ViewEnd.Value);
             var (byteStart, byteEnd, _, _) = SourceLineMap.ExpandLineWindow(
                 span.LineStarts, startLineIndex, endLineIndex, contextLines, span.Content.Length);
             var source = SourceLineMap.SliceUtf8(span.Content, byteStart, byteEnd, span.DocumentVersionId);
@@ -586,44 +614,6 @@ internal sealed class DeclarationReadStore
         }
 
         return result;
-    }
-
-    private List<SymbolSpanContent> GetSymbolSpanContents(string symbolId, string snapshotId, string startCol, string endCol, bool includeGenerated = false)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT dv.content, d.{startCol}, d.{endCol}, dv.line_starts, dv.document_version_id
-            FROM snapshot_symbols ss
-            JOIN declarations d ON d.symbol_id = ss.symbol_id
-            {SnapshotDeclarationLink.Join("d", "sdecl")}
-            JOIN document_versions dv ON dv.document_version_id = d.document_version_id
-            JOIN documents doc ON doc.document_id = dv.document_id
-            WHERE ss.snapshot_id = @snapshotId
-              AND ss.symbol_id = @symbolId
-            """;
-
-        if (!includeGenerated) command.CommandText += " AND (d.is_generated = 0 OR d.is_generated IS NULL)";
-
-        command.CommandText += " ORDER BY doc.relative_path, d.full_start, d.full_end;";
-
-        command.Parameters.AddWithValue("@symbolId", symbolId);
-        command.Parameters.AddWithValue("@snapshotId", snapshotId);
-
-        var results = new List<SymbolSpanContent>();
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            var lineStarts = SourceLineMap.ParseLineStarts(
-                reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4));
-            results.Add(new SymbolSpanContent(
-                reader.IsDBNull(0) ? null : (byte[])reader[0],
-                reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                reader.IsDBNull(2) ? null : reader.GetInt32(2),
-                lineStarts,
-                reader.GetString(4)));
-        }
-
-        return results;
     }
 
     internal static IndexedSymbolInfo ReadSymbolInfo(SqliteDataReader reader)
@@ -904,5 +894,4 @@ internal sealed class DeclarationReadStore
         return SymbolId.DeriveContainingTypeDocCommentId(docCommentId);
     }
 
-    private sealed record SymbolSpanContent(byte[]? Content, int? Start, int? End, int[]? LineStarts, string DocumentVersionId);
 }

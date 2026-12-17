@@ -116,7 +116,7 @@ public sealed class ReadModeFreshnessTests : IntegrationTestBase
     [Fact]
     public void EveryReadMode_Registry_DeclaresFreshnessFlags()
     {
-        var required = new[] { "search", "grep", "find-symbol", "impact", "context", "get-source", "get-symbol", "navigate", "outline", "diagnostics", "get-annotations", "dead-candidates" };
+        var required = new[] { "search", "grep", "find-symbol", "impact", "query", "context", "get-source", "get-symbol", "navigate", "outline", "diagnostics", "get-annotations", "dead-candidates" };
         // index/annotate/retract-annotation/pin-snapshot/timings/diff/status/serve are not
         // snapshot-read freshness modes. The partition assertion below forces any brand-new
         // mode to be classified one way or the other, so a new read mode added without
@@ -369,6 +369,7 @@ public sealed class ReadModeFreshnessTests : IntegrationTestBase
             ["grep"] = (["--query=Widget"], true),
             ["find-symbol"] = ([$"--symbol={symbolId}"], true),
             ["impact"] = ([$"--symbol={symbolId}"], true),
+            ["query"] = ([$"--symbol={symbolId}"], true),
             ["context"] = ([$"--symbol={symbolId}", "--tier=direct_callees"], true),
             ["get-source"] = ([$"--document={Document}"], false),
             ["get-symbol"] = ([$"--symbol={symbolId}", "--view=metadata"], true),

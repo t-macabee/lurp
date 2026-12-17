@@ -141,7 +141,8 @@ public sealed class HubStatementTests : IntegrationTestBase
                 else candidateInfo++;
                 continue;
             }
-            if (sql.Contains("length(dv.content)", StringComparison.Ordinal))
+            if (sql.Contains("SELECT ss.symbol_id, COALESCE(d.is_generated, 0) = 0", StringComparison.Ordinal) &&
+                sql.Contains("length(dv.content)", StringComparison.Ordinal))
             {
                 generated++;
                 continue;

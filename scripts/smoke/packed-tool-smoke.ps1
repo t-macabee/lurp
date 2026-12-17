@@ -445,6 +445,9 @@ Assert-True ($navigate.target.symbol_id -eq $symbolId) 'navigate resolved the wr
 $impact = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=impact', "--symbol=$symbolId", '--direction=upstream', "--output-dir=$DbDir", '--output=json', '--quiet')).Text
 Assert-True (@($impact.symbols | Where-Object { $_.symbol_id -like 'M:Smoke.App.Consumer.Run*' }).Count -ge 1) 'impact upstream did not include the caller Consumer.Run'
 
+$query = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=query', "--symbol=$symbolId", "--output-dir=$DbDir", '--output=json', '--quiet')).Text
+Assert-True ($query.anchor.symbol_id -eq $symbolId) 'query did not echo the anchor symbol'
+
 $capsule = Invoke-Lurp @('--mode=context', "--symbol=$symbolId", "--output-dir=$DbDir", '--output=summary', '--quiet')
 Assert-True ($capsule.Text -match 'capsule') 'context --output=summary did not report a capsule'
 

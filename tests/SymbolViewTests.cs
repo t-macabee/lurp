@@ -375,9 +375,13 @@ public sealed class SymbolViewTests : IntegrationTestBase
         trace.Start();
         lease.Dispose();
 
+        static bool IsSourceRead(string sql) =>
+            sql.Contains("SELECT d.symbol_id, d.document_version_id, doc.relative_path", StringComparison.Ordinal) &&
+            sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal);
+
         void AssertOneSource(List<string> statements, string expectedColumns)
         {
-            var sourceReads = statements.Where(sql => sql.Contains("SELECT dv.content, d.", StringComparison.Ordinal)).ToList();
+            var sourceReads = statements.Where(IsSourceRead).ToList();
             var source = Assert.Single(sourceReads);
             Assert.Contains(expectedColumns, source, StringComparison.Ordinal);
         }
@@ -401,7 +405,7 @@ public sealed class SymbolViewTests : IntegrationTestBase
         }
 
         var summaryStatements = Run("summary", null, null, string.Empty, false);
-        Assert.DoesNotContain(summaryStatements, sql => sql.Contains("SELECT dv.content, d.", StringComparison.Ordinal));
+        Assert.DoesNotContain(summaryStatements, IsSourceRead);
 
         var legacyDeclaration = Run("source", null, SumDeclaration, "d.full_start, d.full_end", true);
         var explicitDeclaration = Run("declaration", 0, SumDeclaration, "d.full_start, d.full_end", true);
@@ -420,7 +424,7 @@ public sealed class SymbolViewTests : IntegrationTestBase
         var bodyless = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: missingId, view: "body")));
         Assert.Equal(McpErrorCode.InvalidParams, bodyless.ErrorCode);
         AssertOneSource(trace.Statements.ToList(), "d.body_start, d.body_end");
-        Assert.Equal(1, trace.Statements.Count(sql => sql.Contains("SELECT dv.content, d.", StringComparison.Ordinal)));
+        Assert.Equal(1, trace.Statements.Count(IsSourceRead));
     }
 
     private static List<(string Path, SyntaxTree Tree)> SourceTrees()

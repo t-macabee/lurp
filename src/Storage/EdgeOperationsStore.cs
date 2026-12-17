@@ -935,6 +935,61 @@ internal sealed class EdgeOperationsStore
         return new OutgoingEdgePage(GroupRecords(records, static edge => edge.SourceSymbolId), next);
     }
 
+    internal static string CountIncomingEdgesSql(bool filterKinds) => filterKinds
+        ? """
+          SELECT COUNT(*)
+          FROM json_each(@owners) o
+          CROSS JOIN json_each(@kinds) k
+          CROSS JOIN edges e INDEXED BY idx_edges_target_kind_source
+            ON e.snapshot_id = @snapshotId AND e.target_symbol_id = o.value AND e.kind = k.value;
+          """
+        : """
+          SELECT COUNT(*)
+          FROM json_each(@owners) o
+          CROSS JOIN edges e INDEXED BY idx_edges_target_kind_source
+            ON e.snapshot_id = @snapshotId AND e.target_symbol_id = o.value;
+          """;
+
+    internal static string CountOutgoingEdgesSql(bool filterKinds) => $"""
+        SELECT COUNT(*)
+        FROM json_each(@owners) o
+        CROSS JOIN edges e INDEXED BY ux_edges_relation
+          ON e.snapshot_id = @snapshotId AND e.source_symbol_id = o.value
+        {(filterKinds ? "WHERE e.kind IN (SELECT value FROM json_each(@kinds))" : "")};
+        """;
+
+    public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+        CancellationToken cancellationToken = default) =>
+        CountIncidentEdges(CountIncomingEdgesSql(kinds != null), snapshotId, ownerIds, kinds, cancellationToken);
+
+    public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds,
+        CancellationToken cancellationToken = default) =>
+        CountIncidentEdges(CountOutgoingEdgesSql(kinds != null), snapshotId, ownerIds, kinds, cancellationToken);
+
+    private long CountIncidentEdges(string sql, string snapshotId, IEnumerable<string> ownerIds,
+        IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken)
+    {
+        var owners = ownerIds.Distinct(StringComparer.Ordinal).ToList();
+        if (owners.Count == 0 || kinds is { Count: 0 })
+            return 0;
+
+        var kindList = kinds?.Distinct(StringComparer.Ordinal).ToList();
+        long total = 0;
+        for (var offset = 0; offset < owners.Count; offset += BatchChunkSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var command = _connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.AddWithValue("@snapshotId", snapshotId);
+            SqlIdList.Bind(command, "@owners", owners.Skip(offset).Take(BatchChunkSize));
+            if (kindList != null)
+                SqlIdList.Bind(command, "@kinds", kindList);
+            total += Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return total;
+    }
+
     internal static string ScopedEvidenceSql => $"""
         WITH roots(scope_id) AS (
             SELECT value FROM json_each(@rootSymbolIds)

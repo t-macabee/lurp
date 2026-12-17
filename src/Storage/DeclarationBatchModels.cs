@@ -6,7 +6,12 @@ public sealed record DeclarationPart(
     string DocumentPath,
     bool IsGenerated,
     int? FullStart,
-    int? FullEnd);
+    int? FullEnd,
+    int? ViewStart = null,
+    int? ViewEnd = null,
+    int? DocumentBytes = null,
+    byte[]? Content = null,
+    int[]? LineStarts = null);
 
 public sealed record DeclarationDocument(
     string DocumentVersionId,

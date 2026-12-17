@@ -95,7 +95,7 @@ internal sealed class DeclarationRequestCache
         if (missing.Count == 0)
             return;
         cancellationToken.ThrowIfCancellationRequested();
-        var loaded = _store?.GetDeclarationParts(_snapshotId, missing, _includeGenerated, cancellationToken);
+        var loaded = _store?.GetDeclarationParts(_snapshotId, missing, _includeGenerated, cancellationToken: cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         foreach (var id in missing)
         {

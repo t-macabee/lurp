@@ -46,6 +46,7 @@ separately.
 |---|---|
 | `context` | Assemble a bounded capsule of relevant code from a symbol or source location. |
 | `impact` | Follow typed relationships outward and list the affected symbols with a witness path. |
+| `query` | Count an anchor's neighborhood: its spans and its relations by direction, without fetching the neighbors. |
 | `diff` | Show semantic changes between two snapshots. |
 | `search` | Full-text search over source and symbols. |
 | `grep` | Literal/exact-text search over source content with line numbers. |
@@ -155,6 +156,7 @@ Task-first lookup for things you already know Lurp can do but not which mode doe
 | See what changed between two indexing runs | `lurp --mode=diff --from-snapshot=<id> --to-snapshot=<id> --output-dir=./out` |
 | Pull just the code relevant to a change | `lurp --mode=context --file=<path> --line=<n> --output-dir=./out` |
 | Find what depends on a symbol | `lurp --mode=impact --symbol=<id> --direction=upstream --output-dir=./out` |
+| Count a symbol's neighborhood without fetching its neighbors | `lurp --mode=query --symbol=<id> --output-dir=./out` |
 | Find direct callers of a symbol | `lurp --mode=context --symbol=<id> --tier=direct_callers --output-dir=./out` |
 
 ## Framework adapters

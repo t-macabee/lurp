@@ -232,6 +232,9 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractJsonShape("cli:impact:json",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=json"));
 
+        ExtractJsonShape("cli:query:json",
+            await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=json"));
+
         // context: a capsule for each anchor, then a real tier page and its cursor page.
         // JSON carries two payload variants (capsule and tier); JSONL is tier only, so its
         // surface stays unchanged.
@@ -278,6 +281,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("find-symbol", $"--symbol={fixture.CallerSymbolId}", "--output=jsonl"));
         ExtractJsonlShape("impact",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=jsonl"));
+        ExtractJsonlShape("query",
+            await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=jsonl"));
         ExtractJsonlShape("diagnostics",
             await RunMode("diagnostics", $"--document={fixture.DocPath}", "--output=jsonl"));
         ExtractJsonlShape("grep",

@@ -72,6 +72,8 @@ internal sealed record RequestError(
                 $"Provide either {name} or {nameOf(SecondaryParameter!)} with {nameOf(TertiaryParameter!)}, not both.",
             RequestErrorKind.InvalidCursor =>
                 Message ?? $"{name} is not a valid continuation token.",
+            RequestErrorKind.NoSymbolAtLocation when Parameter == FlagCatalog.File =>
+                $"no symbol found at {File}:{Line}; query needs an anchor symbol.",
             RequestErrorKind.NoSymbolAtLocation =>
                 $"no symbol found at {File}:{Line}; {name} needs an anchor symbol.",
             RequestErrorKind.Requires =>

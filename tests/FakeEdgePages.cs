@@ -44,6 +44,20 @@ internal static class FakeEdgePages
     internal static List<EdgeRecord> ReadOutgoing(IEdgeStore store, string snapshotId, string ownerId, IReadOnlyCollection<string>? kinds = null) =>
         ReadAllOutgoing(store, snapshotId, [ownerId], kinds);
 
+    internal static long CountIncoming(IReadOnlyList<EdgeRecord> edges, string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds)
+    {
+        var owners = ownerIds.ToHashSet(StringComparer.Ordinal);
+        return edges.LongCount(edge => edge.SnapshotId == snapshotId && owners.Contains(edge.TargetSymbolId) &&
+                                       (kinds == null || kinds.Contains(edge.Kind)));
+    }
+
+    internal static long CountOutgoing(IReadOnlyList<EdgeRecord> edges, string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds)
+    {
+        var owners = ownerIds.ToHashSet(StringComparer.Ordinal);
+        return edges.LongCount(edge => edge.SnapshotId == snapshotId && owners.Contains(edge.SourceSymbolId) &&
+                                       (kinds == null || kinds.Contains(edge.Kind)));
+    }
+
     private static int CompareSqliteBinary(string left, string right) =>
         Encoding.UTF8.GetBytes(left).AsSpan().SequenceCompareTo(Encoding.UTF8.GetBytes(right));
 

@@ -27,6 +27,12 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default) =>
             inner.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
 
+        public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            inner.CountIncomingEdges(snapshotId, ownerIds, kinds, cancellationToken);
+
+        public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            inner.CountOutgoingEdges(snapshotId, ownerIds, kinds, cancellationToken);
+
         public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
             bool includeGenerated, CancellationToken cancellationToken = default) =>
             inner.ReadScopedEvidence(snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);

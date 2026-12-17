@@ -209,9 +209,10 @@ public sealed class EdgeApiStructureTests : IntegrationTestBase
                 creations.Add((type, method, creation.ToString()));
             }
         }
-        Assert.Equal(2, creations.Count);
+        Assert.Equal(3, creations.Count);
         Assert.Contains(creations, creation => creation.Type == "ContextTierContext");
         Assert.Contains(creations, creation => creation.Type == "ImpactReachability");
+        Assert.Contains(creations, creation => creation.Type == "GraphQueryEngine");
 
         var uncertainty = trees.Single(tree => tree.Path.EndsWith("UncertaintyDetector.cs", StringComparison.Ordinal));
         Assert.DoesNotContain(uncertainty.Tree.GetRoot().DescendantNodes().OfType<ObjectCreationExpressionSyntax>(),
@@ -318,6 +319,12 @@ public sealed class EdgeApiStructureTests : IntegrationTestBase
             Pages.Add(new Page(nameof(IEdgeStore.ReadOutgoingPage), owners, kindArray, after?.ToString() ?? string.Empty));
             return inner.ReadOutgoingPage(snapshotId, owners, kinds, after, cancellationToken);
         }
+
+        public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            inner.CountIncomingEdges(snapshotId, ownerIds, kinds, cancellationToken);
+
+        public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            inner.CountOutgoingEdges(snapshotId, ownerIds, kinds, cancellationToken);
 
         public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
             bool includeGenerated, CancellationToken cancellationToken = default) =>

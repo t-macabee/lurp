@@ -33,6 +33,12 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
             return inner.ReadOutgoingPage(snapshotId, ownerIds, kinds, after, cancellationToken);
         }
 
+        public long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            inner.CountIncomingEdges(snapshotId, ownerIds, kinds, cancellationToken);
+
+        public long CountOutgoingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default) =>
+            inner.CountOutgoingEdges(snapshotId, ownerIds, kinds, cancellationToken);
+
         public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
             bool includeGenerated, CancellationToken cancellationToken = default)
         {
@@ -224,7 +230,9 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
 
         var graphCreations = trees.SelectMany(tree => tree.Tree.GetRoot().DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
             .Where(creation => creation.Type.ToString() == nameof(TraversalGraph)).ToList();
-        Assert.Equal(2, graphCreations.Count);
+        Assert.Equal(3, graphCreations.Count);
+        Assert.Contains(graphCreations, creation =>
+            creation.Ancestors().OfType<ClassDeclarationSyntax>().Any(type => type.Identifier.ValueText == "GraphQueryEngine"));
         Assert.DoesNotContain(graphCreations, creation =>
             creation.Ancestors().OfType<ClassDeclarationSyntax>().Any(type => type.Identifier.ValueText == nameof(UncertaintyDetector)));
 
