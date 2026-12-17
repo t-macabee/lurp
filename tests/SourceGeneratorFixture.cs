@@ -126,6 +126,7 @@ internal sealed class SourceGeneratorTree : IDisposable
         GroundTruthFixtureBase.CopyTree(Path.Combine(fixtures, corpus), Root);
         File.Copy(Path.Combine(fixtures, "Directory.Build.props"),
             Path.Combine(_scratch, "GroundTruth", "Directory.Build.props"));
+        GroundTruthFixtureBase.CopyGlobalJson(_scratch);
         SolutionPath = Path.Combine(Root, corpus + ".slnx");
         TestProcess.RestoreSolution(SolutionPath);
     }

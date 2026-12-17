@@ -41,6 +41,7 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
         _testDir = Path.Combine(Path.GetTempPath(), $"lurp-groundtruth-{Guid.NewGuid():N}");
         var treeRoot = Path.Combine(_testDir, "GroundTruth");
         CopyTree(fixtureRoot, treeRoot);
+        CopyGlobalJson(_testDir);
 
         SolutionPath = Path.Combine(treeRoot, SolutionRelativePath);
         if (!File.Exists(SolutionPath))
@@ -144,6 +145,12 @@ public abstract class GroundTruthFixtureBase : IAsyncLifetime
         }
 
         throw new InvalidOperationException("Could not locate tests/Fixtures/GroundTruth from " + AppContext.BaseDirectory);
+    }
+
+    internal static void CopyGlobalJson(string destinationDirectory)
+    {
+        File.Copy(Path.Combine(TestRepoRoot.Find(), "global.json"),
+            Path.Combine(destinationDirectory, "global.json"));
     }
 
     internal static void CopyTree(string sourceRoot, string destinationRoot)
