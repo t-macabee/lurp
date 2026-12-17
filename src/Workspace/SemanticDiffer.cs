@@ -399,9 +399,21 @@ public class SemanticDiffer
         static bool EvidenceEquals(EdgeRecord left, EdgeRecord right)
         {
             return string.Equals(left.Provenance, right.Provenance, StringComparison.Ordinal)
-                   && string.Equals(left.TypeArgumentsJson, right.TypeArgumentsJson, StringComparison.Ordinal)
-                   && string.Equals(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson, StringComparison.Ordinal)
+                   && string.Equals(NormalizeTypeArguments(left.TypeArgumentsJson), NormalizeTypeArguments(right.TypeArgumentsJson), StringComparison.Ordinal)
+                   && string.Equals(NormalizeReceiverConstraints(left.ReceiverTypeConstraintsJson), NormalizeReceiverConstraints(right.ReceiverTypeConstraintsJson), StringComparison.Ordinal)
                    && left.IsCrossGenerated == right.IsCrossGenerated;
+        }
+
+        static string? NormalizeTypeArguments(string? json)
+        {
+            var variants = EdgeMerge.DeserializeTypeArguments(json);
+            return variants.Count == 0 ? null : EdgeMerge.SerializeTypeArguments(variants);
+        }
+
+        static string? NormalizeReceiverConstraints(string? json)
+        {
+            var alternatives = CanonicalSetJson.Deserialize(json);
+            return alternatives.Count == 0 ? null : CanonicalSetJson.Serialize(alternatives);
         }
 
         static object EvidencePayload(EdgeRecord edge)

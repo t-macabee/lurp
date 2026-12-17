@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using System.Text.Json;
+using Lurp.Shared;
 using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Workspace;
@@ -55,7 +55,7 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
             {
                 var typeArgsJson = GetTypeArgumentsJson(iface);
 
-                foreach (var member in iface.GetMembers()) EmitInterfaceDispatchEdge(type, member, edges, seen, typeArgsJson);
+                foreach (var member in iface.GetMembers()) EmitInterfaceDispatchEdge(type, iface, member, edges, seen, typeArgsJson);
             }
         }
 
@@ -114,13 +114,18 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
         if (targetId == null || targetId == sourceId)
             return;
 
+        var location = OwnedDeclarationLocation(implementingMember);
+        if (location == null)
+            return;
+
         var typeArgumentsJson = GetTypeArgumentsJson(implementedMember.ContainingType as INamedTypeSymbol);
-        var edge = context.MakeMayDispatchEdge(sourceId, targetId, implementingMember, Provenance.CompilerProved, typeArgumentsJson);
+        var edge = context.MakeMayDispatchEdge(sourceId, targetId, location, Provenance.CompilerProved, typeArgumentsJson);
         if (seen.Add(edge))
             edges.Add(edge);
     }
 
-    private void EmitInterfaceDispatchEdge(INamedTypeSymbol type, ISymbol member, List<EdgeRecord> edges, HashSet<EdgeRecord> seen, string? typeArgumentsJson)
+    private void EmitInterfaceDispatchEdge(INamedTypeSymbol type, INamedTypeSymbol iface, ISymbol member,
+        List<EdgeRecord> edges, HashSet<EdgeRecord> seen, string? typeArgumentsJson)
     {
         if (member is not IMethodSymbol and not IPropertySymbol and not IEventSymbol)
             return;
@@ -142,10 +147,125 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
         var isDirect = SymbolEqualityComparer.Default.Equals(
             implMember.ContainingType.FindImplementationForInterfaceMember(member), implMember);
         var provenance = isDirect ? Provenance.CompilerProved : Provenance.Possible;
+        var location = ResolveMappingLocation(type, iface, member, implMember);
+        if (location == null)
+            return;
 
-        var edge = context.MakeMayDispatchEdge(ifaceMemberId, implMemberId, implMember, provenance, typeArgumentsJson);
+        var edge = context.MakeMayDispatchEdge(ifaceMemberId, implMemberId, location, provenance, typeArgumentsJson);
         if (seen.Add(edge))
             edges.Add(edge);
+    }
+
+    private (string? path, int? sl, int? sc, int? el, int? ec)? ResolveMappingLocation(
+        INamedTypeSymbol type, INamedTypeSymbol iface, ISymbol member, ISymbol implMember)
+    {
+        if (SymbolEqualityComparer.Default.Equals(implMember.ContainingType.OriginalDefinition, type.OriginalDefinition))
+            return OwnedDeclarationLocation(implMember);
+
+        if (InheritedMappingAlreadyEmitted(type, iface, member, implMember))
+            return null;
+
+        return InheritedMappingLocation(type, iface);
+    }
+
+    private (string? path, int? sl, int? sc, int? el, int? ec)? OwnedDeclarationLocation(ISymbol symbol)
+    {
+        var references = ExtractionUtils.DeclaringReferencesOf(symbol)
+            .Where(reference => context.ResolveDocumentId(reference.SyntaxTree) != null &&
+                                context.IsInScope(reference.SyntaxTree))
+            .ToList();
+        if (references.Count == 0 && !SymbolEqualityComparer.Default.Equals(symbol, symbol.OriginalDefinition))
+        {
+            references = ExtractionUtils.DeclaringReferencesOf(symbol.OriginalDefinition)
+                .Where(reference => context.ResolveDocumentId(reference.SyntaxTree) != null &&
+                                    context.IsInScope(reference.SyntaxTree))
+                .ToList();
+        }
+
+        if (references.Count == 0)
+            return null;
+
+        var selected = context.LocationResolver.PrimaryDeclaration(references);
+        if (selected == null)
+            return null;
+
+        var node = EdgeLocationResolver.DeclarationNode(symbol, selected.GetSyntax());
+        return context.GetLocationInfo(node.GetLocation());
+    }
+
+    private static bool InheritedMappingAlreadyEmitted(INamedTypeSymbol type, INamedTypeSymbol iface, ISymbol member, ISymbol implMember)
+    {
+        if (implMember.ContainingType.TypeKind == TypeKind.Interface)
+            return true;
+
+        for (var baseType = type.BaseType; baseType != null; baseType = baseType.BaseType)
+        {
+            var baseDefinition = baseType.OriginalDefinition;
+            foreach (var candidateInterface in baseDefinition.AllInterfaces)
+            {
+                if (!SameInterfaceConstruction(candidateInterface, iface))
+                    continue;
+
+                var candidateMember = candidateInterface.GetMembers().FirstOrDefault(candidate =>
+                    SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, member.OriginalDefinition));
+                if (candidateMember == null)
+                    continue;
+
+                var candidateImplementation = baseDefinition.FindImplementationForInterfaceMember(candidateMember);
+                if (candidateImplementation != null &&
+                    SymbolEqualityComparer.Default.Equals(candidateImplementation.OriginalDefinition, implMember.OriginalDefinition))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private (string? path, int? sl, int? sc, int? el, int? ec)? InheritedMappingLocation(INamedTypeSymbol type, INamedTypeSymbol iface)
+    {
+        var candidates = new List<SyntaxReference>();
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (context.ResolveDocumentId(reference.SyntaxTree) == null || !context.IsInScope(reference.SyntaxTree))
+                continue;
+            if (reference.GetSyntax() is not TypeDeclarationSyntax declaration || declaration.BaseList == null)
+                continue;
+
+            var model = context.GetOrCreateSemanticModel(reference.SyntaxTree);
+            var supplies = declaration.BaseList.Types.Any(entry =>
+                model.GetTypeInfo(entry.Type).Type is INamedTypeSymbol bound && SuppliesMapping(bound, iface));
+            if (supplies)
+                candidates.Add(reference);
+        }
+
+        if (candidates.Count == 0)
+            return null;
+
+        var selected = context.LocationResolver.PrimaryDeclaration(candidates);
+        return selected == null ? null : context.GetLocationInfo(selected.GetSyntax().GetLocation());
+    }
+
+    private static bool SuppliesMapping(INamedTypeSymbol bound, INamedTypeSymbol iface)
+    {
+        if (bound.TypeKind == TypeKind.Interface &&
+            (SameInterfaceConstruction(bound, iface) ||
+             bound.AllInterfaces.Any(candidate => SameInterfaceConstruction(candidate, iface))))
+            return true;
+
+        return bound.AllInterfaces.Any(candidate => SameInterfaceConstruction(candidate, iface));
+    }
+
+    private static bool SameInterfaceConstruction(INamedTypeSymbol left, INamedTypeSymbol right)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition) ||
+            left.TypeArguments.Length != right.TypeArguments.Length)
+            return false;
+
+        for (var index = 0; index < left.TypeArguments.Length; index++)
+            if (!SymbolEqualityComparer.Default.Equals(left.TypeArguments[index], right.TypeArguments[index]))
+                return false;
+
+        return true;
     }
 
     private sealed class EdgeRecordComparer : IEqualityComparer<EdgeRecord>
@@ -200,7 +320,7 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
 
     /// <summary>
     ///     If the interface is a constructed generic type (e.g. IRepository&lt;Customer&gt;),
-    ///     return a JSON array of the concrete type-argument display strings.
+    ///     return the canonical tuple JSON for its concrete type-argument display strings.
     ///     Returns null for non-generic or unconstructed interfaces.
     /// </summary>
     private static string? GetTypeArgumentsJson(INamedTypeSymbol iface)
@@ -208,11 +328,10 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
         if (!iface.IsGenericType || iface.TypeArguments.IsEmpty)
             return null;
 
-        // Skip if the interface is the unconstructed generic definition itself
         if (SymbolEqualityComparer.Default.Equals(iface, iface.ConstructedFrom))
             return null;
 
         var args = iface.TypeArguments.Select(a => a.ToDisplayString()).ToArray();
-        return JsonSerializer.Serialize(args);
+        return EdgeMerge.SerializeTypeArguments([args]);
     }
 }

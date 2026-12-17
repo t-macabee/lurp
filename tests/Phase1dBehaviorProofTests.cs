@@ -173,15 +173,15 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
     [Fact]
     public void CanonicalReaders_NestedDuplicatesBlanksFlatLegacyAndInvalidJson()
     {
-        Assert.Equal("""[["T:A"],["T:A","T:B"]]""",
+        Assert.Equal("""[["T:A"],["T:B","T:A","T:B"]]""",
             EdgeMerge.SerializeTypeArguments([["T:B", "T:A", "T:B"], ["T:A"], []]));
-        Assert.Equal("""[[" "]]""", EdgeMerge.SerializeTypeArguments([[" "]]));
+        Assert.Equal("""[]""", EdgeMerge.SerializeTypeArguments([[" "]]));
 
-        Assert.Equal([["T:A", "T:B"]], EdgeMerge.DeserializeTypeArguments("""[["T:B","T:A","T:B"]]"""));
-        Assert.Equal([["T:A"]], EdgeMerge.DeserializeTypeArguments("""[[" ","T:A","",null]]"""));
-        Assert.Equal([["T:A", "T:B"]], EdgeMerge.DeserializeTypeArguments("""["T:B","T:A","T:A"]"""));
-        Assert.Equal([["T:A"], ["T:A"]], EdgeMerge.DeserializeTypeArguments("""[["T:A"],["T:A"]]"""));
-        Assert.Equal([["T:A"], ["T:B"]], EdgeMerge.DeserializeTypeArguments("""[["T:A"],"x",["T:B"]]"""));
+        Assert.Equal([["T:B","T:A","T:B"]], EdgeMerge.DeserializeTypeArguments("""[["T:B","T:A","T:B"]]"""));
+        Assert.Empty(EdgeMerge.DeserializeTypeArguments("""[[" ","T:A","",null]]"""));
+        Assert.Equal([["T:B","T:A","T:A"]], EdgeMerge.DeserializeTypeArguments("""["T:B","T:A","T:A"]"""));
+        Assert.Equal([["T:A"]], EdgeMerge.DeserializeTypeArguments("""[["T:A"],["T:A"]]"""));
+        Assert.Empty(EdgeMerge.DeserializeTypeArguments("""[["T:A"],"x",["T:B"]]"""));
         Assert.Empty(EdgeMerge.DeserializeTypeArguments("""[" ",""]"""));
         Assert.Empty(EdgeMerge.DeserializeTypeArguments("[]"));
         Assert.Empty(EdgeMerge.DeserializeTypeArguments(null));
@@ -191,7 +191,7 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
         Assert.Equal([["T:A", "T:B"]], ReceiverTypeConstraints.Deserialize("""[["T:B","T:A","T:B"]]"""));
         Assert.Equal([["T:B"]], ReceiverTypeConstraints.Deserialize("""[["T:A"," "],["T:B"]]"""));
         Assert.Equal([["T:A"]], ReceiverTypeConstraints.Deserialize("""[[],["T:A"]]"""));
-        Assert.Equal([["T:B"], ["T:A"]], ReceiverTypeConstraints.Deserialize("""[["T:B"],["T:A"]]"""));
+        Assert.Equal([["T:A"], ["T:B"]], ReceiverTypeConstraints.Deserialize("""[["T:B"],["T:A"]]"""));
         Assert.Empty(ReceiverTypeConstraints.Deserialize("""["T:A"]"""));
         Assert.Empty(ReceiverTypeConstraints.Deserialize(null));
         Assert.Empty(ReceiverTypeConstraints.Deserialize("not json"));

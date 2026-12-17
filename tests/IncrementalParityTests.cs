@@ -802,12 +802,12 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 
     /// <summary>
     ///     Base class in the implementors' project so it can name the implementor types in
-    ///     ReferenceImplementors. Those member-signature References edges put the aggregated
-    ///     edge's anchor document (the base file) into the reverse-edge closure when an
-    ///     implementor's OWN file is the change; without that arc the closure for an
-    ///     implementor edit is empty and step 7 never rebuilds the edge. The base cannot
-    ///     stay in Services for this: Services would have to reference Implementations,
-    ///     which already references Services.
+    ///     ReferenceImplementors. Those member-signature References edges keep the base file
+    ///     in the reverse-edge closure when an implementor's OWN file is the change; the
+    ///     closed specialization is owned by the derived implementor file. Without that arc
+    ///     the closure for an implementor edit is empty and step 7 never rebuilds the edge.
+    ///     The base cannot stay in Services for this: Services would have to reference
+    ///     Implementations, which already references Services.
     /// </summary>
     private void CreateSameProjectGenericDispatchFixture()
     {

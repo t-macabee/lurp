@@ -1022,6 +1022,56 @@ public sealed class SemanticDifferTests : IDisposable
         Assert.Contains("\"after\"", change.DetailJson!);
     }
 
+    [Theory]
+    [InlineData("""["A","B"]""", """[["A","B"]]""", null, null, false)]
+    [InlineData("""[["A","B"]]""", """[["B","A"]]""", null, null, true)]
+    [InlineData("""[["A","A"]]""", """[["A"]]""", null, null, true)]
+    [InlineData("""[["A"],["B"]]""", """[["A"]]""", null, null, true)]
+    [InlineData(null, null, """[["R","R"]]""", """[["R"]]""", false)]
+    public void SemanticDiffer_ComparesCanonicalPayloadsSemantically(
+        string? fromTypeArguments, string? toTypeArguments,
+        string? fromConstraints, string? toConstraints, bool expectEvidenceChange)
+    {
+        using var store = OpenStore();
+        const string fromSnapshotId = "snap-canonical-from";
+        const string toSnapshotId = "snap-canonical-to";
+        CreateSnapshotWithDocument(store, fromSnapshotId);
+        CreateSnapshotWithDocument(store, toSnapshotId);
+        EdgeRecord Edge(string snapshot) => new()
+        {
+            SourceSymbolId = "M:Ns.Foo|asm1",
+            TargetSymbolId = "M:Ns.Bar|asm1",
+            Kind = "Calls",
+            Provenance = "compiler_proved",
+            SourceDocumentPath = "src/Foo.cs",
+            SourceStartLine = 10,
+            SourceStartColumn = 4,
+            SourceEndLine = 10,
+            SourceEndColumn = 9
+        };
+        store.SaveEdges(fromSnapshotId, [Edge(fromSnapshotId)]);
+        store.SaveEdges(toSnapshotId, [Edge(toSnapshotId)]);
+        var connection = WriteObserver.GetStoreConnection(store);
+        foreach (var (snapshot, typeArguments, constraints) in new[]
+                 {
+                     (fromSnapshotId, fromTypeArguments, fromConstraints),
+                     (toSnapshotId, toTypeArguments, toConstraints)
+                 })
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE edges SET type_arguments_json = @typeArguments, receiver_type_constraints_json = @constraints
+                WHERE snapshot_id = @snapshot;
+                """;
+            command.Parameters.AddWithValue("@typeArguments", (object?)typeArguments ?? DBNull.Value);
+            command.Parameters.AddWithValue("@constraints", (object?)constraints ?? DBNull.Value);
+            command.Parameters.AddWithValue("@snapshot", snapshot);
+            command.ExecuteNonQuery();
+        }
+        var (changes, _) = MakeDiffer(store).ComputeDiff(fromSnapshotId, toSnapshotId);
+        Assert.Equal(expectEvidenceChange, changes.Any(change => change.ChangeType == ChangeType.EdgeEvidenceChanged));
+    }
+
     // ── Shared-declaration fast path ─────────────────────────────────────────
 
     private const string FastPathFromSnapshotId = "snap-fastpath-from";

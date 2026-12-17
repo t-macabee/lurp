@@ -20,6 +20,8 @@ internal sealed class CarriedEdgeSelection
     internal Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), CarriedEdgeRow> ByKey { get; } = new();
     internal List<long> ProjectLocatedEdgeIds { get; } = [];
     internal List<long> ProjectUnlocatedEdgeIds { get; } = [];
+    internal List<long> ProjectUnlocatedShrinkEdgeIds { get; } = [];
+    internal List<long> ProjectRetiredZeroEdgeIds { get; } = [];
 }
 
 internal sealed class EdgeOperationsStore
@@ -29,16 +31,27 @@ internal sealed class EdgeOperationsStore
 
     private const int BatchChunkSize = 2000;
 
-    internal const string ProjectEvidenceSql = $"""
+    private static readonly string ProjectTypeArgumentsExpression =
+        $"lurp_finalize_type_arguments((SELECT lurp_collect_type_arguments(s.type_arguments_json) FROM edge_sites s WHERE s.edge_id = edges.edge_id))";
+
+    private static readonly string ProjectReceiverConstraintsExpression =
+        $"lurp_finalize_receiver_constraints((SELECT lurp_collect_receiver_constraints(s.receiver_type_constraints_json) FROM edge_sites s WHERE s.edge_id = edges.edge_id))";
+
+    private static readonly string WinnerGuard =
+        $"(@keepUnlocated = 0 OR edges.source_document_path IS NOT NULL OR lurp_provenance_rank(winner.provenance) >= lurp_provenance_rank(edges.provenance))";
+
+    internal static readonly string ProjectEvidenceSql = $"""
         UPDATE edges
-        SET provenance = winner.provenance,
-            extractor_version = winner.extractor_version,
-            is_cross_generated = winner.is_cross_generated,
-            source_document_path = winner.document_path,
-            source_start_line = winner.start_line,
-            source_start_column = winner.start_column,
-            source_end_line = winner.end_line,
-            source_end_column = winner.end_column
+        SET provenance = CASE WHEN {WinnerGuard} THEN winner.provenance ELSE edges.provenance END,
+            extractor_version = CASE WHEN {WinnerGuard} THEN winner.extractor_version ELSE edges.extractor_version END,
+            is_cross_generated = CASE WHEN {WinnerGuard} THEN winner.is_cross_generated ELSE edges.is_cross_generated END,
+            source_document_path = CASE WHEN {WinnerGuard} THEN winner.document_path ELSE edges.source_document_path END,
+            source_start_line = CASE WHEN {WinnerGuard} THEN winner.start_line ELSE edges.source_start_line END,
+            source_start_column = CASE WHEN {WinnerGuard} THEN winner.start_column ELSE edges.source_start_column END,
+            source_end_line = CASE WHEN {WinnerGuard} THEN winner.end_line ELSE edges.source_end_line END,
+            source_end_column = CASE WHEN {WinnerGuard} THEN winner.end_column ELSE edges.source_end_column END,
+            type_arguments_json = {ProjectTypeArgumentsExpression},
+            receiver_type_constraints_json = {ProjectReceiverConstraintsExpression}
         FROM edge_sites AS winner
         WHERE edges.edge_id IN (SELECT value FROM json_each(@edgeIds))
           AND (@locatedOnly = 0 OR edges.source_document_path IS NOT NULL)
@@ -49,8 +62,27 @@ internal sealed class EdgeOperationsStore
               ORDER BY lurp_provenance_rank(provenance) DESC, {SiteOrderSql}, provenance COLLATE lurp_ordinal
               LIMIT 1
           )
-          AND (@keepUnlocated = 0 OR edges.source_document_path IS NOT NULL
-               OR lurp_provenance_rank(winner.provenance) >= lurp_provenance_rank(edges.provenance));
+          AND (
+              (CASE WHEN {WinnerGuard} THEN winner.provenance ELSE edges.provenance END) IS NOT edges.provenance
+              OR (CASE WHEN {WinnerGuard} THEN winner.extractor_version ELSE edges.extractor_version END) IS NOT edges.extractor_version
+              OR (CASE WHEN {WinnerGuard} THEN winner.is_cross_generated ELSE edges.is_cross_generated END) IS NOT edges.is_cross_generated
+              OR (CASE WHEN {WinnerGuard} THEN winner.document_path ELSE edges.source_document_path END) IS NOT edges.source_document_path
+              OR (CASE WHEN {WinnerGuard} THEN winner.start_line ELSE edges.source_start_line END) IS NOT edges.source_start_line
+              OR (CASE WHEN {WinnerGuard} THEN winner.start_column ELSE edges.source_start_column END) IS NOT edges.source_start_column
+              OR (CASE WHEN {WinnerGuard} THEN winner.end_line ELSE edges.source_end_line END) IS NOT edges.source_end_line
+              OR (CASE WHEN {WinnerGuard} THEN winner.end_column ELSE edges.source_end_column END) IS NOT edges.source_end_column
+              OR {ProjectTypeArgumentsExpression} IS NOT edges.type_arguments_json
+              OR {ProjectReceiverConstraintsExpression} IS NOT edges.receiver_type_constraints_json
+          );
+        """;
+
+    private const string ClearRetiredPayloadSql = """
+        UPDATE edges
+        SET type_arguments_json = NULL,
+            receiver_type_constraints_json = NULL
+        WHERE edge_id IN (SELECT value FROM json_each(@edgeIds))
+          AND NOT EXISTS (SELECT 1 FROM edge_sites WHERE edge_id = edges.edge_id)
+          AND (type_arguments_json IS NOT NULL OR receiver_type_constraints_json IS NOT NULL);
         """;
 
     private readonly SqliteConnection _connection;
@@ -60,9 +92,31 @@ internal sealed class EdgeOperationsStore
         _connection = connection ?? throw new ArgumentNullException(nameof(connection));
         // Use the same UTF-16 path order as EdgeMerge.CompareSites.
         _connection.CreateFunction<string?, string?, string?>("lurp_merge_registration", RegistrationFacts.Merge, isDeterministic: true);
+        _connection.CreateFunction<string?, string?, string?>("lurp_merge_type_arguments", EdgeMerge.MergeTypeArguments, isDeterministic: true);
+        _connection.CreateFunction<string?, string?, string?>("lurp_merge_receiver_constraints", CanonicalSetJson.Merge, isDeterministic: true);
+        _connection.CreateAggregate<string?, string?>("lurp_collect_type_arguments", CollectPayload, isDeterministic: true);
+        _connection.CreateAggregate<string?, string?>("lurp_collect_receiver_constraints", CollectPayload, isDeterministic: true);
+        _connection.CreateFunction<string?, string?>("lurp_finalize_type_arguments", FinalizeTypeArguments, isDeterministic: true);
+        _connection.CreateFunction<string?, string?>("lurp_finalize_receiver_constraints", FinalizeReceiverConstraints, isDeterministic: true);
         _connection.CreateCollation("lurp_ordinal", string.CompareOrdinal);
         _connection.CreateFunction<string?, int>("lurp_provenance_rank", EdgeMerge.ProvenanceRank, isDeterministic: true);
     }
+
+    private static string? CollectPayload(string? accumulated, string? value)
+    {
+        if (value == null)
+            return accumulated;
+        return accumulated == null ? value : accumulated + "\u001f" + value;
+    }
+
+    private static string? FinalizeTypeArguments(string? collected) =>
+        EdgeMerge.MergeTypeArgumentsMany(SplitCollected(collected));
+
+    private static string? FinalizeReceiverConstraints(string? collected) =>
+        CanonicalSetJson.MergeMany(SplitCollected(collected));
+
+    private static string?[] SplitCollected(string? collected) =>
+        collected == null ? [] : collected.Split('\u001f');
 
     /// <summary>
     ///     Collapses the batch by (source, target, kind) (D6), then merges it into the rows
@@ -127,6 +181,8 @@ internal sealed class EdgeOperationsStore
         return ids;
     }
 
+    private readonly record struct ExistingEdgeInfo(long EdgeId, string? TypeArgumentsJson, string? ReceiverTypeConstraintsJson);
+
     private void WriteCollapsed(string snapshotId, IReadOnlyList<EdgeRecord> collapsed, IEnumerable<string> graphNodeIds)
     {
         using var transaction = _connection.BeginTransaction();
@@ -156,20 +212,29 @@ internal sealed class EdgeOperationsStore
             foreach (var edge in collapsed)
             {
                 var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
-                if (existing.TryGetValue(key, out var edgeId))
+                var wroteSites = edge.Evidence.Count > 0;
+                if (existing.TryGetValue(key, out var existingEdge))
                 {
-                    if (edge.TypeArgumentsJson != null || edge.ReceiverTypeConstraintsJson != null)
-                        mergeSession.MergePayloads(edgeId, edge);
+                    var edgeId = existingEdge.EdgeId;
+                    if (wroteSites)
+                    {
+                        mergedEdges.Add(edgeId);
+                    }
+                    else
+                    {
+                        var mergedTypeArguments = EdgeMerge.MergeTypeArguments(existingEdge.TypeArgumentsJson, edge.TypeArgumentsJson);
+                        var mergedConstraints = CanonicalSetJson.Merge(existingEdge.ReceiverTypeConstraintsJson, edge.ReceiverTypeConstraintsJson);
+                        mergeSession.UpdatePayloads(edgeId, mergedTypeArguments, mergedConstraints);
+                    }
                     if (edge.SourceDocumentPath == null)
                         mergeSession.PromoteUnlocatedWinner(edgeId, edge);
-                    mergedEdges.Add(edgeId);
+                    siteSession.WriteSites(edgeId, edge.Evidence);
                 }
                 else
                 {
-                    edgeId = insertSession.Insert(edge);
+                    var edgeId = insertSession.Insert(edge);
+                    siteSession.WriteSites(edgeId, edge.Evidence);
                 }
-
-                siteSession.WriteSites(edgeId, edge.Evidence);
             }
 
             ProjectEvidence(transaction, mergedEdges, keepUnlocated: true);
@@ -182,10 +247,10 @@ internal sealed class EdgeOperationsStore
         }
     }
 
-    private Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), long>
+    private Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), ExistingEdgeInfo>
         FetchExistingEdges(string snapshotId, IReadOnlyList<EdgeRecord> edges, SqliteTransaction transaction)
     {
-        var existing = new Dictionary<(string, string, string), long>();
+        var existing = new Dictionary<(string, string, string), ExistingEdgeInfo>();
 
         using (var anyCmd = _connection.CreateCommand())
         {
@@ -199,7 +264,8 @@ internal sealed class EdgeOperationsStore
         using var lookupCmd = _connection.CreateCommand();
         lookupCmd.Transaction = transaction;
         lookupCmd.CommandText = """
-            SELECT e.source_symbol_id, e.target_symbol_id, e.kind, e.edge_id
+            SELECT e.source_symbol_id, e.target_symbol_id, e.kind, e.edge_id,
+                   e.type_arguments_json, e.receiver_type_constraints_json
             FROM json_each(@triples) j
             CROSS JOIN edges e
               ON e.snapshot_id = @snapshotId
@@ -219,7 +285,10 @@ internal sealed class EdgeOperationsStore
             while (reader.Read())
             {
                 var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
-                existing[key] = reader.GetInt64(3);
+                existing[key] = new ExistingEdgeInfo(
+                    reader.GetInt64(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4),
+                    reader.IsDBNull(5) ? null : reader.GetString(5));
             }
         }
 
@@ -227,7 +296,7 @@ internal sealed class EdgeOperationsStore
     }
 
     private void ProjectEvidence(SqliteTransaction transaction, List<long> edgeIds,
-        bool keepUnlocated, bool locatedOnly = false)
+        bool keepUnlocated, bool locatedOnly = false, bool clearZeroSurvivor = false)
     {
         if (edgeIds.Count == 0)
             return;
@@ -254,6 +323,20 @@ internal sealed class EdgeOperationsStore
         {
             idsParam.Value = JsonSerializer.Serialize(distinctIds.Skip(offset).Take(BatchChunkSize));
             command.ExecuteNonQuery();
+        }
+
+        if (!clearZeroSurvivor)
+            return;
+
+        using var clear = _connection.CreateCommand();
+        clear.Transaction = transaction;
+        clear.CommandText = ClearRetiredPayloadSql;
+        var clearIdsParam = clear.Parameters.Add("@edgeIds", SqliteType.Text);
+        clear.Prepare();
+        for (var offset = 0; offset < distinctIds.Count; offset += BatchChunkSize)
+        {
+            clearIdsParam.Value = JsonSerializer.Serialize(distinctIds.Skip(offset).Take(BatchChunkSize));
+            clear.ExecuteNonQuery();
         }
     }
 
@@ -322,10 +405,8 @@ internal sealed class EdgeOperationsStore
 
     private sealed class ExistingEdgeMergeSession : IDisposable
     {
-        private readonly SqliteCommand _readCmd;
         private readonly SqliteCommand _updateCmd;
         private readonly SqliteCommand _promoteCmd;
-        private readonly SqliteParameter _readEdgeId;
         private readonly SqliteParameter _updateEdgeId;
         private readonly SqliteParameter _updateTypeArguments;
         private readonly SqliteParameter _updateConstraints;
@@ -334,25 +415,18 @@ internal sealed class EdgeOperationsStore
         private readonly SqliteParameter _promoteVersion;
         private readonly SqliteParameter _promoteCrossGenerated;
         private readonly SqliteParameter _promoteRank;
-        private bool _readPrepared;
         private bool _updatePrepared;
         private bool _promotePrepared;
 
         public ExistingEdgeMergeSession(SqliteConnection connection, SqliteTransaction transaction)
         {
-            _readCmd = connection.CreateCommand();
-            _readCmd.Transaction = transaction;
-            _readCmd.CommandText = """
-                SELECT type_arguments_json, receiver_type_constraints_json FROM edges WHERE edge_id = @edgeId;
-                """;
-            _readEdgeId = _readCmd.Parameters.Add("@edgeId", SqliteType.Integer);
-
             _updateCmd = connection.CreateCommand();
             _updateCmd.Transaction = transaction;
             _updateCmd.CommandText = """
                 UPDATE edges
                 SET type_arguments_json = @typeArguments, receiver_type_constraints_json = @constraints
-                WHERE edge_id = @edgeId;
+                WHERE edge_id = @edgeId
+                  AND (type_arguments_json IS NOT @typeArguments OR receiver_type_constraints_json IS NOT @constraints);
                 """;
             _updateTypeArguments = _updateCmd.Parameters.Add("@typeArguments", SqliteType.Text);
             _updateConstraints = _updateCmd.Parameters.Add("@constraints", SqliteType.Text);
@@ -374,29 +448,8 @@ internal sealed class EdgeOperationsStore
             _promoteRank = _promoteCmd.Parameters.Add("@rank", SqliteType.Integer);
         }
 
-        public void MergePayloads(long edgeId, EdgeRecord edge)
+        public void UpdatePayloads(long edgeId, string? typeArguments, string? constraints)
         {
-            if (!_readPrepared)
-            {
-                _readCmd.Prepare();
-                _readPrepared = true;
-            }
-
-            _readEdgeId.Value = edgeId;
-            string? typeArguments;
-            string? constraints;
-            using (var reader = _readCmd.ExecuteReader())
-            {
-                reader.Read();
-                typeArguments = reader.IsDBNull(0) ? null : reader.GetString(0);
-                constraints = reader.IsDBNull(1) ? null : reader.GetString(1);
-            }
-
-            var mergedTypeArguments = EdgeMerge.MergeTypeArguments(typeArguments, edge.TypeArgumentsJson);
-            var mergedConstraints = EdgeMerge.MergeReceiverTypeConstraints(constraints, edge.ReceiverTypeConstraintsJson);
-            if (mergedTypeArguments == typeArguments && mergedConstraints == constraints)
-                return;
-
             if (!_updatePrepared)
             {
                 _updateCmd.Prepare();
@@ -404,8 +457,8 @@ internal sealed class EdgeOperationsStore
             }
 
             _updateEdgeId.Value = edgeId;
-            _updateTypeArguments.Value = (object?)mergedTypeArguments ?? DBNull.Value;
-            _updateConstraints.Value = (object?)mergedConstraints ?? DBNull.Value;
+            _updateTypeArguments.Value = (object?)typeArguments ?? DBNull.Value;
+            _updateConstraints.Value = (object?)constraints ?? DBNull.Value;
             _updateCmd.ExecuteNonQuery();
         }
 
@@ -427,7 +480,6 @@ internal sealed class EdgeOperationsStore
 
         public void Dispose()
         {
-            _readCmd.Dispose();
             _updateCmd.Dispose();
             _promoteCmd.Dispose();
         }
@@ -476,31 +528,18 @@ internal sealed class EdgeOperationsStore
                         WHEN excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal
                         THEN excluded.catch_filter_json ELSE edge_sites.catch_filter_json END,
                     registration_json = lurp_merge_registration(edge_sites.registration_json, excluded.registration_json),
-                    type_arguments_json = CASE
-                        WHEN edge_sites.type_arguments_json IS NULL THEN excluded.type_arguments_json
-                        WHEN excluded.type_arguments_json IS NULL THEN edge_sites.type_arguments_json
-                        WHEN excluded.type_arguments_json COLLATE lurp_ordinal < edge_sites.type_arguments_json COLLATE lurp_ordinal
-                        THEN excluded.type_arguments_json ELSE edge_sites.type_arguments_json END,
-                    receiver_type_constraints_json = CASE
-                        WHEN edge_sites.receiver_type_constraints_json IS NULL THEN excluded.receiver_type_constraints_json
-                        WHEN excluded.receiver_type_constraints_json IS NULL THEN edge_sites.receiver_type_constraints_json
-                        WHEN excluded.receiver_type_constraints_json COLLATE lurp_ordinal < edge_sites.receiver_type_constraints_json COLLATE lurp_ordinal
-                        THEN excluded.receiver_type_constraints_json ELSE edge_sites.receiver_type_constraints_json END
+                    type_arguments_json = lurp_merge_type_arguments(edge_sites.type_arguments_json, excluded.type_arguments_json),
+                    receiver_type_constraints_json = lurp_merge_receiver_constraints(edge_sites.receiver_type_constraints_json, excluded.receiver_type_constraints_json)
                 WHERE (excluded.extractor_version COLLATE lurp_ordinal, excluded.is_cross_generated)
                         < (edge_sites.extractor_version COLLATE lurp_ordinal, edge_sites.is_cross_generated)
-                   OR (edge_sites.catch_filter_json IS NULL AND excluded.catch_filter_json IS NOT NULL)
-                   OR (edge_sites.catch_filter_json IS NOT NULL AND excluded.catch_filter_json IS NOT NULL
-                       AND excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal)
-                   OR (edge_sites.registration_json IS NULL AND excluded.registration_json IS NOT NULL)
-                   OR (edge_sites.registration_json IS NOT NULL AND excluded.registration_json IS NOT NULL
-                       AND excluded.registration_json <> edge_sites.registration_json
-                       AND lurp_merge_registration(edge_sites.registration_json, excluded.registration_json) <> edge_sites.registration_json)
-                   OR (edge_sites.type_arguments_json IS NULL AND excluded.type_arguments_json IS NOT NULL)
-                   OR (edge_sites.type_arguments_json IS NOT NULL AND excluded.type_arguments_json IS NOT NULL
-                       AND excluded.type_arguments_json COLLATE lurp_ordinal < edge_sites.type_arguments_json COLLATE lurp_ordinal)
-                   OR (edge_sites.receiver_type_constraints_json IS NULL AND excluded.receiver_type_constraints_json IS NOT NULL)
-                   OR (edge_sites.receiver_type_constraints_json IS NOT NULL AND excluded.receiver_type_constraints_json IS NOT NULL
-                       AND excluded.receiver_type_constraints_json COLLATE lurp_ordinal < edge_sites.receiver_type_constraints_json COLLATE lurp_ordinal);
+                   OR (CASE
+                        WHEN edge_sites.catch_filter_json IS NULL THEN excluded.catch_filter_json
+                        WHEN excluded.catch_filter_json IS NULL THEN edge_sites.catch_filter_json
+                        WHEN excluded.catch_filter_json COLLATE lurp_ordinal < edge_sites.catch_filter_json COLLATE lurp_ordinal
+                        THEN excluded.catch_filter_json ELSE edge_sites.catch_filter_json END) IS NOT edge_sites.catch_filter_json
+                   OR lurp_merge_registration(edge_sites.registration_json, excluded.registration_json) IS NOT edge_sites.registration_json
+                   OR lurp_merge_type_arguments(edge_sites.type_arguments_json, excluded.type_arguments_json) IS NOT edge_sites.type_arguments_json
+                   OR lurp_merge_receiver_constraints(edge_sites.receiver_type_constraints_json, excluded.receiver_type_constraints_json) IS NOT edge_sites.receiver_type_constraints_json;
                 """;
             _edgeId = _insertCmd.Parameters.Add(new SqliteParameter("@edgeId", 0L));
             _doc = _insertCmd.Parameters.Add(new SqliteParameter("@doc", null));
@@ -922,7 +961,16 @@ internal sealed class EdgeOperationsStore
             FROM markers WHERE visibility >= 2 - @includeGenerated
             UNION ALL
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind, COALESCE(e.provenance, '') AS provenance,
-                   e.receiver_type_constraints_json, e.is_cross_generated,
+                   CASE WHEN e.kind = '{nameof(EdgeKind.Calls)}' THEN
+                       CASE WHEN COALESCE((SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId), 0) >= 61 THEN
+                           lurp_finalize_receiver_constraints(
+                               (SELECT lurp_collect_receiver_constraints(s.receiver_type_constraints_json)
+                                FROM edge_sites s
+                                WHERE s.edge_id = e.edge_id
+                                  AND (@includeGenerated = 1 OR COALESCE(s.is_cross_generated, 0) = 0)))
+                           ELSE e.receiver_type_constraints_json END
+                   ELSE e.receiver_type_constraints_json END AS receiver_type_constraints_json,
+                   e.is_cross_generated,
                    CASE WHEN e.kind = '{nameof(EdgeKind.Calls)}' THEN 1 ELSE 0 END AS has_visible_dispatch_target
             FROM edges e INDEXED BY ux_edges_relation
             WHERE e.snapshot_id = @snapshotId
@@ -1162,6 +1210,10 @@ internal sealed class EdgeOperationsStore
                 selection.ProjectLocatedEdgeIds.Add(row.EdgeId);
             else if (unlocated && hasRetained && changedSource)
                 selection.ProjectUnlocatedEdgeIds.Add(row.EdgeId);
+            else if (unlocated && hasRetained && row.TotalSites > row.RetainedSites)
+                selection.ProjectUnlocatedShrinkEdgeIds.Add(row.EdgeId);
+            else if (unlocated && !hasRetained && row.TotalSites > row.RetainedSites)
+                selection.ProjectRetiredZeroEdgeIds.Add(row.EdgeId);
         }
 
         return selection;
@@ -1236,14 +1288,18 @@ internal sealed class EdgeOperationsStore
 
         var projectLocated = selection.ProjectLocatedEdgeIds.Where(survivedOldEdgeIds.Contains).ToList();
         var projectUnlocated = selection.ProjectUnlocatedEdgeIds.Where(survivedOldEdgeIds.Contains).ToList();
-        if (projectLocated.Count > 0 || projectUnlocated.Count > 0)
+        var projectShrink = selection.ProjectUnlocatedShrinkEdgeIds.Where(survivedOldEdgeIds.Contains).ToList();
+        var projectRetired = selection.ProjectRetiredZeroEdgeIds.Where(survivedOldEdgeIds.Contains).ToList();
+        if (projectLocated.Count > 0 || projectUnlocated.Count > 0 || projectShrink.Count > 0 || projectRetired.Count > 0)
         {
             var mapping = ReadNewEdgeIdMap(transaction, fromSnapshotId, toSnapshotId,
-                projectLocated.Concat(projectUnlocated).Distinct().ToList(), cancellationToken);
+                projectLocated.Concat(projectUnlocated).Concat(projectShrink).Concat(projectRetired).Distinct().ToList(), cancellationToken);
             var locatedNewIds = projectLocated.Where(mapping.ContainsKey).Select(id => mapping[id]).ToList();
             var unlocatedNewIds = projectUnlocated.Where(mapping.ContainsKey).Select(id => mapping[id]).ToList();
+            var shrinkNewIds = projectShrink.Concat(projectRetired).Where(mapping.ContainsKey).Select(id => mapping[id]).ToList();
             ProjectEvidence(transaction, locatedNewIds, keepUnlocated: false, locatedOnly: true);
             ProjectEvidence(transaction, unlocatedNewIds, keepUnlocated: false, locatedOnly: false);
+            ProjectEvidence(transaction, shrinkNewIds, keepUnlocated: true, locatedOnly: false, clearZeroSurvivor: true);
         }
 
         var endpoints = new HashSet<string>(StringComparer.Ordinal);
@@ -1384,7 +1440,9 @@ internal sealed class EdgeOperationsStore
                    e.source_document_path, e.source_start_line, e.source_start_column, e.source_end_line, e.source_end_column,
                    e.is_cross_generated, e.type_arguments_json, e.receiver_type_constraints_json,
                    es.document_path, es.start_line, es.start_column, es.end_line, es.end_column,
-                   es.provenance, es.extractor_version, es.is_cross_generated
+                   es.provenance, es.extractor_version, es.is_cross_generated,
+                   es.type_arguments_json, es.receiver_type_constraints_json,
+                   (SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId) AS snapshot_generation
             FROM json_each(@triples) j
             CROSS JOIN edges e
               ON e.snapshot_id = @snapshotId
@@ -1402,13 +1460,22 @@ internal sealed class EdgeOperationsStore
                 reader.GetInt32(16),
                 reader.GetInt32(17),
                 reader.GetInt32(18));
+            var generation = reader.IsDBNull(24) ? 0 : reader.GetInt32(24);
+            var siteTypeArguments = reader.IsDBNull(22) ? null : reader.GetString(22);
+            var siteConstraints = reader.IsDBNull(23) ? null : reader.GetString(23);
+            var typeArguments = generation < 61 ? relation.TypeArgumentsJson : siteTypeArguments;
+            var constraints = generation < 61 ? relation.ReceiverTypeConstraintsJson : siteConstraints;
             var evidence = new EdgeSiteEvidence(
                 site,
                 reader.IsDBNull(19) ? string.Empty : reader.GetString(19),
                 reader.IsDBNull(20) ? string.Empty : reader.GetString(20),
-                false);
-            var record = relation.WithSites([site], relation.TypeArgumentsJson,
-                relation.ReceiverTypeConstraintsJson, [evidence], evidence);
+                false,
+                null,
+                null,
+                typeArguments,
+                constraints);
+            var record = relation.WithSites([site], typeArguments,
+                constraints, [evidence], evidence);
             var key = (record.SourceSymbolId, record.TargetSymbolId, record.Kind);
             if (!result.TryGetValue(key, out var list))
             {

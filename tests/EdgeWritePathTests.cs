@@ -1,4 +1,5 @@
 using Lurp.Storage;
+using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
 using System.Text;
@@ -226,7 +227,7 @@ public sealed class EdgeWritePathTests : IDisposable
         var variants = EdgeMerge.DeserializeTypeArguments(edge.TypeArgumentsJson);
         Assert.Equal(2, variants.Count);
 
-        var constraints = EdgeMerge.DeserializeTypeArguments(edge.ReceiverTypeConstraintsJson);
+        var constraints = ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson);
         Assert.Equal(2, constraints.Count);
         var allConstraints = constraints.SelectMany(c => c).OrderBy(s => s).ToList();
         Assert.Equal(["R1", "R2"], allConstraints);
@@ -250,7 +251,7 @@ public sealed class EdgeWritePathTests : IDisposable
 
         var edge = Assert.Single(store.GetEdges(SnapshotId));
 
-        var constraints = EdgeMerge.DeserializeTypeArguments(edge.ReceiverTypeConstraintsJson);
+        var constraints = ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson);
         Assert.Equal(2, constraints.Count);
         var allConstraints = constraints.SelectMany(c => c).OrderBy(s => s).ToList();
         Assert.Equal(["R1", "R2"], allConstraints);
@@ -269,7 +270,7 @@ public sealed class EdgeWritePathTests : IDisposable
         var edge = Assert.Single(store.GetEdges(SnapshotId));
         Assert.Null(edge.TypeArgumentsJson);
 
-        var constraints = EdgeMerge.DeserializeTypeArguments(edge.ReceiverTypeConstraintsJson);
+        var constraints = ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson);
         Assert.Equal(2, constraints.Count);
         var allConstraints = constraints.SelectMany(c => c).OrderBy(s => s).ToList();
         Assert.Equal(["R1", "R2"], allConstraints);
@@ -987,7 +988,7 @@ public sealed class EdgeWritePathTests : IDisposable
             [(Provenance.CompilerProved, "src/Test.cs", 10), (Provenance.Possible, "src/Test.cs", 1)],
             ReadEvidence("src", "tgt", "MayDispatchTo"));
         Assert.Equal([["TA"], ["TB"]], EdgeMerge.DeserializeTypeArguments(edge.TypeArgumentsJson));
-        Assert.Equal([["R1"], ["R2"]], EdgeMerge.DeserializeTypeArguments(edge.ReceiverTypeConstraintsJson));
+        Assert.Equal([["R1"], ["R2"]], ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
     }
 
     [Fact]

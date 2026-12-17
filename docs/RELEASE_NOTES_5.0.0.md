@@ -58,10 +58,13 @@ test evidence, discovers MVC controllers without a `ControllerBase` base
 class, names the owner property of a target-typed `PropertyChangedEventArgs`
 construction, scopes EF Core string `Include` to the bound entity, and
 records one proved dispatch edge for an explicit default interface
-override. Typed catch clauses now emit `Catches` edges with their filter
-ranges, and external exception targets of `Throws` and `Catches` keep their
-boundary graph nodes. The extractor advances to 1.17.0, so the next index run
-re-extracts once and the corrected rows appear on the new snapshot.
+override. Indirect interface mappings now sit on the mapping type in the
+current compilation, and type arguments are ordered tuples stored per site
+with receiver constraints. Typed catch clauses now emit `Catches` edges with
+their filter ranges, and external exception targets of `Throws` and `Catches`
+keep their boundary graph nodes. The extractor advances to 1.17.0, so the
+next index run re-extracts once and the corrected rows appear on the new
+snapshot.
 
 ## Upgrade
 
@@ -914,6 +917,42 @@ Exact duplicate evidence with the same site and payload is written once while
 distinct generic specializations stay distinct. Class and struct mapping is
 unchanged.
 
+### Interface dispatch locations, per-site payloads and ordered tuples
+
+`MayDispatchTo` for an inherited interface mapping is now located on the
+mapping type's declaration in the current compilation instead of the foreign
+implementation member. A direct member stays on its own declaration, an
+interface with an explicit default implementation stays on that implementation,
+and a closed specialization supplied by a derived type belongs to that derived
+type. An unchanged inherited mapping already emitted by its defining type adds
+no duplicate contribution, and an indirect mapping with no stored mapping
+declaration adds no unowned relation. Removing the interface from a derived type
+can now retire its site and relation incrementally, matching a full rebuild.
+Cross-project and closed specializations that share erased implementation IDs
+keep separate site files and tuples.
+
+Every dispatch site records its own `type_arguments_json` and
+`receiver_type_constraints_json`. Type arguments are compact arrays of ordered
+string tuples that preserve position, repeated values, case and arity; a legacy
+flat array reads as one tuple, invalid whole tuples are rejected, and
+alternatives are deduplicated and ordered deterministically. Receiver
+constraints keep unordered conjunctive type-ID sets, sorted and deduplicated.
+Eliminating the shared codec fixes one-site flat values, argument reordering
+and duplicate-arity loss. The semantic diff compares these canonical values, so
+flat versus nested equal tuples and receiver duplicates or order add no
+`edge_evidence_changed` event, while real reorder, arity or alternative loss
+remains visible with the original stored values in the event detail.
+
+Edge payloads are projected from all surviving site grades after writes and
+filtered copies. Retiring a site recomputes both unions, shrinks the payload,
+and clears it to NULL when its last non-NULL contribution disappears; a
+retained unlocated winner no longer blocks that shrink, and a genuinely siteless
+merge keeps its canonical edge-only union. Reads that exclude generated evidence
+use the visible sites' type arguments and receiver constraints rather than the
+relation-wide union, including scoped Calls uncertainty evidence. Snapshots
+below fact generation 61 keep their stored relation payload as the fallback.
+The wire contract and output schema do not change.
+
 ### Exception edges, catch filters and external exception boundaries (schema 61)
 
 A typed `catch` clause now emits a `Catches` edge from its owner to the
@@ -946,8 +985,8 @@ counted as executable accessor evidence.
 Schema 61 adds four nullable `TEXT` columns to `edge_sites`:
 `catch_filter_json`, `registration_json`, `type_arguments_json` and
 `receiver_type_constraints_json`. They are carried through site writes, copies
-and snapshot comparisons, while only catch filters have a producer in this
-change. The declaration unique index now includes `signature`, `body` and
+and snapshot comparisons. Typed catch clauses write catch filters and dispatch
+extraction writes per-site type arguments and receiver constraints. The declaration unique index now includes `signature`, `body` and
 `name` spans alongside the `full` spans, with NULL coalesced to -1 on every
 offset, so an unchanged constructor keeps separate historical ranges and
 matching spans reuse one row through `RETURNING`. `MigrationRunner` runs the

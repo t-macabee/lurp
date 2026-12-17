@@ -5,10 +5,15 @@ namespace Lurp.Workspace;
 
 internal sealed class PolymorphismExtractionContext(ProjectExtractionInputs inputs) : ExtractionContextBase(inputs)
 {
-    internal EdgeRecord MakeMayDispatchEdge(string sourceId, string targetId, ISymbol targetSymbol, string provenance, string? typeArgumentsJson = null)
+    internal EdgeRecord MakeMayDispatchEdge(
+        string sourceId,
+        string targetId,
+        (string? path, int? sl, int? sc, int? el, int? ec)? location,
+        string provenance,
+        string? typeArgumentsJson = null)
     {
         return MakeEdge(sourceId, targetId, nameof(EdgeKind.MayDispatchTo), ExtractorConstants.PolymorphismExtractor,
-            Resolve(targetSymbol), provenance, typeArgumentsJson);
+            location, provenance, typeArgumentsJson);
     }
 
     internal bool IsTypeInScope(INamedTypeSymbol typeSymbol)

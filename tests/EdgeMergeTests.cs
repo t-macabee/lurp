@@ -186,4 +186,93 @@ public sealed class EdgeMergeTests
         var normalizedWinner = winner.WithSites([new EdgeSite("a.cs", 2, 0, 2, 5)]);
         Assert.Same(normalizedWinner, normalizedWinner.WithSites([new EdgeSite("a.cs", 2, 0, 2, 5)]));
     }
+    private static EdgeRecord TypeCall(string provenance, string? typeArgs, string? doc, int line) => new()
+    {
+        SourceSymbolId = "S",
+        TargetSymbolId = "T",
+        Kind = "MayDispatchTo",
+        Provenance = provenance,
+        SourceDocumentPath = doc,
+        SourceStartLine = line,
+        SourceStartColumn = 0,
+        SourceEndLine = line,
+        SourceEndColumn = 5,
+        TypeArgumentsJson = typeArgs,
+        ReceiverTypeConstraintsJson = doc == null ? null : """[["R"]]"""
+    };
+
+    [Fact]
+    public void TupleOrder()
+    {
+        Assert.Equal("""[["string","int"]]""",
+            EdgeMerge.MergeTypeArguments("""["string","int"]""", """["string","int"]"""));
+        Assert.Equal("""[["int","string"],["string","int"]]""",
+            EdgeMerge.MergeTypeArguments("""["string","int"]""", """["int","string"]"""));
+        Assert.Equal("""[["int","string"],["string","int"]]""",
+            EdgeMerge.MergeTypeArguments("""["int","string"]""", """["string","int"]"""));
+        Assert.Equal("""[["a"],["a","b"]]""",
+            EdgeMerge.MergeTypeArguments("""[["a","b"]]""", """[["a"]]"""));
+        Assert.Equal("""[["a"],["a","b"]]""",
+            EdgeMerge.MergeTypeArguments("""[["a"]]""", """[["a","b"]]"""));
+        Assert.Equal("""[["A"],["B"]]""",
+            EdgeMerge.MergeTypeArguments("""[["B"],["A"],["B"]]""", """[["A"]]"""));
+        Assert.Null(EdgeMerge.MergeTypeArguments("""[["A",""]]""", null));
+        Assert.Null(EdgeMerge.MergeTypeArguments("""[["A",null]]""", null));
+        Assert.Null(EdgeMerge.MergeTypeArguments("""[["A"],"x"]""", null));
+
+        var flat = TypeCall(Provenance.CompilerProved, """["string","int"]""", "a.cs", 1);
+        var nested = TypeCall(Provenance.CompilerProved, """[["string","int"]]""", "b.cs", 2);
+        Assert.Equal("""[["string","int"]]""",
+            Assert.Single(EdgeMerge.CollapseBatch([flat, nested])).TypeArgumentsJson);
+        var reversed = TypeCall(Provenance.CompilerProved, """[["string","int"],["int","string"]]""", "c.cs", 3);
+        var ordered = new[] { reversed, flat, nested }.OrderBy(x => x.SourceDocumentPath, StringComparer.Ordinal);
+        Assert.Equal("""[["int","string"],["string","int"]]""",
+            Assert.Single(EdgeMerge.CollapseBatch(ordered)).TypeArgumentsJson);
+    }
+
+    [Fact]
+    public void TupleArity()
+    {
+        Assert.Equal("""[["Order","Order"]]""",
+            EdgeMerge.MergeTypeArguments("""["Order","Order"]""", """["Order","Order"]"""));
+        Assert.Equal("""[["A"],["A","A"],["A","B"]]""",
+            EdgeMerge.MergeTypeArguments("""[["A","B"],["A","A"]]""", """[["A"]]"""));
+        Assert.Equal("""[["A","A"]]""",
+            EdgeMerge.MergeTypeArguments("""[["A","A"]]""", """[["A","A"]]"""));
+        Assert.Equal("""[["A","B"]]""",
+            EdgeMerge.MergeTypeArguments("""[["A","B"]]""", """[["A","B"]]"""));
+        Assert.Equal([["A", "B"]], EdgeMerge.DeserializeTypeArguments("""[["A","B"]]"""));
+        Assert.NotEqual(EdgeMerge.MergeTypeArguments("""[["A","B"]]""", null),
+            EdgeMerge.MergeTypeArguments("""[["A"]]""", null));
+        var edge = Assert.Single(EdgeMerge.CollapseBatch(
+        [
+            TypeCall(Provenance.CompilerProved, """[["Order","Order"]]""", "a.cs", 1),
+            TypeCall(Provenance.Possible, """[["Order","Order"]]""", "b.cs", 2)
+        ]));
+        Assert.Equal("""[["Order","Order"]]""", edge.TypeArgumentsJson);
+    }
+
+    [Fact]
+    public void SingleSite()
+    {
+        Assert.Equal("""[["only"]]""", EdgeMerge.SerializeTypeArguments([["only"]]));
+        Assert.Equal("""[["only"]]""", EdgeMerge.SerializeTypeArguments(EdgeMerge.DeserializeTypeArguments("""["only"]""")));
+        Assert.Equal([["only"]], EdgeMerge.DeserializeTypeArguments("""["only"]"""));
+        Assert.Equal([["only"]], EdgeMerge.DeserializeTypeArguments("""[["only"]]"""));
+        var single = Assert.Single(EdgeMerge.CollapseBatch(
+        [
+            TypeCall(Provenance.CompilerProved, """["only"]""", "a.cs", 1)
+        ]));
+        Assert.Equal("""[["only"]]""", single.TypeArgumentsJson);
+        Assert.Equal("""[["R"]]""", single.ReceiverTypeConstraintsJson);
+        Assert.Equal([new EdgeSite("a.cs", 1, 0, 1, 5)], single.Sites);
+        var repeated = Assert.Single(EdgeMerge.CollapseBatch(
+        [
+            TypeCall(Provenance.CompilerProved, """[["only"]]""", "a.cs", 1),
+            TypeCall(Provenance.CompilerProved, """[["only"]]""", "a.cs", 1)
+        ]));
+        Assert.Equal("""[["only"]]""", repeated.TypeArgumentsJson);
+        Assert.Single(repeated.Sites);
+    }
+
 }

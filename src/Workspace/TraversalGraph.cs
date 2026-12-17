@@ -441,6 +441,7 @@ internal sealed class TraversalGraph
 
         EnsureGeneratedOnly(neighbors, token);
         var needsReselect = new List<EdgeRecord>();
+        var reselectTriples = new HashSet<(string Source, string Target, string Kind)>();
         foreach (var (key, value) in pending)
         {
             var result = results[key];
@@ -457,10 +458,12 @@ internal sealed class TraversalGraph
                     result.Add(edge.IsCrossGenerated ? null : edge);
                     continue;
                 }
-                if (edge.IsCrossGenerated)
+                var payloadBearing = edge.TypeArgumentsJson != null || edge.ReceiverTypeConstraintsJson != null;
+                if (edge.IsCrossGenerated || payloadBearing)
                 {
-                    result.Add(null);
+                    result.Add(edge.IsCrossGenerated ? null : edge);
                     needsReselect.Add(edge);
+                    reselectTriples.Add((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind));
                 }
                 else
                 {
@@ -486,13 +489,15 @@ internal sealed class TraversalGraph
                 var result = results[key];
                 for (var index = 0; index < value.Count; index++)
                 {
-                    if (result[index] != null)
-                        continue;
                     var edge = value[index];
-                    if (edge.SourceDocumentPath != null && edge.IsCrossGenerated &&
-                        !_state.GeneratedOnly[NeighborOf(edge, direction)] &&
-                        reselected.TryGetValue((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind), out var selected))
+                    var triple = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
+                    if (!reselectTriples.Contains(triple) ||
+                        _state.GeneratedOnly[NeighborOf(edge, direction)])
+                        continue;
+                    if (reselected.TryGetValue(triple, out var selected))
                         result[index] = selected;
+                    else if (edge.IsCrossGenerated)
+                        result[index] = null;
                 }
             }
         }

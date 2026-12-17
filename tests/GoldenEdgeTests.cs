@@ -1659,10 +1659,10 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
         var put = extraction.ResolveId("global::N.IStore<T>.Put");
         Assert.Contains(edges, edge => edge.SourceSymbolId == put &&
             edge.TargetSymbolId == DeclId("M:N.IStringStore.N#IStore{System#String}#Put(System.String)") &&
-            edge.TypeArgumentsJson == """["string"]""");
+            edge.TypeArgumentsJson == """[["string"]]""");
         Assert.Contains(edges, edge => edge.SourceSymbolId == put &&
             edge.TargetSymbolId == DeclId("M:N.IIntStore.N#IStore{System#Int32}#Put(System.Int32)") &&
-            edge.TypeArgumentsJson == """["int"]""");
+            edge.TypeArgumentsJson == """[["int"]]""");
         Assert.DoesNotContain(edges, edge => edge.SourceSymbolId == extraction.ResolveId("global::N.IDefaultOnly.Default"));
         Assert.DoesNotContain(edges, edge => edge.SourceSymbolId == extraction.ResolveId("global::N.IStaticOnly.Make"));
         Assert.DoesNotContain(edges, edge => edge.TargetSymbolId == DeclId("M:N.IReabstract.N#IGreeter#Greet"));

@@ -78,9 +78,7 @@ public static class EdgeMerge
         private readonly List<EdgeSiteEvidence> _evidence = [];
         private EdgeRecord? _unlocated;
         private string? _typeArguments;
-        private bool _typeArgumentsNormalized;
         private string? _constraints;
-        private bool _constraintsNormalized;
 
         public BatchEdgeBuilder(EdgeRecord first)
         {
@@ -92,8 +90,8 @@ public static class EdgeMerge
 
         public void Add(EdgeRecord edge)
         {
-            _typeArguments = MergePayload(_typeArguments, edge.TypeArgumentsJson, ref _typeArgumentsNormalized);
-            _constraints = MergePayload(_constraints, edge.ReceiverTypeConstraintsJson, ref _constraintsNormalized);
+            _typeArguments = MergeTypeArguments(_typeArguments, edge.TypeArgumentsJson);
+            _constraints = CanonicalSetJson.Merge(_constraints, edge.ReceiverTypeConstraintsJson);
             AddEvidence(edge);
         }
 
@@ -117,15 +115,22 @@ public static class EdgeMerge
                 _evidence.RemoveRange(count, _evidence.Count - count);
             }
 
+            var typeArguments = _evidence.Count > 0
+                ? MergeTypeArgumentsMany(_evidence.Select(static evidence => evidence.TypeArgumentsJson))
+                : _typeArguments;
+            var constraints = _evidence.Count > 0
+                ? CanonicalSetJson.MergeMany(_evidence.Select(static evidence => evidence.ReceiverTypeConstraintsJson))
+                : _constraints;
+
             if (_unlocated != null && (_evidence.Count == 0 ||
                 ProvenanceRank(_unlocated.Provenance) > ProvenanceRank(_evidence[0].Provenance)))
-                return _unlocated.WithSites([], _typeArguments, _constraints, _evidence, null);
+                return _unlocated.WithSites([], typeArguments, constraints, _evidence, null);
 
             var winner = _evidence[0];
             var sites = _evidence.Count == 1
                 ? [winner.Site]
                 : _evidence.Where(e => e.Provenance == winner.Provenance).Select(e => e.Site).ToArray();
-            return _first.WithSites(sites, _typeArguments, _constraints, _evidence, winner);
+            return _first.WithSites(sites, typeArguments, constraints, _evidence, winner);
         }
 
         private void AddEvidence(EdgeRecord edge)
@@ -154,15 +159,16 @@ public static class EdgeMerge
 
         private void AddSite(EdgeRecord edge, EdgeSite site, bool primary) =>
             _evidence.Add(new EdgeSiteEvidence(site, edge.Provenance ?? "", edge.ExtractorVersion ?? "", edge.IsCrossGenerated,
-                primary ? edge.CatchFilterJson : null, primary ? edge.RegistrationJson : null));
+                primary ? edge.CatchFilterJson : null, primary ? edge.RegistrationJson : null,
+                primary ? edge.TypeArgumentsJson : null, primary ? edge.ReceiverTypeConstraintsJson : null));
 
         private static EdgeSiteEvidence MergeSitePayload(EdgeSiteEvidence left, EdgeSiteEvidence right) =>
             left with
             {
                 CatchFilterJson = Coalesce(left.CatchFilterJson, right.CatchFilterJson),
                 RegistrationJson = RegistrationFacts.Merge(left.RegistrationJson, right.RegistrationJson),
-                TypeArgumentsJson = Coalesce(left.TypeArgumentsJson, right.TypeArgumentsJson),
-                ReceiverTypeConstraintsJson = Coalesce(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson)
+                TypeArgumentsJson = MergeTypeArguments(left.TypeArgumentsJson, right.TypeArgumentsJson),
+                ReceiverTypeConstraintsJson = CanonicalSetJson.Merge(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson)
             };
 
         private static string? Coalesce(string? left, string? right)
@@ -171,39 +177,24 @@ public static class EdgeMerge
             if (right == null) return left;
             return string.CompareOrdinal(left, right) <= 0 ? left : right;
         }
-
-        private static string? MergePayload(string? left, string? right, ref bool leftNormalized)
-        {
-            if (left == null && right == null)
-            {
-                leftNormalized = true;
-                return null;
-            }
-
-            if (right == null && leftNormalized)
-                return left;
-
-            leftNormalized = true;
-            return MergeTypeArguments(left, right);
-        }
     }
 
-    public static string? MergeTypeArguments(string? leftJson, string? rightJson)
-    {
-        var variants = DeserializeTypeArguments(leftJson);
-        foreach (var variant in DeserializeTypeArguments(rightJson).Where(variant => !variants.Any(existing => existing.SequenceEqual(variant, StringComparer.Ordinal))))
-            variants.Add(variant);
+    public static string? MergeTypeArguments(string? leftJson, string? rightJson) =>
+        MergeTypeArgumentsMany([leftJson, rightJson]);
 
-        return variants.Count == 0 ? null : SerializeTypeArguments(variants);
-    }
-
-    // Receiver-type-constraint JSON uses the same canonical List<List<string>>
-    // encoding as type-argument JSON, so the union algorithm is identical. This
-    // lives in Storage (not Workspace's ReceiverTypeConstraints) so EdgeOperationsStore
-    // can union-merge without a dependency on Microsoft.CodeAnalysis.
-    public static string? MergeReceiverTypeConstraints(string? leftJson, string? rightJson)
+    public static string? MergeTypeArgumentsMany(IEnumerable<string?> jsons)
     {
-        return MergeTypeArguments(leftJson, rightJson);
+        var variants = new List<List<string>>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var variant in jsons.SelectMany(DeserializeTypeArguments))
+            if (seen.Add(TupleKey(variant)))
+                variants.Add(variant);
+
+        if (variants.Count == 0)
+            return null;
+
+        variants.Sort(CompareTuples);
+        return JsonSerializer.Serialize(variants);
     }
 
     public static List<List<string>> DeserializeTypeArguments(string? json)
@@ -215,35 +206,31 @@ public static class EdgeMerge
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-
             if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
                 return [];
 
-            if (root[0].ValueKind == JsonValueKind.Array)
+            var elements = root.EnumerateArray().ToList();
+            if (elements.All(static element => element.ValueKind == JsonValueKind.String))
             {
-                var result = new List<List<string>>();
-                foreach (var element in root.EnumerateArray())
-                {
-                    if (element.ValueKind != JsonValueKind.Array)
-                        continue;
-                    var variant = CanonicalSetJson.Normalize(element.EnumerateArray()
-                        .Select(static e => e.GetString())
-                        .Where(static s => s != null && !string.IsNullOrWhiteSpace(s))
-                        .Cast<string>());
-                    if (variant.Count > 0)
-                        result.Add(variant);
-                }
-
-                return result;
+                var tuple = ReadTuple(elements);
+                return tuple == null ? [] : [tuple];
             }
 
+            if (!elements.All(static element => element.ValueKind == JsonValueKind.Array))
+                return [];
+
+            var result = new List<List<string>>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var element in elements)
             {
-                var variant = CanonicalSetJson.Normalize(root.EnumerateArray()
-                    .Select(static e => e.GetString())
-                    .Where(static s => s != null && !string.IsNullOrWhiteSpace(s))
-                    .Cast<string>());
-                return variant.Count == 0 ? [] : [variant];
+                var tuple = ReadTuple(element.EnumerateArray().ToList());
+                if (tuple == null || !seen.Add(TupleKey(tuple)))
+                    continue;
+                result.Add(tuple);
             }
+
+            result.Sort(CompareTuples);
+            return result;
         }
         catch (JsonException)
         {
@@ -251,9 +238,56 @@ public static class EdgeMerge
         }
     }
 
+    private static List<string>? ReadTuple(List<JsonElement> elements)
+    {
+        if (elements.Count == 0)
+            return null;
+
+        var tuple = new List<string>(elements.Count);
+        foreach (var element in elements)
+        {
+            if (element.ValueKind != JsonValueKind.String)
+                return null;
+            var value = element.GetString();
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+            tuple.Add(value);
+        }
+
+        return tuple;
+    }
+
+    private static string TupleKey(IEnumerable<string> tuple) =>
+        string.Concat(tuple.Select(static part => $"{part.Length}:{part}"));
+
+    private static int CompareTuples(List<string> left, List<string> right)
+    {
+        var shared = Math.Min(left.Count, right.Count);
+        for (var index = 0; index < shared; index++)
+        {
+            var comparison = StringComparer.Ordinal.Compare(left[index], right[index]);
+            if (comparison != 0)
+                return comparison;
+        }
+
+        return left.Count.CompareTo(right.Count);
+    }
+
     public static string SerializeTypeArguments(IEnumerable<IEnumerable<string>> variants)
     {
-        return CanonicalSetJson.Serialize(variants);
+        var canonical = new List<List<string>>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var variant in variants)
+        {
+            var list = variant.ToList();
+            if (list.Count == 0 || list.Any(static part => string.IsNullOrWhiteSpace(part)))
+                continue;
+            if (seen.Add(TupleKey(list)))
+                canonical.Add(list);
+        }
+
+        canonical.Sort(CompareTuples);
+        return JsonSerializer.Serialize(canonical);
     }
 
     public static int ProvenanceRank(string? provenance)

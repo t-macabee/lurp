@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis;
-using System.Text.Json;
 
 namespace Lurp.Workspace;
 
@@ -25,34 +24,15 @@ internal static class ReceiverTypeConstraints
                     constraintIds.Add(constraintId);
                 }
 
-                return Serialize([constraintIds]);
+                return CanonicalSetJson.Serialize([constraintIds]);
             default:
                 var receiverTypeId = context.MakeSymbolId(receiverType);
-                return receiverTypeId == null ? null : Serialize([[receiverTypeId]]);
+                return receiverTypeId == null ? null : CanonicalSetJson.Serialize([[receiverTypeId]]);
         }
     }
 
     internal static List<List<string>> Deserialize(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json))
-            return [];
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<List<string>>>(json)?
-                .Where(static alternative => alternative is { Count: > 0 } &&
-                    alternative.All(static id => !string.IsNullOrWhiteSpace(id)))
-                .Select(CanonicalSetJson.Normalize)
-                .ToList() ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
-
-    private static string Serialize(IEnumerable<IEnumerable<string>> alternatives)
-    {
-        return EdgeMerge.SerializeTypeArguments(alternatives);
+        return CanonicalSetJson.Deserialize(json);
     }
 }

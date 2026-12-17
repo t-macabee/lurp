@@ -38,6 +38,6 @@ internal sealed class VirtualOverrideExtractor(PolymorphismExtractionContext con
             return;
 
         context.RecordFilteredExternal(ancestor, context.DeclaringSyntaxOrContainingType(overrideMember));
-        edges.Add(context.MakeMayDispatchEdge(ancestorId, overrideId, overrideMember, Provenance.CompilerProved));
+        edges.Add(context.MakeMayDispatchEdge(ancestorId, overrideId, context.Resolve(overrideMember), Provenance.CompilerProved));
     }
 }

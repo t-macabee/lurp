@@ -542,6 +542,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
 
     private static void AssertPlans(SqliteConnection connection)
     {
+        _ = new EdgeOperationsStore(connection);
         var plan = QueryPlanFixture.Explain(connection, EdgeOperationsStore.ScopedEvidenceSql,
             new Dictionary<string, object>
             {

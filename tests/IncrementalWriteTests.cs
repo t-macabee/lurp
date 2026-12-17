@@ -738,6 +738,7 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
                 GitRoot = TestDir,
                 SolutionPath = SolutionPath,
                 CreatedAtUtc = DateTime.UtcNow,
+                DatabaseSchemaVersion = MigrationRunner.LatestVersion,
                 Documents = docs
             });
         }
@@ -2209,6 +2210,85 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
         }
         using (var statsConnection = TestDatabase.Open(largePath))
             AssertIndexedPlans(statsConnection);
+    }
+
+    [Fact]
+    public void RetiredPayload()
+    {
+        const string source = "src";
+        const string target = "tgt";
+        const string kind = "MayDispatchTo";
+        foreach (var retireFirst in new[] { true, false })
+        {
+            var path = Path.Combine(TestDir, $"retired-payload-{retireFirst}.db");
+            var scopeDoc = retireFirst ? "a.cs" : "b.cs";
+            var survivorDoc = retireFirst ? "b.cs" : "a.cs";
+            var survivorLine = retireFirst ? 5 : 2;
+            var survivorTuple = retireFirst ? "TB" : "TA";
+            var survivorConstraint = retireFirst ? "R2" : "R1";
+            var run = RunSyntheticSnapshot(
+                ["a.cs", "b.cs", "x.cs"],
+                [source, target],
+                [source, target],
+                "x.cs",
+                [scopeDoc],
+                [],
+                seedOld: store =>
+                {
+                    store.SaveEdges("s1",
+                    [
+                        SyntheticSiteEdge(source, target, kind, Provenance.CompilerProved, "a.cs", 2, "old-1",
+                            typeArgumentsJson: "[[\"TA\"]]", receiverTypeConstraintsJson: "[[\"R1\"]]"),
+                        SyntheticSiteEdge(source, target, kind, Provenance.CompilerProved, "b.cs", 5, "old-2",
+                            typeArgumentsJson: "[[\"TB\"]]", receiverTypeConstraintsJson: "[[\"R2\"]]")
+                    ]);
+                    var old = Assert.Single(store.GetEdges("s1"));
+                    Assert.Equal("""[["TA"],["TB"]]""", old.TypeArgumentsJson);
+                    Assert.Equal("""[["R1"],["R2"]]""", old.ReceiverTypeConstraintsJson);
+                },
+                dbPath: path);
+            Assert.Contains(run.Events, e => e.Table == "edges" && e.Snapshot == "s2");
+            using var store = OpenStore(path);
+            var edge = Assert.Single(store.GetEdges("s2"));
+            Assert.Equal($$"""[["{{survivorTuple}}"]]""", edge.TypeArgumentsJson);
+            Assert.Equal($$"""[["{{survivorConstraint}}"]]""", edge.ReceiverTypeConstraintsJson);
+            Assert.Equal(survivorDoc, edge.SourceDocumentPath);
+            Assert.Equal(survivorLine, edge.SourceStartLine);
+            var connection2 = WriteObserver.GetStoreConnection(store);
+            using var sitesCmd = connection2.CreateCommand();
+            sitesCmd.CommandText = """
+                SELECT es.document_path, es.start_line, es.provenance, es.extractor_version, es.type_arguments_json, es.receiver_type_constraints_json
+                FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id
+                WHERE e.snapshot_id = 's2';
+                """;
+            using var sitesReader = sitesCmd.ExecuteReader();
+            Assert.True(sitesReader.Read());
+            Assert.Equal(survivorDoc, sitesReader.GetString(0));
+            Assert.Equal(survivorLine, sitesReader.GetInt32(1));
+            Assert.Equal(Provenance.CompilerProved, sitesReader.GetString(2));
+            Assert.Equal(retireFirst ? "old-2" : "old-1", sitesReader.GetString(3));
+            Assert.Equal($$"""[["{{survivorTuple}}"]]""", sitesReader.GetString(4));
+            Assert.Equal($$"""[["{{survivorConstraint}}"]]""", sitesReader.GetString(5));
+            Assert.False(sitesReader.Read());
+            var oldEdge = Assert.Single(store.GetEdges("s1"));
+            Assert.Equal("""[["TA"],["TB"]]""", oldEdge.TypeArgumentsJson);
+            Assert.Equal("""[["R1"],["R2"]]""", oldEdge.ReceiverTypeConstraintsJson);
+            using var oldSites = connection2.CreateCommand();
+            oldSites.CommandText = """
+                SELECT es.document_path, es.start_line, es.type_arguments_json, es.receiver_type_constraints_json
+                FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id
+                WHERE e.snapshot_id = 's1' ORDER BY es.document_path, es.start_line;
+                """;
+            using var oldReader = oldSites.ExecuteReader();
+            var sites = new List<(string, int, string?, string?)>();
+            while (oldReader.Read())
+                sites.Add((oldReader.GetString(0), oldReader.GetInt32(1),
+                    oldReader.IsDBNull(2) ? null : oldReader.GetString(2),
+                    oldReader.IsDBNull(3) ? null : oldReader.GetString(3)));
+            Assert.Equal(
+                [("a.cs", 2, """[["TA"]]""", """[["R1"]]"""), ("b.cs", 5, """[["TB"]]""", """[["R2"]]""")],
+                sites);
+        }
     }
 
 }
