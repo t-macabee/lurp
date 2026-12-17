@@ -38,6 +38,29 @@ public sealed class QueryAnchorTests : QueryFixture
             WHERE dv.is_generated = 1 AND doc.relative_path = 'src/Q/Gen.g.cs';
             """));
 
+        var igoGo = SymbolIdOf(snapshotId, "M:Q.IGo.Go");
+        var baseGo = SymbolIdOf(snapshotId, "M:Q.Base.Go");
+        var derivedGo = SymbolIdOf(snapshotId, "M:Q.Derived.Go");
+        var viaBaseRun = SymbolIdOf(snapshotId, "M:Q.ViaBase.Run(Q.Base)");
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@src", igoGo), ("@dst", anchorId)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@src", baseGo), ("@dst", anchorId)));
+        Assert.Equal(2L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@a", anchorId)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", viaBaseRun), ("@dst", baseGo)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Overrides';",
+            ("@s", snapshotId), ("@src", anchorId), ("@dst", baseGo)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@src", anchorId), ("@dst", derivedGo)));
+
         var expected = FacetOracle(snapshotId, anchorId, includeGenerated: false);
 
         using var document = await QueryJsonAsync($"--symbol={anchorId}");
@@ -49,10 +72,12 @@ public sealed class QueryAnchorTests : QueryFixture
         foreach (var (key, oracle) in expected)
             AssertFacetEquals(oracle, facets[key]);
 
-        AssertFacetEquals(new Oracle(5, 5, 6), facets[("incoming", "Calls")]);
+        AssertFacetEquals(new Oracle(6, 6, 7), facets[("incoming", "Calls")]);
         AssertFacetEquals(new Oracle(1, 1, 1), facets[("incoming", "Overrides")]);
-        AssertFacetEquals(new Oracle(1, 1, 1), facets[("incoming", "MayDispatchTo")]);
+        AssertFacetEquals(new Oracle(2, 2, 1), facets[("incoming", "MayDispatchTo")]);
         AssertFacetEquals(new Oracle(1, 1, 1), facets[("outgoing", "Reads")]);
+        AssertFacetEquals(new Oracle(2, 1, 1), facets[("outgoing", "Overrides")]);
+        AssertFacetEquals(new Oracle(1, 1, 1), facets[("outgoing", "MayDispatchTo")]);
         Assert.DoesNotContain(facets.Keys, key => key.Direction == "outgoing" && key.Relation == "Calls");
 
         var scan = root.GetProperty("scan");
@@ -65,6 +90,143 @@ public sealed class QueryAnchorTests : QueryFixture
         Assert.Equal("Method", anchor.GetProperty("kind").GetString());
         Assert.Equal("Q", anchor.GetProperty("project").GetString());
         Assert.Equal("src/Q/Anchor.cs", Assert.Single(anchor.GetProperty("spans").EnumerateArray()).GetProperty("document").GetString());
+    }
+
+    [Fact]
+    public async Task FrameworkBridgeIncoming()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["Framework.cs"] = string.Join('\n',
+                "namespace Q;",
+                "",
+                "public class Sender { public void Send() { } }",
+                "public class Request { }",
+                "public class Handler { public void Handle() { } }",
+                "public class Client { public void Call() { } }",
+                "public class Route { }",
+                "public class Endpoint { public void Run() { } }",
+                "")
+        });
+        var sender = SymbolIdOf(snapshotId, "M:Q.Sender.Send");
+        var request = SymbolIdOf(snapshotId, "T:Q.Request");
+        var handler = SymbolIdOf(snapshotId, "M:Q.Handler.Handle");
+        var client = SymbolIdOf(snapshotId, "M:Q.Client.Call");
+        var route = SymbolIdOf(snapshotId, "T:Q.Route");
+        var endpoint = SymbolIdOf(snapshotId, "M:Q.Endpoint.Run");
+        var assembly = AssemblyOf(handler);
+        SeedCalls(snapshotId, [(sender, request)], assembly, "Calls");
+        SeedCalls(snapshotId, [(request, handler)], assembly, "Handles");
+        SeedCalls(snapshotId, [(client, route)], assembly, "Calls");
+        SeedCalls(snapshotId, [(route, endpoint)], assembly, "RoutesTo");
+
+        foreach (var (source, target, kind) in new[]
+                 {
+                     (sender, request, "Calls"),
+                     (request, handler, "Handles"),
+                     (client, route, "Calls"),
+                     (route, endpoint, "RoutesTo")
+                 })
+        {
+            Assert.Equal(1L, Sql<long>(
+                "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = @kind;",
+                ("@s", snapshotId), ("@src", source), ("@dst", target), ("@kind", kind)));
+        }
+
+        Assert.Equal(2L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls';", ("@s", snapshotId)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Handles';", ("@s", snapshotId)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'RoutesTo';", ("@s", snapshotId)));
+
+        foreach (var (anchorId, bridgeKind) in new[] { (handler, "Handles"), (endpoint, "RoutesTo") })
+        {
+            var expected = FacetOracle(snapshotId, anchorId, includeGenerated: false);
+            Assert.Equal(new Oracle(1, 1, 1), expected[("incoming", "Calls")]);
+            Assert.Equal(new Oracle(1, 1, 1), expected[("incoming", bridgeKind)]);
+            Assert.Equal(2, expected.Count);
+
+            using var document = await QueryJsonAsync($"--symbol={anchorId}");
+            var root = document.RootElement;
+            var facets = FacetsOf(root);
+            Assert.Equal(expected.Keys.OrderBy(static key => key).ToList(), facets.Keys.OrderBy(static key => key).ToList());
+            foreach (var (key, oracle) in expected)
+                AssertFacetEquals(oracle, facets[key]);
+            AssertFacetEquals(new Oracle(1, 1, 1), facets[("incoming", "Calls")]);
+            AssertFacetEquals(new Oracle(1, 1, 1), facets[("incoming", bridgeKind)]);
+            var scan = root.GetProperty("scan");
+            Assert.Equal(JsonValueKind.Null, scan.GetProperty("stop_reason").ValueKind);
+            Assert.Equal(0, scan.GetProperty("pending_edges").GetInt64());
+        }
+    }
+
+    [Fact]
+    public async Task MultiSeedCallsBeforeBridge()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["MultiSeed.cs"] = string.Join('\n',
+                "namespace Q;",
+                "",
+                "public class Sender { public void Send() { } }",
+                "public class Request { }",
+                "public class T",
+                "{",
+                "    public void A_First() { }",
+                "    public void B_Second() { }",
+                "}",
+                "")
+        });
+        var typeId = SymbolIdOf(snapshotId, "T:Q.T");
+        var aFirst = SymbolIdOf(snapshotId, "M:Q.T.A_First");
+        var bSecond = SymbolIdOf(snapshotId, "M:Q.T.B_Second");
+        var request = SymbolIdOf(snapshotId, "T:Q.Request");
+        var sender = SymbolIdOf(snapshotId, "M:Q.Sender.Send");
+        var assembly = AssemblyOf(typeId);
+
+        Assert.Equal(2L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @t AND kind = 'Declares' AND target_symbol_id IN (@a, @b);",
+            ("@s", snapshotId), ("@t", typeId), ("@a", aFirst), ("@b", bSecond)));
+        Assert.Equal(0L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind IN ('Calls','Handles','RoutesTo','MayDispatchTo');",
+            ("@s", snapshotId)));
+
+        SeedCalls(snapshotId, [(request, aFirst), (sender, request)], assembly, "Calls");
+        SeedCalls(snapshotId, [(request, bSecond)], assembly, "Handles");
+
+        foreach (var (source, target, kind) in new[]
+                 {
+                     (request, aFirst, "Calls"),
+                     (sender, request, "Calls"),
+                     (request, bSecond, "Handles")
+                 })
+        {
+            Assert.Equal(1L, Sql<long>(
+                "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = @kind;",
+                ("@s", snapshotId), ("@src", source), ("@dst", target), ("@kind", kind)));
+        }
+        Assert.Equal(2L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls';", ("@s", snapshotId)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Handles';", ("@s", snapshotId)));
+
+        var expected = FacetOracle(snapshotId, typeId, includeGenerated: false);
+        Assert.Equal(new Oracle(2, 2, 2), expected[("incoming", "Calls")]);
+        Assert.Equal(new Oracle(1, 1, 1), expected[("incoming", "Handles")]);
+        Assert.Equal(2, expected.Count);
+
+        using var document = await QueryJsonAsync($"--symbol={typeId}");
+        var root = document.RootElement;
+        var facets = FacetsOf(root);
+        Assert.Equal(expected.Keys.OrderBy(static key => key).ToList(), facets.Keys.OrderBy(static key => key).ToList());
+        foreach (var (key, oracle) in expected)
+            AssertFacetEquals(oracle, facets[key]);
+        AssertFacetEquals(new Oracle(2, 2, 2), facets[("incoming", "Calls")]);
+        AssertFacetEquals(new Oracle(1, 1, 1), facets[("incoming", "Handles")]);
+        var scan = root.GetProperty("scan");
+        Assert.Equal(JsonValueKind.Null, scan.GetProperty("stop_reason").ValueKind);
+        Assert.Equal(0, scan.GetProperty("pending_edges").GetInt64());
     }
 
     [Fact]
@@ -194,14 +356,14 @@ public sealed class QueryAnchorTests : QueryFixture
         {
             var facets = FacetsOf(off.RootElement);
             AssertFacetEquals(hidden[("incoming", "Calls")], facets[("incoming", "Calls")]);
-            AssertFacetEquals(new Oracle(5, 5, 6), facets[("incoming", "Calls")]);
+            AssertFacetEquals(new Oracle(6, 6, 7), facets[("incoming", "Calls")]);
         }
 
         using (var on = await QueryJsonAsync($"--symbol={anchorId}", "--include-generated"))
         {
             var facets = FacetsOf(on.RootElement);
             AssertFacetEquals(shown[("incoming", "Calls")], facets[("incoming", "Calls")]);
-            AssertFacetEquals(new Oracle(6, 6, 7), facets[("incoming", "Calls")]);
+            AssertFacetEquals(new Oracle(7, 7, 8), facets[("incoming", "Calls")]);
         }
     }
 
@@ -273,6 +435,38 @@ public sealed class QueryAnchorTests : QueryFixture
     }
 
     [Fact]
+    public async Task SeedsExceedNodeCap()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["Big.cs"] = "namespace Q;\npublic class Big\n{\n}\n"
+        });
+        var typeId = SymbolIdOf(snapshotId, "T:Q.Big");
+        var assembly = AssemblyOf(typeId);
+        var members = Enumerable.Range(0, 10_005)
+            .Select(index => SyntheticId("Members", index, assembly))
+            .ToList();
+        Assert.Equal(0L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Declares';",
+            ("@s", snapshotId)));
+        SeedCalls(snapshotId, members.Select(member => (typeId, member)).ToList(), assembly, "Declares");
+        Assert.Equal(10_005L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @t AND kind = 'Declares';",
+            ("@s", snapshotId), ("@t", typeId)));
+        Assert.Equal(0L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls';",
+            ("@s", snapshotId)));
+
+        using var document = await QueryJsonAsync($"--symbol={typeId}");
+        var root = document.RootElement;
+        var scan = root.GetProperty("scan");
+        Assert.Equal("node_cap", scan.GetProperty("stop_reason").GetString());
+        Assert.Equal(0, scan.GetProperty("examined_edges").GetInt64());
+        Assert.Equal(0, scan.GetProperty("pending_edges").GetInt64());
+        Assert.Equal(20_012, scan.GetProperty("nodes").GetInt32());
+    }
+
+    [Fact]
     public async Task NodeCap()
     {
         var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
@@ -313,11 +507,11 @@ public sealed class QueryAnchorTests : QueryFixture
         var cappedScan = cappedRoot.GetProperty("scan");
         Assert.Equal("node_cap", cappedScan.GetProperty("stop_reason").GetString());
         Assert.Equal(10_001, cappedScan.GetProperty("pending_edges").GetInt64());
-        Assert.True(cappedScan.GetProperty("nodes").GetInt32() > 10_000);
+        Assert.Equal(10_001, cappedScan.GetProperty("nodes").GetInt32());
         var facet = FacetsOf(cappedRoot)[("incoming", "Calls")];
         Assert.False(facet.GetProperty("exact").GetBoolean());
         Assert.False(facet.GetProperty("sites_exact").GetBoolean());
-        Assert.InRange(facet.GetProperty("symbols").GetInt32(), 10_000, 10_001);
+        Assert.Equal(9_999, facet.GetProperty("symbols").GetInt32());
     }
 
     [Fact]

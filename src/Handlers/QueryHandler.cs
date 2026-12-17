@@ -8,6 +8,26 @@ internal static class QueryHandler
 {
     public static void Run(string[] args, IOutputSink output)
     {
+        var (request, outputMode) = Parse(args);
+
+        HandlerBootstrap.WithStore(args, HandlerBootstrap.GetArgValue(args, "--snapshot="), (store, snapshotId) =>
+        {
+            Execute(args, request, outputMode, store, snapshotId, output);
+        }, output);
+    }
+
+    internal static void Run(string[] args, SqliteIndexStore store, IOutputSink output)
+    {
+        var (request, outputMode) = Parse(args);
+
+        HandlerBootstrap.WithStore(store, HandlerBootstrap.GetArgValue(args, "--snapshot="), (store, snapshotId) =>
+        {
+            Execute(args, request, outputMode, store, snapshotId, output);
+        }, output);
+    }
+
+    private static (QueryRequest Request, OutputMode OutputMode) Parse(string[] args)
+    {
         var (request, parseError) = QueryRequest.Parse(
             HandlerBootstrap.GetArgValue(args, "--symbol="),
             HandlerBootstrap.NormalizeDocumentPath(HandlerBootstrap.GetArgValue(args, "--file=")),
@@ -16,28 +36,29 @@ internal static class QueryHandler
         if (parseError != null)
             HandlerBootstrap.Fail(parseError.FormatCli());
 
-        var outputMode = HandlerBootstrap.ParseOutputMode(args);
+        return (request!, HandlerBootstrap.ParseOutputMode(args));
+    }
 
-        HandlerBootstrap.WithStore(args, HandlerBootstrap.GetArgValue(args, "--snapshot="), (store, snapshotId) =>
-        {
-            var (binding, bindError) = request!.Bind(store, snapshotId);
-            if (bindError != null)
-                HandlerBootstrap.Fail(bindError.FormatCli());
+    private static void Execute(string[] args, QueryRequest request, OutputMode outputMode,
+        SqliteIndexStore store, string snapshotId, IOutputSink output)
+    {
+        var (binding, bindError) = request.Bind(store, snapshotId);
+        if (bindError != null)
+            HandlerBootstrap.Fail(bindError.FormatCli());
 
-            var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated);
-            var anchor = engine.DescribeAnchor(binding!.ResolvedSymbolId, CancellationToken.None);
-            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
-            var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
+        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated);
+        var anchor = engine.DescribeAnchor(binding!.ResolvedSymbolId, CancellationToken.None);
+        var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
+        var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
 
-            var response = new QueryResponse(snapshotId, FreshnessJson.Cheap(freshness), null, anchor, facets.Facets, facets.Scan);
+        var response = new QueryResponse(snapshotId, FreshnessJson.Cheap(freshness), null, anchor, facets.Facets, facets.Scan);
 
-            CliOutputWriter.Write(outputMode, output,
-                () => WriteSummary(response, output),
-                () => response,
-                () => BuildJsonlMeta(response),
-                CliOutputWriter.JsonlItemTypes["query"],
-                Array.Empty<object>());
-        }, output);
+        CliOutputWriter.Write(outputMode, output,
+            () => WriteSummary(response, output),
+            () => response,
+            () => BuildJsonlMeta(response),
+            CliOutputWriter.JsonlItemTypes["query"],
+            Array.Empty<object>());
     }
 
     private static void WriteSummary(QueryResponse response, IOutputSink output)

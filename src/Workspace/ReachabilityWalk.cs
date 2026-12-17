@@ -124,6 +124,7 @@ internal sealed class ReachabilityWalk
     private readonly Dictionary<State, long> _pathCounts = [];
     private readonly Dictionary<string, int> _coverage = new(StringComparer.Ordinal);
     private readonly HashSet<string> _seedIds = new(StringComparer.Ordinal);
+    private readonly HashSet<State> _queuedStates = [];
     private List<State> _lastLevel = [];
     private bool _initialized;
     private bool _exhausted;
@@ -311,6 +312,7 @@ internal sealed class ReachabilityWalk
             _depthByState[state] = 0;
             _pathCounts[state] = 1;
             _coverage[seedId] = 0;
+            _queuedStates.Add(state);
             _lastLevel.Add(state);
         }
     }
@@ -547,6 +549,8 @@ internal sealed class ReachabilityWalk
                     else if (Compare(witness, _witnesses[state]) < 0)
                         _witnesses[state] = witness;
                 }
+                if (continues && _queuedStates.Add(state))
+                    next.Add(state);
                 continue;
             }
 
@@ -555,7 +559,10 @@ internal sealed class ReachabilityWalk
             _pathCounts[state] = _pathCounts[parent];
             _coverage.TryAdd(neighborId, targetDepth);
             if (continues)
+            {
+                _queuedStates.Add(state);
                 next.Add(state);
+            }
         }
     }
 

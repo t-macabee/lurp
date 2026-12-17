@@ -67,7 +67,7 @@ internal sealed class GraphQueryEngine
             anchorId,
             info.FullyQualifiedName,
             info.Kind.ToString(),
-            ProjectOf(anchorId),
+            MetadataReferenceIdentity.SimpleName(info.SymbolId.AssemblyIdentity),
             SymbolMetadata.GetString(metadata, SymbolMetadataKeys.Signature),
             spans,
             spans.Sum(static span => span.end_line - span.start_line + 1));
@@ -147,10 +147,13 @@ internal sealed class GraphQueryEngine
             Continue: (parent, edge, _) => BridgeKinds.Contains(edge.Kind) || (!upstream && seedIds.Contains(parent.SymbolId)),
             Observe: (parent, edge, result) =>
             {
+                if (!nodes.Contains(result.SymbolId) && nodes.Count >= MaxNodes)
+                {
+                    nodeCapReached = true;
+                    return;
+                }
                 events.Add((parent, edge, result));
                 nodes.Add(result.SymbolId);
-                if (nodes.Count > MaxNodes)
-                    nodeCapReached = true;
             },
             KindsFor: upstream ? null : state => seedIds.Contains(state.SymbolId) ? null : BridgeKinds,
             StopRequested: () => nodeCapReached);
@@ -167,9 +170,20 @@ internal sealed class GraphQueryEngine
         long examined = 0;
         long pending = 0;
         string? stopReason = null;
-        while (walk.LastLevel.Count > 0)
+        if (nodes.Count > MaxNodes)
+        {
+            stopReason = QueryStopReasons.NodeCap;
+            pending = 0;
+        }
+        while (stopReason == null && walk.LastLevel.Count > 0)
         {
             token.ThrowIfCancellationRequested();
+            if (nodes.Count > MaxNodes)
+            {
+                stopReason = QueryStopReasons.NodeCap;
+                pending = 0;
+                break;
+            }
             var owners = walk.LastLevel.Select(static state => state.SymbolId).Distinct(StringComparer.Ordinal).ToList();
             var levelKinds = !upstream && walk.CompletedDepth > 0 ? BridgeKinds : _relations;
             var count = upstream
@@ -204,9 +218,16 @@ internal sealed class GraphQueryEngine
         HashSet<string> seedIds)
     {
         var rows = new Dictionary<(string Relation, string Far, string Source, string Target), Row>();
+        var bridgeReached = new HashSet<ReachabilityWalk.State>();
+        foreach (var (_, edge, result) in events)
+        {
+            if (BridgeKinds.Contains(edge.Kind))
+                bridgeReached.Add(result);
+        }
+
         foreach (var (parent, edge, _) in events)
         {
-            if (!_relations.Contains(edge.Kind) || !(seedIds.Contains(parent.SymbolId) || parent.IsDispatchSource) ||
+            if (!_relations.Contains(edge.Kind) || !(seedIds.Contains(parent.SymbolId) || bridgeReached.Contains(parent)) ||
                 seedIds.Contains(edge.SourceSymbolId))
                 continue;
             rows.TryAdd((edge.Kind, edge.SourceSymbolId, edge.SourceSymbolId, edge.TargetSymbolId),
@@ -284,13 +305,4 @@ internal sealed class GraphQueryEngine
         .ThenBy(static row => row.Relationship.SourceSymbolId, StringComparer.Ordinal)
         .ThenBy(static row => row.Relationship.TargetSymbolId, StringComparer.Ordinal)
         .ToList();
-
-    internal static string? ProjectOf(string symbolId)
-    {
-        if (!SymbolId.TryParse(symbolId, out var parsed))
-            return null;
-        var identity = parsed.AssemblyIdentity;
-        var comma = identity.IndexOf(',', StringComparison.Ordinal);
-        return (comma < 0 ? identity : identity[..comma]).Trim();
-    }
 }

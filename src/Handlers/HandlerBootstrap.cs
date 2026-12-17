@@ -408,21 +408,27 @@ internal static class HandlerBootstrap
     {
         var outputDir = ResolveOutputDir(args, output, Environment.GetEnvironmentVariable);
         var dbPath = ResolveDbPath(outputDir);
-        var store = OpenStore(dbPath);
+        var store = OpenReadStoreUnchecked(dbPath);
         try
         {
-            var stalePin = UsesLatestSnapshot(snapshotArg)
-                ? store.GetStalePinnedSnapshotId()
-                : null;
-            var snapshotId = ResolveSnapshotId(store, snapshotArg);
-            if (stalePin != null)
-                output.WriteErrorLine(HandlerBootstrap.StalePinWarning(stalePin, snapshotId));
-            body(store, snapshotId);
+            WithStore(store, snapshotArg, body, output);
         }
         finally
         {
             store.Close();
         }
+    }
+
+    internal static void WithStore(SqliteIndexStore store, string? snapshotArg, Action<SqliteIndexStore, string> body, IOutputSink output)
+    {
+        RequireCurrentSchemaVersion(store);
+        var stalePin = UsesLatestSnapshot(snapshotArg)
+            ? store.GetStalePinnedSnapshotId()
+            : null;
+        var snapshotId = ResolveSnapshotId(store, snapshotArg);
+        if (stalePin != null)
+            output.WriteErrorLine(HandlerBootstrap.StalePinWarning(stalePin, snapshotId));
+        body(store, snapshotId);
     }
 
     /// <summary>

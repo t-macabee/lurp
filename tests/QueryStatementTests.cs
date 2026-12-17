@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -10,8 +9,6 @@ namespace Lurp.Tests;
 
 public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
 {
-    private const BindingFlags InstanceMembers = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
     private static Dictionary<string, string> Fixture(int count, bool separateFiles, bool reversed)
     {
         var callers = Enumerable.Range(0, count).ToList();
@@ -186,25 +183,17 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         using var trace = new StatementTrace(WriteObserver.GetStoreConnection(store));
         trace.Start();
 
-        HandlerBootstrap.RequireCurrentSchemaVersion(store);
-        _ = store.GetStalePinnedSnapshotId();
-        var resolvedSnapshot = HandlerBootstrap.ResolveSnapshotId(store, null);
-        Assert.Equal(snapshotId, resolvedSnapshot);
-        var anchorId = HandlerBootstrap.ResolveSymbolArg(store, symbolArg, resolvedSnapshot, false);
-
-        var engineType = typeof(Program).Assembly.GetType("Lurp.Workspace.GraphQueryEngine")
-            ?? throw new InvalidOperationException("GraphQueryEngine type is missing.");
-        var constructor = engineType.GetConstructors(InstanceMembers).Single(candidate => candidate.GetParameters().Length == 4);
-        var engine = constructor.Invoke([store, store, resolvedSnapshot, false]);
-        var anchorObject = engineType.GetMethod("DescribeAnchor", InstanceMembers)!.Invoke(engine, [anchorId, CancellationToken.None])!;
-        var facetsObject = engineType.GetMethod("ComputeFacets", InstanceMembers)!.Invoke(engine, [anchorId, CancellationToken.None])!;
-        var anchor = JsonSerializer.SerializeToElement(anchorObject, anchorObject.GetType());
-        var facetResult = JsonSerializer.SerializeToElement(facetsObject, facetsObject.GetType());
-
         var sink = new CapturingOutputSink();
-        var freshness = HandlerBootstrap.ResolveFreshness([$"--output-dir={TestDir}"], store, resolvedSnapshot, sink);
-        Assert.Equal("fresh", freshness.State);
-        return new Trace([.. trace.Statements], anchor, facetResult.GetProperty("Facets"), facetResult.GetProperty("Scan"), anchorId);
+        QueryHandler.Run(Args($"--symbol={symbolArg}", "--quiet"), store, sink);
+        Assert.Null(sink.Failure);
+
+        using var document = JsonDocument.Parse(sink.Stdout);
+        var root = document.RootElement;
+        Assert.Equal(snapshotId, root.GetProperty("snapshot_id").GetString());
+        Assert.Equal("fresh", root.GetProperty("freshness").GetProperty("state").GetString());
+        var anchor = root.GetProperty("anchor").Clone();
+        return new Trace([.. trace.Statements], anchor, root.GetProperty("facets").Clone(),
+            root.GetProperty("scan").Clone(), anchor.GetProperty("symbol_id").GetString()!);
     }
 
     private static void AssertSameJson(JsonElement left, JsonElement right) =>

@@ -24,11 +24,16 @@ public abstract class QueryFixture : IntegrationTestBase
             "",
             "public interface IGo { void Go(); }",
             "",
-            "public class Anchor : IGo",
+            "public class Base",
+            "{",
+            "    public virtual void Go() { }",
+            "}",
+            "",
+            "public class Anchor : Base, IGo",
             "{",
             "    public int Counter;",
             "",
-            "    public virtual void Go()",
+            "    public override void Go()",
             "    {",
             "        _ = Counter;",
             "        Go();",
@@ -58,6 +63,14 @@ public abstract class QueryFixture : IntegrationTestBase
             "public class ViaInterface",
             "{",
             "    public void Run(IGo g) { g.Go(); }",
+            "}",
+            ""),
+        ["ViaBase.cs"] = string.Join('\n',
+            "namespace Q;",
+            "",
+            "public class ViaBase",
+            "{",
+            "    public void Run(Base b) { b.Go(); }",
             "}",
             ""),
         ["Derived.cs"] = string.Join('\n',
@@ -139,8 +152,14 @@ public abstract class QueryFixture : IntegrationTestBase
         var result = new Dictionary<(string, string), Oracle>();
 
         var incoming = $"""
-            WITH RECURSIVE reach(id) AS (
+            WITH RECURSIVE
+            seed(id) AS (
                 SELECT @a
+                UNION
+                SELECT e.target_symbol_id FROM edges e
+                WHERE e.snapshot_id = @s AND e.source_symbol_id = @a AND e.kind = 'Declares'),
+            reach(id) AS (
+                SELECT id FROM seed
                 UNION
                 SELECT e.source_symbol_id FROM edges e JOIN reach r ON e.target_symbol_id = r.id
                 WHERE e.snapshot_id = @s AND e.kind IN ({bridges})),
@@ -157,12 +176,25 @@ public abstract class QueryFixture : IntegrationTestBase
             FROM rel GROUP BY rel.kind;
             """;
         var outgoing = $"""
-            WITH rel AS (
-                SELECT e.edge_id, e.kind, e.target_symbol_id AS far, e.provenance FROM edges e
+            WITH RECURSIVE
+            seed_rel(edge_id, kind, target_symbol_id, provenance) AS (
+                SELECT e.edge_id, e.kind, e.target_symbol_id, e.provenance FROM edges e
                 WHERE e.snapshot_id = @s AND e.source_symbol_id = @a
                   AND e.kind NOT IN ({excluded}) AND e.target_symbol_id <> @a
-                  AND NOT {HiddenSql(includeGenerated, "e.target_symbol_id")})
-            SELECT rel.kind, COUNT(DISTINCT rel.far), COUNT(*),
+                  AND NOT {HiddenSql(includeGenerated, "e.target_symbol_id")}),
+            bridge_edges(edge_id, source_symbol_id, target_symbol_id) AS (
+                SELECT e.edge_id, e.source_symbol_id, e.target_symbol_id FROM edges e
+                WHERE e.snapshot_id = @s AND e.kind IN ({bridges})
+                  AND e.target_symbol_id <> @a
+                  AND NOT {HiddenSql(includeGenerated, "e.target_symbol_id")}),
+            reach(edge_id, kind, provenance, far) AS (
+                SELECT edge_id, kind, provenance, target_symbol_id FROM seed_rel
+                UNION
+                SELECT r.edge_id, r.kind, r.provenance, e.target_symbol_id
+                FROM reach r JOIN bridge_edges e ON e.source_symbol_id = r.far),
+            rel AS (
+                SELECT edge_id, kind, provenance, far FROM reach)
+            SELECT rel.kind, COUNT(DISTINCT rel.far), COUNT(DISTINCT rel.edge_id),
                    (SELECT COUNT(*) FROM (
                         SELECT DISTINCT es.document_path, es.start_line, es.start_column, es.end_line, es.end_column
                         FROM edge_sites es JOIN rel r2 ON r2.edge_id = es.edge_id AND r2.provenance = es.provenance
