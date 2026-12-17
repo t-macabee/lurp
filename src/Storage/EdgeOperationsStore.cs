@@ -31,12 +31,6 @@ internal sealed class EdgeOperationsStore
 
     private const int BatchChunkSize = 2000;
 
-    private static readonly string ProjectTypeArgumentsExpression =
-        $"lurp_finalize_type_arguments((SELECT lurp_collect_type_arguments(s.type_arguments_json) FROM edge_sites s WHERE s.edge_id = edges.edge_id))";
-
-    private static readonly string ProjectReceiverConstraintsExpression =
-        $"lurp_finalize_receiver_constraints((SELECT lurp_collect_receiver_constraints(s.receiver_type_constraints_json) FROM edge_sites s WHERE s.edge_id = edges.edge_id))";
-
     private static readonly string WinnerGuard =
         $"(@keepUnlocated = 0 OR edges.source_document_path IS NOT NULL OR lurp_provenance_rank(winner.provenance) >= lurp_provenance_rank(edges.provenance))";
 
@@ -50,18 +44,35 @@ internal sealed class EdgeOperationsStore
             source_start_column = CASE WHEN {WinnerGuard} THEN winner.start_column ELSE edges.source_start_column END,
             source_end_line = CASE WHEN {WinnerGuard} THEN winner.end_line ELSE edges.source_end_line END,
             source_end_column = CASE WHEN {WinnerGuard} THEN winner.end_column ELSE edges.source_end_column END,
-            type_arguments_json = {ProjectTypeArgumentsExpression},
-            receiver_type_constraints_json = {ProjectReceiverConstraintsExpression}
+            type_arguments_json = projected.type_arguments_json,
+            receiver_type_constraints_json = projected.receiver_type_constraints_json
         FROM edge_sites AS winner
+        JOIN (
+            SELECT edge_id,
+                   lurp_finalize_type_arguments(lurp_collect_type_arguments(type_arguments_json)) AS type_arguments_json,
+                   lurp_finalize_receiver_constraints(lurp_collect_receiver_constraints(receiver_type_constraints_json)) AS receiver_type_constraints_json
+            FROM edge_sites
+            WHERE edge_id IN (SELECT value FROM json_each(@edgeIds))
+            GROUP BY edge_id
+        ) AS projected
+        JOIN (
+            SELECT edge_id, rowid AS winner_rowid
+            FROM (
+                SELECT edge_id, rowid,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY edge_id
+                           ORDER BY lurp_provenance_rank(provenance) DESC, {SiteOrderSql}, provenance COLLATE lurp_ordinal
+                       ) AS rank
+                FROM edge_sites
+                WHERE edge_id IN (SELECT value FROM json_each(@edgeIds))
+            )
+            WHERE rank = 1
+        ) AS selected
         WHERE edges.edge_id IN (SELECT value FROM json_each(@edgeIds))
+          AND projected.edge_id = edges.edge_id
+          AND selected.edge_id = edges.edge_id
+          AND selected.winner_rowid = winner.rowid
           AND (@locatedOnly = 0 OR edges.source_document_path IS NOT NULL)
-          AND winner.rowid = (
-              SELECT rowid
-              FROM edge_sites
-              WHERE edge_id = edges.edge_id
-              ORDER BY lurp_provenance_rank(provenance) DESC, {SiteOrderSql}, provenance COLLATE lurp_ordinal
-              LIMIT 1
-          )
           AND (
               (CASE WHEN {WinnerGuard} THEN winner.provenance ELSE edges.provenance END) IS NOT edges.provenance
               OR (CASE WHEN {WinnerGuard} THEN winner.extractor_version ELSE edges.extractor_version END) IS NOT edges.extractor_version
@@ -71,8 +82,8 @@ internal sealed class EdgeOperationsStore
               OR (CASE WHEN {WinnerGuard} THEN winner.start_column ELSE edges.source_start_column END) IS NOT edges.source_start_column
               OR (CASE WHEN {WinnerGuard} THEN winner.end_line ELSE edges.source_end_line END) IS NOT edges.source_end_line
               OR (CASE WHEN {WinnerGuard} THEN winner.end_column ELSE edges.source_end_column END) IS NOT edges.source_end_column
-              OR {ProjectTypeArgumentsExpression} IS NOT edges.type_arguments_json
-              OR {ProjectReceiverConstraintsExpression} IS NOT edges.receiver_type_constraints_json
+              OR projected.type_arguments_json IS NOT edges.type_arguments_json
+              OR projected.receiver_type_constraints_json IS NOT edges.receiver_type_constraints_json
           );
         """;
 
@@ -962,7 +973,7 @@ internal sealed class EdgeOperationsStore
             UNION ALL
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind, COALESCE(e.provenance, '') AS provenance,
                    CASE WHEN e.kind = '{nameof(EdgeKind.Calls)}' THEN
-                       CASE WHEN COALESCE((SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId), 0) >= 61 THEN
+                       CASE WHEN COALESCE((SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId), 0) >= {MigrationRunner.MinimumFactGeneration} THEN
                            lurp_finalize_receiver_constraints(
                                (SELECT lurp_collect_receiver_constraints(s.receiver_type_constraints_json)
                                 FROM edge_sites s
@@ -1465,8 +1476,8 @@ internal sealed class EdgeOperationsStore
             var generation = reader.IsDBNull(24) ? 0 : reader.GetInt32(24);
             var siteTypeArguments = reader.IsDBNull(22) ? null : reader.GetString(22);
             var siteConstraints = reader.IsDBNull(23) ? null : reader.GetString(23);
-            var typeArguments = generation < 61 ? relation.TypeArgumentsJson : siteTypeArguments;
-            var constraints = generation < 61 ? relation.ReceiverTypeConstraintsJson : siteConstraints;
+            var typeArguments = generation < MigrationRunner.MinimumFactGeneration ? relation.TypeArgumentsJson : siteTypeArguments;
+            var constraints = generation < MigrationRunner.MinimumFactGeneration ? relation.ReceiverTypeConstraintsJson : siteConstraints;
             var evidence = new EdgeSiteEvidence(
                 site,
                 reader.IsDBNull(19) ? string.Empty : reader.GetString(19),

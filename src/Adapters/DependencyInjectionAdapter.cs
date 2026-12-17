@@ -483,6 +483,7 @@ public sealed class DependencyInjectionAdapter : IFrameworkAdapter
                 annotations.Add(new AnnotationRecord(id, "options_binding", "configured", context.LocationResolver.Resolve(location).path));
         }
 
+        /// <summary>A registration that Lurp cannot read.</summary>
         internal void Unknown(string sourceId, Location location, string form = "scan", string? service = null)
         {
             Add(sourceId, sourceId, Provenance.RuntimeUnknown, location, service: service, form: form);

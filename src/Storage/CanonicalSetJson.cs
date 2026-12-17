@@ -81,7 +81,7 @@ internal static class CanonicalSetJson
         return result;
     }
 
-    private static int CompareAlternatives(List<string> left, List<string> right)
+    internal static int CompareAlternatives(List<string> left, List<string> right)
     {
         var shared = Math.Min(left.Count, right.Count);
         for (var index = 0; index < shared; index++)
@@ -94,6 +94,6 @@ internal static class CanonicalSetJson
         return left.Count.CompareTo(right.Count);
     }
 
-    private static string Key(IEnumerable<string> ids) =>
+    internal static string Key(IEnumerable<string> ids) =>
         string.Concat(ids.Select(static id => $"{id.Length}:{id}"));
 }

@@ -6,6 +6,8 @@ namespace Lurp.Storage;
 
 public class MigrationRunner
 {
+    internal const int MinimumFactGeneration = 61;
+
     private readonly string _dbPath;
 
     public MigrationRunner(string dbPath)

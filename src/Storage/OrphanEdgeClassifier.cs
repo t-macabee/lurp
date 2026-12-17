@@ -103,9 +103,10 @@ public static class OrphanEdgeClassifier
     /// <summary>
     ///     Filters a collapsed batch for a full index, before any row is written. Valid IDs are
     ///     the declared symbols and every endpoint that carries a boundary flag in the batch,
-    ///     also on a relation that is dropped. Graph node IDs are the boundary IDs that are
-    ///     endpoints of a surviving relation (with or without the flag there) and are not
-    ///     declared symbols, in order of first use.
+    ///     also on a relation that is dropped, except that a flagged Throws or Catches target is
+    ///     valid only on its own relation. Graph node IDs are the valid boundary IDs that are
+    ///     endpoints of a surviving relation and are neither declared nor excluded symbols, in
+    ///     order of first use.
     /// </summary>
     public static FilteredEdgeBatch Filter(
         IReadOnlyList<EdgeRecord> collapsed, IReadOnlySet<string> declaredSymbolIds, IReadOnlySet<string> excludedSymbolIds) =>

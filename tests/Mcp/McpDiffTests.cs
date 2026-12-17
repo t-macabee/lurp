@@ -545,6 +545,10 @@ public sealed class McpDiffTests : IntegrationTestBase
         var tool = new DiffTool(session);
 
         var before = ReadAllPages(tool, from, to, limit: 100, out _, out _);
+        var beforePairs = before
+            .Select(row => (row.ChangeType, Symbol: SymbolId.DocCommentIdOf(row.SymbolId)))
+            .ToList();
+        Assert.Contains(("body_only_changed", "M:DiffProj.Foo.Caller"), beforePairs);
         Assert.DoesNotContain(before, row =>
             row.ChangeType == "signature_changed"
             && SymbolId.DocCommentIdOf(row.SymbolId) == "M:DiffProj.Foo.Caller");
@@ -577,10 +581,21 @@ public sealed class McpDiffTests : IntegrationTestBase
         }
 
         var after = ReadAllPages(tool, from, to, limit: 100, out _, out _);
-        Assert.Contains(after, row =>
-            row.ChangeType == "signature_changed"
-            && SymbolId.DocCommentIdOf(row.SymbolId) == "M:DiffProj.Foo.Caller");
-        Assert.Equal(before.Count + 1, after.Count);
+        var afterPairs = after
+            .Select(row => (row.ChangeType, Symbol: SymbolId.DocCommentIdOf(row.SymbolId)))
+            .OrderBy(pair => pair.ChangeType, StringComparer.Ordinal)
+            .ThenBy(pair => pair.Symbol, StringComparer.Ordinal)
+            .ToList();
+        Assert.Contains(("signature_changed", "M:DiffProj.Foo.Caller"), afterPairs);
+        Assert.DoesNotContain(("body_only_changed", "M:DiffProj.Foo.Caller"), afterPairs);
+        var expectedPairs = beforePairs
+            .Where(pair => pair != ("body_only_changed", "M:DiffProj.Foo.Caller"))
+            .Append(("signature_changed", "M:DiffProj.Foo.Caller"))
+            .OrderBy(pair => pair.Item1, StringComparer.Ordinal)
+            .ThenBy(pair => pair.Item2, StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(expectedPairs, afterPairs);
+        Assert.Equal(before.Count, after.Count);
     }
 
     [Fact]

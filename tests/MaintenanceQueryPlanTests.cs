@@ -70,6 +70,7 @@ public sealed class MaintenanceQueryPlanTests : IntegrationTestBase
             detail.StartsWith("SEARCH edge_sites USING", StringComparison.Ordinal) &&
             detail.Contains("(edge_id=?)", StringComparison.Ordinal));
         Assert.DoesNotContain(projectionPlan, detail => detail.StartsWith("SCAN edge_sites", StringComparison.Ordinal));
+        Assert.DoesNotContain(projectionPlan, detail => detail.Contains("CORRELATED SCALAR SUBQUERY", StringComparison.Ordinal));
 
         var diagnosticsPlan = QueryPlanFixture.Explain(
             connection,

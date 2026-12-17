@@ -328,6 +328,7 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
         if (!iface.IsGenericType || iface.TypeArguments.IsEmpty)
             return null;
 
+        // Skip if the interface is the unconstructed generic definition itself
         if (SymbolEqualityComparer.Default.Equals(iface, iface.ConstructedFrom))
             return null;
 

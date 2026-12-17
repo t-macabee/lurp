@@ -230,8 +230,8 @@ public sealed class DispatchFactTests : IntegrationTestBase
         Assert.Contains(("ReceiverTypeConstraints", "CanonicalSetJson", "Serialize"), refs);
         Assert.Contains(("ReceiverTypeConstraints", "CanonicalSetJson", "Deserialize"), refs);
         Assert.DoesNotContain(refs, item => item.Owner == "ReceiverTypeConstraints" && item.Type == "EdgeMerge");
-        Assert.Contains(("SemanticDiffer", "EdgeMerge", nameof(EdgeMerge.DeserializeTypeArguments)), refs);
-        Assert.Contains(("SemanticDiffer", "CanonicalSetJson", "Deserialize"), refs);
+        Assert.Contains(("SemanticDiffer", "EdgeMerge", nameof(EdgeMerge.MergeTypeArguments)), refs);
+        Assert.Contains(("SemanticDiffer", "CanonicalSetJson", "Merge"), refs);
         Assert.Null(typeof(EdgeMerge).GetMethod("MergeReceiverTypeConstraints"));
     }
 

@@ -184,17 +184,8 @@ public static class EdgeMerge
 
     public static string? MergeTypeArgumentsMany(IEnumerable<string?> jsons)
     {
-        var variants = new List<List<string>>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var variant in jsons.SelectMany(DeserializeTypeArguments))
-            if (seen.Add(TupleKey(variant)))
-                variants.Add(variant);
-
-        if (variants.Count == 0)
-            return null;
-
-        variants.Sort(CompareTuples);
-        return JsonSerializer.Serialize(variants);
+        var variants = CanonicalizeTuples(jsons.SelectMany(DeserializeTypeArguments));
+        return variants.Count == 0 ? null : JsonSerializer.Serialize(variants);
     }
 
     public static List<List<string>> DeserializeTypeArguments(string? json)
@@ -219,18 +210,15 @@ public static class EdgeMerge
             if (!elements.All(static element => element.ValueKind == JsonValueKind.Array))
                 return [];
 
-            var result = new List<List<string>>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var tuples = new List<List<string>>();
             foreach (var element in elements)
             {
                 var tuple = ReadTuple(element.EnumerateArray().ToList());
-                if (tuple == null || !seen.Add(TupleKey(tuple)))
-                    continue;
-                result.Add(tuple);
+                if (tuple != null)
+                    tuples.Add(tuple);
             }
 
-            result.Sort(CompareTuples);
-            return result;
+            return CanonicalizeTuples(tuples);
         }
         catch (JsonException)
         {
@@ -257,38 +245,25 @@ public static class EdgeMerge
         return tuple;
     }
 
-    private static string TupleKey(IEnumerable<string> tuple) =>
-        string.Concat(tuple.Select(static part => $"{part.Length}:{part}"));
-
-    private static int CompareTuples(List<string> left, List<string> right)
+    private static List<List<string>> CanonicalizeTuples(IEnumerable<IEnumerable<string>> tuples)
     {
-        var shared = Math.Min(left.Count, right.Count);
-        for (var index = 0; index < shared; index++)
-        {
-            var comparison = StringComparer.Ordinal.Compare(left[index], right[index]);
-            if (comparison != 0)
-                return comparison;
-        }
-
-        return left.Count.CompareTo(right.Count);
-    }
-
-    public static string SerializeTypeArguments(IEnumerable<IEnumerable<string>> variants)
-    {
-        var canonical = new List<List<string>>();
+        var result = new List<List<string>>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var variant in variants)
+        foreach (var tuple in tuples)
         {
-            var list = variant.ToList();
+            var list = tuple.ToList();
             if (list.Count == 0 || list.Any(static part => string.IsNullOrWhiteSpace(part)))
                 continue;
-            if (seen.Add(TupleKey(list)))
-                canonical.Add(list);
+            if (seen.Add(CanonicalSetJson.Key(list)))
+                result.Add(list);
         }
 
-        canonical.Sort(CompareTuples);
-        return JsonSerializer.Serialize(canonical);
+        result.Sort(CanonicalSetJson.CompareAlternatives);
+        return result;
     }
+
+    public static string SerializeTypeArguments(IEnumerable<IEnumerable<string>> variants) =>
+        JsonSerializer.Serialize(CanonicalizeTuples(variants));
 
     public static int ProvenanceRank(string? provenance)
     {
