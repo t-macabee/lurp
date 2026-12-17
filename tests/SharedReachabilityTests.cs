@@ -92,10 +92,10 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
             string snapshotId, IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples) => [];
 
-        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
-            string snapshotId, IEnumerable<EdgeRecord> edges)
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
+            string snapshotId, IEnumerable<EdgeRecord> edges, bool includeGenerated)
         {
-            Calls.Add(("GetNonGeneratedEdgesAtSites", string.Join(",", edges.Select(edge => edge.SourceSymbolId))));
+            Calls.Add(("GetEdgesAtSites", string.Join(",", edges.Select(edge => edge.SourceSymbolId))));
             return [];
         }
 

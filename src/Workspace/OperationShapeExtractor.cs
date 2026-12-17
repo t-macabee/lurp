@@ -322,14 +322,16 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         SyntaxNode? syntax,
         List<EdgeRecord> edges,
         string? receiverConstraintsJson = null,
-        AccessorAccess accessorAccess = AccessorAccess.None)
+        AccessorAccess accessorAccess = AccessorAccess.None,
+        string? typeArgumentsJson = null)
     {
         context.RecordFilteredExternal(target, syntax);
         var targetId = context.MakeSymbolId(target);
         if (targetId == null)
             return;
 
-        Emit(edges, ownerId, targetId, kind, syntax, target, receiverConstraintsJson, accessorAccess: accessorAccess);
+        Emit(edges, ownerId, targetId, kind, syntax, target, receiverConstraintsJson, accessorAccess: accessorAccess,
+            typeArgumentsJson: typeArgumentsJson);
     }
 
     private void AddInvocationDependencies(
@@ -492,7 +494,9 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         if (method == null || !IsCallTarget(method))
             return;
 
-        AddEdge(ownerId, method, nameof(EdgeKind.Calls), syntax, edges, receiverConstraintsJson);
+        var typeArgumentsJson = throughBase ? null : AccessTypeArguments.ForMember(method);
+        AddEdge(ownerId, method, nameof(EdgeKind.Calls), syntax, edges, receiverConstraintsJson,
+            typeArgumentsJson: typeArgumentsJson);
         if (!throughBase)
             AddDispatchMarker(ownerId, method, syntax, edges);
     }
@@ -636,7 +640,9 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         if (property == null)
             return;
 
-        AddEdge(ownerId, property, nameof(EdgeKind.Reads), syntax, edges, accessorAccess: AccessorAccess.Get);
+        var typeArgumentsJson = AccessTypeArguments.ForMember(property);
+        AddEdge(ownerId, property, nameof(EdgeKind.Reads), syntax, edges, accessorAccess: AccessorAccess.Get,
+            typeArgumentsJson: typeArgumentsJson);
         AddDispatchMarker(ownerId, property, syntax, edges);
     }
 
@@ -657,11 +663,12 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             return;
 
         var (reads, writes) = ClassifyAccess(operation, owner);
+        var typeArgumentsJson = RunsAccessor(operation) ? AccessTypeArguments.ForMember(member) : null;
         if (reads)
         {
             var readAccess = member is IPropertySymbol ? AccessorAccess.Get : AccessorAccess.None;
             Emit(edges, ownerId, targetId, nameof(EdgeKind.Reads), operation.Syntax, member,
-                accessorAccess: readAccess);
+                accessorAccess: readAccess, typeArgumentsJson: typeArgumentsJson);
         }
         if (writes)
         {
@@ -674,7 +681,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                 _ => AccessorAccess.None
             };
             Emit(edges, ownerId, targetId, nameof(EdgeKind.Writes), operation.Syntax, member,
-                accessorAccess: writeAccess);
+                accessorAccess: writeAccess, typeArgumentsJson: typeArgumentsJson);
         }
         if (RunsAccessor(operation))
             AddDispatchMarker(ownerId, member, operation.Syntax, edges);
@@ -1071,7 +1078,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         string provenance = Provenance.CompilerProved,
         AccessorAccess accessorAccess = AccessorAccess.None,
         bool targetIsBoundary = false,
-        string? catchFilterJson = null)
+        string? catchFilterJson = null,
+        string? typeArgumentsJson = null)
     {
         _bodyTargetObserver?.Invoke(kind, targetSymbol, accessorAccess);
         if (_suppressEdgeConstruction)
@@ -1081,6 +1089,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             : ((string? path, int? sl, int? sc, int? el, int? ec)?)null;
         edges.Add(context.MakeEdge(
             sourceId, targetId, kind, ExtractorConstants.OperationShapesExtractor, location, provenance,
+            typeArgumentsJson: typeArgumentsJson,
             targetIsBoundary: targetIsBoundary, receiverTypeConstraintsJson: receiverConstraintsJson,
             catchFilterJson: catchFilterJson));
     }

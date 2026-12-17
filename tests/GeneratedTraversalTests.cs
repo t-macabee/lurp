@@ -546,8 +546,8 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
             Assert.Equal(Provenance.Possible, possibleHop.Provenance);
             Assert.Equal("src/B.cs", possibleHop.SourceDocument);
 
-            var visibleRows = store.GetNonGeneratedEdgesAtSites("snap",
-                [SiteEdge(anchor, t2, Provenance.CompilerProved, "src/A.cs", 0, true)]);
+            var visibleRows = store.GetEdgesAtSites("snap",
+                [SiteEdge(anchor, t2, Provenance.CompilerProved, "src/A.cs", 0, true)], includeGenerated: false);
             var t2Rows = Assert.Single(visibleRows).Value;
             Assert.All(t2Rows, row => Assert.Equal(Provenance.Possible, row.Provenance));
             Assert.All(t2Rows, row => Assert.Equal("src/B.cs", row.SourceDocumentPath));
@@ -650,21 +650,21 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
         var winnerDeclarations = Decls(a, b, h);
         var winnerContext = TierContext(winnerProbeEdges, winnerDeclarations, a, 2, false);
         Assert.Equal([b], IdsOf(Build(new DirectCallersTierBuilder(winnerContext))));
-        Assert.Contains(winnerProbe.Log, entry => entry.Operation == "GetNonGeneratedEdgesAtSites");
+        Assert.Contains(winnerProbe.Log, entry => entry.Operation == "GetEdgesAtSites");
 
         var (visibleProbeEdges, visibleProbe) = Probe(new FakeCapsuleEdgeStore([
             E(b, a, nameof(EdgeKind.Calls), document: "src/Visible.cs", startLine: 1)
         ]));
         var visibleContext = TierContext(visibleProbeEdges, Decls(a, b), a, 2, false);
         Assert.Equal([b], IdsOf(Build(new DirectCallersTierBuilder(visibleContext))));
-        Assert.DoesNotContain(visibleProbe.Log, entry => entry.Operation == "GetNonGeneratedEdgesAtSites");
+        Assert.DoesNotContain(visibleProbe.Log, entry => entry.Operation == "GetEdgesAtSites");
 
         var (includedProbeEdges, includedProbe) = Probe(winnerEdges);
         var countingDeclarations = new CountingDeclarationStore(Decls(a, b, h));
         var includedContext = TierContext(includedProbeEdges, countingDeclarations, a, 2, true);
         Assert.Equal(new[] { b, h }.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             IdsOf(Build(new DirectCallersTierBuilder(includedContext))));
-        Assert.DoesNotContain(includedProbe.Log, entry => entry.Operation == "GetNonGeneratedEdgesAtSites");
+        Assert.DoesNotContain(includedProbe.Log, entry => entry.Operation == "GetEdgesAtSites");
         Assert.Equal(0, countingDeclarations.GeneratedOnlyCalls);
 
         var rawEdges = new List<EdgeRecord>

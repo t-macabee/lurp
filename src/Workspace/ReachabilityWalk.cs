@@ -48,7 +48,8 @@ internal sealed class ReachabilityWalk
     internal readonly record struct State(string SymbolId, MemberAccess Access = MemberAccess.None,
         bool IsDispatchSource = false, DispatchSupport GuardSupports = DispatchSupport.None,
         string GuardSourceId = "", string GuardTargetId = "",
-        bool ChainAllPossible = true, string PendingImplementationId = "", bool PendingAllPossible = true);
+        bool ChainAllPossible = true, string PendingImplementationId = "", bool PendingAllPossible = true,
+        string PendingMappingSourceId = "", string PendingMappingTypeArguments = "");
 
     internal static readonly IComparer<State> StateOrder = Comparer<State>.Create(CompareState);
 
@@ -67,6 +68,10 @@ internal sealed class ReachabilityWalk
         order = StringComparer.Ordinal.Compare(left.GuardTargetId, right.GuardTargetId);
         if (order != 0) return order;
         order = StringComparer.Ordinal.Compare(left.PendingImplementationId, right.PendingImplementationId);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.PendingMappingSourceId, right.PendingMappingSourceId);
+        if (order != 0) return order;
+        order = StringComparer.Ordinal.Compare(left.PendingMappingTypeArguments, right.PendingMappingTypeArguments);
         if (order != 0) return order;
         order = left.ChainAllPossible.CompareTo(right.ChainAllPossible);
         if (order != 0) return order;
@@ -185,8 +190,11 @@ internal sealed class ReachabilityWalk
         return expansions;
     }
 
-    internal bool HasLegalContinuation(State state, IReadOnlySet<string> witnessSymbols) =>
-        LegalExpansions(state)
+    internal bool HasLegalContinuation(State state, IReadOnlySet<string> witnessSymbols)
+    {
+        var expansions = LegalExpansions(state);
+        _eligibility.PrepareAccessEvidence(expansions.Select(static expansion => expansion.Edge));
+        return expansions
             .GroupBy(expansion => NeighborOf(expansion.Edge), StringComparer.Ordinal)
             .Any(group =>
             {
@@ -194,6 +202,7 @@ internal sealed class ReachabilityWalk
                 return !witnessSymbols.Contains(neighborId) && !_seedIds.Contains(neighborId) &&
                        group.Any(expansion => Assess(state, expansion, neighborId, MemberAccess.None).Permits);
             });
+    }
 
     internal static long SaturatingAdd(long left, long right) =>
         left > long.MaxValue - right ? long.MaxValue : left + right;
@@ -307,7 +316,10 @@ internal sealed class ReachabilityWalk
                 accessorOwners.Add(parent.SymbolId);
         }
         if (supportSourceIds.Count > 0)
-            _graph.ReadOutgoing(supportSourceIds, DispatchEligibility.AccessEvidenceKinds, _token);
+        {
+            var supportEdges = _graph.ReadOutgoing(supportSourceIds, DispatchEligibility.AccessEvidenceKinds, _token);
+            _eligibility.PrepareAccessEvidence(supportEdges.Values.SelectMany(static rows => rows));
+        }
         if (declaringIds.Count > 0)
         {
             var declaringEdges = _graph.ReadIncoming(declaringIds, [nameof(EdgeKind.Declares)], _token);
@@ -503,9 +515,12 @@ internal sealed class ReachabilityWalk
             var pendingAllPossible =
                 (parent.PendingImplementationId.Length > 0 ? parent.PendingAllPossible : true) &&
                 edge.Provenance == Provenance.Possible;
+            var pendingTypeArguments = EdgeMerge.MergeTypeArguments(edge.TypeArgumentsJson, null) ?? string.Empty;
             return new SupportAssessment(expansion, true,
                 new State(neighborId, resultAccess, IsDispatchSource: true,
-                    PendingImplementationId: pending, PendingAllPossible: pendingAllPossible));
+                    PendingImplementationId: pending, PendingAllPossible: pendingAllPossible,
+                    PendingMappingSourceId: edge.SourceSymbolId,
+                    PendingMappingTypeArguments: pendingTypeArguments));
         }
 
         if (IsAccessKind(edge.Kind))
@@ -522,7 +537,8 @@ internal sealed class ReachabilityWalk
                 nameof(EdgeKind.Writes) => MemberAccess.Write,
                 _ => MemberAccess.Read | MemberAccess.Write
             };
-            var permits = Permits(edge.Kind, evidence, implementationId, allowSubtype, wanted);
+            var permits = Permits(edge.Kind, evidence, implementationId, allowSubtype, wanted,
+                parent.PendingMappingSourceId, parent.PendingMappingTypeArguments);
             return new SupportAssessment(expansion, permits, new State(neighborId, resultAccess));
         }
 
@@ -530,23 +546,27 @@ internal sealed class ReachabilityWalk
     }
 
     private bool Permits(string edgeKind, DispatchEligibility.AccessEvidence evidence, string implementationId,
-        bool allowSubtypeWitness, MemberAccess wanted)
+        bool allowSubtypeWitness, MemberAccess wanted, string mappingSourceId, string mappingTypeArguments)
     {
         if (edgeKind == nameof(EdgeKind.MethodGroupRef))
             return true;
         if (edgeKind == nameof(EdgeKind.Calls))
-            return _eligibility.IsCallEligible(evidence, implementationId, allowSubtypeWitness);
+            return _eligibility.EvaluateAccessKind(evidence, nameof(EdgeKind.Calls), MemberAccess.None,
+                implementationId, allowSubtypeWitness, mappingSourceId, mappingTypeArguments).Accepted;
         if (edgeKind == nameof(EdgeKind.Reads))
             return (wanted & MemberAccess.Read) != 0 &&
-                   _eligibility.IsAccessEligible(evidence, MemberAccess.Read, implementationId, allowSubtypeWitness);
+                   _eligibility.EvaluateAccessKind(evidence, nameof(EdgeKind.Reads), MemberAccess.Read,
+                       implementationId, allowSubtypeWitness, mappingSourceId, mappingTypeArguments).Accepted;
         if (edgeKind == nameof(EdgeKind.Writes))
             return (wanted & MemberAccess.Write) != 0 &&
-                   _eligibility.IsAccessEligible(evidence, MemberAccess.Write, implementationId, allowSubtypeWitness);
+                   _eligibility.EvaluateAccessKind(evidence, nameof(EdgeKind.Writes), MemberAccess.Write,
+                       implementationId, allowSubtypeWitness, mappingSourceId, mappingTypeArguments).Accepted;
         var available = SupportsFor(edgeKind, evidence);
         foreach (var support in SupportOrder)
         {
             if ((available & support) != DispatchSupport.None &&
-                SupportPermits(support, evidence, implementationId, allowSubtypeWitness, wanted))
+                SupportPermits(support, evidence, implementationId, allowSubtypeWitness, wanted,
+                    mappingSourceId, mappingTypeArguments))
                 return true;
         }
         return false;
@@ -567,10 +587,13 @@ internal sealed class ReachabilityWalk
             ? expansion.ParentAccess
             : SupportsToAccess(parent.GuardSupports);
         var permitting = DispatchSupport.None;
+        var mappingSourceId = expansion.Edge.SourceSymbolId;
+        var mappingTypeArguments = EdgeMerge.MergeTypeArguments(expansion.Edge.TypeArgumentsJson, null) ?? string.Empty;
         foreach (var support in SupportOrder)
         {
             if ((parent.GuardSupports & support) != 0 &&
-                SupportPermits(support, evidence, neighborId, chainAllPossible, wanted))
+                SupportPermits(support, evidence, neighborId, chainAllPossible, wanted,
+                    mappingSourceId, mappingTypeArguments))
                 permitting |= support;
         }
 
@@ -600,7 +623,8 @@ internal sealed class ReachabilityWalk
     ];
 
     private bool SupportPermits(DispatchSupport support, DispatchEligibility.AccessEvidence evidence,
-        string implementationId, bool allowSubtypeWitness, MemberAccess wanted)
+        string implementationId, bool allowSubtypeWitness, MemberAccess wanted,
+        string mappingSourceId, string mappingTypeArguments)
     {
         var edgeKind = support switch
         {
@@ -610,7 +634,8 @@ internal sealed class ReachabilityWalk
             DispatchSupport.Write => nameof(EdgeKind.Writes),
             _ => string.Empty
         };
-        return edgeKind.Length != 0 && Permits(edgeKind, evidence, implementationId, allowSubtypeWitness, wanted);
+        return edgeKind.Length != 0 && Permits(edgeKind, evidence, implementationId, allowSubtypeWitness, wanted,
+            mappingSourceId, mappingTypeArguments);
     }
 
     private static MemberAccess SupportsToAccess(DispatchSupport supports)

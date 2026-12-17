@@ -51,9 +51,9 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
             string snapshotId, IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples) =>
             inner.GetEdgeSites(snapshotId, edgeTriples);
 
-        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
-            string snapshotId, IEnumerable<EdgeRecord> edges) =>
-            inner.GetNonGeneratedEdgesAtSites(snapshotId, edges);
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
+            string snapshotId, IEnumerable<EdgeRecord> edges, bool includeGenerated) =>
+            inner.GetEdgesAtSites(snapshotId, edges, includeGenerated);
 
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) =>
             inner.GetAnnotations(snapshotId, symbolId);

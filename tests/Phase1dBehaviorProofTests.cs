@@ -104,8 +104,8 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
         public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
             string snapshotId, IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edgeTriples) => [];
 
-        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
-            string snapshotId, IEnumerable<EdgeRecord> edges) => [];
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
+            string snapshotId, IEnumerable<EdgeRecord> edges, bool includeGenerated) => [];
 
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) => throw new NotSupportedException();
 

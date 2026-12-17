@@ -290,8 +290,8 @@ public sealed class DispatchFactTests : IntegrationTestBase
             Assert.Equal("""[["TG"]]""", RawSitePayload(connection, snapshot, "src/App/G.cs", "type_arguments_json"));
         }
 
-        var visible = store.GetNonGeneratedEdgesAtSites(snapshot,
-            [new EdgeRecord { SourceSymbolId = source, TargetSymbolId = target, Kind = kind }]);
+        var visible = store.GetEdgesAtSites(snapshot,
+            [new EdgeRecord { SourceSymbolId = source, TargetSymbolId = target, Kind = kind }], includeGenerated: false);
         var visibleEdge = EdgeMerge.CollapseBatch(Assert.Single(visible).Value).Single();
         Assert.Equal("""[["TA"],["TC"],["TD"]]""", visibleEdge.TypeArgumentsJson);
         Assert.Equal("""[["R1"],["R3"],["RD"]]""", visibleEdge.ReceiverTypeConstraintsJson);

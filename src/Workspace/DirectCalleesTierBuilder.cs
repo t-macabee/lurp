@@ -46,6 +46,8 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             }
         }
 
+        eligibility.PrepareAccessEvidence(candidates.Select(static candidate => candidate.Edge));
+
         var memberTargets = candidates
             .Where(static candidate => candidate.IsMemberAccess)
             .Select(static candidate => candidate.Edge.TargetSymbolId)
@@ -148,46 +150,36 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
         }
 
         var siteCandidates = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,
-            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, List<EdgeRecord> Candidates)>();
+            string EdgeKind, MemberAccess Role, DispatchEligibility.AccessEvidence Evidence, List<EdgeRecord> Candidates)>();
         var metadataIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (access, source, isMemberAccess) in dispatchSites)
         {
             context.ThrowIfCancellationRequested();
             var evidence = eligibility.GetAccessEvidence(access.SourceSymbolId, access.TargetSymbolId);
-            IReadOnlyList<IReadOnlyList<string>> receiverAlternatives;
-            if (isMemberAccess)
-            {
-                var edgeKind = access.Kind == nameof(EdgeKind.Reads)
-                    ? nameof(EdgeKind.Reads)
-                    : nameof(EdgeKind.Writes);
-                var alternatives = DispatchEligibility.UsableAlternatives(evidence, edgeKind);
-                if (alternatives == null)
-                    continue;
-                receiverAlternatives = alternatives;
-            }
-            else
-            {
-                var alternatives = DispatchEligibility.UsableAlternatives(evidence, nameof(EdgeKind.Calls));
-                if (alternatives == null)
-                    continue;
-                receiverAlternatives = alternatives;
-            }
+            var edgeKind = isMemberAccess
+                ? access.Kind == nameof(EdgeKind.Reads) ? nameof(EdgeKind.Reads) : nameof(EdgeKind.Writes)
+                : nameof(EdgeKind.Calls);
+            var role = !isMemberAccess
+                ? MemberAccess.None
+                : access.Kind == nameof(EdgeKind.Reads) ? MemberAccess.Read : MemberAccess.Write;
+            if (!DispatchEligibility.HasUsableAccess(evidence, edgeKind))
+                continue;
             var siteDispatchCandidates = context.TraversalGraph.GetMayDispatchEdges(source, context.CancellationToken)
                 .ToList();
             if (isMemberAccess)
                 foreach (var candidate in siteDispatchCandidates)
                     metadataIds.Add(candidate.TargetSymbolId);
-            siteCandidates.Add((access, source, isMemberAccess, receiverAlternatives, siteDispatchCandidates));
+            siteCandidates.Add((access, source, isMemberAccess, edgeKind, role, evidence, siteDispatchCandidates));
         }
         if (metadataIds.Count > 0)
             context.PrefetchSymbols(metadataIds);
 
         var dispatchJobs = new List<(EdgeRecord Access, string DispatchSource, bool IsMemberAccess,
-            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, EdgeRecord Candidate, string MappedId)>();
+            string EdgeKind, MemberAccess Role, DispatchEligibility.AccessEvidence Evidence, EdgeRecord Candidate, string MappedId)>();
         foreach (var site in siteCandidates)
             foreach (var candidate in site.Candidates)
-                dispatchJobs.Add((site.Access, site.DispatchSource, site.IsMemberAccess, site.ReceiverAlternatives,
-                    candidate, MappedCandidateId(candidate, site.IsMemberAccess)));
+                dispatchJobs.Add((site.Access, site.DispatchSource, site.IsMemberAccess, site.EdgeKind, site.Role,
+                    site.Evidence, candidate, MappedCandidateId(candidate, site.IsMemberAccess)));
 
         dispatchJobs.Sort(static (left, right) =>
         {
@@ -216,9 +208,8 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
             return StringComparer.Ordinal.Compare(left.Access.SourceSymbolId, right.Access.SourceSymbolId);
         });
 
-        var acceptedJobs = new List<(EdgeRecord Access, EdgeRecord Candidate,
-            IReadOnlyList<IReadOnlyList<string>> ReceiverAlternatives, string MappedId,
-            string? WitnessTypeId, string? DeclaringTypeId)>();
+        var acceptedJobs = new List<(EdgeRecord Access, EdgeRecord Candidate, string EdgeKind,
+            DispatchEligibility.DispatchDecision Decision, string MappedId)>();
         var displayIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var job in dispatchJobs)
         {
@@ -228,32 +219,24 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity)) &&
                 projects.IsTestProject(MetadataReferenceIdentity.SimpleName(target.AssemblyIdentity)))
                 continue;
-            string? witnessTypeId = null;
-            string? declaringTypeId = null;
-            if (job.ReceiverAlternatives.Count > 0)
+            var decision = eligibility.EvaluateAccessKind(job.Evidence, job.EdgeKind, job.Role,
+                job.Candidate.TargetSymbolId, job.Candidate.Provenance == Provenance.Possible,
+                job.Candidate.SourceSymbolId, job.Candidate.TypeArgumentsJson);
+            if (!decision.Accepted)
+                continue;
+            if (decision.WitnessTypeId != null)
             {
-                var compatibility = eligibility.EvaluateReceiverCompatibility(
-                    context.TraversalGraph.GetDeclaringTypeIds(job.Candidate.TargetSymbolId, context.CancellationToken),
-                    job.ReceiverAlternatives, job.Candidate.Provenance == Provenance.Possible);
-                if (!compatibility.Accepted)
-                    continue;
-                witnessTypeId = compatibility.WitnessTypeId;
-                declaringTypeId = compatibility.DeclaringTypeId;
-                if (witnessTypeId != null)
-                {
-                    displayIds.Add(witnessTypeId);
-                    displayIds.Add(declaringTypeId!);
-                }
+                displayIds.Add(decision.WitnessTypeId);
+                displayIds.Add(decision.DeclaringTypeId!);
             }
-            acceptedJobs.Add((job.Access, job.Candidate, job.ReceiverAlternatives, job.MappedId,
-                witnessTypeId, declaringTypeId));
+            acceptedJobs.Add((job.Access, job.Candidate, job.EdgeKind, decision, job.MappedId));
         }
         if (displayIds.Count > 0)
             context.PrefetchSymbols(displayIds);
 
         foreach (var job in acceptedJobs)
-            AddMayDispatchTarget(job.Access, job.Candidate, job.ReceiverAlternatives, job.MappedId,
-                job.WitnessTypeId, job.DeclaringTypeId);
+            AddMayDispatchTarget(job.Access, job.Candidate, job.EdgeKind, job.MappedId,
+                job.Decision.WitnessTypeId, job.Decision.DeclaringTypeId, job.Decision.ReceiverFiltered);
 
         foreach (var candidate in results)
             yield return candidate;
@@ -278,16 +261,15 @@ internal sealed class DirectCalleesTierBuilder(ContextTierContext context) : ICo
                 : SymbolId.Compose(associated, SymbolId.Parse(candidate.TargetSymbolId).AssemblyIdentity);
         }
 
-        void AddMayDispatchTarget(EdgeRecord callEdge, EdgeRecord edge,
-            IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, string targetId,
-            string? witnessTypeId, string? declaringTypeId)
+        void AddMayDispatchTarget(EdgeRecord callEdge, EdgeRecord edge, string accessKind, string targetId,
+            string? witnessTypeId, string? declaringTypeId, bool receiverFiltered)
         {
-            var receiverEvidence = receiverAlternatives.Count > 0
+            var receiverEvidence = receiverFiltered
                 ? witnessTypeId == null
                     ? " The containing type satisfies the call site's persisted static receiver-type constraints."
                     : $" A subtype {DisplayType(witnessTypeId)} of the declaring type {DisplayType(declaringTypeId!)} satisfies the call site's persisted static receiver-type constraints, while the declaring type itself does not. This is conservative evidence that the implementation can be reached from the call, not proof that the runtime call selects it."
                 : "";
-            var provenance = receiverAlternatives.Count > 0
+            var provenance = receiverFiltered
                 ? CapsuleProvenance.ReceiverFilteredDispatchCandidate
                 : edge.Provenance == Provenance.CompilerProved
                     ? CapsuleProvenance.GlobalImplementationRelation

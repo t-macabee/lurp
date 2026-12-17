@@ -474,7 +474,7 @@ internal sealed class TraversalGraph
 
         if (needsReselect.Count > 0)
         {
-            var byTriple = _edgeStore.GetNonGeneratedEdgesAtSites(_snapshotId, needsReselect);
+            var byTriple = _edgeStore.GetEdgesAtSites(_snapshotId, needsReselect, includeGenerated: false);
             var reselected = new Dictionary<(string Source, string Target, string Kind), EdgeRecord>();
             foreach (var edge in needsReselect)
             {

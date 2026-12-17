@@ -533,9 +533,16 @@ constraints that the implementation's declaring type satisfies (a subtype witnes
 counts only when every mapping in the chain is `possible`). A read or write needs
 the marker and the matching accessor role; with no persisted bounds a marked
 access counts as global evidence, and with bounds they must accept the
-implementation. A base call, an unmarked call and a call with no usable receiver
-constraints still reach the static member, but they add no dispatch hop and no
-`direct_callees` candidate; a lone marker likewise reaches only its own target.
+implementation. A dispatchable access on a constructed invariant interface also
+stores that interface's ordered type-argument tuple at its site. For an access
+and a mapping on the same original interface member, one visible site must pass
+both checks: comparable closed tuples need equal arity and ordinal equality at
+every position, receiver bounds and tuple never come from different sites, and
+missing, open, malformed, unknown or inconclusive tuples keep the receiver-only
+decision. Tuples from unrelated interfaces in a chain are never compared. A base
+call, an unmarked call and a call with no usable receiver constraints still
+reach the static member, but they add no dispatch hop and no `direct_callees`
+candidate; a lone marker likewise reaches only its own target.
 The same decision gates the impact frontier, so a rejected dispatch relation
 alone does not mark a symbol as a frontier. A method-group reference travels as
 a reference in impact, `direct_callers` and `second_degree_context` in both

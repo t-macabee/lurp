@@ -1216,8 +1216,8 @@ internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<Annotati
             .ToDictionary(group => group.Key, group => group.SelectMany(edge => edge.Sites).ToList());
     }
 
-    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
-        string snapshotId, IEnumerable<EdgeRecord> records)
+    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
+        string snapshotId, IEnumerable<EdgeRecord> records, bool includeGenerated)
     {
         var wanted = records.Select(edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)).ToHashSet();
         var result = new Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>>();
@@ -1226,14 +1226,14 @@ internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<Annotati
         {
             var evidences = new List<EdgeSiteEvidence>();
             if (edge.Evidence.Count > 0)
-                evidences.AddRange(edge.Evidence.Where(evidence => !evidence.IsCrossGenerated));
+                evidences.AddRange(edge.Evidence.Where(evidence => includeGenerated || !evidence.IsCrossGenerated));
             else if (edge.Sites.Count > 0)
             {
-                if (!edge.IsCrossGenerated)
+                if (includeGenerated || !edge.IsCrossGenerated)
                     evidences.AddRange(edge.Sites.Select(site =>
                         new EdgeSiteEvidence(site, edge.Provenance ?? string.Empty, edge.ExtractorVersion ?? string.Empty, false)));
             }
-            else if (!edge.IsCrossGenerated && edge.SourceDocumentPath != null &&
+            else if ((includeGenerated || !edge.IsCrossGenerated) && edge.SourceDocumentPath != null &&
                      edge.SourceStartLine.HasValue && edge.SourceStartColumn.HasValue &&
                      edge.SourceEndLine.HasValue && edge.SourceEndColumn.HasValue)
             {

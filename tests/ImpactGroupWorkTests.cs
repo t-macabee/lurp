@@ -43,11 +43,11 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             return inner.GetEdgeSites(snapshotId, triples);
         }
 
-        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
-            string snapshotId, IEnumerable<EdgeRecord> edges)
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
+            string snapshotId, IEnumerable<EdgeRecord> edges, bool includeGenerated)
         {
             NonGeneratedSiteLoads++;
-            return inner.GetNonGeneratedEdgesAtSites(snapshotId, edges);
+            return inner.GetEdgesAtSites(snapshotId, edges, includeGenerated);
         }
 
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) =>

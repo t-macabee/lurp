@@ -495,9 +495,10 @@ public sealed class ImpactReachabilityTests
             return [];
         }
 
-        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
             string snapshotId,
-            IEnumerable<EdgeRecord> edges)
+            IEnumerable<EdgeRecord> edges,
+            bool includeGenerated)
         {
             return [];
         }
@@ -550,9 +551,10 @@ public sealed class ImpactReachabilityTests
             return [];
         }
 
-        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+        public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
             string snapshotId,
-            IEnumerable<EdgeRecord> edges)
+            IEnumerable<EdgeRecord> edges,
+            bool includeGenerated)
         {
             return [];
         }

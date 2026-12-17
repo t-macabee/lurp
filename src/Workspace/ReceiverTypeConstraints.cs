@@ -31,6 +31,7 @@ internal static class ReceiverTypeConstraints
         }
     }
 
+
     internal static List<List<string>> Deserialize(string? json)
     {
         return CanonicalSetJson.Deserialize(json);

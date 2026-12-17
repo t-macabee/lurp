@@ -98,7 +98,7 @@ public sealed class Step3ParityTests : IntegrationTestBase
             Assert.Equal(known, rows.Any(e => e.SourceSymbolId != self.SourceSymbolId && e.TargetSymbolId == self.SourceSymbolId));
             var evidence = db.ReadScopedEvidence(id, self.SourceSymbolId, [], false);
             Assert.Equal(unknown, evidence.Edges.Any(e => e.Kind == "Registers" && e.Provenance == "runtime_unknown"));
-            var sites = db.GetNonGeneratedEdgesAtSites(id, [self]).Single().Value;
+            var sites = db.GetEdgesAtSites(id, [self], includeGenerated: false).Single().Value;
             Assert.Equal(known, sites.Any(e => e.SourceDocumentPath == "src/App/Known.cs"));
             Assert.Equal(unknown, sites.Any(e => e.SourceDocumentPath == "src/App/Unknown.cs"));
         }

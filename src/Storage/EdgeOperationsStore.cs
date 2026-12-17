@@ -1425,9 +1425,10 @@ internal sealed class EdgeOperationsStore
         return result;
     }
 
-    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
         string snapshotId,
-        IEnumerable<EdgeRecord> edges)
+        IEnumerable<EdgeRecord> edges,
+        bool includeGenerated)
     {
         var result = new Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>>();
         var distinctTriples = SortedDistinctTriples(
@@ -1449,7 +1450,8 @@ internal sealed class EdgeOperationsStore
              AND e.source_symbol_id = json_extract(j.value, '$[0]')
              AND e.target_symbol_id = json_extract(j.value, '$[1]')
              AND e.kind = json_extract(j.value, '$[2]')
-            JOIN edge_sites es ON es.edge_id = e.edge_id AND COALESCE(es.is_cross_generated, 0) = 0
+            JOIN edge_sites es ON es.edge_id = e.edge_id
+             AND (@includeGenerated = 1 OR COALESCE(es.is_cross_generated, 0) = 0)
             ORDER BY e.source_symbol_id, e.target_symbol_id, e.kind, {SiteOrderSql}, es.provenance COLLATE lurp_ordinal;
             """, reader =>
         {
@@ -1484,7 +1486,7 @@ internal sealed class EdgeOperationsStore
             }
 
             list.Add(record);
-        });
+        }, includeGenerated);
 
         return result;
     }
@@ -1501,11 +1503,14 @@ internal sealed class EdgeOperationsStore
         string snapshotId,
         List<(string SourceSymbolId, string TargetSymbolId, string Kind)> distinctTriples,
         string sql,
-        Action<SqliteDataReader> onRow)
+        Action<SqliteDataReader> onRow,
+        bool includeGenerated = true)
     {
         using var command = _connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.Add("@snapshotId", SqliteType.Text).Value = snapshotId;
+        if (sql.Contains("@includeGenerated", StringComparison.Ordinal))
+            command.Parameters.Add("@includeGenerated", SqliteType.Integer).Value = includeGenerated ? 1 : 0;
         var triplesParam = command.Parameters.Add("@triples", SqliteType.Text);
         command.Prepare();
 

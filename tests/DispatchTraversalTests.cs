@@ -1,6 +1,9 @@
 using Lurp.Storage;
 using Lurp.Workspace;
 using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Lurp.Tests;
 
@@ -404,36 +407,69 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
     public void OneDispatchDecision()
     {
         var root = TestRepoRoot.Find();
-        var workspace = Path.Combine(root, "src", "Workspace");
-        var eligibilityPath = Path.Combine(workspace, "DispatchEligibility.cs");
-        Assert.True(File.Exists(eligibilityPath));
-        var eligibility = File.ReadAllText(eligibilityPath);
-        Assert.Contains("class DispatchEligibility", eligibility, StringComparison.Ordinal);
-
-        var assignabilityDefinitions = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
-            .SelectMany(path => File.ReadLines(path).Select((line, index) => (Path: path, Line: index + 1, Text: line)))
-            .Where(hit => hit.Text.Contains("bool IsAssignableTo(", StringComparison.Ordinal))
+        var trees = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Select(path => (Path: path, Tree: CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path)))
             .ToList();
-        var definition = Assert.Single(assignabilityDefinitions);
-        Assert.Equal("DispatchEligibility.cs", Path.GetFileName(definition.Path));
-
-        var walk = File.ReadAllText(Path.Combine(workspace, "ReachabilityWalk.cs"));
-        var callees = File.ReadAllText(Path.Combine(workspace, "DirectCalleesTierBuilder.cs"));
-        var tierContext = File.ReadAllText(Path.Combine(workspace, "ContextTierContext.cs"));
-        var graph = File.ReadAllText(Path.Combine(workspace, "TraversalGraph.cs"));
-        Assert.Contains("DispatchEligibility", walk, StringComparison.Ordinal);
-        Assert.Contains("DispatchEligibility", callees, StringComparison.Ordinal);
-        Assert.DoesNotContain("bool IsAssignableTo(", tierContext, StringComparison.Ordinal);
-        Assert.DoesNotContain("EvaluateReceiverCompatibility(", tierContext, StringComparison.Ordinal);
-        Assert.DoesNotContain("MarkerAllows", graph, StringComparison.Ordinal);
-        Assert.DoesNotContain("StaticallyCalls", graph, StringComparison.Ordinal);
-        Assert.DoesNotContain("CallAlternatives.Count", callees, StringComparison.Ordinal);
-        Assert.DoesNotContain("ReadSupplied", callees, StringComparison.Ordinal);
-        Assert.DoesNotContain("WriteSupplied", callees, StringComparison.Ordinal);
-        Assert.DoesNotContain("FindSupportExpansion", walk, StringComparison.Ordinal);
-        var legalExpansionsCount = walk.Split("LegalExpansions(", StringSplitOptions.None).Length - 1;
-        Assert.True(legalExpansionsCount <= 3,
-            $"Expected at most 3 occurrences of LegalExpansions(, found {legalExpansionsCount}.");
+        var references = new List<MetadataReference>();
+        var trusted = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
+        if (!string.IsNullOrEmpty(trusted))
+            references.AddRange(trusted.Split(Path.PathSeparator).Where(File.Exists)
+                .Select(static path => MetadataReference.CreateFromFile(path)));
+        foreach (var path in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")
+                     .Where(static path => !Path.GetFileName(path).StartsWith("Lurp.Tests", StringComparison.Ordinal)))
+            references.Add(MetadataReference.CreateFromFile(path));
+        references.Add(MetadataReference.CreateFromFile(typeof(SqliteIndexStore).Assembly.Location));
+        var globalUsings = CSharpSyntaxTree.ParseText("""
+            global using System;
+            global using System.Collections.Generic;
+            global using System.Globalization;
+            global using System.IO;
+            global using System.Linq;
+            global using System.Reflection;
+            global using System.Text;
+            global using System.Text.Json;
+            global using System.Threading;
+            global using System.Threading.Tasks;
+            global using Lurp.Helpers;
+            global using Lurp.Shared;
+            global using Lurp.Storage;
+            global using Lurp.Workspace;
+            """);
+        var compilation = CSharpCompilation.Create("Lurp.DispatchTraversalTests",
+            trees.Select(static tree => tree.Tree).Append(globalUsings), references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var calls = new List<(string Owner, string Type, string Member)>();
+        var assignabilityDefinitions = new List<string>();
+        var decisionDefinitions = 0;
+        foreach (var (path, tree) in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var node in tree.GetRoot().DescendantNodes())
+            {
+                if (node is MethodDeclarationSyntax method)
+                {
+                    if (method.Identifier.Text == "IsAssignableTo")
+                        assignabilityDefinitions.Add(Path.GetFileName(path));
+                    if (method.Identifier.Text == "EvaluateAccessKind")
+                        decisionDefinitions++;
+                }
+                if (node is not InvocationExpressionSyntax invocation)
+                    continue;
+                if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol target)
+                    continue;
+                var owner = model.GetEnclosingSymbol(invocation.SpanStart)?.ContainingType?.Name;
+                if (owner != null)
+                    calls.Add((owner, target.ContainingType?.Name ?? string.Empty, target.Name));
+            }
+        }
+        Assert.Single(assignabilityDefinitions);
+        Assert.Equal("DispatchEligibility.cs", assignabilityDefinitions[0]);
+        Assert.Equal(1, decisionDefinitions);
+        Assert.Contains(("DirectCalleesTierBuilder", "DispatchEligibility", "EvaluateAccessKind"), calls);
+        Assert.Contains(("ReachabilityWalk", "DispatchEligibility", "EvaluateAccessKind"), calls);
+        Assert.DoesNotContain("MarkerAllows", File.ReadAllText(Path.Combine(root, "src", "Workspace", "TraversalGraph.cs")), StringComparison.Ordinal);
     }
 
     [Fact]

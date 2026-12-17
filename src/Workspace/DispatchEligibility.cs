@@ -11,6 +11,12 @@ internal sealed class DispatchEligibility
         nameof(EdgeKind.StaticallyCalls)
     ];
 
+    internal sealed record AccessSiteEvidence(
+        bool ConstraintsSupplied,
+        IReadOnlyList<IReadOnlyList<string>> Constraints,
+        bool TypeArgumentsSupplied,
+        IReadOnlyList<IReadOnlyList<string>> TypeArguments);
+
     internal sealed record AccessEvidence(
         string SourceId,
         string TargetId,
@@ -19,18 +25,23 @@ internal sealed class DispatchEligibility
         bool HasWrites,
         bool HasMethodGroupRef,
         bool HasMarker,
-        IReadOnlyList<IReadOnlyList<string>> CallAlternatives,
-        IReadOnlyList<IReadOnlyList<string>> ReadAlternatives,
-        IReadOnlyList<IReadOnlyList<string>> WriteAlternatives,
-        bool CallSupplied,
-        bool ReadSupplied,
-        bool WriteSupplied);
+        IReadOnlyList<AccessSiteEvidence> CallSites,
+        IReadOnlyList<AccessSiteEvidence> ReadSites,
+        IReadOnlyList<AccessSiteEvidence> WriteSites);
+
+    internal readonly record struct DispatchDecision(
+        bool Accepted,
+        string? WitnessTypeId,
+        string? DeclaringTypeId,
+        bool ReceiverFiltered);
 
     private readonly TraversalGraph _graph;
     private readonly CancellationToken _token;
     private readonly ProjectFacts? _projects;
     private readonly string? _anchorAssemblyIdentity;
     private readonly Dictionary<(string SourceId, string TargetId), AccessEvidence> _evidence = [];
+    private readonly Dictionary<(string SourceId, string TargetId, string Kind), List<EdgeRecord>> _siteRows = [];
+    private readonly HashSet<(string SourceId, string TargetId, string Kind)> _loadedSiteTriples = [];
     private readonly Dictionary<(string CandidateTypeId, string ReceiverTypeId), bool> _assignabilityCache = [];
     private readonly Dictionary<string, (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId)> _receiverCompatibilityCache =
         new(StringComparer.Ordinal);
@@ -44,6 +55,39 @@ internal sealed class DispatchEligibility
         _anchorAssemblyIdentity = anchorAssemblyIdentity;
     }
 
+    internal void PrepareAccessEvidence(IEnumerable<EdgeRecord> edges)
+    {
+        var pending = new List<EdgeRecord>();
+        var pendingKeys = new HashSet<(string SourceId, string TargetId, string Kind)>();
+        foreach (var edge in edges)
+        {
+            _token.ThrowIfCancellationRequested();
+            if (edge.Kind is not (nameof(EdgeKind.Calls) or nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes)))
+                continue;
+            if (edge.TypeArgumentsJson == null && edge.ReceiverTypeConstraintsJson == null)
+                continue;
+            var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
+            if (_loadedSiteTriples.Contains(key) || !pendingKeys.Add(key))
+                continue;
+            pending.Add(new EdgeRecord
+            {
+                SourceSymbolId = edge.SourceSymbolId,
+                TargetSymbolId = edge.TargetSymbolId,
+                Kind = edge.Kind
+            });
+        }
+
+        if (pending.Count == 0)
+            return;
+
+        var rows = _graph.EdgeStore.GetEdgesAtSites(_graph.SnapshotId, pending, _graph.IncludeGenerated);
+        foreach (var key in pendingKeys)
+        {
+            _loadedSiteTriples.Add(key);
+            _siteRows[key] = rows.TryGetValue(key, out var list) ? list : [];
+        }
+    }
+
     internal AccessEvidence GetAccessEvidence(string sourceId, string targetId)
     {
         var key = (sourceId, targetId);
@@ -55,34 +99,29 @@ internal sealed class DispatchEligibility
         var hasWrites = false;
         var hasMethodGroupRef = false;
         var hasMarker = false;
-        var callSupplied = false;
-        var readSupplied = false;
-        var writeSupplied = false;
-        var callAlternatives = new List<IReadOnlyList<string>>();
-        var readAlternatives = new List<IReadOnlyList<string>>();
-        var writeAlternatives = new List<IReadOnlyList<string>>();
+        var callSites = new List<AccessSiteEvidence>();
+        var readSites = new List<AccessSiteEvidence>();
+        var writeSites = new List<AccessSiteEvidence>();
 
-        foreach (var edge in _graph.ReadOutgoing(sourceId, AccessEvidenceKinds, _token))
+        var outgoing = _graph.ReadOutgoing(sourceId, AccessEvidenceKinds, _token)
+            .Where(edge => edge.TargetSymbolId == targetId)
+            .ToList();
+        PrepareAccessEvidence(outgoing);
+        foreach (var edge in outgoing)
         {
-            if (edge.TargetSymbolId != targetId)
-                continue;
-
             switch (edge.Kind)
             {
                 case nameof(EdgeKind.Calls):
                     hasCalls = true;
-                    callSupplied |= !string.IsNullOrWhiteSpace(edge.ReceiverTypeConstraintsJson);
-                    callAlternatives.AddRange(ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
+                    AddSites(edge, callSites);
                     break;
                 case nameof(EdgeKind.Reads):
                     hasReads = true;
-                    readSupplied |= !string.IsNullOrWhiteSpace(edge.ReceiverTypeConstraintsJson);
-                    readAlternatives.AddRange(ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
+                    AddSites(edge, readSites);
                     break;
                 case nameof(EdgeKind.Writes):
                     hasWrites = true;
-                    writeSupplied |= !string.IsNullOrWhiteSpace(edge.ReceiverTypeConstraintsJson);
-                    writeAlternatives.AddRange(ReceiverTypeConstraints.Deserialize(edge.ReceiverTypeConstraintsJson));
+                    AddSites(edge, writeSites);
                     break;
                 case nameof(EdgeKind.MethodGroupRef):
                     hasMethodGroupRef = true;
@@ -94,69 +133,264 @@ internal sealed class DispatchEligibility
         }
 
         var evidence = new AccessEvidence(sourceId, targetId, hasCalls, hasReads, hasWrites,
-            hasMethodGroupRef, hasMarker, callAlternatives, readAlternatives, writeAlternatives,
-            callSupplied, readSupplied, writeSupplied);
+            hasMethodGroupRef, hasMarker, callSites, readSites, writeSites);
         _evidence[key] = evidence;
         return evidence;
     }
 
-    internal static IReadOnlyList<IReadOnlyList<string>>? UsableAlternatives(AccessEvidence evidence, string edgeKind)
+    private void AddSites(EdgeRecord edge, List<AccessSiteEvidence> sites)
     {
-        if (!evidence.HasMarker)
-            return null;
+        var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
+        if (_siteRows.TryGetValue(key, out var rows) && rows.Count > 0)
+        {
+            foreach (var row in rows)
+                sites.Add(ToSiteEvidence(row.ReceiverTypeConstraintsJson, row.TypeArgumentsJson));
+            return;
+        }
+
+        sites.Add(ToSiteEvidence(edge.ReceiverTypeConstraintsJson, edge.TypeArgumentsJson));
+    }
+
+    private static AccessSiteEvidence ToSiteEvidence(string? constraintsJson, string? typeArgumentsJson)
+    {
+        var constraintsSupplied = !string.IsNullOrWhiteSpace(constraintsJson);
+        var constraints = constraintsSupplied ? ReceiverTypeConstraints.Deserialize(constraintsJson) : [];
+        var typeArgumentsSupplied = !string.IsNullOrWhiteSpace(typeArgumentsJson);
+        var typeArguments = typeArgumentsSupplied ? EdgeMerge.DeserializeTypeArguments(typeArgumentsJson) : [];
+        return new AccessSiteEvidence(constraintsSupplied, constraints, typeArgumentsSupplied, typeArguments);
+    }
+
+    internal static bool HasUsableAccess(AccessEvidence evidence, string edgeKind)
+    {
+        var sites = SitesFor(evidence, edgeKind);
+        if (edgeKind == nameof(EdgeKind.Calls))
+            return evidence.HasCalls && sites.Any(static site => site.ConstraintsSupplied && site.Constraints.Count > 0);
+        if (edgeKind == nameof(EdgeKind.Reads))
+            return evidence.HasReads && sites.Any(static site => !site.ConstraintsSupplied || site.Constraints.Count > 0);
+        if (edgeKind == nameof(EdgeKind.Writes))
+            return evidence.HasWrites && sites.Any(static site => !site.ConstraintsSupplied || site.Constraints.Count > 0);
+        return false;
+    }
+
+    private static IReadOnlyList<AccessSiteEvidence> SitesFor(AccessEvidence evidence, string edgeKind) => edgeKind switch
+    {
+        nameof(EdgeKind.Calls) => evidence.CallSites,
+        nameof(EdgeKind.Reads) => evidence.ReadSites,
+        nameof(EdgeKind.Writes) => evidence.WriteSites,
+        _ => []
+    };
+
+    internal DispatchDecision EvaluateAccessKind(
+        AccessEvidence evidence, string edgeKind, MemberAccess role, string implementationId,
+        bool allowSubtypeWitness, string? mappingSourceId, string? mappingTypeArgumentsJson)
+    {
+        if (edgeKind == nameof(EdgeKind.MethodGroupRef))
+            return new DispatchDecision(evidence.HasMethodGroupRef, null, null, false);
+        if (edgeKind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) &&
+            !evidence.HasMarker)
+            return default;
         if (edgeKind == nameof(EdgeKind.Calls))
         {
-            if (!evidence.HasCalls || evidence.CallAlternatives.Count == 0)
-                return null;
-            return evidence.CallAlternatives;
+            if (!evidence.HasCalls)
+                return default;
         }
-        if (edgeKind == nameof(EdgeKind.Reads))
+        else if (edgeKind == nameof(EdgeKind.Reads))
         {
-            if (!evidence.HasReads)
-                return null;
-            if (evidence.ReadSupplied && evidence.ReadAlternatives.Count == 0)
-                return null;
-            return evidence.ReadAlternatives;
+            if (!evidence.HasReads || (role & MemberAccess.Read) == 0 ||
+                !RoleMatches(evidence.TargetId, MemberAccess.Read, implementationId))
+                return default;
         }
-        if (edgeKind == nameof(EdgeKind.Writes))
+        else if (edgeKind == nameof(EdgeKind.Writes))
         {
-            if (!evidence.HasWrites)
-                return null;
-            if (evidence.WriteSupplied && evidence.WriteAlternatives.Count == 0)
-                return null;
-            return evidence.WriteAlternatives;
+            if (!evidence.HasWrites || (role & MemberAccess.Write) == 0 ||
+                !RoleMatches(evidence.TargetId, MemberAccess.Write, implementationId))
+                return default;
         }
-        return null;
+        else
+        {
+            return default;
+        }
+
+        var sites = SitesFor(evidence, edgeKind);
+        if (sites.Count == 0)
+            return default;
+        var anyKnownCallConstraints = edgeKind != nameof(EdgeKind.Calls) ||
+            sites.Any(static site => site.ConstraintsSupplied && site.Constraints.Count > 0);
+        var guardApplies = mappingSourceId != null &&
+            SameOriginalInterfaceMember(mappingSourceId, evidence.TargetId);
+        var mappingTuples = guardApplies
+            ? EdgeMerge.DeserializeTypeArguments(mappingTypeArgumentsJson)
+            : [];
+
+        foreach (var site in sites)
+        {
+            _token.ThrowIfCancellationRequested();
+            bool receiverFiltered;
+            bool receiverAccepted;
+            string? witnessTypeId;
+            string? declaringTypeId;
+            if (site.ConstraintsSupplied && site.Constraints.Count == 0)
+                continue;
+            if (site.ConstraintsSupplied)
+            {
+                receiverFiltered = true;
+                var receiver = EvaluateReceiverCompatibility(
+                    _graph.GetDeclaringTypeIds(implementationId, _token), site.Constraints, allowSubtypeWitness);
+                receiverAccepted = receiver.Accepted;
+                witnessTypeId = receiver.WitnessTypeId;
+                declaringTypeId = receiver.DeclaringTypeId;
+            }
+            else if (edgeKind == nameof(EdgeKind.Calls) && !anyKnownCallConstraints)
+            {
+                continue;
+            }
+            else
+            {
+                receiverFiltered = false;
+                receiverAccepted = true;
+                witnessTypeId = null;
+                declaringTypeId = null;
+            }
+
+            if (!receiverAccepted)
+                continue;
+            if (guardApplies && !TupleGuardAllows(site.TypeArguments, mappingTuples))
+                continue;
+            return new DispatchDecision(true, witnessTypeId, declaringTypeId, receiverFiltered);
+        }
+
+        return default;
     }
 
-    internal bool IsCallEligible(AccessEvidence evidence, string implementationId, bool allowSubtypeWitness)
+    private bool SameOriginalInterfaceMember(string mappingSourceId, string accessTargetId)
     {
-        var alternatives = UsableAlternatives(evidence, nameof(EdgeKind.Calls));
-        if (alternatives == null)
-            return false;
-
-        return EvaluateReceiverCompatibility(
-            _graph.GetDeclaringTypeIds(implementationId, _token), alternatives, allowSubtypeWitness).Accepted;
+        if (string.Equals(mappingSourceId, accessTargetId, StringComparison.Ordinal))
+            return true;
+        if (SymbolId.DocCommentIdOf(accessTargetId) is [('P' or 'E'), ':', ..] &&
+            _graph.GetAccessors(accessTargetId, _token).Any(accessor => accessor.SymbolId == mappingSourceId))
+            return true;
+        var mappingAccessor = _graph.GetAccessorInfo(mappingSourceId, _token);
+        if (mappingAccessor is { } accessor && accessor.AssociatedId == accessTargetId)
+            return true;
+        return false;
     }
 
-    internal bool IsAccessEligible(AccessEvidence evidence, MemberAccess role, string implementationId, bool allowSubtypeWitness)
+    private static bool TupleGuardAllows(
+        IReadOnlyList<IReadOnlyList<string>> accessTuples,
+        List<List<string>> mappingTuples)
     {
-        var edgeKind = role switch
-        {
-            MemberAccess.Read => nameof(EdgeKind.Reads),
-            MemberAccess.Write => nameof(EdgeKind.Writes),
-            _ => string.Empty
-        };
-        var alternatives = UsableAlternatives(evidence, edgeKind);
-        if (alternatives == null)
-            return false;
-        if (!RoleMatches(evidence.TargetId, role, implementationId))
-            return false;
-        if (alternatives.Count == 0)
+        if (accessTuples.Count == 0 || mappingTuples.Count == 0)
             return true;
 
-        return EvaluateReceiverCompatibility(
-            _graph.GetDeclaringTypeIds(implementationId, _token), alternatives, allowSubtypeWitness).Accepted;
+        foreach (var accessTuple in accessTuples)
+        foreach (var mappingTuple in mappingTuples)
+        {
+            var status = CompareTuplePair(accessTuple, mappingTuple);
+            if (status != 1)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static int CompareTuplePair(IReadOnlyList<string> left, List<string> right)
+    {
+        if (left.Count != right.Count)
+            return left.All(IsComparableTypeArgument) && right.All(IsComparableTypeArgument) ? 1 : 2;
+
+        for (var index = 0; index < left.Count; index++)
+        {
+            if (!IsComparableTypeArgument(left[index]) || !IsComparableTypeArgument(right[index]))
+                return 2;
+            if (!string.Equals(left[index], right[index], StringComparison.Ordinal))
+                return 1;
+        }
+
+        return 0;
+    }
+
+    private static readonly HashSet<string> BuiltInTypeKeywords = new(StringComparer.Ordinal)
+    {
+        "bool", "byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong",
+        "float", "double", "decimal", "char", "string", "object", "void", "nint", "nuint"
+    };
+
+    private static bool IsComparableTypeArgument(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        text = text.Trim();
+        if (text.Contains('?', StringComparison.Ordinal) || text.Contains('(', StringComparison.Ordinal) ||
+            text.Contains(')', StringComparison.Ordinal))
+            return false;
+
+        while (text.EndsWith("[]", StringComparison.Ordinal))
+        {
+            text = text[..^2];
+            if (text.Length == 0)
+                return false;
+        }
+        if (text.EndsWith('*'))
+        {
+            text = text[..^1];
+            if (text.Length == 0)
+                return false;
+        }
+
+        if (BuiltInTypeKeywords.Contains(text))
+            return true;
+        var genericStart = text.IndexOf('<', StringComparison.Ordinal);
+        if (genericStart >= 0)
+        {
+            if (!text.EndsWith('>') || !IsQualifiedTypeName(text[..genericStart]))
+                return false;
+            var arguments = SplitGenericArguments(text[(genericStart + 1)..^1]);
+            return arguments.Count > 0 && arguments.All(IsComparableTypeArgument);
+        }
+
+        return IsQualifiedTypeName(text);
+    }
+
+    private static bool IsQualifiedTypeName(string text)
+    {
+        if (text.Length == 0 || BuiltInTypeKeywords.Contains(text))
+            return text.Length > 0;
+        if (!text.Contains('.', StringComparison.Ordinal) && !text.Contains("::", StringComparison.Ordinal) &&
+            !text.Contains('+', StringComparison.Ordinal))
+            return false;
+        foreach (var character in text)
+            if (!(char.IsLetterOrDigit(character) || character is '_' or '.' or ':' or '+' or '@'))
+                return false;
+        return true;
+    }
+
+    private static List<string> SplitGenericArguments(string text)
+    {
+        var result = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            var character = text[index];
+            if (character == '<')
+                depth++;
+            else if (character == '>')
+            {
+                if (depth == 0)
+                    return [];
+                depth--;
+            }
+            else if (character == ',' && depth == 0)
+            {
+                result.Add(text[start..index].Trim());
+                start = index + 1;
+            }
+        }
+
+        if (depth != 0)
+            return [];
+        result.Add(text[start..].Trim());
+        return result.All(static item => item.Length > 0) ? result : [];
     }
 
     internal (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibility(

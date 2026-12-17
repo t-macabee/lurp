@@ -710,12 +710,13 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.GetEdgeSites(snapshotId, edges);
     }
 
-    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+    public Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
         string snapshotId,
-        IEnumerable<EdgeRecord> edges)
+        IEnumerable<EdgeRecord> edges,
+        bool includeGenerated)
     {
         EnsureOpen();
-        return _edgeOps!.GetNonGeneratedEdgesAtSites(snapshotId, edges);
+        return _edgeOps!.GetEdgesAtSites(snapshotId, edges, includeGenerated);
     }
 
     public List<DiagnosticRecord> GetDiagnostics(string snapshotId, string? projectName = null)

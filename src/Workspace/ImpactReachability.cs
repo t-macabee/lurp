@@ -179,7 +179,7 @@ public sealed class ImpactReachability
         if (records.Count == 0)
             return;
 
-        var byTriple = _store.GetNonGeneratedEdgesAtSites(_snapshotId, records);
+        var byTriple = _store.GetEdgesAtSites(_snapshotId, records, includeGenerated: false);
         foreach (var hop in hopList)
         {
             if (hop.SourceDocument == null)

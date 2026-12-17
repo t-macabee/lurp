@@ -7,9 +7,10 @@ public interface IEdgeStore
     Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeSite>> GetEdgeSites(
         string snapshotId,
         IEnumerable<(string SourceSymbolId, string TargetSymbolId, string Kind)> edges);
-    Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetNonGeneratedEdgesAtSites(
+    Dictionary<(string SourceSymbolId, string TargetSymbolId, string Kind), List<EdgeRecord>> GetEdgesAtSites(
         string snapshotId,
-        IEnumerable<EdgeRecord> edges);
+        IEnumerable<EdgeRecord> edges,
+        bool includeGenerated);
     List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null);
     IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default);
     OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default);

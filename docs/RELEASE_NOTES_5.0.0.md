@@ -60,7 +60,9 @@ construction, scopes EF Core string `Include` to the bound entity, and
 records one proved dispatch edge for an explicit default interface
 override. Indirect interface mappings now sit on the mapping type in the
 current compilation, and type arguments are ordered tuples stored per site
-with receiver constraints. Typed catch clauses now emit `Catches` edges with
+with receiver constraints. Dispatchable accesses on constructed invariant
+interfaces now store their ordered type-argument tuples per site, and dispatch
+eligibility compares them with the adjacent mapping tuple. Typed catch clauses now emit `Catches` edges with
 their filter ranges, and external exception targets of `Throws` and `Catches`
 keep their boundary graph nodes. The extractor advances to 1.17.0, so the
 next index run re-extracts once and the corrected rows appear on the new
@@ -143,10 +145,34 @@ generated evidence the same way in both directions, and a generated-only
 anchor then does not resolve. Omitting the flag, or passing `null` or `false`
 over MCP, keeps the old inclusive result and cursor sequence; an excluded
 cursor carries the setting in its fingerprint and is rejected under the other
-setting. Receiver bounds stay relation-level, as the database stores them per relation.
-Start paging fresh after
+setting. Type arguments and receiver bounds are stored per site, so excluding
+generated evidence uses only visible sites and a hidden generated site cannot
+narrow a dispatch route. Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.
+
+### Constructed interface accesses narrow dispatch by their type arguments
+
+A call, read or write through `IFoo<int>` and another through `IFoo<string>`
+share one erased interface member ID. Receiver constraints alone could not
+tell the two constructed interfaces apart, so a call on `IFoo<int>` could list
+an implementation of `IFoo<string>`, and `direct_callees` could admit both.
+
+Dispatchable accesses on a closed invariant interface now store the bound
+interface's ordered concrete type arguments at their site, using the same
+ordered tuple format as `MayDispatchTo`. Open generic, covariant or
+contravariant, static, base-call, method-group and unresolved accesses store no
+tuple. The shared dispatch decision pairs each visible access site's receiver
+constraints with that site's tuple and compares them with an adjacent mapping
+on the same original interface member; comparable closed tuples require equal
+arity and ordinal equality, so `IFoo<int>` reaches only its `int` mapping and
+not its `string` mapping. A different site cannot supply the receiver for one
+check and the tuple for another. Missing, legacy edge-only, malformed, open,
+nullable, tuple-named or otherwise inconclusive tuple values keep the
+receiver-only decision, and a tuple from an unrelated interface in a chain is
+never compared. Direct callees, caller projection, impact in both directions,
+depth frontiers and continuations use the same decision. Sites loaded for a
+request are batched and cached; old snapshots keep their stored facts.
 
 ### Identical input now produces identical stored diagnostic rows
 
