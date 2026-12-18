@@ -20,6 +20,7 @@ internal sealed record QueryRequest(
     string? Projects,
     bool ExcludeTests,
     string? NameContains,
+    IReadOnlyList<string> GroupBy,
     int Limit,
     string? Cursor,
     bool IncludeGenerated)
@@ -46,6 +47,7 @@ internal sealed record QueryRequest(
         string? projects,
         bool excludeTests,
         string? nameContains,
+        string? groupBy,
         string? limit,
         string? cursor,
         bool includeGenerated)
@@ -100,6 +102,8 @@ internal sealed record QueryRequest(
                 return (null, RequiresDirection(FlagCatalog.ExcludeTests));
             if (nameContains != null)
                 return (null, RequiresDirection(FlagCatalog.NameContains));
+            if (groupBy != null)
+                return (null, RequiresDirection(FlagCatalog.GroupBy));
             if (limit != null)
                 return (null, RequiresDirection(FlagCatalog.Limit));
             if (!string.IsNullOrEmpty(cursor))
@@ -163,6 +167,33 @@ internal sealed record QueryRequest(
         if (nameContains != null && nameContains.Length == 0)
             return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.NameContains));
 
+        IReadOnlyList<string> canonicalGroupBy;
+        if (groupBy is null)
+        {
+            canonicalGroupBy = [];
+        }
+        else
+        {
+            var outcome = ImpactHandler.TryParseNameFilter([groupBy], QueryGroupKeys.Values, out var parsedGroupBy,
+                out var unknownGroupBy);
+            if (outcome == ImpactHandler.NameFilterParseOutcome.EmptyItem)
+                return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.GroupBy));
+            if (outcome == ImpactHandler.NameFilterParseOutcome.UnknownName)
+                return (null, new RequestError(
+                    RequestErrorKind.UnknownName,
+                    FlagCatalog.GroupBy,
+                    Value: unknownGroupBy,
+                    Allowed: QueryGroupKeys.Values,
+                    ItemLabel: "group key"));
+            if (parsedGroupBy is null)
+                return (null, new RequestError(
+                    RequestErrorKind.NoNames,
+                    FlagCatalog.GroupBy,
+                    Allowed: QueryGroupKeys.Values,
+                    ItemLabel: "group key"));
+            canonicalGroupBy = parsedGroupBy;
+        }
+
         int? parsedLine = null;
         if (hasFileArg)
         {
@@ -185,6 +216,7 @@ internal sealed record QueryRequest(
             projects,
             excludeTests,
             nameContains,
+            canonicalGroupBy,
             parsedLimit,
             cursor,
             includeGenerated), null);
@@ -265,6 +297,7 @@ internal sealed record QueryRequest(
             normalizedProjects,
             ExcludeTests,
             NameContains,
+            GroupBy,
             IncludeGenerated);
 
         QueryCursor? queryCursor = null;
@@ -296,12 +329,14 @@ internal sealed record QueryRequest(
         IReadOnlyList<string>? normalizedProjects,
         bool excludeTests,
         string? nameContains,
+        IReadOnlyList<string>? groupBy,
         bool includeGenerated)
     {
         var dispatch = string.Join(",", new[] { includeDirect ? "direct" : null, includePolymorphic ? "polymorphic" : null }
             .Where(static value => value != null)
             .Order(StringComparer.Ordinal));
         var projects = normalizedProjects == null ? null : string.Join(",", normalizedProjects);
+        var groups = groupBy == null ? null : string.Join(",", groupBy);
         return CursorUtils.JoinFingerprint(
             FingerprintMarker,
             resolvedSymbolId,
@@ -311,6 +346,7 @@ internal sealed record QueryRequest(
             projects,
             excludeTests,
             nameContains,
+            groups,
             includeGenerated);
     }
 }

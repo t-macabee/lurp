@@ -10,6 +10,7 @@ public sealed class CursorFingerprintTests
     private static readonly string[] QueryRelations = ["Calls", "Reads"];
     private static readonly string[] QueryProjects = ["A", "B"];
     private static readonly string[] QueryDefaultRelations = ["Calls"];
+    private static readonly string[] QueryGroupBy = ["project", "dispatch_route"];
 
     [Fact]
     public void ComputeFingerprint_JoinsPartsWithU0001_ForEveryCursor()
@@ -35,18 +36,26 @@ public sealed class CursorFingerprintTests
         var filtered = (string)method!.Invoke(null,
         [
             "M:App.Target.Hit", "incoming", QueryRelations,
-            true, false, QueryProjects, false, "Run", false
+            true, false, QueryProjects, false, "Run", Array.Empty<string>(), false
         ])!;
-        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001False",
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001\u0001False",
             filtered);
 
         var defaults = (string)method!.Invoke(null,
         [
             "M:App.Target.Hit", "both", QueryDefaultRelations,
-            true, true, null, false, null, true
+            true, true, null, false, null, Array.Empty<string>(), true
         ])!;
-        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001both\u0001Calls\u0001direct,polymorphic\u0001\u0001False\u0001\u0001True",
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001both\u0001Calls\u0001direct,polymorphic\u0001\u0001False\u0001\u0001\u0001True",
             defaults);
+
+        var grouped = (string)method!.Invoke(null,
+        [
+            "M:App.Target.Hit", "incoming", QueryRelations,
+            true, false, QueryProjects, false, "Run", QueryGroupBy, false
+        ])!;
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001project,dispatch_route\u0001False",
+            grouped);
     }
 
     [Fact]

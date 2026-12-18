@@ -12,6 +12,7 @@ internal sealed record QueryResponse(
     IReadOnlyList<QueryUnmodeled> unmodeled,
     QueryScan scan,
     QueryCounts? counts,
+    IReadOnlyList<QueryGroup>? groups,
     IReadOnlyList<QueryRow>? rows,
     string? next_cursor,
     string? page_end);
@@ -95,6 +96,18 @@ internal sealed record QueryRow(
     IReadOnlyList<object> evidence,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? shortened = null);
 
+internal sealed record QueryGroup(
+    string direction,
+    string? project,
+    string? relation,
+    string? dispatch_route,
+    int symbols,
+    int relationships,
+    int sites,
+    bool exact,
+    bool sites_exact,
+    IReadOnlyList<QueryRow> rows);
+
 internal sealed record QueryPageRequest(
     string SnapshotId,
     string Fingerprint,
@@ -102,7 +115,8 @@ internal sealed record QueryPageRequest(
     object Freshness,
     QueryUnresolved Unresolved,
     IReadOnlyList<QueryUnmodeled> Unmodeled,
-    int Limit);
+    int Limit,
+    IReadOnlyList<string> GroupBy);
 
 internal static class QueryPaging
 {
@@ -113,6 +127,8 @@ internal static class QueryPaging
         Func<QueryResponse, int> measureBytes,
         int budget)
     {
+        if (selection.Groups != null && request.GroupBy.Count > 0)
+            return BuildGroupPage(selection, request, cursor, measureBytes, budget);
         var ordered = selection.Rows;
         var skip = 0;
         if (cursor != null)
@@ -181,7 +197,90 @@ internal static class QueryPaging
                 request.Unmodeled,
                 selection.Scan,
                 counts,
+                null,
                 pageRows,
+                nextCursor,
+                pageEnd);
+        }
+
+        bool Fits(QueryResponse response) => measureBytes(response) <= budget;
+
+        var shown = PageByteCap.LargestFitting(0, window.Count, count => Fits(Compose(count)));
+        return Compose(shown ?? 0);
+    }
+
+    private static QueryResponse BuildGroupPage(
+        GraphQueryEngine.SelectionResult selection,
+        QueryPageRequest request,
+        QueryCursor? cursor,
+        Func<QueryResponse, int> measureBytes,
+        int budget)
+    {
+        var ordered = selection.Groups!;
+        var skip = 0;
+        if (cursor != null)
+        {
+            while (skip < ordered.Count && SkippedGroup(ordered[skip], cursor, request.GroupBy))
+                skip++;
+        }
+
+        var window = ordered.Skip(skip).Take(request.Limit).ToList();
+
+        void CountGroups(IReadOnlyList<QueryGroup> groups, out int symbols, out int relationships, out int sites)
+        {
+            var keys = new HashSet<string[]>(groups.Select(group => KeyOf(group, request.GroupBy)),
+                KeySequenceComparer.Ordinal);
+            var rows = selection.Rows.Where(row => keys.Contains(KeyOf(row, request.GroupBy))).ToList();
+            symbols = rows.Select(static row => row.symbol.symbol_id).Distinct(StringComparer.Ordinal).Count();
+            relationships = rows
+                .Select(static row => (row.relationship_source_id, row.relationship_target_id, row.relation))
+                .Distinct()
+                .Count();
+            var seen = new HashSet<(string Document, int Line, int Column, int EndLine, int EndColumn)>();
+            foreach (var row in rows)
+                foreach (var site in row.sites)
+                    seen.Add((site.document, site.line, site.column, site.end_line, site.end_column));
+            sites = seen.Count;
+        }
+
+        QueryResponse Compose(int shownCount)
+        {
+            var pageGroups = window.Take(shownCount).ToList();
+            var consumedCount = skip + shownCount;
+            var consumedGroups = ordered.Take(consumedCount).ToList();
+            CountGroups(pageGroups, out var shownSymbols, out var shownRelationships, out var shownSites);
+            CountGroups(consumedGroups, out var consumedSymbols, out var consumedRelationships, out var consumedSites);
+            var hasMore = consumedCount < ordered.Count;
+            string? nextCursor = null;
+            string? pageEnd = null;
+            if (hasMore)
+            {
+                if (shownCount > 0)
+                    nextCursor = new QueryCursor(request.SnapshotId, request.Fingerprint,
+                        KeyOf(pageGroups[^1], request.GroupBy), null, null).Encode();
+                pageEnd = shownCount < window.Count ? PageEnds.Size : PageEnds.Limit;
+            }
+
+            var counts = new QueryCounts(
+                new QueryCount(selection.MatchedSymbols, selection.ExcludedSymbols, shownSymbols, 0,
+                    selection.MatchedSymbols - consumedSymbols, selection.Exact),
+                new QueryCount(selection.MatchedRelationships, selection.ExcludedRelationships, shownRelationships, 0,
+                    selection.MatchedRelationships - consumedRelationships, selection.Exact),
+                new QueryCount(selection.MatchedSites, selection.ExcludedSites, shownSites, 0,
+                    selection.MatchedSites - consumedSites, selection.SitesExact));
+
+            return new QueryResponse(
+                request.SnapshotId,
+                request.Freshness,
+                null,
+                request.Anchor,
+                null,
+                request.Unresolved,
+                request.Unmodeled,
+                selection.Scan,
+                counts,
+                pageGroups,
+                null,
                 nextCursor,
                 pageEnd);
         }
@@ -196,6 +295,44 @@ internal static class QueryPaging
     {
         var comparison = CompareKey(KeyOf(row), cursor.LastKey);
         return cursor.ResumeLine != null ? comparison < 0 : comparison <= 0;
+    }
+
+    private static bool SkippedGroup(QueryGroup group, QueryCursor cursor, IReadOnlyList<string> groupBy)
+    {
+        var comparison = CompareKey(KeyOf(group, groupBy), cursor.LastKey);
+        return cursor.ResumeLine != null ? comparison < 0 : comparison <= 0;
+    }
+
+    private static string[] KeyOf(QueryGroup group, IReadOnlyList<string> groupBy)
+    {
+        var values = new List<string>(groupBy.Count + 1) { group.direction };
+        foreach (var key in groupBy)
+        {
+            values.Add(key switch
+            {
+                QueryGroupKeys.Project => group.project ?? string.Empty,
+                QueryGroupKeys.Relation => group.relation ?? string.Empty,
+                QueryGroupKeys.DispatchRoute => group.dispatch_route ?? string.Empty,
+                _ => string.Empty
+            });
+        }
+        return values.ToArray();
+    }
+
+    private static string[] KeyOf(QueryRow row, IReadOnlyList<string> groupBy)
+    {
+        var values = new List<string>(groupBy.Count + 1) { row.direction };
+        foreach (var key in groupBy)
+        {
+            values.Add(key switch
+            {
+                QueryGroupKeys.Project => row.symbol.project ?? string.Empty,
+                QueryGroupKeys.Relation => row.relation,
+                QueryGroupKeys.DispatchRoute => row.dispatch_route,
+                _ => string.Empty
+            });
+        }
+        return values.ToArray();
     }
 
     private static string[] KeyOf(QueryRow row) =>
@@ -220,6 +357,55 @@ internal static class QueryPaging
 
         return left.Length.CompareTo(right.Length);
     }
+}
+
+internal sealed class KeySequenceComparer : IEqualityComparer<string[]>, IComparer<string[]>
+{
+    internal static readonly KeySequenceComparer Ordinal = new();
+
+    public bool Equals(string[]? left, string[]? right)
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left == null || right == null)
+            return false;
+        return Compare(left, right) == 0;
+    }
+
+    public int GetHashCode(string[] value)
+    {
+        var hash = new HashCode();
+        foreach (var part in value)
+            hash.Add(part, StringComparer.Ordinal);
+        return hash.ToHashCode();
+    }
+
+    public int Compare(string[]? left, string[]? right)
+    {
+        if (ReferenceEquals(left, right))
+            return 0;
+        if (left == null)
+            return -1;
+        if (right == null)
+            return 1;
+        var count = Math.Min(left.Length, right.Length);
+        for (var index = 0; index < count; index++)
+        {
+            var comparison = StringComparer.Ordinal.Compare(left[index], right[index]);
+            if (comparison != 0)
+                return comparison;
+        }
+        return left.Length.CompareTo(right.Length);
+    }
+}
+
+internal static class QueryGroupKeys
+{
+    internal const string Project = "project";
+    internal const string Relation = "relation";
+    internal const string DispatchRoute = "dispatch_route";
+
+    internal static readonly string[] Values = [Project, Relation, DispatchRoute];
 }
 
 internal static class QueryDirections

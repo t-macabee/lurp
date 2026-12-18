@@ -46,6 +46,7 @@ internal sealed class GraphQueryEngine
 
     internal sealed record SelectionResult(
         IReadOnlyList<QueryRow> Rows,
+        IReadOnlyList<QueryGroup>? Groups,
         int MatchedSymbols,
         int ExcludedSymbols,
         int MatchedRelationships,
@@ -591,7 +592,7 @@ internal sealed class GraphQueryEngine
         .ToList();
 
     internal SelectionResult Select(string anchorId, IReadOnlyList<ImpactDirection> directions,
-        QueryNodeFilter filter, CancellationToken token)
+        QueryNodeFilter filter, IReadOnlyList<string>? groupBy, CancellationToken token)
     {
         var scans = directions.Select(direction => Scan(anchorId, direction, token)).ToList();
         var observed = scans.SelectMany(static scan => scan.Rows).ToList();
@@ -727,8 +728,78 @@ internal sealed class GraphQueryEngine
                 []);
         }).ToList();
 
+        IReadOnlyList<QueryGroup>? groups = null;
+        if (groupBy is { Count: > 0 })
+        {
+            var exactByDirection = scans.ToDictionary(static scan => scan.Direction, static scan => scan.Exact,
+                StringComparer.Ordinal);
+            string[] GroupKeyOf(Row row)
+            {
+                var values = new List<string>(groupBy.Count + 1) { row.Direction };
+                foreach (var key in groupBy)
+                {
+                    values.Add(key switch
+                    {
+                        QueryGroupKeys.Project => SymbolKey(row.FarSymbolId).AssemblyName ?? string.Empty,
+                        QueryGroupKeys.Relation => row.Relation,
+                        QueryGroupKeys.DispatchRoute => row.Route,
+                        _ => string.Empty
+                    });
+                }
+                return values.ToArray();
+            }
+
+            var grouped = new Dictionary<string[], List<Row>>(KeySequenceComparer.Ordinal);
+            foreach (var row in orderedMatched)
+            {
+                var key = GroupKeyOf(row);
+                if (!grouped.TryGetValue(key, out var list))
+                    grouped[key] = list = [];
+                list.Add(row);
+            }
+
+            groups = grouped
+                .OrderBy(static pair => pair.Key, KeySequenceComparer.Ordinal)
+                .Select(pair =>
+                {
+                    var first = pair.Value[0];
+                    var siteSet = new HashSet<(string Document, int StartLine, int StartColumn, int EndLine, int EndColumn)>();
+                    var unlocated = false;
+                    foreach (var row in pair.Value)
+                    {
+                        var relationship = row.Relationship;
+                        var triple = (relationship.SourceSymbolId, relationship.TargetSymbolId, relationship.Kind);
+                        if (!sitesByTriple.TryGetValue(triple, out var sites) || sites.Count == 0)
+                        {
+                            unlocated = true;
+                            continue;
+                        }
+                        foreach (var site in sites)
+                            siteSet.Add((site.DocumentPath, site.StartLine, site.StartColumn, site.EndLine, site.EndColumn));
+                    }
+                    var exact = exactByDirection.TryGetValue(first.Direction, out var directionExact)
+                        ? directionExact
+                        : scanExact;
+                    return new QueryGroup(
+                        first.Direction,
+                        groupBy.Contains(QueryGroupKeys.Project, StringComparer.Ordinal)
+                            ? SymbolKey(first.FarSymbolId).AssemblyName
+                            : null,
+                        groupBy.Contains(QueryGroupKeys.Relation, StringComparer.Ordinal) ? first.Relation : null,
+                        groupBy.Contains(QueryGroupKeys.DispatchRoute, StringComparer.Ordinal) ? first.Route : null,
+                        pair.Value.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).Count(),
+                        DistinctRelationshipCount(pair.Value),
+                        siteSet.Count,
+                        exact,
+                        exact && !unlocated,
+                        []);
+                })
+                .ToList();
+        }
+
         return new SelectionResult(
             responseRows,
+            groups,
             matchedSymbols,
             excludedSymbols,
             matchedRelationships,

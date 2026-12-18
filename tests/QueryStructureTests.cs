@@ -119,7 +119,7 @@ public sealed class QueryStructureTests : IntegrationTestBase
             "GraphQueryEngine", "EdgeSiteSelection", "QueryHandler", "QueryRequest", "QueryBinding",
             "QueryResponse", "QueryAnchor", "QuerySpan", "QueryFacet", "QueryUnresolved", "QueryUnresolvedGroup",
             "QueryUnmodeled", "QueryScan", "QueryDirections", "QueryStopReasons", "RegistrationMarkers",
-            "QueryCount", "QueryCounts", "QueryRow", "QueryRowSymbol", "QueryRowSite", "QueryRoutes"
+            "QueryCount", "QueryCounts", "QueryRow", "QueryRowSymbol", "QueryRowSite", "QueryGroup", "QueryGroupKeys", "QueryRoutes"
         };
         var edgeStoreCalls = new HashSet<(string Type, string Method)>();
         var engineCreators = new HashSet<string>(StringComparer.Ordinal);

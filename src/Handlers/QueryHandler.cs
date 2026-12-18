@@ -39,6 +39,7 @@ internal static class QueryHandler
             HandlerBootstrap.GetArgValue(args, "--projects="),
             args.Contains("--exclude-tests"),
             HandlerBootstrap.GetArgValue(args, "--name-contains="),
+            HandlerBootstrap.GetArgValue(args, "--group-by="),
             HandlerBootstrap.GetArgValue(args, "--limit="),
             HandlerBootstrap.GetArgValue(args, "--cursor="),
             args.Contains("--include-generated"));
@@ -71,7 +72,7 @@ internal static class QueryHandler
                 CancellationToken.None);
             response = new QueryResponse(snapshotId, FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot)),
                 null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
-                null, null, null, null);
+                null, null, null, null, null);
         }
         else
         {
@@ -83,15 +84,15 @@ internal static class QueryHandler
             };
             var selection = engine.Select(binding.ResolvedSymbolId, directions,
                 new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
-                CancellationToken.None);
+                request.GroupBy, CancellationToken.None);
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, selection.Scan.stop_reason == null,
                 CancellationToken.None);
             var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
             var pageRequest = new QueryPageRequest(snapshotId, binding.Fingerprint, anchor, freshness,
-                counts.Unresolved, counts.Unmodeled, request.Limit);
+                counts.Unresolved, counts.Unmodeled, request.Limit, request.GroupBy);
             response = QueryPaging.BuildPage(selection, pageRequest, binding.Cursor,
                 candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
-                    CliOutputWriter.JsonlItemTypes["query"], candidate.rows ?? Array.Empty<QueryRow>()),
+                    CliOutputWriter.JsonlItemTypes["query"], PageItems(candidate)),
                 PageByteCap.MaxBytes);
         }
 
@@ -100,7 +101,14 @@ internal static class QueryHandler
             () => response,
             () => BuildJsonlMeta(response),
             CliOutputWriter.JsonlItemTypes["query"],
-            response.rows ?? Array.Empty<QueryRow>());
+            PageItems(response));
+    }
+
+    private static IEnumerable<object> PageItems(QueryResponse response)
+    {
+        if (response.groups != null)
+            return response.groups;
+        return response.rows ?? Array.Empty<QueryRow>();
     }
 
     private static void WriteSummary(QueryResponse response, IOutputSink output)
@@ -118,6 +126,17 @@ internal static class QueryHandler
         if (response.counts is { } counts)
         {
             output.WriteLine($"  matched: {counts.symbols.matched} symbol(s), {counts.relationships.matched} relationship(s), {counts.sites.matched} site(s); excluded: {counts.symbols.excluded} symbol(s), {counts.relationships.excluded} relationship(s), {counts.sites.excluded} site(s); shown: {counts.relationships.shown} row(s), remaining: {counts.relationships.remaining}");
+            foreach (var group in response.groups ?? [])
+            {
+                var parts = new List<string> { group.direction };
+                if (group.project != null)
+                    parts.Add(group.project);
+                if (group.relation != null)
+                    parts.Add(group.relation);
+                if (group.dispatch_route != null)
+                    parts.Add(group.dispatch_route);
+                output.WriteLine($"  {string.Join(" ", parts)}: {group.symbols} symbol(s), {group.relationships} relationship(s), {group.sites} site(s){(group.exact && group.sites_exact ? "" : " (lower bound)")}");
+            }
             foreach (var row in response.rows ?? [])
                 output.WriteLine($"  {row.direction} {row.relation} {row.dispatch_route} {row.symbol.fqn ?? row.symbol.symbol_id} [{row.provenance}] sites={row.site_count}");
         }
@@ -134,6 +153,7 @@ internal static class QueryHandler
     {
         var meta = JsonSerializer.SerializeToNode(response, HandlerBootstrap.CompactJson)!.AsObject();
         meta.Remove("rows");
+        meta.Remove("groups");
         return meta;
     }
 }

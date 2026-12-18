@@ -236,6 +236,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=json"));
         ExtractJsonShape("cli:query:selection:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--limit=5", "--output=json"));
+        ExtractJsonShape("cli:query:groups:json",
+            await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--group-by=project,dispatch_route", "--limit=5", "--output=json"));
 
         // context: a capsule for each anchor, then a real tier page and its cursor page.
         // JSON carries two payload variants (capsule and tier); JSONL is tier only, so its
@@ -287,6 +289,9 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=jsonl"));
         ExtractJsonlShape("query",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--output=jsonl"));
+        ExtractJsonlShape("query",
+            await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--group-by=project", "--output=jsonl"),
+            "groups");
         ExtractJsonlShape("diagnostics",
             await RunMode("diagnostics", $"--document={fixture.DocPath}", "--output=jsonl"));
         ExtractJsonlShape("grep",
@@ -766,8 +771,9 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractJsonShape(surface, run.Args, run.Stdout);
     }
 
-    private void ExtractJsonlShape(string mode, (string Args, string Stdout) run)
+    private void ExtractJsonlShape(string mode, (string Args, string Stdout) run, string? variant = null)
     {
+        var baseSurface = variant is null ? $"cli:{mode}:jsonl" : $"cli:{mode}:{variant}:jsonl";
         var lines = run.Stdout.Split('\n')
             .Select((line, index) => (Line: line, Number: index + 1))
             .Where(x => !string.IsNullOrWhiteSpace(x.Line))
@@ -776,7 +782,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         if (lines.Count == 0)
         {
             throw new InvalidOperationException(
-                $"JSONL surface 'cli:{mode}:jsonl' produced no non-blank lines. Args: [{run.Args}]. " +
+                $"JSONL surface '{baseSurface}' produced no non-blank lines. Args: [{run.Args}]. " +
                 $"Stdout (first 500 chars):\n{First500(run.Stdout)}");
         }
 
@@ -790,7 +796,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             catch (JsonException ex)
             {
                 throw new InvalidOperationException(
-                    $"JSONL surface 'cli:{mode}:jsonl' line {number} is not valid JSON. " +
+                    $"JSONL surface '{baseSurface}' line {number} is not valid JSON. " +
                     $"Args: [{run.Args}]. Line: {line}", ex);
             }
 
@@ -802,7 +808,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
                 Assert.Equal(type, root.GetProperty("type").GetString());
                 Assert.Equal(JsonValueKind.Object, root.GetProperty(type).ValueKind);
 
-                var surface = $"cli:{mode}:jsonl:{type}";
+                var surface = $"{baseSurface}:{type}";
                 Accumulate(surface, ExtractShape(root, surface));
             }
         }

@@ -504,6 +504,40 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
     }
 
     [Fact]
+    public async Task Grouping()
+    {
+        CreateProject("Hub", Fixture(5, false, false));
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = SymbolIdOf(snapshotId, "M:Hub.Anchor.Go");
+        Assert.Equal(5L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
+            ("@s", snapshotId), ("@a", anchorId)));
+
+        var ungrouped = TraceSelection(snapshotId, $"--symbol={anchorId}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct");
+        var grouped = TraceSelection(snapshotId, $"--symbol={anchorId}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--group-by=project,relation");
+        Assert.Equal(NormalizeStatements(ungrouped.Statements), NormalizeStatements(grouped.Statements));
+        Assert.Equal(ungrouped.Statements.Count, grouped.Statements.Count);
+        Assert.Equal(0, Classify(grouped.Statements).Unknown);
+        Assert.Equal(JsonValueKind.Null, grouped.Root.GetProperty("rows").ValueKind);
+        var group = Assert.Single(grouped.Root.GetProperty("groups").EnumerateArray());
+        Assert.Equal("Hub", group.GetProperty("project").GetString());
+        Assert.Equal("Calls", group.GetProperty("relation").GetString());
+        Assert.Equal(JsonValueKind.Null, group.GetProperty("dispatch_route").ValueKind);
+        Assert.Equal(5, group.GetProperty("symbols").GetInt32());
+        Assert.Equal(5, group.GetProperty("relationships").GetInt32());
+        Assert.Equal(5, group.GetProperty("sites").GetInt32());
+        Assert.True(group.GetProperty("exact").GetBoolean());
+        Assert.True(group.GetProperty("sites_exact").GetBoolean());
+        Assert.Equal(0, group.GetProperty("rows").GetArrayLength());
+        var counts = grouped.Root.GetProperty("counts");
+        Assert.Equal(5, counts.GetProperty("relationships").GetProperty("matched").GetInt32());
+        Assert.Equal(5, counts.GetProperty("relationships").GetProperty("shown").GetInt32());
+        Assert.Equal(0, counts.GetProperty("relationships").GetProperty("remaining").GetInt32());
+    }
+
+    [Fact]
     public async Task PageWalk()
     {
         CreateProject("Hub", Fixture(5, false, false));
