@@ -289,6 +289,22 @@ internal sealed class UncertaintyEntry
     [JsonPropertyName("description")] public string Description { get; init; }
 }
 
+internal sealed class UncertaintyGroup
+{
+    public UncertaintyGroup(string kind, int count, List<UncertaintyEntry> items)
+    {
+        Kind = kind ?? throw new ArgumentNullException(nameof(kind));
+        Count = count;
+        Items = items ?? throw new ArgumentNullException(nameof(items));
+    }
+
+    [JsonPropertyName("kind")] public string Kind { get; init; }
+
+    [JsonPropertyName("count")] public int Count { get; init; }
+
+    [JsonPropertyName("items")] public List<UncertaintyEntry> Items { get; init; }
+}
+
 internal sealed class VerificationSuggestion
 {
     public VerificationSuggestion(string testId, string testName, string description, string? command = null, string reason = "direct_test_coverage")
@@ -449,9 +465,7 @@ internal sealed class ContextCapsule
 
     [JsonPropertyName("omitted_tiers")] public List<TruncationEntry> OmittedTiers { get; set; } = [];
 
-    [JsonPropertyName("uncertainties")] public List<UncertaintyEntry> Uncertainties { get; init; } = [];
-
-    [JsonPropertyName("uncertainties_omitted")] public int UncertaintiesOmitted { get; set; }
+    [JsonPropertyName("uncertainties")] public List<UncertaintyGroup> Uncertainties { get; init; } = [];
 
     [JsonPropertyName("suggested_verification")]
     public List<VerificationSuggestion> SuggestedVerification { get; init; } = [];

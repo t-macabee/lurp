@@ -42,27 +42,42 @@ internal sealed class UncertaintyDetector
         var evidence = _graph.ReadUncertaintyEvidence(_symbolId.Value, roots, _cancellationToken);
         var rows = SortedEdges(evidence.Edges.Where(IncludeEdge));
         var relations = new HashSet<(string Kind, string Source, string Target)>();
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectReflectionUncertainties(capsule, rows, relations));
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectDispatchUncertainties(capsule, rows, relations));
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectMissingReceiverConstraintUncertainties(capsule, rows));
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectFrameworkConventionUncertainties(capsule, rows, relations));
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectRuntimeUnknownUncertainties(capsule, rows, relations));
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectBindingIncompletenessUncertainties(capsule));
-        SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-            () => CollectUnmodeledMediatRPatternUncertainties(capsule, mediatRPatterns));
+        var entries = new List<UncertaintyEntry>();
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectReflectionUncertainties(entries, rows, relations));
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectDispatchUncertainties(entries, rows, relations));
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectMissingReceiverConstraintUncertainties(entries, rows));
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectFrameworkConventionUncertainties(entries, rows, relations));
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectRuntimeUnknownUncertainties(entries, rows, relations));
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectBindingIncompletenessUncertainties(capsule, entries));
+        SortUncertaintiesFrom(entries, entries.Count,
+            () => CollectUnmodeledMediatRPatternUncertainties(entries, mediatRPatterns));
 
         if (!_includeGenerated)
-            SortUncertaintiesFrom(capsule, capsule.Uncertainties.Count,
-                () => CollectGeneratedExclusionUncertainties(capsule, evidence.ScopeIds));
+            SortUncertaintiesFrom(entries, entries.Count,
+                () => CollectGeneratedExclusionUncertainties(capsule, entries, evidence.ScopeIds));
+
+        foreach (var kind in entries.Select(static entry => entry.RelationshipKind).Distinct(StringComparer.Ordinal))
+        {
+            var items = entries.Where(entry => string.Equals(entry.RelationshipKind, kind, StringComparison.Ordinal)).ToList();
+            var existing = capsule.Uncertainties.FindIndex(group => string.Equals(group.Kind, kind, StringComparison.Ordinal));
+            if (existing < 0)
+            {
+                capsule.Uncertainties.Add(new UncertaintyGroup(kind, items.Count, items));
+                continue;
+            }
+            var previous = capsule.Uncertainties[existing];
+            capsule.Uncertainties[existing] = new UncertaintyGroup(kind, previous.Count + items.Count,
+                [.. previous.Items, .. items]);
+        }
     }
 
-    internal List<UncertaintyEntry> ComputeUncertainties(ContextCapsule capsule,
+    internal List<UncertaintyGroup> ComputeUncertainties(ContextCapsule capsule,
         IEnumerable<AnnotationRecord> mediatRPatterns)
     {
         var view = ScopeView(capsule);
@@ -90,17 +105,17 @@ internal sealed class UncertaintyDetector
         return view;
     }
 
-    private void SortUncertaintiesFrom(ContextCapsule capsule, int start, Action collect)
+    private void SortUncertaintiesFrom(List<UncertaintyEntry> entries, int start, Action collect)
     {
         collect();
         _cancellationToken.ThrowIfCancellationRequested();
-        if (capsule.Uncertainties.Count - start < 2)
+        if (entries.Count - start < 2)
             return;
 
-        var slice = capsule.Uncertainties.GetRange(start, capsule.Uncertainties.Count - start);
+        var slice = entries.GetRange(start, entries.Count - start);
         slice.Sort(CompareUncertaintyEntries);
-        capsule.Uncertainties.RemoveRange(start, slice.Count);
-        capsule.Uncertainties.InsertRange(start, slice);
+        entries.RemoveRange(start, slice.Count);
+        entries.InsertRange(start, slice);
     }
 
     private static int CompareUncertaintyEntries(UncertaintyEntry left, UncertaintyEntry right)
@@ -136,28 +151,28 @@ internal sealed class UncertaintyDetector
     }
 
     private static void AddRelationUncertainty(
-        ContextCapsule capsule, HashSet<(string Kind, string Source, string Target)> relations,
+        List<UncertaintyEntry> entries, HashSet<(string Kind, string Source, string Target)> relations,
         ScopedEvidenceEdge edge, string description)
     {
         if (relations.Add((edge.Kind, edge.SourceSymbolId, edge.TargetSymbolId)))
-            capsule.Uncertainties.Add(new UncertaintyEntry([edge.SourceSymbolId, edge.TargetSymbolId], edge.Kind, description));
+            entries.Add(new UncertaintyEntry([edge.SourceSymbolId, edge.TargetSymbolId], edge.Kind, description));
     }
 
     private bool IncludeEdge(ScopedEvidenceEdge edge) => _includeGenerated || !edge.IsCrossGenerated;
 
-    private void CollectReflectionUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectReflectionUncertainties(List<UncertaintyEntry> entries, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
         foreach (var edge in rows)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             if (edge.Kind == nameof(EdgeKind.ReflectionNameCandidate))
-                AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.NameCandidate(edge.TargetSymbolId));
+                AddRelationUncertainty(entries, relations, edge, UncertaintyDescriptions.NameCandidate(edge.TargetSymbolId));
             else if (edge.Kind == nameof(EdgeKind.ReflectionTargetUnknown))
-                AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.UnknownReflectionTarget);
+                AddRelationUncertainty(entries, relations, edge, UncertaintyDescriptions.UnknownReflectionTarget);
         }
     }
 
-    private void CollectDispatchUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectDispatchUncertainties(List<UncertaintyEntry> entries, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
         foreach (var edge in rows)
         {
@@ -167,11 +182,11 @@ internal sealed class UncertaintyDetector
             if (edge.Provenance == Provenance.CompilerProved)
                 continue;
 
-            AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.DispatchCandidate(edge.TargetSymbolId, edge.Provenance));
+            AddRelationUncertainty(entries, relations, edge, UncertaintyDescriptions.DispatchCandidate(edge.TargetSymbolId, edge.Provenance));
         }
     }
 
-    private void CollectMissingReceiverConstraintUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows)
+    private void CollectMissingReceiverConstraintUncertainties(List<UncertaintyEntry> entries, List<ScopedEvidenceEdge> rows)
     {
         var seen = new HashSet<(string Source, string Target)>();
         foreach (var call in rows)
@@ -186,7 +201,7 @@ internal sealed class UncertaintyDetector
             if (!call.HasVisibleDispatchTarget)
                 continue;
 
-            capsule.Uncertainties.Add(new UncertaintyEntry(
+            entries.Add(new UncertaintyEntry(
                 [call.SourceSymbolId, call.TargetSymbolId],
                 "receiver_constraints_unavailable",
                 "No call-site dispatch candidates were emitted because this Calls relation has no persisted " +
@@ -196,7 +211,7 @@ internal sealed class UncertaintyDetector
         }
     }
 
-    private void CollectFrameworkConventionUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectFrameworkConventionUncertainties(List<UncertaintyEntry> entries, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
         var frameworkKinds = new HashSet<string>
         {
@@ -213,11 +228,11 @@ internal sealed class UncertaintyDetector
             if (edge.Provenance != Provenance.Convention)
                 continue;
 
-            AddRelationUncertainty(capsule, relations, edge, UncertaintyDescriptions.FrameworkConvention(edge.Kind));
+            AddRelationUncertainty(entries, relations, edge, UncertaintyDescriptions.FrameworkConvention(edge.Kind));
         }
     }
 
-    private void CollectRuntimeUnknownUncertainties(ContextCapsule capsule, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
+    private void CollectRuntimeUnknownUncertainties(List<UncertaintyEntry> entries, List<ScopedEvidenceEdge> rows, HashSet<(string Kind, string Source, string Target)> relations)
     {
         foreach (var edge in rows)
         {
@@ -227,11 +242,11 @@ internal sealed class UncertaintyDetector
             if (edge.Provenance != Provenance.RuntimeUnknown)
                 continue;
 
-            AddRelationUncertainty(capsule, relations, edge, DeclaredBoundaries.UncertaintyDescription(edge.Kind, edge.SourceSymbolId == edge.TargetSymbolId));
+            AddRelationUncertainty(entries, relations, edge, DeclaredBoundaries.UncertaintyDescription(edge.Kind, edge.SourceSymbolId == edge.TargetSymbolId));
         }
     }
 
-    private void CollectBindingIncompletenessUncertainties(ContextCapsule capsule)
+    private void CollectBindingIncompletenessUncertainties(ContextCapsule capsule, List<UncertaintyEntry> entries)
     {
         if (_bindingIncompleteness.Count == 0)
             return;
@@ -277,7 +292,7 @@ internal sealed class UncertaintyDetector
                 .OrderBy(static name => name, StringComparer.Ordinal)
                 .ToList();
             var scope = string.Join(", ", projects);
-            capsule.Uncertainties.Add(new UncertaintyEntry(
+            entries.Add(new UncertaintyEntry(
                 [_symbolId.Value],
                 "binding_incompleteness",
                 BindingIncompletenessReason.Describe(group.Key, count, scope)));
@@ -298,16 +313,16 @@ internal sealed class UncertaintyDetector
         return paths;
     }
 
-    private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, IReadOnlyList<string> scopeIds)
+    private void CollectGeneratedExclusionUncertainties(ContextCapsule capsule, List<UncertaintyEntry> entries, IReadOnlyList<string> scopeIds)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var generatedOnly = _graph.GetGeneratedOnlySymbols(scopeIds, _cancellationToken);
         foreach (var symbolId in scopeIds.Order(StringComparer.Ordinal))
             if (generatedOnly.Contains(symbolId))
-                capsule.Uncertainties.Add(new UncertaintyEntry([symbolId], "generated_excluded", UncertaintyDescriptions.GeneratedExcludedFromCapsule(symbolId)));
+                entries.Add(new UncertaintyEntry([symbolId], "generated_excluded", UncertaintyDescriptions.GeneratedExcludedFromCapsule(symbolId)));
     }
 
-    private static void CollectUnmodeledMediatRPatternUncertainties(ContextCapsule capsule, IEnumerable<AnnotationRecord> patterns)
+    private static void CollectUnmodeledMediatRPatternUncertainties(List<UncertaintyEntry> entries, IEnumerable<AnnotationRecord> patterns)
     {
         foreach (var group in patterns.GroupBy(annotation => annotation.Value, StringComparer.Ordinal)
                      .OrderBy(group => group.Key, StringComparer.Ordinal))
@@ -327,7 +342,7 @@ internal sealed class UncertaintyDetector
                 ? DeclaredBoundaries.FindById(boundaryId)?.UncertaintyReason
                   ?? $"MediatR pattern '{ifaceName}' is not modeled: the implementing type was detected but no edge was emitted."
                 : $"MediatR pattern '{ifaceName}' is not modeled: the implementing type was detected but no edge was emitted.";
-            capsule.Uncertainties.Add(new UncertaintyEntry(symbolIds, "unmodeled_mediatr_pattern", reason));
+            entries.Add(new UncertaintyEntry(symbolIds, "unmodeled_mediatr_pattern", reason));
         }
     }
 

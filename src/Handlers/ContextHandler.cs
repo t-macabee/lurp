@@ -237,7 +237,7 @@ internal static class ContextHandler
             output.WriteLine($"  {name,-28} {count}");
         }
 
-        output.WriteLine($"  incoming_witness_paths: {capsule.IncomingPaths.Count}  outgoing_witness_paths: {capsule.OutgoingPaths.Count}  uncertainties: {capsule.Uncertainties.Count}");
+        output.WriteLine($"  incoming_witness_paths: {capsule.IncomingPaths.Count}  outgoing_witness_paths: {capsule.OutgoingPaths.Count}  uncertainties: {capsule.Uncertainties.Sum(static group => group.Items.Count)}");
 
         foreach (var omitted in capsule.OmittedTiers)
         {

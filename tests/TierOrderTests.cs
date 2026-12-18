@@ -177,7 +177,7 @@ public sealed class TierOrderTests
         var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor", "Method", string.Empty));
         detector.PopulateUncertainties(capsule, []);
         var expectedOrder = leaves.Take(4).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(expectedOrder, capsule.Uncertainties.Select(entry => entry.SymbolIds[1]).ToList());
+        Assert.Equal(expectedOrder, capsule.Uncertainties.SelectMany(static group => group.Items).Select(entry => entry.SymbolIds[1]).ToList());
     }
 
     private sealed class TempStore : IDisposable

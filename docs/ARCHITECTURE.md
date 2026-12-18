@@ -358,7 +358,7 @@ For a type anchor, `relevant_tests` and `surrounding_source` swap positions wher
 
 A capsule delivers each piece of source once: `affected_public_surfaces` holds references, and `surrounding_source` leaves out the siblings that the anchor source already holds. The rules are in [Source appears once](CLI_REFERENCE.md#source-appears-once).
 
-Trim order (first dropped to last dropped): incoming paths are bounded to their first three whole paths, then outgoing paths to their first three, then `semantic_causes` to ten, checking the fit after each bound and stopping at the first fit; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first, again checking the fit after each cap; then `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` (tail entries first), and discretionary `uncertainties` (tail entries first; a leading `location_gap` is never trimmed); then tier items drop one tail item at a time from the lowest-priority tier up; then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget). Dependent content is finalized before every fit check: constraints, warnings and verification suggestions are recomputed for the surviving scope when a cut changes membership, public-surface references are rebuilt from surviving holders, and the recovery reason is restamped and counted. When only mandatory framing, the recovery reason, an unresolved explanation and required gap evidence remain, the estimate reports that irreducible floor honestly instead of claiming the budget.
+Trim order (first dropped to last dropped): incoming paths are bounded to their first three whole paths, then outgoing paths to their first three, then `semantic_causes` to ten, checking the fit after each bound and stopping at the first fit; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first, again checking the fit after each cap; then `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` (tail entries first), and discretionary `uncertainties` items (largest group first, ties in group order; group headers and full counts are never trimmed, and a leading `location_gap` item is never trimmed); then tier items drop one tail item at a time from the lowest-priority tier up; then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget). Dependent content is finalized before every fit check: constraints, warnings and verification suggestions are recomputed for the surviving scope when a cut changes membership, public-surface references are rebuilt from surviving holders, and the recovery reason is restamped and counted. When only mandatory framing, the recovery reason, an unresolved explanation and required gap evidence remain, the estimate reports that irreducible floor honestly instead of claiming the budget.
 
 Incoming and outgoing capsule paths use the default impact filter, which excludes
 `Declares`, `Contains` and `TestedBy`. The caller and test tiers share the same
@@ -410,10 +410,13 @@ characters per reserved token of that admission for the non-tier sections.
 The reserve R = min(B/4, 500) tokens is also a shared hard ceiling of 3R
 additional serialized characters for `uncertainties` and
 `suggested_verification` together: half each to start (the odd character to
-warnings), unused space to warnings first and then to verification, whole
-ordered prefixes only. A cut list records one `budget_exhausted` entry, and
-`uncertainties_omitted` counts the omitted warnings. A gap capsule retains
-its one `location_gap` warning even below that floor, and its `topology` is
+warnings), unused space to warnings first and then to verification. Each cut
+list records one `budget_exhausted` entry. `uncertainties` is a list of kind
+groups `{kind, count, items}` in the detector's collector order: every group
+with at least one uncertainty keeps its header and full `count`, while a cut
+drops items from the end of the largest group first (ties in group order) and
+never drops a group header. A gap capsule retains its one `location_gap`
+warning item even below that floor, and its `topology` is
 `null` because no topology walk ran; the field stays present. Over the budget, the capsule
 stops at the first cut that fits: it bounds incoming paths to their first three
 whole paths, then outgoing paths likewise, then semantic causes to ten
@@ -443,14 +446,14 @@ Every capsule records its origin at the top level (`snapshot_id`,
 capsule found on disk can be checked against `status` and never shows a
 partial write. `UncertaintyDetector` fills `suggested_verification` and
 `uncertainties` before the final budget pass, so both are measured (empty
-containers and the decimal digits of `uncertainties_omitted` included) and
-bounded inside the reserve; in the trim pass both lists trim from their ends
-(discretionary warnings only, never a leading `location_gap`), and a cut that
-changes membership rebuilds both lists from the entries eligible for the
-surviving scope, capped at the counts shown before the cut and re-bounded
-inside the same shared reserve, without restoring entries already removed —
-so a warning whose count, projects or symbol group changed replaces its stale
-form instead of disappearing. `suggested_verification` groups distinct covering tests by unambiguous
+containers included) and bounded inside the reserve; in the trim pass
+`suggested_verification` trims from its end and uncertainty items drop from
+the largest group first (never a group header, and never a leading
+`location_gap` item), and a cut that changes membership rebuilds both lists
+from the entries eligible for the surviving scope, capped at the item counts
+shown before the cut and re-bounded inside the same shared reserve, without
+restoring items already removed — so a warning whose count, projects or
+symbol group changed replaces its stale form instead of disappearing. `suggested_verification` groups distinct covering tests by unambiguous
 indexed project path: one test keeps its exact filter, one class keeps its
 class filter, and several classes keep one project command that names the
 project and the distinct test count; unknown or conflicting paths fall back

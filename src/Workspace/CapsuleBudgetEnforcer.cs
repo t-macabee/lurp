@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 
 namespace Lurp.Workspace;
@@ -183,17 +182,31 @@ internal static class CapsuleBudgetEnforcer
     private static void RefreshReserveLists(ContextCapsule capsule, CapsuleAnnotationScope? annotations,
         UncertaintyDetector detector, int reserveTokens)
     {
-        var previousWarnings = capsule.Uncertainties.Count;
+        var previousWarnings = capsule.Uncertainties.Sum(static group => group.Items.Count);
         var previousVerification = capsule.SuggestedVerification.Count;
 
         var eligibleUncertainties = detector.ComputeUncertainties(capsule,
             annotations?.MediatRPatterns(capsule) ?? []);
         var eligibleVerification = detector.ComputeSuggestedVerification(capsule);
 
-        var warningCandidates = eligibleUncertainties.Take(previousWarnings).ToList();
+        var warningCandidates = CapUncertaintyGroups(eligibleUncertainties, previousWarnings);
         var verificationCandidates = eligibleVerification.Take(previousVerification).ToList();
         ApplyReserveBounds(capsule, warningCandidates, verificationCandidates,
-            eligibleUncertainties.Count, eligibleVerification.Count, reserveTokens, detector.CancellationToken);
+            eligibleVerification.Count, reserveTokens, detector.CancellationToken);
+    }
+
+    private static List<UncertaintyGroup> CapUncertaintyGroups(List<UncertaintyGroup> eligible, int maxItems)
+    {
+        var remaining = Math.Max(0, maxItems);
+        var result = new List<UncertaintyGroup>(eligible.Count);
+        foreach (var group in eligible)
+        {
+            var take = Math.Min(group.Items.Count, remaining);
+            var items = group.Items.Take(take).ToList();
+            remaining -= take;
+            result.Add(new UncertaintyGroup(group.Kind, group.Count, items));
+        }
+        return result;
     }
 
     private static void SyncReserveRecord(ContextCapsule capsule, string category, bool cut)
@@ -222,40 +235,87 @@ internal static class CapsuleBudgetEnforcer
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ApplyReserveBounds(capsule, capsule.Uncertainties.ToList(), capsule.SuggestedVerification.ToList(),
-            capsule.Uncertainties.Count, capsule.SuggestedVerification.Count, reserveTokens, cancellationToken);
+        ApplyReserveBounds(capsule, CopyGroups(capsule.Uncertainties), capsule.SuggestedVerification.ToList(),
+            capsule.SuggestedVerification.Count, reserveTokens, cancellationToken);
     }
 
+    private static List<UncertaintyGroup> CopyGroups(IReadOnlyList<UncertaintyGroup> groups) =>
+        groups.Select(static group => new UncertaintyGroup(group.Kind, group.Count, group.Items.ToList())).ToList();
+
     private static void ApplyReserveBounds(ContextCapsule capsule,
-        List<UncertaintyEntry> warningCandidates, List<VerificationSuggestion> verificationCandidates,
-        int eligibleWarnings, int eligibleVerification, int reserveTokens,
-        CancellationToken cancellationToken = default)
+        List<UncertaintyGroup> warningCandidates, List<VerificationSuggestion> verificationCandidates,
+        int eligibleVerification, int reserveTokens, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var totalAllowance = 3L * Math.Max(0, reserveTokens);
-        var warningMarginals = EntryMarginals(warningCandidates);
+        var groups = CopyGroups(warningCandidates);
         var verificationMarginals = EntryMarginals(verificationCandidates);
-        var mandatoryFirst = warningCandidates.Count > 0
-            && string.Equals(warningCandidates[0].RelationshipKind, "location_gap", StringComparison.Ordinal);
 
-        var warnings = Prefix(warningMarginals, (totalAllowance + 1) / 2, mandatoryFirst);
+        var (warningsUsed, removed) = TrimUncertaintyGroups(groups, (totalAllowance + 1) / 2);
         var verification = Prefix(verificationMarginals, totalAllowance / 2, mandatoryFirst: false);
-        var unused = Math.Max(0, totalAllowance - warnings.Used - verification.Used);
-        warnings = Extend(warningMarginals, warnings, ref unused);
+        var unused = Math.Max(0, totalAllowance - warningsUsed - verification.Used);
+        ExtendUncertaintyGroups(groups, removed, ref unused);
         verification = Extend(verificationMarginals, verification, ref unused);
 
         cancellationToken.ThrowIfCancellationRequested();
         capsule.Uncertainties.Clear();
-        capsule.Uncertainties.AddRange(warningCandidates.Take(warnings.Kept));
-        capsule.UncertaintiesOmitted = Math.Max(0, eligibleWarnings - warnings.Kept);
-        SyncReserveRecord(capsule, "uncertainties", capsule.UncertaintiesOmitted > 0);
+        capsule.Uncertainties.AddRange(groups);
+        SyncReserveRecord(capsule, "uncertainties",
+            capsule.Uncertainties.Any(static group => group.Count > group.Items.Count));
 
         capsule.SuggestedVerification.Clear();
         capsule.SuggestedVerification.AddRange(verificationCandidates.Take(verification.Kept));
         SyncReserveRecord(capsule, "suggested_verification", verification.Kept < eligibleVerification);
     }
 
-    private static long[] EntryMarginals<T>(IReadOnlyList<T> entries)
+    private sealed record RemovedUncertainty(int GroupIndex, UncertaintyEntry Item, long Chars);
+
+    private static (long Used, List<RemovedUncertainty> Removed) TrimUncertaintyGroups(
+        List<UncertaintyGroup> groups, long allowance)
+    {
+        var used = SerializedChars(groups);
+        var removed = new List<RemovedUncertainty>();
+        while (used > allowance)
+        {
+            var index = -1;
+            var largest = 0;
+            for (var candidate = 0; candidate < groups.Count; candidate++)
+            {
+                if (string.Equals(groups[candidate].Kind, "location_gap", StringComparison.Ordinal))
+                    continue;
+                var count = groups[candidate].Items.Count;
+                if (count <= largest)
+                    continue;
+                largest = count;
+                index = candidate;
+            }
+
+            if (index < 0)
+                break;
+            var group = groups[index];
+            var item = group.Items[^1];
+            var chars = SerializedChars(item) + (group.Items.Count > 1 ? 1 : 0);
+            group.Items.RemoveAt(group.Items.Count - 1);
+            used -= chars;
+            removed.Add(new RemovedUncertainty(index, item, chars));
+        }
+        return (used, removed);
+    }
+
+    private static void ExtendUncertaintyGroups(List<UncertaintyGroup> groups,
+        List<RemovedUncertainty> removed, ref long unused)
+    {
+        for (var index = removed.Count - 1; index >= 0; index--)
+        {
+            var entry = removed[index];
+            if (entry.Chars > unused)
+                break;
+            unused -= entry.Chars;
+            groups[entry.GroupIndex].Items.Add(entry.Item);
+        }
+    }
+
+    private static long[] EntryMarginals(List<VerificationSuggestion> entries)
     {
         var marginals = new long[entries.Count];
         for (var index = 0; index < entries.Count; index++)
@@ -379,7 +439,6 @@ internal static class CapsuleBudgetEnforcer
         chars += SerializedChars(capsule.Completeness);
         chars += SerializedChars(capsule.SuggestedVerification);
         chars += SerializedChars(capsule.Uncertainties);
-        chars += capsule.UncertaintiesOmitted.ToString(CultureInfo.InvariantCulture).Length;
         return chars;
     }
 
@@ -610,14 +669,23 @@ internal static class CapsuleBudgetEnforcer
     {
         return _ =>
         {
-            var floor = capsule.Uncertainties.Count > 0
-                && string.Equals(capsule.Uncertainties[0].RelationshipKind, "location_gap", StringComparison.Ordinal)
-                ? 1
-                : 0;
-            if (capsule.Uncertainties.Count <= floor)
+            var index = -1;
+            var largest = 0;
+            for (var candidate = 0; candidate < capsule.Uncertainties.Count; candidate++)
+            {
+                var group = capsule.Uncertainties[candidate];
+                if (string.Equals(group.Kind, "location_gap", StringComparison.Ordinal))
+                    continue;
+                if (group.Items.Count <= largest)
+                    continue;
+                largest = group.Items.Count;
+                index = candidate;
+            }
+
+            if (index < 0)
                 return false;
-            capsule.Uncertainties.RemoveAt(capsule.Uncertainties.Count - 1);
-            capsule.UncertaintiesOmitted++;
+            var items = capsule.Uncertainties[index].Items;
+            items.RemoveAt(items.Count - 1);
             return true;
         };
     }

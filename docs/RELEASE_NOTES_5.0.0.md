@@ -104,6 +104,21 @@ field stays present; treat `null` as "not computed". A normal capsule still
 carries the `topology` object, and a topology dropped by the budget remains
 absent and is declared in `omitted_tiers`.
 
+### Capsule uncertainties are grouped by kind (CLI/MCP contract version 12)
+
+Capsule `uncertainties` was a flat list ordered by collector, and a budget
+cut took a prefix of it, so whole trailing kinds — every binding loss or
+generated exclusion, for example — vanished and only one total,
+`uncertainties_omitted`, recorded the loss.
+
+`uncertainties` is now a list of kind groups `{kind, count, items}` in the
+collector order, keyed by the existing relationship kind. Every group with at
+least one uncertainty is present with its full `count`; a cut drops items from
+the end of the largest group first, ties in group order, and never drops a
+group header or its count. `uncertainties_omitted` is removed. To migrate,
+read each group's `kind`, `count` and `items` instead of treating the array as
+a flat list, and use the group counts instead of `uncertainties_omitted`.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
@@ -339,11 +354,12 @@ assembly-and-class grouping with the indexed solution as the target.
 Both lists are now assembled before the final budget pass and share the
 non-tier reserve as a hard ceiling of three characters per reserved token of
 additional serialized content, split half and half with unused space going
-to warnings first. A list keeps whole entries in order at their serialized
-costs, a cut list records one `budget_exhausted` entry, and the new
-`uncertainties_omitted` field states how many eligible warnings were left
-out. Both lists and that count are part of the content measure. A gap
-capsule still keeps its `location_gap` warning at any budget.
+to warnings first. `suggested_verification` keeps whole entries in order at
+their serialized costs; `uncertainties` is grouped by kind with every group
+header and full count kept while a cut drops items from the largest group
+first. A cut list records one `budget_exhausted` entry. Both lists are part
+of the content measure. A gap capsule still keeps its `location_gap` warning
+item at any budget.
 
 ### A cut public surface is no longer reported as an empty one
 
@@ -379,9 +395,9 @@ Enforcement now checks the fit after each step and stops at the first fit.
 Incoming paths are bounded to three whole paths, then outgoing paths, then
 semantic causes to ten. Tier-item source is then capped one item at a time
 from the lowest-priority tier up, tail item first. The non-tier sections then
-clear in their existing order, with `suggested_verification` and discretionary
-`uncertainties` trimming from their ends at the last position (a leading
-`location_gap` warning is never trimmed). Remaining tier items drop one tail
+clear in their existing order, with `suggested_verification` trimming from its
+end and discretionary uncertainty items dropping from the largest group first
+at the last position (a leading `location_gap` warning item is never trimmed). Remaining tier items drop one tail
 item at a time in reverse priority, and the anchor source is bounded last;
 `surrounding_source` drops at its reverse-priority position like every other
 tier. When a cut changes which items or paths survive, constraints, warnings
@@ -405,11 +421,10 @@ The refresh compared the old warning with the new one by exact text, so any
 change to its count, project list or symbol group read as obsolete.
 
 Warnings and verification suggestions are now rebuilt from the entries
-eligible for the surviving scope, capped at the counts shown before the cut
-and re-bounded inside the same shared reserve. A warning that changed is
-shown in its updated form, `uncertainties_omitted` counts only the eligible
-warnings still not shown, and entries already removed for the budget are
-never restored.
+eligible for the surviving scope, capped at the item counts shown before the
+cut and re-bounded inside the same shared reserve. A warning that changed is
+shown in its updated form, and items already removed for the budget are never
+restored.
 
 ### Tied dispatch candidates order by their dispatch source
 

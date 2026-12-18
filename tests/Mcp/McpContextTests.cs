@@ -370,7 +370,7 @@ public sealed class McpContextTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task Context_Capsule_CarriesUncertaintiesOmittedCount()
+    public async Task Context_Capsule_GroupsUncertaintiesByKind()
     {
         await IndexFixtureAndGetSnapshot();
         var (session, tool) = CreateSessionTool();
@@ -378,8 +378,13 @@ public sealed class McpContextTests : IntegrationTestBase
         {
             using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar")));
             var capsule = doc.RootElement.GetProperty("capsule");
-            Assert.True(capsule.TryGetProperty("uncertainties_omitted", out var omitted), "uncertainties_omitted is missing.");
-            Assert.Equal(0, omitted.GetInt32());
+            Assert.False(capsule.TryGetProperty("uncertainties_omitted", out _), "uncertainties_omitted is still present.");
+            foreach (var group in capsule.GetProperty("uncertainties").EnumerateArray())
+            {
+                Assert.Equal(JsonValueKind.String, group.GetProperty("kind").ValueKind);
+                Assert.Equal(JsonValueKind.Number, group.GetProperty("count").ValueKind);
+                Assert.Equal(JsonValueKind.Array, group.GetProperty("items").ValueKind);
+            }
         }
     }
 

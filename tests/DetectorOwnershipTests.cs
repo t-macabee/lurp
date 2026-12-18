@@ -331,7 +331,7 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         Assert.Equal(0, edges.IncomingPages);
         Assert.Equal(0, edges.OutgoingPages);
         Assert.Equal([nameof(IDeclarationStore.GetGeneratedOnlySourceSymbolIds)], declarationProbe.Calls.Distinct().ToList());
-        Assert.Contains(recomputed, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate));
+        Assert.Contains(recomputed.SelectMany(static group => group.Items), entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate));
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();

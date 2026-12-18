@@ -541,10 +541,13 @@ internal sealed class ContextAssembler
                     + "'unresolved': the relation could not be observed. It is NOT evidence that "
                     + "no such relation exists. Only tiers marked 'empty' are a proved absence.";
 
-                gapCapsule.Uncertainties.Add(new UncertaintyEntry(
-                    [gapAnchor.SymbolId],
+                gapCapsule.Uncertainties.Add(new UncertaintyGroup(
                     "location_gap",
-                    $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index."));
+                    1,
+                    [new UncertaintyEntry(
+                        [gapAnchor.SymbolId],
+                        "location_gap",
+                        $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index.")]));
                 CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500), cancellationToken);
 
                 CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames, cancellationToken: cancellationToken);

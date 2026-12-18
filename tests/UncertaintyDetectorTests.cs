@@ -37,8 +37,8 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             new ContextLookup(snapshotId, ResolveSymbolId(snapshotId, $"global::TestProject.{type}.Create"), null, null),
             new ContextAssemblyOptions(ContextIntent.Inspect, 8000, 5), store, store, store);
 
-        Assert.DoesNotContain(Capsule("KnownTarget").Uncertainties, u => u.RelationshipKind == "ReflectionTargetUnknown");
-        Assert.Single(Capsule("UnknownTarget").Uncertainties, u => u.RelationshipKind == "ReflectionTargetUnknown");
+        Assert.DoesNotContain(AllEntries(Capsule("KnownTarget")), u => u.RelationshipKind == "ReflectionTargetUnknown");
+        Assert.Single(AllEntries(Capsule("UnknownTarget")), u => u.RelationshipKind == "ReflectionTargetUnknown");
     }
 
     [Fact]
@@ -57,8 +57,8 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             new ContextLookup(snapshotId, targetId, null, null),
             new ContextAssemblyOptions(ContextIntent.Inspect, 8000, 5, includeGenerated), store, store, store);
 
-        Assert.DoesNotContain(Capsule(false).Uncertainties, u => u.RelationshipKind == "ReflectionNameCandidate");
-        Assert.Contains(Capsule(true).Uncertainties, u => u.RelationshipKind == "ReflectionNameCandidate");
+        Assert.DoesNotContain(AllEntries(Capsule(false)), u => u.RelationshipKind == "ReflectionNameCandidate");
+        Assert.Contains(AllEntries(Capsule(true)), u => u.RelationshipKind == "ReflectionNameCandidate");
     }
 
     [Fact]
@@ -87,8 +87,8 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             store, store, store);
 
         Assert.NotNull(capsule);
-        Assert.Single(capsule.Uncertainties, static u => u.RelationshipKind == "ReflectionTargetUnknown");
-        Assert.Single(capsule.Uncertainties, static u => u.RelationshipKind == "ReflectionNameCandidate");
+        Assert.Single(AllEntries(capsule), static u => u.RelationshipKind == "ReflectionTargetUnknown");
+        Assert.Single(AllEntries(capsule), static u => u.RelationshipKind == "ReflectionNameCandidate");
     }
 
     [Fact]
@@ -129,8 +129,8 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             new ContextAssemblyOptions(ContextIntent.Inspect, 8000, 2),
             store, store, store);
 
-        Assert.Single(capsule.Uncertainties, static u => u.RelationshipKind == "Registers");
-        Assert.Single(capsule.Uncertainties, static u => u.RelationshipKind == "MayDispatchTo");
+        Assert.Single(AllEntries(capsule), static u => u.RelationshipKind == "Registers");
+        Assert.Single(AllEntries(capsule), static u => u.RelationshipKind == "MayDispatchTo");
     }
 
     private sealed class BindingReader(List<BindingIncompletenessRecord> records) : IBindingIncompletenessStore
@@ -144,8 +144,11 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
     private static string BindingDescription(ContextCapsule capsule, int count, string scope) =>
         BindingIncompletenessReason.Describe(BindingIncompletenessReason.AnalyzerLoadFailed, count, scope);
 
+    private static List<UncertaintyEntry> AllEntries(ContextCapsule capsule) =>
+        capsule.Uncertainties.SelectMany(static group => group.Items).ToList();
+
     private static List<UncertaintyEntry> BindingEntries(ContextCapsule capsule) =>
-        capsule.Uncertainties.Where(static entry => entry.RelationshipKind == "binding_incompleteness").ToList();
+        AllEntries(capsule).Where(static entry => entry.RelationshipKind == "binding_incompleteness").ToList();
 
     private static ContextCapsule BindingCapsule(SqliteIndexStore store, string snapshotId, string anchorId,
         IReadOnlyList<BindingIncompletenessRecord> records, bool includeGenerated = false, bool passSnapshotStore = true) =>
@@ -360,7 +363,12 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             detector.PopulateUncertainties(capsule, []);
 
             Assert.Equal(expected,
-                capsule.Uncertainties.Select(entry => (entry.RelationshipKind, string.Join(",", entry.SymbolIds))).ToArray());
+                capsule.Uncertainties.SelectMany(static group => group.Items)
+                    .Select(entry => (entry.RelationshipKind, string.Join(",", entry.SymbolIds))).ToArray());
+            Assert.Equal(
+                expected.Select(item => item.Kind).Distinct(StringComparer.Ordinal).ToArray(),
+                capsule.Uncertainties.Select(group => group.Kind).ToArray());
+            Assert.All(capsule.Uncertainties, group => Assert.Equal(group.Items.Count, group.Count));
             Assert.Equal(
                 [
                     BindingIncompletenessReason.Describe(BindingIncompletenessReason.CompilerError, 2, "P"),

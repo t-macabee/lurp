@@ -392,7 +392,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
             [new AnnotationRecord(anchor, "unmodeled_mediatr_pattern", "IStreamRequestHandler")]);
 
         detector.PopulateUncertainties(capsule, annotationScope.MediatRPatterns(capsule));
-        var before = capsule.Uncertainties.ToList();
+        var before = capsule.Uncertainties.SelectMany(static group => group.Items).ToList();
         Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate) &&
                                          entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
         Assert.DoesNotContain(before, entry => entry.SymbolIds.Contains(reflName));
@@ -457,19 +457,19 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
                 [new ImpactHop(neighbor, anchor, nameof(EdgeKind.TestedBy), Provenance.CompilerProved,
                     index < 3 ? "src/P/Anchor.cs" : hopDoc)]));
         cutDetector.PopulateUncertainties(pathCapsule, []);
-        Assert.Contains(pathCapsule.Uncertainties, entry => entry.RelationshipKind == "binding_incompleteness" &&
+        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "binding_incompleteness" &&
                                                            entry.Description.Contains("compiler errors", StringComparison.Ordinal));
         var pathBudget = CapsuleBudgetEnforcer.Measure(pathCapsule) - 1;
         Assert.True(pathBudget > 0);
         CapsuleBudgetEnforcer.Enforce(pathCapsule, pathBudget, ContextAssembler.TierNames, detector: cutDetector);
         Assert.Equal(3, pathCapsule.IncomingPaths.Count);
-        Assert.Contains(pathCapsule.Uncertainties, entry => entry.RelationshipKind == "binding_incompleteness" &&
+        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "binding_incompleteness" &&
                                                            entry.Description.Contains("analyzer or generator assembly(ies)", StringComparison.Ordinal));
-        Assert.DoesNotContain(pathCapsule.Uncertainties, entry => entry.RelationshipKind == "binding_incompleteness" &&
+        Assert.DoesNotContain(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "binding_incompleteness" &&
                                                                 entry.Description.Contains("compiler errors", StringComparison.Ordinal));
-        Assert.Contains(pathCapsule.Uncertainties, entry => entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
-        Assert.Contains(pathCapsule.Uncertainties, entry => entry.SymbolIds.SequenceEqual([keptItem, reflTarget]));
-        Assert.Contains(pathCapsule.Uncertainties, entry => entry.SymbolIds.SequenceEqual([droppedItem, reflTarget]));
+        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
+        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.SequenceEqual([keptItem, reflTarget]));
+        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.SequenceEqual([droppedItem, reflTarget]));
         Assert.Single(cutCounting.ScopedEvidenceAnchors, anchor);
 
         var itemCapsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
@@ -480,12 +480,12 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
         var itemControl = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
         itemControl.DirectCallees.Add(new CapsuleItem(keptItem, "Method", "Ns.Kept.Run", Provenance.CompilerProved,
             nameof(EdgeKind.Calls), "kept item source"));
-        var itemBudget = CapsuleBudgetEnforcer.Measure(itemControl) + 100;
+        var itemBudget = CapsuleBudgetEnforcer.Measure(itemControl) + 200;
         cutDetector.PopulateUncertainties(itemCapsule, []);
         CapsuleBudgetEnforcer.Enforce(itemCapsule, itemBudget, ContextAssembler.TierNames, detector: cutDetector);
         Assert.Contains(itemCapsule.DirectCallees, item => item.SymbolId == keptItem);
         Assert.DoesNotContain(itemCapsule.SurroundingSource, item => item.SymbolId == droppedItem);
-        var recomputed = cutDetector.ComputeUncertainties(itemCapsule, []);
+        var recomputed = cutDetector.ComputeUncertainties(itemCapsule, []).SelectMany(static group => group.Items).ToList();
         Assert.DoesNotContain(recomputed, entry => entry.SymbolIds.Contains(droppedItem));
         Assert.Contains(recomputed, entry => entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
         Assert.Contains(recomputed, entry => entry.SymbolIds.SequenceEqual([keptItem, reflTarget]));
@@ -495,8 +495,8 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
         var generatedDetector = new UncertaintyDetector(generatedGraph, declarations, "snap", SymbolId.Parse(anchor), true, snapshot, bindingRecords);
         var withGenerated = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
         generatedDetector.PopulateUncertainties(withGenerated, []);
-        Assert.Contains(withGenerated.Uncertainties, entry => entry.SymbolIds.Contains(crossTarget));
-        Assert.DoesNotContain(withGenerated.Uncertainties, entry => entry.RelationshipKind == "generated_excluded");
+        Assert.Contains(withGenerated.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.Contains(crossTarget));
+        Assert.DoesNotContain(withGenerated.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "generated_excluded");
     }
 
     [Fact]
