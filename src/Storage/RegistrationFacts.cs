@@ -33,6 +33,29 @@ internal static class RegistrationFacts
              ELSE 0 END
         """;
 
+    internal static IReadOnlyList<string> Forms(string? registrationJson)
+    {
+        if (string.IsNullOrWhiteSpace(registrationJson))
+            return [];
+        try
+        {
+            using var document = JsonDocument.Parse(registrationJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                return [];
+            var forms = new List<string>();
+            foreach (var item in document.RootElement.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("form", out var form) &&
+                    form.ValueKind == JsonValueKind.String)
+                    forms.Add(form.GetString()!);
+            return forms;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     internal static string? Merge(string? left, string? right)
     {
         if (left == null || left == right)

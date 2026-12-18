@@ -138,7 +138,7 @@ public sealed class EdgeApiStructureTests : IntegrationTestBase
         Assert.Contains(("Forbidden", "MakeEdge"), calls);
         Assert.Contains(("RegistrationCall", "MakeEdge"), calls);
         Assert.Contains(("EdgeOperationsStore", "WriteCollapsed"), calls);
-        Assert.Contains(("ContextTierContext", "ReadRawOutgoing"), calls);
+        Assert.Contains(("RegistrationMarkers", "ReadRawOutgoing"), calls);
         Assert.Contains(("TraversalGraph", "IsNeighbor"), calls);
         Assert.Contains(("EdgeOperationsStore", "NeighborSql"), calls);
         Assert.Contains(("DeadCandidateStore", "NeighborSql"), calls);

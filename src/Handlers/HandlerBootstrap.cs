@@ -151,9 +151,10 @@ internal static class HandlerBootstrap
         }
     }
 
-    public static FreshnessStamp ComputeFreshnessStamp(SqliteIndexStore store, string snapshotId, string[] args)
+    public static FreshnessStamp ComputeFreshnessStamp(SqliteIndexStore store, string snapshotId, string[] args,
+        SnapshotRow? snapshotMetadata = null)
     {
-        return WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, ParseFreshnessMode(args));
+        return WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, ParseFreshnessMode(args), snapshotMetadata);
     }
 
     public static void EnforceRequireFresh(string[] args, FreshnessStamp stamp)
@@ -466,9 +467,10 @@ internal static class HandlerBootstrap
     ///     line (unless <c>--quiet</c>). Returns the stamp so callers can embed it in
     ///     the payload.
     /// </summary>
-    public static FreshnessStamp ResolveFreshness(string[] args, SqliteIndexStore store, string snapshotId, IOutputSink output)
+    public static FreshnessStamp ResolveFreshness(string[] args, SqliteIndexStore store, string snapshotId, IOutputSink output,
+        SnapshotRow? snapshotMetadata = null)
     {
-        var stamp = ComputeFreshnessStamp(store, snapshotId, args);
+        var stamp = ComputeFreshnessStamp(store, snapshotId, args, snapshotMetadata);
         EnforceRequireFresh(args, stamp);
         PrintFreshnessLine(args, stamp, output);
         return stamp;

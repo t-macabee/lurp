@@ -1509,6 +1509,7 @@ internal sealed class EdgeOperationsStore
                    es.document_path, es.start_line, es.start_column, es.end_line, es.end_column,
                    es.provenance, es.extractor_version, es.is_cross_generated,
                    es.type_arguments_json, es.receiver_type_constraints_json,
+                   es.registration_json,
                    (SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId) AS snapshot_generation
             FROM json_each(@triples) j
             CROSS JOIN edges e
@@ -1528,7 +1529,8 @@ internal sealed class EdgeOperationsStore
                 reader.GetInt32(16),
                 reader.GetInt32(17),
                 reader.GetInt32(18));
-            var generation = reader.IsDBNull(24) ? 0 : reader.GetInt32(24);
+            var siteRegistration = reader.IsDBNull(24) ? null : reader.GetString(24);
+            var generation = reader.IsDBNull(25) ? 0 : reader.GetInt32(25);
             var siteTypeArguments = reader.IsDBNull(22) ? null : reader.GetString(22);
             var siteConstraints = reader.IsDBNull(23) ? null : reader.GetString(23);
             var typeArguments = generation < MigrationRunner.MinimumFactGeneration ? relation.TypeArgumentsJson : siteTypeArguments;
@@ -1537,9 +1539,9 @@ internal sealed class EdgeOperationsStore
                 site,
                 reader.IsDBNull(19) ? string.Empty : reader.GetString(19),
                 reader.IsDBNull(20) ? string.Empty : reader.GetString(20),
-                false,
+                reader.GetBoolean(21),
                 null,
-                null,
+                siteRegistration,
                 typeArguments,
                 constraints);
             var record = relation.WithSites([site], typeArguments,

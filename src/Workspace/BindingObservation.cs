@@ -39,7 +39,7 @@ internal sealed record BindingObservation(
         var callerProjects = CallerProjects(symbolId, projects, cancellationToken);
         return new BindingObservation(
             false,
-            AnchorDocumentsHaveLosses(anchor, losses, projects),
+            AnchorDocumentLosses(anchor, losses, projects).Count > 0,
             callerProjects == null,
             callerProjects != null && losses.Any(record => callerProjects.Contains(record.ProjectName)));
     }
@@ -79,31 +79,42 @@ internal sealed record BindingObservation(
     // A loss without a document path covers its whole project. When project facts or the
     // project's document list are missing, Lurp cannot exclude the anchor documents, so the
     // loss counts. A project without a row is outside the snapshot, as in CallerProjects.
-    private static bool AnchorDocumentsHaveLosses(CapsuleAnchor anchor, List<BindingIncompletenessRecord> losses,
-        IReadOnlyList<ProjectRow>? projects)
+    internal static List<BindingIncompletenessRecord> AnchorDocumentLosses(CapsuleAnchor anchor,
+        IReadOnlyList<BindingIncompletenessRecord> losses, IReadOnlyList<ProjectRow>? projects)
     {
         var anchorDocuments = anchor.Locations
             .Select(location => location.DocumentPath)
             .Where(path => !string.IsNullOrEmpty(path))
             .Select(PathNormalizer.ToForwardSlash)
+            .Distinct(PathNormalizer.PathComparer)
+            .ToList();
+        return AnchorDocumentLosses(anchorDocuments, losses, projects);
+    }
+
+    internal static List<BindingIncompletenessRecord> AnchorDocumentLosses(IReadOnlyList<string> anchorDocuments,
+        IReadOnlyList<BindingIncompletenessRecord> losses, IReadOnlyList<ProjectRow>? projects)
+    {
+        var paths = anchorDocuments
+            .Where(path => !string.IsNullOrEmpty(path))
+            .Select(PathNormalizer.ToForwardSlash)
             .ToHashSet(PathNormalizer.PathComparer);
 
-        return losses.Any(record =>
+        return losses.Where(record =>
         {
             if (record.DocumentPath is { } path)
-                return anchorDocuments.Contains(PathNormalizer.ToForwardSlash(path));
+                return paths.Contains(PathNormalizer.ToForwardSlash(path));
             if (projects == null)
                 return true;
 
             return projects.Any(project => project.Name == record.ProjectName &&
                 (project.DocumentPaths == null || project.DocumentPaths.Any(document =>
-                    anchorDocuments.Contains(PathNormalizer.ToForwardSlash(document)))));
-        });
+                    paths.Contains(PathNormalizer.ToForwardSlash(document)))));
+        }).ToList();
     }
 
     // D177: the projects that compile the anchor's assembly, closed over the stored project
     // references. Null means the scope cannot be recovered.
-    private static HashSet<string>? CallerProjects(SymbolId symbolId, IReadOnlyList<ProjectRow>? projects,
+    internal static HashSet<string>? CallerProjects(SymbolId symbolId, IReadOnlyList<ProjectRow>? projects,
         CancellationToken cancellationToken)
     {
         if (projects == null)

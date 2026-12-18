@@ -8,6 +8,8 @@ internal sealed record QueryResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? pinned,
     QueryAnchor anchor,
     IReadOnlyList<QueryFacet> facets,
+    QueryUnresolved unresolved,
+    IReadOnlyList<QueryUnmodeled> unmodeled,
     QueryScan scan);
 
 internal sealed record QueryAnchor(
@@ -29,6 +31,22 @@ internal sealed record QueryFacet(
     int sites,
     bool exact,
     bool sites_exact);
+
+internal sealed record QueryUnresolved(
+    int sites,
+    int relationships,
+    int unlocated,
+    bool exact,
+    IReadOnlyList<QueryUnresolvedGroup> by);
+
+internal sealed record QueryUnresolvedGroup(string subject, string? form, int sites);
+
+internal sealed record QueryUnmodeled(
+    string source,
+    string scope,
+    int sites,
+    bool exact,
+    IReadOnlyList<string>? reasons);
 
 internal sealed record QueryScan(string? stop_reason, long examined_edges, long pending_edges, int nodes);
 

@@ -26,14 +26,14 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
         return path;
     }
 
-    private void InThreeStatisticsStates(Action<SqliteConnection> assertPlans)
+    private void InThreeStatisticsStates(Action<SqliteConnection, string> assertPlans)
     {
         var freshNoStats = NewPath();
         Storage60PlanTests.CreateSeededDatabase(freshNoStats, 61);
         using (var connection = TestDatabase.Open(freshNoStats))
         {
             Assert.Equal(0L, ScalarCount(connection, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'sqlite_stat1';"));
-            assertPlans(connection);
+            assertPlans(connection, freshNoStats);
         }
 
         var freshStats = NewPath();
@@ -48,7 +48,7 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
         using (var connection = TestDatabase.Open(freshStats))
         {
             Assert.True(ScalarCount(connection, "SELECT COUNT(*) FROM sqlite_stat1;") > 0);
-            assertPlans(connection);
+            assertPlans(connection, freshStats);
         }
 
         var upgraded = NewPath();
@@ -64,7 +64,7 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
         using (var connection = TestDatabase.Open(upgraded))
         {
             Assert.Equal(61L, ScalarCount(connection, "SELECT MAX(version) FROM schema_metadata;"));
-            assertPlans(connection);
+            assertPlans(connection, upgraded);
         }
     }
 
@@ -78,7 +78,7 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
     [Fact]
     public void CountEdges()
     {
-        InThreeStatisticsStates(connection =>
+        InThreeStatisticsStates((connection, _) =>
         {
             var owners = """["sym-1","sym-2"]""";
             var kinds = """["Calls","Reads"]""";
@@ -101,7 +101,7 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
     [Fact]
     public void DeclarationParts()
     {
-        InThreeStatisticsStates(connection =>
+        InThreeStatisticsStates((connection, _) =>
         {
             var parameters = new Dictionary<string, object>
             {
@@ -127,6 +127,58 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
                             detail.StartsWith("SCAN ", StringComparison.Ordinal) &&
                             !detail.StartsWith("SCAN j", StringComparison.Ordinal));
                     }
+        });
+    }
+
+    private static string EdgesAtSitesSql(string path)
+    {
+        using var store = new SqliteIndexStore(path);
+        store.Open();
+        using var trace = new StatementTrace(WriteObserver.GetStoreConnection(store));
+        trace.Start();
+        store.GetEdgesAtSites("s1",
+        [
+            new EdgeRecord
+            {
+                SourceSymbolId = "sym-1",
+                TargetSymbolId = "sym-2",
+                Kind = "Registers",
+                Provenance = "runtime_unknown",
+                ExtractorVersion = "1.0.0",
+                SourceDocumentPath = "src/doc-1.cs"
+            }
+        ], includeGenerated: false);
+        trace.Dispose();
+        return Assert.Single(trace.Statements, static sql => sql.Contains("JOIN edge_sites es", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EdgesAtSitesWithRegistration()
+    {
+        InThreeStatisticsStates((connection, path) =>
+        {
+            var sql = EdgesAtSitesSql(path);
+            Assert.Contains("es.registration_json", sql, StringComparison.Ordinal);
+            var parameters = new Dictionary<string, object>();
+            if (sql.Contains("@triples", StringComparison.Ordinal))
+            {
+                parameters["@snapshotId"] = "s1";
+                parameters["@triples"] = """[["sym-1","sym-2","Registers"]]""";
+                parameters["@includeGenerated"] = 0;
+            }
+            connection.CreateCollation("lurp_ordinal", static (left, right) => StringComparer.Ordinal.Compare(left, right));
+            var plan = QueryPlanFixture.Explain(connection, sql, parameters);
+            var label = string.Join(" | ", plan);
+            output.WriteLine($"PLAN edges-at-sites-registration: {label}");
+            Assert.Equal(
+            [
+                "SCAN j VIRTUAL TABLE INDEX 1:",
+                "SEARCH e USING INDEX ux_edges_relation (snapshot_id=? AND source_symbol_id=? AND target_symbol_id=? AND kind=?)",
+                "SEARCH es USING INDEX sqlite_autoindex_edge_sites_1 (edge_id=?)",
+                "SCALAR SUBQUERY 1",
+                "SEARCH snapshots USING INDEX sqlite_autoindex_snapshots_1 (snapshot_id=?)",
+                "USE TEMP B-TREE FOR ORDER BY"
+            ], plan);
         });
     }
 

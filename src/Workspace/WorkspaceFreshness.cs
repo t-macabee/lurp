@@ -40,14 +40,15 @@ public static class WorkspaceFreshness
     ///     source files newer than <see cref="SnapshotRow.SelectedAtUtc" /> (or in a
     ///     directory modified after it).
     /// </summary>
-    public static FreshnessStamp CheckFreshnessCheap(SqliteIndexStore store, string snapshotId, FreshnessMode mode)
+    public static FreshnessStamp CheckFreshnessCheap(SqliteIndexStore store, string snapshotId, FreshnessMode mode,
+        SnapshotRow? snapshotMetadata = null)
     {
         var checkedAt = DateTime.UtcNow;
 
         if (mode == FreshnessMode.Off)
             return new FreshnessStamp("unknown", "skipped", 0, [], checkedAt, snapshotId, "documents_only");
 
-        var metadata = store.LoadSnapshotMetadata(snapshotId);
+        var metadata = snapshotMetadata ?? store.LoadSnapshotMetadata(snapshotId);
         if (metadata == null)
             return new FreshnessStamp("unknown", "skipped", 0, [], checkedAt, snapshotId, "documents_only");
 

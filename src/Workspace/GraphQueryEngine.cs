@@ -16,14 +16,19 @@ internal sealed class GraphQueryEngine
     private readonly TraversalGraph _graph;
     private readonly string _snapshotId;
     private readonly IReadOnlySet<string> _relations = ImpactReachability.DefaultTraversalKinds;
+    private readonly IBindingIncompletenessStore? _bindingIncompleteness;
+    private readonly SnapshotRow? _snapshot;
 
-    internal GraphQueryEngine(IEdgeStore edges, IDeclarationStore declarations, string snapshotId, bool includeGenerated)
+    internal GraphQueryEngine(IEdgeStore edges, IDeclarationStore declarations, string snapshotId, bool includeGenerated,
+        IBindingIncompletenessStore? bindingIncompleteness = null, SnapshotRow? snapshot = null)
     {
         ArgumentNullException.ThrowIfNull(edges);
         ArgumentNullException.ThrowIfNull(declarations);
         ArgumentNullException.ThrowIfNull(snapshotId);
         _edges = edges;
         _snapshotId = snapshotId;
+        _bindingIncompleteness = bindingIncompleteness;
+        _snapshot = snapshot;
         _graph = new TraversalGraph(edges, declarations, snapshotId, includeGenerated);
     }
 
@@ -133,6 +138,169 @@ internal sealed class GraphQueryEngine
             scans.Sum(static scan => scan.ExaminedEdges),
             scans.Sum(static scan => scan.PendingEdges),
             scans.Sum(static scan => scan.Nodes)));
+    }
+
+    internal sealed record CountResults(QueryUnresolved Unresolved, IReadOnlyList<QueryUnmodeled> Unmodeled);
+
+    internal CountResults ComputeCounts(string anchorId, bool scanExact, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var registration = RegistrationMarkers.Resolve(_graph, anchorId, _graph.IncludeGenerated, token);
+        var unresolved = BuildUnresolved(registration, scanExact, token);
+
+        var unmodeled = new List<QueryUnmodeled>();
+        unmodeled.AddRange(BuildReflectionUnmodeled(registration.Seeds, scanExact, token));
+        unmodeled.AddRange(BuildBindingUnmodeled(anchorId, token));
+        return new CountResults(unresolved, unmodeled);
+    }
+
+    private QueryUnresolved BuildUnresolved(RegistrationMarkerSet registration, bool scanExact, CancellationToken token)
+    {
+        var markers = registration.Markers;
+        var scope = registration.ScopeIds.ToHashSet(StringComparer.Ordinal);
+        var counts = new Dictionary<(string Subject, string? Form), int>();
+        var sites = 0;
+        var unlocated = 0;
+        var relationships = 0;
+
+        if (markers.Count > 0)
+        {
+            var rows = _edges.GetEdgesAtSites(_snapshotId, markers, _graph.IncludeGenerated);
+            foreach (var marker in markers)
+            {
+                token.ThrowIfCancellationRequested();
+                var key = (marker.SourceSymbolId, marker.TargetSymbolId, marker.Kind);
+                if (!rows.TryGetValue(key, out var records) || records.Count == 0)
+                {
+                    relationships++;
+                    unlocated++;
+                    continue;
+                }
+
+                var visibleSites = 0;
+                foreach (var record in records)
+                    foreach (var evidence in record.Evidence)
+                    {
+                        if (evidence.Provenance != Provenance.RuntimeUnknown)
+                            continue;
+                        if (!_graph.IncludeGenerated && evidence.IsCrossGenerated)
+                            continue;
+
+                        visibleSites++;
+                        sites++;
+                        var subject = scope.Contains(marker.SourceSymbolId) ? "anchor" : "registering_owner";
+                        var forms = RegistrationFacts.Forms(evidence.RegistrationJson);
+                        if (forms.Count == 0)
+                        {
+                            counts[($"{subject}", null)] = counts.GetValueOrDefault((subject, null)) + 1;
+                            continue;
+                        }
+
+                        foreach (var form in forms.Distinct(StringComparer.Ordinal))
+                        {
+                            var bucket = (subject, (string?)form);
+                            counts[bucket] = counts.GetValueOrDefault(bucket) + 1;
+                        }
+                    }
+
+                if (visibleSites > 0)
+                    relationships++;
+                else
+                    unlocated++;
+            }
+        }
+
+        var breakdown = counts
+            .OrderBy(static pair => pair.Key.Subject, StringComparer.Ordinal)
+            .ThenBy(static pair => pair.Key.Form == null ? 0 : 1)
+            .ThenBy(static pair => pair.Key.Form, StringComparer.Ordinal)
+            .Select(static pair => new QueryUnresolvedGroup(pair.Key.Subject, pair.Key.Form, pair.Value))
+            .ToList();
+        return new QueryUnresolved(sites, relationships, unlocated, scanExact && unlocated == 0, breakdown);
+    }
+
+    private IEnumerable<QueryUnmodeled> BuildReflectionUnmodeled(IReadOnlyList<string> seeds, bool scanExact,
+        CancellationToken token)
+    {
+        var edges = _graph.ReadOutgoing(seeds, [nameof(EdgeKind.ReflectionTargetUnknown)], token)
+            .Values.SelectMany(rows => rows)
+            .Where(edge => edge.Kind == nameof(EdgeKind.ReflectionTargetUnknown))
+            .ToList();
+        if (edges.Count == 0)
+            yield break;
+
+        var relationships = edges
+            .Select(static edge => new EdgeSiteSelection.Relationship(
+                edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind, edge.Provenance, edge.SourceDocumentPath))
+            .ToList();
+        var sitesByTriple = EdgeSiteSelection.Read(_edges, _snapshotId, _graph.IncludeGenerated, relationships);
+        var sites = 0;
+        var located = true;
+        foreach (var edge in edges)
+        {
+            var key = (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind);
+            if (edge.SourceDocumentPath == null || !sitesByTriple.TryGetValue(key, out var edgeSites) || edgeSites.Count == 0)
+            {
+                located = false;
+                continue;
+            }
+
+            sites += edgeSites.Count;
+        }
+
+        yield return new QueryUnmodeled(
+            nameof(EdgeKind.ReflectionTargetUnknown), "seed", sites, scanExact && located, null);
+    }
+
+    private IEnumerable<QueryUnmodeled> BuildBindingUnmodeled(string anchorId, CancellationToken token)
+    {
+        if (_bindingIncompleteness == null)
+            yield break;
+        var records = _bindingIncompleteness.GetBindingIncompleteness(_snapshotId);
+        var losses = records
+            .Where(static record => BindingIncompletenessReason.UnobservableReasons.Contains(record.Reason))
+            .ToList();
+        if (losses.Count == 0)
+            yield break;
+
+        var projects = _snapshot?.Projects;
+        var documents = _graph.RequestCache.GetParts(anchorId, token)
+            .Select(static part => part.DocumentPath)
+            .Where(static path => !string.IsNullOrEmpty(path))
+            .Select(PathNormalizer.ToForwardSlash)
+            .Distinct(PathNormalizer.PathComparer)
+            .ToList();
+        var anchorLosses = BindingObservation.AnchorDocumentLosses(documents, losses, projects);
+        var anchorSites = anchorLosses.Sum(static record => record.Count);
+        if (anchorSites > 0)
+            yield return new QueryUnmodeled(
+                "binding_incompleteness",
+                "anchor_documents",
+                anchorSites,
+                true,
+                anchorLosses.Select(static record => record.Reason).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
+
+        var callerProjects = BindingObservation.CallerProjects(SymbolId.Parse(anchorId), projects, token);
+        if (callerProjects == null)
+        {
+            yield return new QueryUnmodeled(
+                "binding_incompleteness",
+                "caller_projects",
+                0,
+                false,
+                losses.Select(static record => record.Reason).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
+            yield break;
+        }
+
+        var callerLosses = losses.Where(record => callerProjects.Contains(record.ProjectName)).ToList();
+        var callerSites = callerLosses.Sum(static record => record.Count);
+        if (callerSites > 0)
+            yield return new QueryUnmodeled(
+                "binding_incompleteness",
+                "caller_projects",
+                callerSites,
+                true,
+                callerLosses.Select(static record => record.Reason).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
     }
 
     internal DirectionScan Scan(string anchorId, ImpactDirection direction, CancellationToken token)

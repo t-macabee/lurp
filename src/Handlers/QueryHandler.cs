@@ -46,12 +46,15 @@ internal static class QueryHandler
         if (bindError != null)
             HandlerBootstrap.Fail(bindError.FormatCli());
 
-        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated);
+        var snapshot = store.LoadSnapshotMetadata(snapshotId);
+        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, store, snapshot);
         var anchor = engine.DescribeAnchor(binding!.ResolvedSymbolId, CancellationToken.None);
         var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
-        var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
+        var counts = engine.ComputeCounts(binding.ResolvedSymbolId, facets.Scan.stop_reason == null, CancellationToken.None);
+        var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot);
 
-        var response = new QueryResponse(snapshotId, FreshnessJson.Cheap(freshness), null, anchor, facets.Facets, facets.Scan);
+        var response = new QueryResponse(snapshotId, FreshnessJson.Cheap(freshness), null, anchor, facets.Facets,
+            counts.Unresolved, counts.Unmodeled, facets.Scan);
 
         CliOutputWriter.Write(outputMode, output,
             () => WriteSummary(response, output),
@@ -70,6 +73,9 @@ internal static class QueryHandler
             output.WriteLine($"  {span.document}:{span.start_line}-{span.end_line}");
         foreach (var facet in response.facets)
             output.WriteLine($"  {facet.direction} {facet.relation}: {facet.symbols} symbol(s), {facet.relationships} relationship(s), {facet.sites} site(s){(facet.exact ? "" : " (lower bound)")}");
+        output.WriteLine($"  unresolved: {response.unresolved.relationships} relationship(s), {response.unresolved.sites} site(s), {response.unresolved.unlocated} unlocated{(response.unresolved.exact ? "" : " (lower bound)")}");
+        foreach (var entry in response.unmodeled)
+            output.WriteLine($"  unmodeled {entry.source} {entry.scope}: {entry.sites} site(s){(entry.exact ? "" : " (lower bound)")}");
         if (response.scan.stop_reason != null)
             output.WriteLine($"  scan stopped: {response.scan.stop_reason}, {response.scan.pending_edges} edge(s) pending");
     }

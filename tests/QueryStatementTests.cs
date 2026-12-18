@@ -44,15 +44,15 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         int OpenPragmas, int SchemaProbes, int SnapshotBinding, int Resolutions, int SymbolBatches,
         int SpanReads, int DocumentReads, int IncomingPreCounts, int IncomingPages, int LaterKinds,
         int GeneratedBatches, int OutgoingPreCounts, int OutgoingPages, int SiteReads, int FreshnessReads,
-        int Unknown, int Total)
+        int BindingReads, int Unknown, int Total)
     {
         internal static Terms Expected(int callers)
         {
-            var pages = Math.Max(1, (callers + 255) / 256);
+            var pages = Math.Max(1, (callers + 255) / 256) + 2;
             var later = callers > 256 ? 1 : 0;
             var sites = Math.Max(1, (callers + 1999) / 2000);
-            return new Terms(0, 2, 3, 1, 1, 1, 1, 1, pages, later, 1, 1, 1, sites, 4, 0,
-                0 + 2 + 3 + 1 + 1 + 1 + 1 + 1 + pages + later + 1 + 1 + 1 + sites + 4);
+            return new Terms(0, 2, 3, 1, 1, 1, 1, 1, pages, later, 2, 1, 2, sites, 4, 1, 0,
+                0 + 2 + 3 + 1 + 1 + 1 + 1 + 1 + pages + later + 2 + 1 + 2 + sites + 4 + 1);
         }
     }
 
@@ -73,6 +73,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var outgoingPages = 0;
         var siteReads = 0;
         var freshnessReads = 0;
+        var bindingReads = 0;
         var unknown = 0;
         foreach (var raw in statements)
         {
@@ -158,6 +159,11 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
                 siteReads++;
                 continue;
             }
+            if (sql.Contains("FROM binding_incompleteness WHERE snapshot_id =", StringComparison.Ordinal))
+            {
+                bindingReads++;
+                continue;
+            }
             if (sql.Contains("FROM snapshots s JOIN workspaces w", StringComparison.Ordinal) ||
                 sql.Contains("FROM project_references pr JOIN projects p", StringComparison.Ordinal) ||
                 sql.Contains("FROM projects WHERE snapshot_id =", StringComparison.Ordinal) ||
@@ -171,7 +177,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
 
         return new Terms(openPragmas, schema, snapshotBinding, resolutions, symbolBatches, spanReads,
             documentReads, incomingPreCounts, incomingPages, laterKinds, generatedBatches, outgoingPreCounts,
-            outgoingPages, siteReads, freshnessReads, unknown, statements.Count);
+            outgoingPages, siteReads, freshnessReads, bindingReads, unknown, statements.Count);
     }
 
     private sealed record Trace(List<string> Statements, JsonElement Anchor, JsonElement Facets, JsonElement Scan, string AnchorId);
@@ -305,5 +311,63 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(baselineStatements.Count, withUnrelatedStatements.Count);
         Assert.Equal(Classify(withUnrelated.Statements), Terms.Expected(count));
         await AssertHubRequestAsync(snapshotId, symbolArg, count, separateFiles);
+    }
+
+    [Fact]
+    public async Task AnchorOnlyWithMarkers()
+    {
+        CreateProject("Q", QueryCountTests.DiSources(), frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = SymbolIdOf(snapshotId, $"M:C.Setup.Options({QueryCountTests.Collection})");
+        const string symbolArg = "global::C.Setup.Options";
+        var assembly = AssemblyOf(anchorId);
+
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @a AND target_symbol_id = @a AND kind = 'Registers';",
+            ("@s", snapshotId), ("@a", anchorId)));
+        using (var connection = OpenDbConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT COUNT(*) FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id
+                WHERE e.snapshot_id = @s AND e.source_symbol_id = @a AND e.target_symbol_id = @a
+                  AND e.kind = 'Registers' AND es.provenance = 'runtime_unknown';
+                """;
+            command.Parameters.AddWithValue("@s", snapshotId);
+            command.Parameters.AddWithValue("@a", anchorId);
+            Assert.Equal(1L, Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        var baseline = TraceRequest(snapshotId, symbolArg);
+        Assert.Equal(anchorId, baseline.AnchorId);
+        Assert.Equal("Method", baseline.Anchor.GetProperty("kind").GetString());
+        var baselineTerms = Classify(baseline.Statements);
+        var expected = new Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 2, 3, 2, 4, 1, 0, 28);
+        output.WriteLine($"TERMS markers: {baselineTerms}");
+        Assert.Equal(expected, baselineTerms);
+        Assert.Equal(expected.Total, baseline.Statements.Count);
+
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("UnrelatedMarker", index, assembly), SyntheticId("UnrelatedMarker", index, assembly))).ToList(),
+            assembly, kind: "Registers");
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Other", index, assembly), SyntheticId("Dest", index, assembly))).ToList(),
+            assembly);
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Registers' AND source_symbol_id LIKE '%UnrelatedMarker.S%';",
+            ("@s", snapshotId)));
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls' AND source_symbol_id LIKE '%Other.S%';",
+            ("@s", snapshotId)));
+
+        var withUnrelated = TraceRequest(snapshotId, symbolArg);
+        var baselineStatements = baseline.Statements.Select(static sql => Regex.Replace(sql, @"\s+", " ").Trim()).ToList();
+        var withUnrelatedStatements = withUnrelated.Statements.Select(static sql => Regex.Replace(sql, @"\s+", " ").Trim()).ToList();
+        Assert.Equal(baselineStatements, withUnrelatedStatements);
+        Assert.Equal(baselineTerms, Classify(withUnrelated.Statements));
+        Assert.Equal(anchorId, withUnrelated.AnchorId);
+        using var document = await QueryJsonAsync($"--symbol={symbolArg}");
+        Assert.Equal(1, document.RootElement.GetProperty("unresolved").GetProperty("relationships").GetInt32());
+        Assert.Equal(1, document.RootElement.GetProperty("unresolved").GetProperty("sites").GetInt32());
     }
 }

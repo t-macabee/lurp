@@ -384,44 +384,17 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         // the type lets a member anchor's tier report "empty" (the exact false
         // negative this method exists to prevent).
         var scope = RegistrationScopeIds;
-        var incoming = TraversalGraph.ReadIncoming(scope, [nameof(EdgeKind.Registers)], CancellationToken);
-        var owners = scope.Concat(incoming.Values.SelectMany(rows => rows).Select(edge => edge.SourceSymbolId))
-            .Distinct(StringComparer.Ordinal).ToList();
-        var outgoing = TraversalGraph.ReadRawOutgoing(owners, [nameof(EdgeKind.Registers)], CancellationToken);
-        var threshold = TraversalGraph.IncludeGenerated ? 1 : 2;
-        var found = outgoing.Values.SelectMany(rows => rows).Any(edge => RegistrationFacts.Visibility(edge) >= threshold);
+        var owners = RegistrationMarkers.ComputeOwners(TraversalGraph, scope, CancellationToken);
+        var markers = RegistrationMarkers.ReadVisibleMarkers(TraversalGraph, owners, IncludeGenerated, CancellationToken);
+        var found = markers.Count > 0;
         _hasUnmodeledRegistrations = found;
         return found;
     }
 
-    internal List<string> RegistrationScopeIds => _registrationScope ??= ComputeRegistrationScope();
+    internal List<string> RegistrationScopeIds => _registrationScope ??= RegistrationMarkers.ComputeScope(
+        TraversalGraph, EffectiveSymbolIds, CancellationToken);
 
     private List<string>? _registrationScope;
-
-    private List<string> ComputeRegistrationScope()
-    {
-        var ids = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var effective = EffectiveSymbolIds;
-        var declaring = TraversalGraph.ReadIncoming(effective, [nameof(EdgeKind.Declares)], CancellationToken);
-
-        foreach (var symbolId in effective)
-        {
-            ThrowIfCancellationRequested();
-            if (seen.Add(symbolId))
-                ids.Add(symbolId);
-
-            foreach (var owner in declaring.GetValueOrDefault(symbolId, [])
-                         .Where(edge => edge.Kind == nameof(EdgeKind.Declares))
-                         .Select(edge => edge.SourceSymbolId)
-                         .Distinct(StringComparer.Ordinal)
-                         .Order(StringComparer.Ordinal))
-                if (seen.Add(owner))
-                    ids.Add(owner);
-        }
-
-        return ids;
-    }
 
     private List<string> ComputeEffectiveSymbolIds() =>
         SeedResolver.ResolveSeeds(TraversalGraph, SymbolId.Value, ImpactDirection.Upstream, null, CancellationToken).ToList();
