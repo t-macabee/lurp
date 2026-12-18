@@ -440,7 +440,7 @@ public sealed class Upgrade61Tests : IDisposable
             command.ExecuteNonQuery();
         }
         foreach (var suffix in new[] { "-wal", "-shm" })
-            if (File.Exists(path + suffix)) File.Delete(path + suffix);
+            if (File.Exists(path + suffix)) TestFiles.DeleteFile(path + suffix);
         var skip = new HashSet<string>(StringComparer.Ordinal) { "schema_metadata", "symbol_target_frameworks" };
         var before = DumpHistorical(path, skip);
         var schemaBefore = SchemaObjects(path);

@@ -106,7 +106,7 @@ public sealed class IndexRunLockTests : IntegrationTestBase
     {
         var key = "release-stays-" + Guid.NewGuid();
         var lockPath = IndexRunLock.GetLockFilePath(key);
-        try { File.Delete(lockPath); } catch { }
+        try { TestFiles.DeleteFile(lockPath); } catch { }
 
         using (var held = IndexRunLock.TryAcquire(key))
         {
@@ -164,7 +164,7 @@ public sealed class IndexRunLockTests : IntegrationTestBase
         }
         finally
         {
-            Directory.Delete(lockPath);
+            TestFiles.DeleteDirectory(lockPath, false);
         }
     }
 

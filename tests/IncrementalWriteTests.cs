@@ -80,7 +80,7 @@ public sealed class IncrementalWriteTests : IntegrationTestBase
     private async Task<(string SnapshotId, CapturingOutputSink Sink)> RunFullAtAsync(string dbPath)
     {
         if (File.Exists(dbPath))
-            File.Delete(dbPath);
+            TestFiles.DeleteFile(dbPath);
         using var store = OpenStore(dbPath);
         var sink = new CapturingOutputSink();
         await IndexRunner.RunAsync(store, SolutionPath, [], "full", false, sink, false, false, CancellationToken.None);

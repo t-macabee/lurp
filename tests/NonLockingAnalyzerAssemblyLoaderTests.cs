@@ -47,7 +47,7 @@ public sealed class NonLockingAnalyzerAssemblyLoaderTests : IDisposable
         _cache.Dispose();
         try
         {
-            Directory.Delete(_root, recursive: true);
+            TestFiles.DeleteDirectory(_root);
         }
         catch (IOException)
         {
@@ -219,7 +219,7 @@ public sealed class NonLockingAnalyzerAssemblyLoaderTests : IDisposable
         var path = CreateAnalyzer("deleted", ownTag: "v1", helpersTag: "h1");
         var (oldContext, _) = LoadInEndedWorkspace(path, "Own");
 
-        File.Delete(path);
+        TestFiles.DeleteFile(path);
 
         var exception = Assert.Throws<FileNotFoundException>(() => _loader.LoadFromPath(path));
         Assert.Equal(path, exception.FileName);

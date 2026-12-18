@@ -326,7 +326,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -347,7 +347,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -654,7 +654,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -924,7 +924,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -948,7 +948,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -968,7 +968,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -1007,7 +1007,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -1063,7 +1063,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -1102,7 +1102,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -1125,7 +1125,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -1152,7 +1152,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -1191,7 +1191,7 @@ public sealed class PinSnapshotTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
             TestDatabase.DeleteDirectory(solutionDir);
         }
     }

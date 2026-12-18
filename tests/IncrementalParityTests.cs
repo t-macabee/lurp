@@ -2708,7 +2708,7 @@ public sealed class IncrementalParityTests : IntegrationTestBase
 
         var snapshotA = await RunFullIndexAsync(DbPath);
 
-        File.Delete(linkedFile);
+        TestFiles.DeleteFile(linkedFile);
         File.WriteAllText(libCsprojPath, originalCsproj);
 
         var snapshotB = await RunIncrementalIndexAsync();

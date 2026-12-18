@@ -748,16 +748,16 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         var backupPath = DbPath + ".bak";
         File.Copy(DbPath, backupPath);
-        File.Delete(DbPath);
-        File.Delete(DbPath + "-wal");
-        File.Delete(DbPath + "-shm");
+        TestFiles.DeleteWhileOpen(DbPath);
+        TestFiles.DeleteWhileOpen(DbPath + "-wal");
+        TestFiles.DeleteWhileOpen(DbPath + "-shm");
 
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")));
         Assert.Equal(McpErrorCode.InternalError, ex.ErrorCode);
         Assert.Contains("unable to open", ex.Message, StringComparison.OrdinalIgnoreCase);
 
-        File.Delete(DbPath + "-wal");
-        File.Delete(DbPath + "-shm");
+        TestFiles.DeleteWhileOpen(DbPath + "-wal");
+        TestFiles.DeleteWhileOpen(DbPath + "-shm");
         File.Copy(backupPath, DbPath, overwrite: true);
         _ = search.LurpSearch(query: "Foo", type: "symbol");
         Assert.NotSame(before, CaptureSync(session));

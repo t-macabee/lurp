@@ -209,7 +209,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -324,7 +324,7 @@ public sealed class CliExitSmokeTests : IDisposable
         }
         finally
         {
-            Directory.Delete(emptyDir, true);
+            TestFiles.DeleteDirectory(emptyDir);
         }
     }
 
@@ -441,7 +441,7 @@ public sealed class CliExitSmokeTests : IDisposable
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -458,7 +458,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -475,7 +475,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -496,7 +496,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -518,7 +518,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -546,7 +546,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -571,7 +571,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -608,7 +608,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -696,7 +696,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -715,7 +715,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -774,7 +774,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -791,7 +791,7 @@ public sealed class CliExitSmokeTests : IDisposable
         finally
         {
             SqliteConnection.ClearAllPools();
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 

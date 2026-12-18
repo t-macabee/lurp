@@ -226,10 +226,10 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         }
         finally
         {
-            File.Delete(physicalPath);
+            TestFiles.DeleteFile(physicalPath);
             var generatedDirectory = Path.Combine(fixture.Tree.Root, "Web", "~generated");
             if (Directory.Exists(generatedDirectory))
-                Directory.Delete(generatedDirectory, recursive: true);
+                TestFiles.DeleteDirectory(generatedDirectory);
         }
     }
 

@@ -63,7 +63,7 @@ public sealed class RestoreAssetsLayoutTests : IntegrationTestBase
 
         var assetsPath = Path.Combine(TestDir, "src", ProjectName, "obj", "project.assets.json");
         Assert.True(File.Exists(assetsPath), assetsPath);
-        File.Delete(assetsPath);
+        TestFiles.DeleteFile(assetsPath);
 
         Assert.Equal([ProjectName], WorkspaceLoadGate.GetUnrestoredProjectNames(loaded.Solution, SolutionPath, sink));
     }

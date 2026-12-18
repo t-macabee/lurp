@@ -186,7 +186,7 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
         var movedDir = Path.Combine(projectDir, "moved");
         Directory.CreateDirectory(movedDir);
         File.WriteAllText(Path.Combine(movedDir, "P.csproj"), project.Replace("Include=\"X.cs\"", "Include=\"../X.cs\"", StringComparison.Ordinal));
-        File.Delete(oldPath);
+        TestFiles.DeleteFile(oldPath);
         File.WriteAllText(SolutionPath, File.ReadAllText(SolutionPath).Replace("src/P/P.csproj", "src/P/moved/P.csproj", StringComparison.Ordinal));
         RestoreSolution();
 

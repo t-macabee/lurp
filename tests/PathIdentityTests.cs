@@ -21,9 +21,9 @@ public sealed class PathIdentityTests
         }
         finally
         {
-            try { Directory.Delete(link); } catch { }
-            try { Directory.Delete(target); } catch { }
-            try { Directory.Delete(root); } catch { }
+            try { TestFiles.DeleteDirectory(link, false); } catch { }
+            try { TestFiles.DeleteDirectory(target, false); } catch { }
+            try { TestFiles.DeleteDirectory(root, false); } catch { }
         }
     }
 
@@ -46,9 +46,9 @@ public sealed class PathIdentityTests
         }
         finally
         {
-            try { Directory.Delete(mid); } catch { }
-            try { Directory.Delete(target); } catch { }
-            try { Directory.Delete(root); } catch { }
+            try { TestFiles.DeleteDirectory(mid, false); } catch { }
+            try { TestFiles.DeleteDirectory(target, false); } catch { }
+            try { TestFiles.DeleteDirectory(root, false); } catch { }
         }
     }
 
@@ -71,9 +71,9 @@ public sealed class PathIdentityTests
         }
         finally
         {
-            try { Directory.Delete(link); } catch { }
-            try { Directory.Delete(target); } catch { }
-            try { Directory.Delete(root); } catch { }
+            try { TestFiles.DeleteDirectory(link, false); } catch { }
+            try { TestFiles.DeleteDirectory(target, false); } catch { }
+            try { TestFiles.DeleteDirectory(root, false); } catch { }
         }
     }
 
@@ -97,9 +97,9 @@ public sealed class PathIdentityTests
         }
         finally
         {
-            try { Directory.Delete(link); } catch { }
-            try { Directory.Delete(target); } catch { }
-            try { Directory.Delete(root); } catch { }
+            try { TestFiles.DeleteDirectory(link, false); } catch { }
+            try { TestFiles.DeleteDirectory(target, false); } catch { }
+            try { TestFiles.DeleteDirectory(root, false); } catch { }
         }
     }
 }

@@ -25,16 +25,16 @@ internal static class TestDatabase
     internal static void Delete(string path)
     {
         SqliteConnection.ClearAllPools();
-        if (File.Exists(path)) File.Delete(path);
-        if (File.Exists(path + "-wal")) File.Delete(path + "-wal");
-        if (File.Exists(path + "-shm")) File.Delete(path + "-shm");
+        if (File.Exists(path)) TestFiles.DeleteFile(path);
+        if (File.Exists(path + "-wal")) TestFiles.DeleteFile(path + "-wal");
+        if (File.Exists(path + "-shm")) TestFiles.DeleteFile(path + "-shm");
     }
 
     /// <summary>Clears the connection pools, then deletes <paramref name="directory" /> and its content. A locked file throws.</summary>
     internal static void DeleteDirectory(string directory)
     {
         SqliteConnection.ClearAllPools();
-        if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        if (Directory.Exists(directory)) TestFiles.DeleteDirectory(directory);
     }
 
     /// <summary>Clears the connection pools, then deletes the product cache directory of the solution at <paramref name="solutionPath" />. A locked file throws.</summary>

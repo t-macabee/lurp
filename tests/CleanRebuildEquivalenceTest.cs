@@ -141,7 +141,7 @@ public sealed class CleanRebuildEquivalenceTest : IDisposable
         Console.WriteLine($"--- {label} ---");
 
         if (File.Exists(_dbPath))
-            File.Delete(_dbPath);
+            TestFiles.DeleteFile(_dbPath);
 
         using var store = new SqliteIndexStore(_dbPath);
         store.Open();
@@ -163,7 +163,7 @@ public sealed class CleanRebuildEquivalenceTest : IDisposable
         Console.WriteLine($"--- {label} ---");
 
         if (File.Exists(_cleanRebuildDbPath))
-            File.Delete(_cleanRebuildDbPath);
+            TestFiles.DeleteFile(_cleanRebuildDbPath);
 
         using var store = new SqliteIndexStore(_cleanRebuildDbPath);
         store.Open();

@@ -26,6 +26,7 @@
     <!-- tests/Lurp.Tests -->
     <PackageVersion Include="coverlet.collector" Version="10.0.1" /> <!-- Coverage collector consumed by dotnet test. -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.8.1" /> <!-- VSTest host behind `dotnet test`. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" /> <!-- Rejects raw file and directory deletes in the test project so every delete goes through TestFiles. -->
     <PackageVersion Include="xunit" Version="2.9.3" /> <!-- Test framework (v2; the move to xunit.v3 is planned, see CONTRIBUTING.md). -->
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" /> <!-- xunit runner adapter for VSTest. -->
     <PackageVersion Include="Xunit.SkippableFact" Version="1.5.61" /> <!-- Runtime Skip.If used across the suite. -->

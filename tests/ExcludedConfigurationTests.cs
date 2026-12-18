@@ -20,7 +20,7 @@ public sealed class ExcludedConfigurationTests : IntegrationTestBase
         var generated = Path.Combine(objDir, "Gen.cs");
         for (var step = 0; step < 3; step++)
         {
-            if (step == 2) File.Delete(generated);
+            if (step == 2) TestFiles.DeleteFile(generated);
             else File.WriteAllText(generated, $"public class Generated{step} {{ }}");
             WriteFile("P", "X.cs", $"public class X {{ public int M() => {step + 1}; }}");
             var (id, output) = await RunIndexAsync("incremental");

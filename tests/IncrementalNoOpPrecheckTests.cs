@@ -178,7 +178,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
             """);
         var originalId = await RunFullIndexAsync(DbPath);
 
-        File.Delete(propsPath);
+        TestFiles.DeleteFile(propsPath);
         var output = await RunIncrementalAsync();
 
         Assert.Contains("Full rebuild required", output);
@@ -200,7 +200,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         CreateProject("Keep", new Dictionary<string, string> { ["Keep.cs"] = "public class Keep { }" });
         await RunFullIndexAsync(DbPath);
 
-        File.Delete(Path.Combine(TestDir, "src", Project, $"{Project}.csproj"));
+        TestFiles.DeleteFile(Path.Combine(TestDir, "src", Project, $"{Project}.csproj"));
         var output = await RunIncrementalAsync();
 
         Assert.Contains("Loading solution...", output);
@@ -304,7 +304,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 input => input.Key.EndsWith("OldAnalyzer.dll", StringComparison.OrdinalIgnoreCase));
         }
 
-        File.Delete(analyzerPath);
+        TestFiles.DeleteFile(analyzerPath);
         var output = await RunIncrementalAsync();
 
         Assert.Contains("Workspace load skipped", output);
@@ -477,7 +477,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         }
         finally
         {
-            File.Delete(linkPath);
+            TestFiles.DeleteFile(linkPath);
             TestDatabase.DeleteSolutionCache(solutionPath);
         }
     }

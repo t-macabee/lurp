@@ -32,7 +32,7 @@ public sealed class SnapshotManifestCompletenessTests : IDisposable
         try
         {
             if (Directory.Exists(_tempDir))
-                Directory.Delete(_tempDir, true);
+                TestFiles.DeleteDirectory(_tempDir);
         }
         catch
         {

@@ -63,7 +63,7 @@ public sealed class SourceGeneratorFixture : IAsyncLifetime
         foreach (var (directory, _) in layouts)
         {
             if (Directory.Exists(directory))
-                Directory.Delete(directory, recursive: true);
+                TestFiles.DeleteDirectory(directory);
         }
 
         var (exitCode, stdout, stderr) = TestProcess.Run("dotnet",

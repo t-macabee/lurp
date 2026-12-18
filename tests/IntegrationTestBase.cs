@@ -172,7 +172,7 @@ public abstract class IntegrationTestBase : IDisposable
     /// <summary>Deletes a source file under the project's directory.</summary>
     public void DeleteFile(string projectName, string fileName)
     {
-        File.Delete(Path.Combine(TestDir, "src", projectName, fileName));
+        TestFiles.DeleteFile(Path.Combine(TestDir, "src", projectName, fileName));
     }
 
     public static SqliteIndexStore OpenStore(string dbPath)
@@ -192,7 +192,7 @@ public abstract class IntegrationTestBase : IDisposable
     public async Task<string> RunFullIndexAsync(string dbPath)
     {
         if (File.Exists(dbPath))
-            File.Delete(dbPath);
+            TestFiles.DeleteFile(dbPath);
 
         return await RunFullIndexNoDeleteAsync(dbPath);
     }

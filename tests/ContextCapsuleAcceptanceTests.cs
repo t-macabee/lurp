@@ -87,7 +87,7 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
     {
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_outputDir))
-            Directory.Delete(_outputDir, true);
+            TestFiles.DeleteDirectory(_outputDir);
     }
 
     [Fact]

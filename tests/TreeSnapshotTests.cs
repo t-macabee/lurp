@@ -21,7 +21,7 @@ public sealed class TreeSnapshotTests
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -34,7 +34,7 @@ public sealed class TreeSnapshotTests
             File.WriteAllText(Path.Combine(dir, "a.txt"), "a");
             File.WriteAllText(Path.Combine(dir, "b.txt"), "b");
             var before = TreeSnapshot.Record(dir);
-            File.Delete(Path.Combine(dir, "b.txt"));
+            TestFiles.DeleteFile(Path.Combine(dir, "b.txt"));
             var after = TreeSnapshot.Record(dir);
             var diff = TreeSnapshot.Diff(before, after);
             Assert.Empty(diff.Added);
@@ -43,7 +43,7 @@ public sealed class TreeSnapshotTests
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -66,7 +66,7 @@ public sealed class TreeSnapshotTests
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -86,7 +86,7 @@ public sealed class TreeSnapshotTests
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -98,7 +98,7 @@ public sealed class TreeSnapshotTests
         {
             Directory.CreateDirectory(Path.Combine(dir, "sub"));
             var before = TreeSnapshot.Record(dir);
-            Directory.Delete(Path.Combine(dir, "sub"));
+            TestFiles.DeleteDirectory(Path.Combine(dir, "sub"), false);
             var after = TreeSnapshot.Record(dir);
             var diff = TreeSnapshot.Diff(before, after);
             Assert.Empty(diff.Added);
@@ -107,7 +107,7 @@ public sealed class TreeSnapshotTests
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 
@@ -128,7 +128,7 @@ public sealed class TreeSnapshotTests
         }
         finally
         {
-            Directory.Delete(dir, true);
+            TestFiles.DeleteDirectory(dir);
         }
     }
 

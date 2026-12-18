@@ -1,0 +1,5 @@
+M:System.IO.File.Delete(System.String);Use TestFiles.DeleteFile instead.
+M:System.IO.Directory.Delete(System.String);Use TestFiles.DeleteDirectory instead.
+M:System.IO.Directory.Delete(System.String,System.Boolean);Use TestFiles.DeleteDirectory instead.
+M:System.IO.FileInfo.Delete();Use TestFiles.DeleteFile instead.
+M:System.IO.FileSystemInfo.Delete();Use TestFiles.DeleteFile instead.

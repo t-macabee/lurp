@@ -24,7 +24,7 @@ internal static class IntegrationHarness
     public static async Task<string> RunFullIndexAsync(string dbPath, string solutionPath)
     {
         if (File.Exists(dbPath))
-            File.Delete(dbPath);
+            TestFiles.DeleteFile(dbPath);
 
         var store = new SqliteIndexStore(dbPath);
         store.Open();
