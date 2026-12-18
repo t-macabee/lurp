@@ -30,6 +30,7 @@ internal static class McpServeHandler
         typeof(TimingsTool),
         typeof(RefreshTool),
         typeof(DeadCandidatesTool),
+        typeof(QueryTool),
     ];
 
     /// <summary>Write tools registered only behind <c>--enable-write-tools</c>.</summary>

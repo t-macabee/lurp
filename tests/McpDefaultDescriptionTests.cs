@@ -23,6 +23,8 @@ public sealed class McpDefaultDescriptionTests
         yield return [typeof(ContextTool), "content_budget", ContextRequest.DefaultTypeAnchorBudget];
         yield return [typeof(DeadCandidatesTool), "limit", DeadCandidateLiveness.DefaultPageSize];
         yield return [typeof(DeadCandidatesTool), "limit", DeadCandidateLiveness.MaxPageSize];
+        yield return [typeof(QueryTool), "limit", QueryRequest.DefaultLimit];
+        yield return [typeof(QueryTool), "limit", McpLimits.MaxLimit];
         yield return [typeof(StatusTool), "max_bytes", StatusTool.DefaultMaxBytes];
         yield return [typeof(StatusTool), "max_bytes", McpLimits.MaxStatusBytes];
     }

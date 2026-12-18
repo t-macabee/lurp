@@ -493,9 +493,9 @@ try {
         'lurp_context', 'lurp_get_source', 'lurp_outline', 'lurp_navigate', 'lurp_find_symbol',
         'lurp_search', 'lurp_grep', 'lurp_impact', 'lurp_diff', 'lurp_get_symbol',
         'lurp_get_annotations', 'lurp_diagnostics', 'lurp_status', 'lurp_timings',
-        'lurp_refresh', 'lurp_dead_candidates'
+        'lurp_refresh', 'lurp_dead_candidates', 'lurp_query'
     )
-    Assert-True ($toolNames.Count -eq 18) "tools/list returned $($toolNames.Count) tools, expected 18"
+    Assert-True ($toolNames.Count -eq 19) "tools/list returned $($toolNames.Count) tools, expected 19"
     foreach ($name in ($expectedRead + 'lurp_index', 'lurp_retract_annotation')) {
         Assert-True ($toolNames -contains $name) "tools/list is missing $name"
     }
@@ -538,6 +538,8 @@ try {
     $null = Get-McpToolJson $serve 19 'lurp_retract_annotation' @{ annotation_id = $mcpAnnotationId }
     $afterRetract = Get-McpToolJson $serve 20 'lurp_get_annotations' @{ symbol = $symbolId }
     Assert-True (@($afterRetract.annotations | Where-Object { $_.annotation_id -eq $mcpAnnotationId }).Count -eq 0) 'lurp_retract_annotation did not remove the annotation'
+    $mcpQuery = Get-McpToolJson $serve 21 'lurp_query' @{ symbol = $symbolId }
+    Assert-True ($mcpQuery.anchor.symbol_id -eq $symbolId) 'lurp_query did not echo the anchor symbol'
 } finally {
     $null = Stop-Serve $serve
 }

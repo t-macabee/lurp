@@ -137,6 +137,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             "get_symbol" => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: symbolId, max_bytes: maxBytes)),
             "grep" => McpToolText.Of(new GrepTool(session).LurpGrep(query: "Bar", max_bytes: maxBytes)),
             "impact" => McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: symbolId, max_bytes: maxBytes)),
+            "query" => McpToolText.Of(new QueryTool(session).LurpQuery(symbol: symbolId, max_bytes: maxBytes)),
             "navigate" => McpToolText.Of(new NavigateTool(session).LurpNavigate(file: documentPath, line: 3, max_bytes: maxBytes)),
             "outline" => McpToolText.Of(new OutlineTool(session).LurpOutline(document: documentPath, max_bytes: maxBytes)),
             "search" => McpToolText.Of(new SearchTool(session).LurpSearch(query: "Foo", max_bytes: maxBytes)),
@@ -145,7 +146,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         };
 
     private static readonly string[] CeilingTools =
-        ["annotations", "context", "dead_candidates", "diagnostics", "diff", "find_symbol", "get_source", "get_symbol", "grep", "impact", "navigate", "outline", "search", "timings"];
+        ["annotations", "context", "dead_candidates", "diagnostics", "diff", "find_symbol", "get_source", "get_symbol", "grep", "impact", "query", "navigate", "outline", "search", "timings"];
 
     [Fact]
     public async Task MaxBytes_ExactBytesSucceedIdentically_OneBelowFails_OnEveryReadTool()
@@ -192,13 +193,14 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             ("get_symbol", mb => new GetSymbolTool(session).LurpGetSymbol(max_bytes: mb)),
             ("grep", mb => new GrepTool(session).LurpGrep(max_bytes: mb)),
             ("impact", mb => new ImpactTool(session).LurpImpact(max_bytes: mb)),
+            ("query", mb => new QueryTool(session).LurpQuery(max_bytes: mb)),
             ("navigate", mb => new NavigateTool(session).LurpNavigate(max_bytes: mb)),
             ("outline", mb => new OutlineTool(session).LurpOutline(max_bytes: mb)),
             ("refresh", mb => new RefreshTool(session).LurpRefresh(max_bytes: mb)),
             ("search", mb => new SearchTool(session).LurpSearch(max_bytes: mb)),
             ("timings", mb => new TimingsTool(session).LurpTimings(max_bytes: mb)),
         };
-        Assert.Equal(15, invalidCalls.Length);
+        Assert.Equal(16, invalidCalls.Length);
 
         foreach (var (tool, call) in invalidCalls)
         {

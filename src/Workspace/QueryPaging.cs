@@ -378,6 +378,20 @@ internal static class QueryPaging
             }
         }
 
+        if (window.Count > 0)
+        {
+            if (evidence != null && prepared != null && cap > 0 && evidence.Level == QueryEvidenceLevels.MemberBody)
+            {
+                var resumePart = resumedRowKey != null ? cursor!.ResumePartIndex : null;
+                var resumeLine = resumedRowKey != null ? cursor!.ResumeLine : null;
+                var totalLines = prepared.BodyLineCount(window[0], resumePart, resumeLine);
+                if (totalLines > 0)
+                    return Compose(1, 0);
+            }
+
+            return Compose(1, null);
+        }
+
         return Compose(0, null);
     }
 
@@ -682,7 +696,10 @@ internal static class QueryPaging
             }
         }
 
-        return Compose(fullGroups, 0, null, out _);
+        if (fullGroups == 0 && windowGroups.Count > 0 && listedRowsByGroup[0].Count == 0)
+            return Compose(1, 0, null, out _);
+        var fallbackRows = fullGroups < windowGroups.Count && listedRowsByGroup[fullGroups].Count > 0 ? 1 : 0;
+        return Compose(fullGroups, fallbackRows, null, out _);
     }
 
     private static bool Skipped(QueryRow row, QueryCursor cursor)

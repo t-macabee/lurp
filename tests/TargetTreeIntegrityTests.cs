@@ -116,13 +116,13 @@ public sealed class TargetTreeIntegrityTests
             var tools = await client.SendAsync("tools/list", new { });
             var toolNames = tools.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
-            Assert.Equal(18, toolNames.Count);
+            Assert.Equal(19, toolNames.Count);
             foreach (var expected in new[]
                      {
                          "lurp_context", "lurp_get_source", "lurp_outline", "lurp_navigate", "lurp_find_symbol",
                          "lurp_search", "lurp_grep", "lurp_impact", "lurp_diff", "lurp_get_symbol",
                          "lurp_get_annotations", "lurp_diagnostics", "lurp_status", "lurp_timings",
-                         "lurp_refresh", "lurp_dead_candidates", "lurp_index", "lurp_retract_annotation"
+                         "lurp_refresh", "lurp_dead_candidates", "lurp_query", "lurp_index", "lurp_retract_annotation"
                      })
                 Assert.Contains(expected, toolNames);
 
@@ -135,6 +135,7 @@ public sealed class TargetTreeIntegrityTests
             await client.CallToolAsync("lurp_find_symbol", new { symbol = "CallShapes.App.ShapeCallers.FromQueryLambda" });
             await client.CallToolAsync("lurp_get_symbol", new { symbol = symbolId, view = "summary" });
             await client.CallToolAsync("lurp_impact", new { symbol = symbolId, direction = "upstream" });
+            await client.CallToolAsync("lurp_query", new { symbol = symbolId });
             await client.CallToolAsync("lurp_context", new { symbol = symbolId });
             await client.CallToolAsync("lurp_timings", new { });
             await client.CallToolAsync("lurp_diagnostics", new { limit = 5 });

@@ -58,7 +58,7 @@ A database that someone else made can hold any rows.
 
 ## MCP tools
 
-`serve` has <!-- generated:mcp-tools:total -->18<!-- /generated:mcp-tools:total --> tools.
+`serve` has <!-- generated:mcp-tools:total -->19<!-- /generated:mcp-tools:total --> tools.
 This table is generated from the tool attributes in the code. The parameters of
 each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server".
 
@@ -81,6 +81,7 @@ each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server"
 | `lurp_timings` | always | read-only |
 | `lurp_refresh` | always | read-only |
 | `lurp_dead_candidates` | always | read-only |
+| `lurp_query` | always | read-only |
 | `lurp_index` | only with `--enable-write-tools` | writes, destructive |
 | `lurp_retract_annotation` | only with `--enable-write-tools` | writes, destructive |
 <!-- /generated:mcp-tools:access -->
@@ -100,7 +101,7 @@ payload, and a `lurp_refresh` ack rejected this way does not move the pin.
 | Parameter | Maximum |
 |---|---|
 | First-page groups on `lurp_impact` | 50 |
-| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page and a `lurp_dead_candidates` page | 40000 |
+| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page, a `lurp_dead_candidates` page and a `lurp_query` page | 40000 |
 | `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |
 | `limit` on `lurp_dead_candidates` | 200 |
 | `content_budget` on `lurp_context` (estimated tokens) | 200000 |

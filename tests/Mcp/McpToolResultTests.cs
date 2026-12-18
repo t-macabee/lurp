@@ -89,6 +89,7 @@ public sealed class McpToolResultTests : IntegrationTestBase
         AssertBothFields(new DiagnosticsTool(session).LurpDiagnostics());
         AssertBothFields(new AnnotationsTool(session).LurpGetAnnotations());
         AssertBothFields(new DeadCandidatesTool(session).LurpDeadCandidates());
+        AssertBothFields(new QueryTool(session).LurpQuery(symbol: "ResultProj.Foo.Bar", direction: "incoming"));
         AssertBothFields(new TimingsTool(session).LurpTimings());
         AssertBothFields(new RefreshTool(session).LurpRefresh());
 

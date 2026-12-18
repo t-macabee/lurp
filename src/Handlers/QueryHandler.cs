@@ -61,19 +61,44 @@ internal static class QueryHandler
         if (bindError != null)
             HandlerBootstrap.Fail(bindError.FormatCli());
 
+        var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
+        var response = BuildResponse(store, snapshotId, snapshot, request, binding!, freshness,
+            candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
+                CliOutputWriter.JsonlItemTypes["query"], PageItems(candidate)),
+            PageByteCap.MaxBytes, pinned: false, CancellationToken.None);
+
+        CliOutputWriter.Write(outputMode, output,
+            () => WriteSummary(response, output),
+            () => response,
+            () => BuildJsonlMeta(response),
+            CliOutputWriter.JsonlItemTypes["query"],
+            PageItems(response));
+    }
+
+    internal static QueryResponse BuildResponse(
+        SqliteIndexStore store,
+        string snapshotId,
+        SnapshotRow? snapshot,
+        QueryRequest request,
+        QueryBinding binding,
+        object freshness,
+        Func<QueryResponse, int> measureBytes,
+        int budget,
+        bool pinned,
+        CancellationToken token)
+    {
         var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, store, snapshot,
             new HashSet<string>(request.Relations, StringComparer.Ordinal),
             request.IncludeDirect, request.IncludePolymorphic);
-        var anchor = engine.DescribeAnchor(binding!.ResolvedSymbolId, CancellationToken.None);
+        var anchor = engine.DescribeAnchor(binding.ResolvedSymbolId, token);
 
         QueryResponse response;
         if (request.Direction == null)
         {
-            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
-            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, facets.Scan.stop_reason == null,
-                CancellationToken.None);
-            response = new QueryResponse(snapshotId, FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot)),
-                null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
+            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, token);
+            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, facets.Scan.stop_reason == null, token);
+            response = new QueryResponse(snapshotId, freshness,
+                pinned ? true : null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
                 null, null, null, null, null, null);
         }
         else
@@ -86,28 +111,20 @@ internal static class QueryHandler
             };
             var selection = engine.Select(binding.ResolvedSymbolId, directions,
                 new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
-                request.GroupBy, CancellationToken.None);
-            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, selection.Scan.stop_reason == null,
-                CancellationToken.None);
-            var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
+                request.GroupBy, token);
+            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, selection.Scan.stop_reason == null, token);
             var pageRequest = new QueryPageRequest(snapshotId, binding.Fingerprint, anchor, freshness,
                 counts.Unresolved, counts.Unmodeled, request.Limit, request.GroupBy,
                 request.Evidence, request.EvidenceNameContains);
             var evidence = request.Evidence == QueryEvidenceLevels.None
                 ? null
                 : new QueryEvidence(store, snapshotId, request.IncludeGenerated, request.Evidence);
-            response = QueryPaging.BuildPage(selection, pageRequest, binding.Cursor, evidence,
-                candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
-                    CliOutputWriter.JsonlItemTypes["query"], PageItems(candidate)),
-                PageByteCap.MaxBytes);
+            response = QueryPaging.BuildPage(selection, pageRequest, binding.Cursor, evidence, measureBytes, budget, token);
+            if (pinned)
+                response = response with { pinned = true };
         }
 
-        CliOutputWriter.Write(outputMode, output,
-            () => WriteSummary(response, output),
-            () => response,
-            () => BuildJsonlMeta(response),
-            CliOutputWriter.JsonlItemTypes["query"],
-            PageItems(response));
+        return response;
     }
 
     private static IEnumerable<object> PageItems(QueryResponse response)

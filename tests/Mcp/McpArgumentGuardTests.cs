@@ -257,6 +257,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
             ("lurp_find_symbol", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_search", new { query = "Foo", max_bytes = 1 }),
             ("lurp_impact", new { symbol = symbolId, max_bytes = 1 }),
+            ("lurp_query", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId, max_bytes = 1 }),
             ("lurp_get_symbol", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_get_annotations", new { max_bytes = 1 }),
@@ -266,7 +267,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
             ("lurp_refresh", new { max_bytes = 1 }),
             ("lurp_dead_candidates", new { max_bytes = 1 }),
         };
-        Assert.Equal(15, calls.Length);
+        Assert.Equal(16, calls.Length);
 
         foreach (var (name, arguments) in calls)
         {

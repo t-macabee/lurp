@@ -101,7 +101,7 @@ public sealed class DocRenderersTests
             table);
 
         var rows = table.Split('\n').Where(line => line.StartsWith("| `", StringComparison.Ordinal)).ToList();
-        Assert.Equal(18, rows.Count);
+        Assert.Equal(19, rows.Count);
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public sealed class DocRenderersTests
         var expected =
             "\n| Parameter | Maximum |\n|---|---|\n" +
             "| First-page groups on `lurp_impact` | 50 |\n" +
-            "| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page and a `lurp_dead_candidates` page | 40000 |\n" +
+            "| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page, a `lurp_dead_candidates` page and a `lurp_query` page | 40000 |\n" +
             "| `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |\n" +
             "| `limit` on `lurp_dead_candidates` | 200 |\n" +
             "| `content_budget` on `lurp_context` (estimated tokens) | 200000 |\n" +

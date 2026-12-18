@@ -403,6 +403,11 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ExtractToolShape("lurp_search", () => searchTool.LurpSearch(query: "CoreApi", type: type));
 
         ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream"));
+        var queryTool = new QueryTool(session);
+        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId));
+        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", limit: 5));
+        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", group_by: ["project", "dispatch_route"], limit: 5));
+        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", evidence: "signature"));
         ExtractToolShape("lurp_diff", () => new DiffTool(session).LurpDiff(from_snapshot: fixture.SnapshotA, to_snapshot: fixture.SnapshotB));
 
         // lurp_get_symbol: every view the tool accepts.
@@ -524,6 +529,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ("lurp_find_symbol", new { symbol = fixture.CallerSymbolId }),
             ("lurp_search", new { query = "CoreApi" }),
             ("lurp_impact", new { symbol = fixture.DiffSymbolId }),
+            ("lurp_query", new { symbol = fixture.DiffSymbolId }),
             ("lurp_diff", new { from_snapshot = fixture.SnapshotA, to_snapshot = fixture.SnapshotB }),
             ("lurp_get_symbol", new { symbol = fixture.CallerSymbolId, view = "all" }),
             ("lurp_get_annotations", new { symbol = fixture.MethodGroupSymbolId }),

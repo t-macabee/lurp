@@ -95,6 +95,20 @@ needed.
 
 ## Changes
 
+### New read tool `lurp_query`
+
+`--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
+answers the same anchor-only, selection, grouped and evidence pages as the CLI.
+Its description states the mode split (omit `direction` for the anchor-only
+answer; any selection flag requires it), the four dispatch routes (`direct`,
+`via_contract`, `via_override`, `via_framework`), the per-direction caps
+(20,000 examined edges and 10,000 nodes), the 40,000-byte page and the source
+cap, and that `max_bytes` counts the compact payload once. New parameter
+descriptions state the direction rule, relation and dispatch defaults, project,
+test and name filters, group keys, evidence levels, paging, generated handling
+and the `max_bytes` ceiling. The tool is additive: the CLI/MCP contract stays
+at 11 and the output schema stays at 9, and no index run is needed.
+
 ### Upstream impact from a type starts from its members, and caller tiers continue through framework entry points
 
 Impact and the capsule caller tiers now share one traversal. An upstream search
