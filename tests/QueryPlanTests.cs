@@ -244,11 +244,12 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
             var plan = QueryPlanFixture.Explain(connection, SnapshotDocumentStore.SnapshotDocumentsByPathSql(), parameters);
             var label = string.Join(" | ", plan);
             output.WriteLine($"PLAN snapshot-documents-by-path: {label}");
-            Assert.Contains(plan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
-                                             detail.Contains("index", StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN documents", StringComparison.Ordinal) ||
-                                                  detail.StartsWith("SCAN document_versions", StringComparison.Ordinal) ||
-                                                  detail.StartsWith("SCAN snapshot_documents", StringComparison.Ordinal));
+            Assert.Contains(plan, detail => detail.StartsWith("SEARCH d USING INDEX idx_documents_relative_path (relative_path=?)", StringComparison.Ordinal));
+            Assert.Contains(plan, detail => detail.StartsWith("SEARCH dv USING INDEX idx_document_versions_document_id (document_id=?)", StringComparison.Ordinal));
+            Assert.Contains(plan, detail => detail.StartsWith("SEARCH sd USING COVERING INDEX ux_snapshot_documents (snapshot_id=? AND document_version_id=?)", StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, detail =>
+                detail.StartsWith("SCAN ", StringComparison.Ordinal) &&
+                !detail.StartsWith("SCAN j", StringComparison.Ordinal));
         });
     }
 

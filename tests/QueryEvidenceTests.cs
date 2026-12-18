@@ -508,6 +508,57 @@ public sealed class QueryEvidenceTests : QueryFixture
             Assert.Contains("C8.", row.GetProperty("symbol").GetProperty("fqn").GetString(), StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task SourceCapGrouped()
+    {
+        var filler = "// " + new string('x', 2_500_000) + "\n";
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace Core;\npublic static class Hub { public static void Go() { } }\n"
+        });
+        CreateProject("BigA", new Dictionary<string, string>
+        {
+            ["BigA.cs"] = filler + "namespace BigA;\npublic class CallerA\n{\n    public void RunA() => global::Core.Hub.Go();\n}\n"
+        }, projectReferences: ["Core"]);
+        CreateProject("BigB", new Dictionary<string, string>
+        {
+            ["BigB.cs"] = filler + "namespace BigB;\npublic class CallerB\n{\n    public void RunB() => global::Core.Hub.Go();\n}\n"
+        }, projectReferences: ["Core"]);
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchor = SymbolIdOf(snapshotId, "M:Core.Hub.Go");
+
+        using var first = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--group-by=project", "--evidence=member_body",
+            "--evidence-name-contains=Run", "--limit=50");
+        var firstRoot = first.RootElement;
+        var firstGroup = Assert.Single(firstRoot.GetProperty("groups").EnumerateArray());
+        Assert.Equal("BigA", firstGroup.GetProperty("project").GetString());
+        var firstRow = Assert.Single(firstGroup.GetProperty("rows").EnumerateArray());
+        Assert.Contains("BigA.CallerA.RunA", firstRow.GetProperty("symbol").GetProperty("fqn").GetString(), StringComparison.Ordinal);
+        var firstBody = EvidenceOf(firstRow, "body");
+        Assert.NotNull(firstBody);
+        Assert.Equal(JsonValueKind.Null, firstBody!.Value.GetProperty("reason").ValueKind);
+        Assert.NotEmpty(firstBody.Value.GetProperty("source_ids").EnumerateArray());
+        Assert.Equal("source_cap", firstRoot.GetProperty("page_end").GetString());
+        var cursor = firstRoot.GetProperty("next_cursor").GetString();
+        Assert.NotNull(cursor);
+
+        using var second = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--group-by=project", "--evidence=member_body",
+            "--evidence-name-contains=Run", "--limit=50", $"--cursor={cursor}");
+        var secondRoot = second.RootElement;
+        var secondGroup = Assert.Single(secondRoot.GetProperty("groups").EnumerateArray());
+        Assert.Equal("BigB", secondGroup.GetProperty("project").GetString());
+        var secondRow = Assert.Single(secondGroup.GetProperty("rows").EnumerateArray());
+        Assert.Contains("BigB.CallerB.RunB", secondRow.GetProperty("symbol").GetProperty("fqn").GetString(), StringComparison.Ordinal);
+        var secondBody = EvidenceOf(secondRow, "body");
+        Assert.NotNull(secondBody);
+        Assert.Equal(JsonValueKind.Null, secondBody!.Value.GetProperty("reason").ValueKind);
+        Assert.NotEmpty(secondBody.Value.GetProperty("source_ids").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, secondRoot.GetProperty("page_end").ValueKind);
+        Assert.Equal(JsonValueKind.Null, secondRoot.GetProperty("next_cursor").ValueKind);
+    }
+
     private static (int? Part, int? Line) CursorResume(string cursor)
     {
         using var document = JsonDocument.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(cursor)));
@@ -563,6 +614,11 @@ public sealed class QueryEvidenceTests : QueryFixture
             using var document = await QueryJsonAsync([.. args]);
             var root = document.RootElement;
             var row = Assert.Single(root.GetProperty("rows").EnumerateArray());
+            var relationCounts = root.GetProperty("counts").GetProperty("relationships");
+            var lastPage = root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null;
+            Assert.Equal(1, relationCounts.GetProperty("matched").GetInt32());
+            Assert.Equal(pages == 0 ? 1 : 0, relationCounts.GetProperty("shown").GetInt32());
+            Assert.Equal(lastPage ? 0 : 1, relationCounts.GetProperty("remaining").GetInt32());
             var sources = SourcesOf(root);
             var bodyEntry = EvidenceOf(row, "body");
             Assert.NotNull(bodyEntry);
@@ -595,6 +651,42 @@ public sealed class QueryEvidenceTests : QueryFixture
         Assert.True(sawShortened);
         Assert.NotEmpty(resumeLines);
         Assert.Equal(fullBody, collectedBody.ToString());
+    }
+
+    [Fact]
+    public async Task OversizedSingleLine()
+    {
+        var longLine = "    public void RunBig() { var x = \"" + new string('x', 60_000) + "\"; global::LongCli.Hub.Go(); }";
+        var source = string.Join('\n',
+            "namespace LongCli;",
+            "public static class Hub { public static void Go() { } }",
+            "public class Caller",
+            "{",
+            longLine,
+            "}",
+            "");
+        var snapshotId = await IndexFullAsync("LongCli", new Dictionary<string, string> { ["LongCli.cs"] = source });
+        var anchor = SymbolIdOf(snapshotId, "M:LongCli.Hub.Go");
+
+        using var document = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--evidence=member_body", "--limit=50");
+        var root = document.RootElement;
+        var row = Assert.Single(root.GetProperty("rows").EnumerateArray());
+        Assert.True(row.GetProperty("shortened").GetBoolean());
+        Assert.Equal("size", root.GetProperty("page_end").GetString());
+        var bodyEntry = EvidenceOf(row, "body");
+        Assert.NotNull(bodyEntry);
+        var sourceIds = bodyEntry!.Value.GetProperty("source_ids").EnumerateArray().Select(static id => id.GetString()!).ToList();
+        var sourceId = Assert.Single(sourceIds);
+        var bodySource = SourcesOf(root)[sourceId];
+        Assert.Equal(string.Empty, bodySource.GetProperty("text").GetString());
+        var pending = Assert.Single(bodySource.GetProperty("ranges").EnumerateArray());
+        Assert.False(pending.GetProperty("delivered").GetBoolean());
+        Assert.Equal(5, pending.GetProperty("start_line").GetInt32());
+        Assert.Equal(5, pending.GetProperty("end_line").GetInt32());
+        var next = root.GetProperty("next_cursor").GetString();
+        Assert.NotNull(next);
+        Assert.Equal(5, CursorResume(next!).Line);
     }
 
     [Fact]
@@ -680,7 +772,6 @@ public sealed class QueryEvidenceTests : QueryFixture
             }
             if (row.TryGetProperty("shortened", out var shortened) && shortened.GetBoolean())
                 Assert.Equal("size", root.GetProperty("page_end").GetString());
-            // 4.6 asserts cursor resume part starts at 0; the second part index appears when part 0 finishes.
             cursor = root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
                 : root.GetProperty("next_cursor").GetString();
@@ -892,6 +983,11 @@ public sealed class QueryEvidenceTests : QueryFixture
             Assert.Equal(1, group.GetProperty("symbols").GetInt32());
             Assert.Equal(1, group.GetProperty("relationships").GetInt32());
             Assert.Equal(1, group.GetProperty("sites").GetInt32());
+            var relationCounts = root.GetProperty("counts").GetProperty("relationships");
+            var lastPage = root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null;
+            Assert.Equal(1, relationCounts.GetProperty("matched").GetInt32());
+            Assert.Equal(pages == 0 ? 1 : 0, relationCounts.GetProperty("shown").GetInt32());
+            Assert.Equal(lastPage ? 0 : 1, relationCounts.GetProperty("remaining").GetInt32());
             var row = Assert.Single(group.GetProperty("rows").EnumerateArray());
             var sources = SourcesOf(root);
             var bodyEntry = EvidenceOf(row, "body");
@@ -911,6 +1007,67 @@ public sealed class QueryEvidenceTests : QueryFixture
         } while (cursor != null);
         Assert.True(sawShortened);
         Assert.Equal(fullBody, collected.ToString());
+    }
+
+    [Fact]
+    public async Task GroupedBoundaryRowsCounts()
+    {
+        var linesA = new List<string>
+        {
+            "namespace GroupSplit;",
+            "public static class Hub { public static void Go() { } }",
+            "public class CallerA",
+            "{",
+            "    public void RunA()",
+            "    {",
+            "        var a = 0;"
+        };
+        for (var index = 0; index < 1000; index++)
+            linesA.Add($"        a += {index};");
+        linesA.AddRange(["        Hub.Go();", "    }", "}", ""]);
+        var linesB = new List<string>
+        {
+            "namespace GroupSplit;",
+            "public class CallerB",
+            "{",
+            "    public void RunB()",
+            "    {",
+            "        var b = 0;"
+        };
+        for (var index = 0; index < 1000; index++)
+            linesB.Add($"        b += {index};");
+        linesB.AddRange(["        Hub.Go();", "    }", "}", ""]);
+        var source = string.Join('\n', linesA) + string.Join('\n', linesB);
+        var snapshotId = await IndexFullAsync("GroupSplit", new Dictionary<string, string> { ["GroupSplit.cs"] = source });
+        var anchor = SymbolIdOf(snapshotId, "M:GroupSplit.Hub.Go");
+        Assert.Equal(2L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@dst", anchor)));
+
+        using var first = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--group-by=project",
+            "--evidence=member_body", "--evidence-name-contains=Run", "--limit=50");
+        var firstRoot = first.RootElement;
+        var firstGroup = Assert.Single(firstRoot.GetProperty("groups").EnumerateArray());
+        Assert.Single(firstGroup.GetProperty("rows").EnumerateArray());
+        var firstCounts = firstRoot.GetProperty("counts").GetProperty("relationships");
+        Assert.Equal(2, firstCounts.GetProperty("matched").GetInt32());
+        Assert.Equal(2, firstCounts.GetProperty("shown").GetInt32());
+        Assert.Equal(2, firstCounts.GetProperty("remaining").GetInt32());
+        var cursor = firstRoot.GetProperty("next_cursor").GetString();
+        Assert.NotNull(cursor);
+
+        using var second = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--group-by=project",
+            "--evidence=member_body", "--evidence-name-contains=Run", "--limit=50", $"--cursor={cursor}");
+        var secondRoot = second.RootElement;
+        var secondGroup = Assert.Single(secondRoot.GetProperty("groups").EnumerateArray());
+        Assert.Single(secondGroup.GetProperty("rows").EnumerateArray());
+        var secondCounts = secondRoot.GetProperty("counts").GetProperty("relationships");
+        Assert.Equal(2, secondCounts.GetProperty("matched").GetInt32());
+        Assert.Equal(0, secondCounts.GetProperty("shown").GetInt32());
+        Assert.Equal(0, secondCounts.GetProperty("remaining").GetInt32());
+        Assert.Equal(JsonValueKind.Null, secondRoot.GetProperty("next_cursor").ValueKind);
     }
 
 }

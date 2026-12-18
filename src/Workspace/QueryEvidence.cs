@@ -38,7 +38,6 @@ internal sealed class QueryEvidence
         var bodyParts = new Dictionary<string, List<DeclarationPart>>(StringComparer.Ordinal);
         var pathInfos = new Dictionary<string, SnapshotDocumentInfo>(StringComparer.Ordinal);
         var rowDocuments = new List<List<(string VersionId, long Bytes)>>(rows.Count);
-        var documentBytes = new Dictionary<string, long>(StringComparer.Ordinal);
 
         if (_level is QueryEvidenceLevels.Signature or QueryEvidenceLevels.MemberBody)
         {
@@ -61,10 +60,7 @@ internal sealed class QueryEvidence
                         continue;
                     foreach (var part in list)
                     {
-                        var bytes = part.DocumentBytes ?? 0;
-                        rowDocs.Add((part.DocumentVersionId, bytes));
-                        documentBytes[part.DocumentVersionId] = Math.Max(
-                            documentBytes.GetValueOrDefault(part.DocumentVersionId), bytes);
+                        rowDocs.Add((part.DocumentVersionId, part.DocumentBytes ?? 0));
                     }
                 }
 
@@ -87,10 +83,7 @@ internal sealed class QueryEvidence
                 {
                     if (!pathInfos.TryGetValue(site.document, out var info))
                         continue;
-                    var bytes = info.DocumentBytes ?? 0;
-                    rowDocs.Add((info.DocumentVersionId, bytes));
-                    documentBytes[info.DocumentVersionId] = Math.Max(
-                        documentBytes.GetValueOrDefault(info.DocumentVersionId), bytes);
+                    rowDocs.Add((info.DocumentVersionId, info.DocumentBytes ?? 0));
                 }
 
                 rowDocuments.Add(rowDocs);
@@ -137,14 +130,13 @@ internal sealed class QueryEvidence
             ? new Dictionary<string, DeclarationDocument>(StringComparer.Ordinal)
             : _store.GetDeclarationDocuments(_snapshotId, seenDocs, token);
 
-        return new QueryEvidencePrepared(rows, _level, signatureParts, bodyParts, pathInfos, documents,
+        return new QueryEvidencePrepared(_level, signatureParts, bodyParts, pathInfos, documents,
             allowed, sourceCapStop);
     }
 }
 
 internal sealed class QueryEvidencePrepared
 {
-    private readonly IReadOnlyList<QueryRow> _rows;
     private readonly string _level;
     private readonly Dictionary<string, List<DeclarationPart>> _signatureParts;
     private readonly Dictionary<string, List<DeclarationPart>> _bodyParts;
@@ -152,7 +144,6 @@ internal sealed class QueryEvidencePrepared
     private readonly Dictionary<string, DeclarationDocument> _documents;
 
     internal QueryEvidencePrepared(
-        IReadOnlyList<QueryRow> rows,
         string level,
         Dictionary<string, List<DeclarationPart>> signatureParts,
         Dictionary<string, List<DeclarationPart>> bodyParts,
@@ -161,7 +152,6 @@ internal sealed class QueryEvidencePrepared
         int allowedRowCount,
         bool sourceCapStop)
     {
-        _rows = rows;
         _level = level;
         _signatureParts = signatureParts;
         _bodyParts = bodyParts;
@@ -292,6 +282,19 @@ internal sealed class QueryEvidencePrepared
             {
                 nextPart = part.Index;
                 nextLine = fromLine;
+                if (shortenedByLimit && sourceIds.Count == 0)
+                {
+                    var pendingLineStarts = part.Document.LineStarts!;
+                    var pendingByteStart = fromLine == part.StartLine ? part.ViewStart : pendingLineStarts[fromLine - 1];
+                    if (pendingByteStart < part.ViewStart)
+                        pendingByteStart = part.ViewStart;
+                    var pendingRanges = new List<QuerySourceRange>
+                    {
+                        new(fromLine, part.EndLine, false)
+                    };
+                    sourceIds.Add(table.Add(part.Part.DocumentVersionId, pendingByteStart, pendingByteStart,
+                        part.Part.DocumentPath, fromLine, fromLine, string.Empty, pendingRanges));
+                }
                 break;
             }
 

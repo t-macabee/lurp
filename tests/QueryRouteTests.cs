@@ -107,21 +107,44 @@ public sealed class QueryRouteTests : QueryFixture
     [Fact]
     public async Task HubSplit()
     {
-        var callers = string.Join('\n', Enumerable.Range(0, 51).Select(index =>
-            $"    public static void I{index:D3}(IGo g) => g.Go();"));
-        var source = string.Join('\n',
-            "namespace Q;",
-            "public interface IGo { void Go(); }",
-            "public class Anchor : IGo { public void Go() { } }",
-            "public static class Callers",
-            "{",
-            callers,
-            "}",
-            "");
-        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string> { ["Hub.cs"] = source });
+        static string CallerSource(string className, int start, int count)
+        {
+            var callers = string.Join('\n', Enumerable.Range(start, count).Select(index =>
+                $"    public static void I{index:D3}(global::Q.IGo g) => g.Go();"));
+            return string.Join('\n',
+                "namespace Q;",
+                $"public static class {className}",
+                "{",
+                callers,
+                "}",
+                "");
+        }
+
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Hub.cs"] = string.Join('\n',
+                "namespace Q;",
+                "public interface IGo { void Go(); }",
+                "public class Anchor : IGo { public void Go() { } }",
+                CallerSource("CoreCallers", 0, 17))
+        });
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Callers.cs"] = CallerSource("AppCallers", 17, 17)
+        }, projectReferences: ["Core"]);
+        CreateProject("Tools", new Dictionary<string, string>
+        {
+            ["Callers.cs"] = CallerSource("ToolsCallers", 34, 17)
+        }, projectReferences: ["Core"]);
+        var snapshotId = await RunFullIndexAsync(DbPath);
         var anchor = SymbolIdOf(snapshotId, "M:Q.Anchor.Go");
         var igoGo = SymbolIdOf(snapshotId, "M:Q.IGo.Go");
-        var assembly = AssemblyOf(anchor);
+        var coreAssembly = AssemblyOf(anchor);
+        var appAssembly = AssemblyOf(SymbolIdOf(snapshotId, "T:Q.AppCallers"));
+        var toolsAssembly = AssemblyOf(SymbolIdOf(snapshotId, "T:Q.ToolsCallers"));
+        Assert.Equal("Core", MetadataReferenceIdentity.SimpleName(coreAssembly));
+        Assert.Equal("App", MetadataReferenceIdentity.SimpleName(appAssembly));
+        Assert.Equal("Tools", MetadataReferenceIdentity.SimpleName(toolsAssembly));
         Assert.Equal(1L, Sql<long>(
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
             ("@s", snapshotId), ("@src", igoGo), ("@dst", anchor)));
@@ -130,8 +153,9 @@ public sealed class QueryRouteTests : QueryFixture
             ("@s", snapshotId), ("@src", igoGo)));
 
         SeedCalls(snapshotId,
-            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Direct", index, assembly), anchor)).ToList(),
-            assembly);
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Direct", index,
+                index % 3 == 0 ? coreAssembly : index % 3 == 1 ? appAssembly : toolsAssembly), anchor)).ToList(),
+            coreAssembly);
         Assert.Equal(4001L, Sql<long>(
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @dst AND kind = 'Calls' AND source_symbol_id LIKE '%Direct.S%';",
             ("@s", snapshotId), ("@dst", anchor)));
@@ -162,6 +186,30 @@ public sealed class QueryRouteTests : QueryFixture
             AssertCount(counts.GetProperty("relationships"), 51, 4001, rows.Count, 51 - rows.Count, true);
             Assert.Equal("size", root.GetProperty("page_end").GetString());
             Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
+        }
+
+        using (var grouped = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+                         "--relations=Calls", "--group-by=project,dispatch_route", "--limit=500"))
+        {
+            var root = grouped.RootElement;
+            var groups = root.GetProperty("groups").EnumerateArray().Select(group =>
+                $"{group.GetProperty("project").GetString()} {group.GetProperty("dispatch_route").GetString()} " +
+                $"{group.GetProperty("symbols").GetInt32()} {group.GetProperty("relationships").GetInt32()} " +
+                $"{group.GetProperty("sites").GetInt32()}").ToArray();
+            Assert.Equal(
+            [
+                "App direct 1334 1334 1334",
+                "App via_contract 17 17 17",
+                "Core direct 1334 1334 1334",
+                "Core via_contract 17 17 17",
+                "Tools direct 1333 1333 1333",
+                "Tools via_contract 17 17 17"
+            ], groups);
+            Assert.All(root.GetProperty("groups").EnumerateArray(), group =>
+            {
+                Assert.True(group.GetProperty("exact").GetBoolean());
+                Assert.True(group.GetProperty("sites_exact").GetBoolean());
+            });
         }
     }
 
@@ -286,6 +334,77 @@ public sealed class QueryRouteTests : QueryFixture
         Assert.Contains(("outgoing", "via_contract", "Calls", anchor), lines);
         Assert.Contains(("outgoing", "via_contract", "Calls", derived), lines);
         Assert.Equal(3, lines.Count);
+    }
+
+    [Fact]
+    public async Task OutgoingPolymorphicMultiSeedAnchor()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["MultiSeed.cs"] = string.Join('\n',
+                "namespace Q;",
+                "public class Base",
+                "{",
+                "    public virtual void M() { }",
+                "    public void Run() { M(); }",
+                "}",
+                "public class Derived : Base { public override void M() { } }",
+                "")
+        });
+        var baseType = SymbolIdOf(snapshotId, "T:Q.Base");
+        var baseM = SymbolIdOf(snapshotId, "M:Q.Base.M");
+        var baseRun = SymbolIdOf(snapshotId, "M:Q.Base.Run");
+        var derivedM = SymbolIdOf(snapshotId, "M:Q.Derived.M");
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", baseRun), ("@dst", baseM)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@src", baseM), ("@dst", derivedM)));
+
+        using var document = await QueryJsonAsync($"--symbol={baseType}", "--direction=outgoing", "--relations=Calls", "--limit=500");
+        var line = Assert.Single(RowsOf(document.RootElement));
+        Assert.Equal(("outgoing", "via_override", "Calls", derivedM), RowLine(line));
+        Assert.Equal(baseRun, line.GetProperty("relationship_source_id").GetString());
+        Assert.Equal(baseM, line.GetProperty("relationship_target_id").GetString());
+    }
+
+    [Fact]
+    public async Task OutgoingPolymorphicSharedRelationshipCounts()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["Outgoing.cs"] = string.Join('\n',
+                "namespace Q;",
+                "public interface IGo { void Go(); }",
+                "public class Impl : IGo { public void Go() { } }",
+                "public class OutCaller { public void CallI(IGo i) => i.Go(); }",
+                "")
+        });
+        var caller = SymbolIdOf(snapshotId, "M:Q.OutCaller.CallI(Q.IGo)");
+        var igoGo = SymbolIdOf(snapshotId, "M:Q.IGo.Go");
+        var implGo = SymbolIdOf(snapshotId, "M:Q.Impl.Go");
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", caller), ("@dst", igoGo)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@src", igoGo), ("@dst", implGo)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id WHERE e.snapshot_id = @s AND e.source_symbol_id = @src AND e.target_symbol_id = @dst AND e.kind = 'Calls';",
+            ("@s", snapshotId), ("@src", caller), ("@dst", igoGo)));
+
+        using var document = await QueryJsonAsync($"--symbol={caller}", "--direction=outgoing", "--relations=Calls", "--dispatch=polymorphic", "--limit=500");
+        var root = document.RootElement;
+        var only = Assert.Single(RowsOf(root));
+        Assert.Equal(("outgoing", "via_contract", "Calls", implGo), RowLine(only));
+        Assert.Equal(caller, only.GetProperty("relationship_source_id").GetString());
+        Assert.Equal(igoGo, only.GetProperty("relationship_target_id").GetString());
+        var counts = root.GetProperty("counts");
+        Assert.Equal(1, counts.GetProperty("relationships").GetProperty("matched").GetInt32());
+        Assert.Equal(0, counts.GetProperty("relationships").GetProperty("excluded").GetInt32());
+        Assert.Equal(1, counts.GetProperty("sites").GetProperty("matched").GetInt32());
+        Assert.Equal(0, counts.GetProperty("sites").GetProperty("excluded").GetInt32());
     }
 
     [Fact]

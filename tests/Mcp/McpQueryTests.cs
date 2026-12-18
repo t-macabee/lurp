@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lurp.Mcp;
 using Lurp.Parity.Shared;
+using Lurp.Shared;
 using Lurp.Tests.Docs;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -118,6 +119,37 @@ public sealed class McpQueryTests : IntegrationTestBase
         return outcome.ErrorText!;
     }
 
+    private static Dictionary<string, JsonElement> SourcesOf(JsonElement root)
+    {
+        var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var source in root.GetProperty("sources").EnumerateArray())
+            result[source.GetProperty("id").GetString()!] = source.Clone();
+        return result;
+    }
+
+    private static JsonElement? EvidenceOf(JsonElement row, string view)
+    {
+        foreach (var entry in row.GetProperty("evidence").EnumerateArray())
+            if (entry.GetProperty("view").GetString() == view)
+                return entry;
+        return null;
+    }
+
+    private static JsonObject MinimalPageNode(string fullText)
+    {
+        var node = JsonNode.Parse(fullText)!.AsObject();
+        var row = node["rows"]!.AsArray()[0]!.AsObject();
+        row["evidence"] = new JsonArray();
+        row["shortened"] = true;
+        node["sources"] = new JsonArray();
+        var counts = node["counts"]!.AsObject();
+        counts["symbols"]!["shortened"] = 1;
+        counts["relationships"]!["shortened"] = 1;
+        if (node["next_cursor"] != null)
+            node["page_end"] = "size";
+        return node;
+    }
+
     private static void AssertCoverage(JsonElement payload)
     {
         Assert.Equal(JsonValueKind.Object, payload.GetProperty("anchor").ValueKind);
@@ -211,9 +243,22 @@ public sealed class McpQueryTests : IntegrationTestBase
         var timeout = TimeSpan.FromSeconds(60);
         await server.Client.InitializeAsync("mcp-query-max-bytes", timeout);
 
-        object Arguments(int? maxBytes = null) => maxBytes == null
-            ? new { symbol = anchorId, direction = "incoming", relations = new[] { "Calls" }, evidence = "member_body", limit = 1 }
-            : (object)new { symbol = anchorId, direction = "incoming", relations = new[] { "Calls" }, evidence = "member_body", limit = 1, max_bytes = maxBytes };
+        object Arguments(int? maxBytes = null, string? cursor = null)
+        {
+            var fields = new Dictionary<string, object?>
+            {
+                ["symbol"] = anchorId,
+                ["direction"] = "incoming",
+                ["relations"] = new[] { "Calls" },
+                ["evidence"] = "member_body",
+                ["limit"] = 1
+            };
+            if (maxBytes != null)
+                fields["max_bytes"] = maxBytes;
+            if (cursor != null)
+                fields["cursor"] = cursor;
+            return fields;
+        }
 
         var (fullPayload, fullText) = await CallQueryAsync(server.Client, Arguments(), timeout);
         Assert.Equal(1, fullPayload.GetProperty("rows").GetArrayLength());
@@ -223,27 +268,23 @@ public sealed class McpQueryTests : IntegrationTestBase
         var fullBytes = Encoding.UTF8.GetByteCount(fullText);
         Assert.True(fullBytes < 40_000, $"Fixture full first row is {fullBytes} bytes, too large for this test.");
 
-        var low = 1;
-        var high = fullBytes;
-        while (low < high)
-        {
-            var middle = low + ((high - low) / 2);
-            var attempt = await SendQueryAsync(server.Client, Arguments(middle), timeout);
-            if (attempt.IsError)
-                low = middle + 1;
-            else
-                high = middle;
-        }
+        var minimalNode = MinimalPageNode(fullText);
+        var minimal = Encoding.UTF8.GetByteCount(minimalNode.ToJsonString(LurpJsonOptions.Compact));
+        Assert.True(minimal < fullBytes);
 
-        var minimal = low;
         var minimalOutcome = await SendQueryAsync(server.Client, Arguments(minimal), timeout);
         Assert.False(minimalOutcome.IsError, minimalOutcome.ErrorText);
         var minimalText = minimalOutcome.Text!;
         Assert.Equal(minimal, Encoding.UTF8.GetByteCount(minimalText));
+        Assert.True(JsonNode.DeepEquals(minimalNode, JsonNode.Parse(minimalText)));
         Assert.Equal(1, minimalOutcome.Payload.GetProperty("rows").GetArrayLength());
-        Assert.True(minimalOutcome.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
+        var minimalRow = minimalOutcome.Payload.GetProperty("rows")[0];
+        Assert.True(minimalRow.GetProperty("shortened").GetBoolean());
+        Assert.Empty(minimalRow.GetProperty("evidence").EnumerateArray());
+        Assert.Empty(minimalOutcome.Payload.GetProperty("sources").EnumerateArray());
         Assert.Equal("size", minimalOutcome.Payload.GetProperty("page_end").GetString());
-        Assert.Equal(JsonValueKind.String, minimalOutcome.Payload.GetProperty("next_cursor").ValueKind);
+        var minimalCursor = minimalOutcome.Payload.GetProperty("next_cursor").GetString();
+        Assert.NotNull(minimalCursor);
         AssertCoverage(minimalOutcome.Payload);
 
         using var minimalDocument = JsonDocument.Parse(minimalText);
@@ -258,15 +299,33 @@ public sealed class McpQueryTests : IntegrationTestBase
         var expectedBelow = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(minimalElement, minimal - 1));
         Assert.Equal(expectedBelow.Message, belowError);
 
-        var atMinimal = await CallQueryAsync(server.Client, Arguments(minimal), timeout);
-        Assert.True(Encoding.UTF8.GetByteCount(atMinimal.Text) <= minimal);
-        Assert.True(atMinimal.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
-        AssertCoverage(atMinimal.Payload);
+        var nextAtMinimal = await CallQueryAsync(server.Client, Arguments(minimal, minimalCursor), timeout);
+        var nextMinimalRow = nextAtMinimal.Payload.GetProperty("rows")[0];
+        Assert.NotEqual(minimalRow.GetProperty("symbol").GetProperty("symbol_id").GetString(),
+            nextMinimalRow.GetProperty("symbol").GetProperty("symbol_id").GetString());
+        AssertCoverage(nextAtMinimal.Payload);
 
         var belowFull = await CallQueryAsync(server.Client, Arguments(fullBytes - 1), timeout);
         Assert.True(Encoding.UTF8.GetByteCount(belowFull.Text) <= fullBytes - 1);
         Assert.True(belowFull.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
+        var shortenedCursor = belowFull.Payload.GetProperty("next_cursor").GetString();
+        Assert.NotNull(shortenedCursor);
         AssertCoverage(belowFull.Payload);
+
+        var resumedShortened = await SendQueryAsync(server.Client, Arguments(fullBytes - 1, shortenedCursor), timeout);
+        if (!resumedShortened.IsError)
+        {
+            Assert.True(Encoding.UTF8.GetByteCount(resumedShortened.Text!) <= fullBytes - 1);
+            var resumedCursor = resumedShortened.Payload.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+                ? null
+                : resumedShortened.Payload.GetProperty("next_cursor").GetString();
+            Assert.NotEqual(shortenedCursor, resumedCursor);
+            AssertCoverage(resumedShortened.Payload);
+        }
+        else
+        {
+            Assert.Contains("max_bytes", resumedShortened.ErrorText, StringComparison.Ordinal);
+        }
 
         var sixteenThousand = await CallQueryAsync(server.Client, Arguments(16_000), timeout);
         Assert.True(Encoding.UTF8.GetByteCount(sixteenThousand.Text) <= 16_000);
@@ -275,6 +334,213 @@ public sealed class McpQueryTests : IntegrationTestBase
         var aboveMax = await CallQueryErrorAsync(server.Client, Arguments(400_001), timeout);
         Assert.Contains("max_bytes", aboveMax, StringComparison.Ordinal);
         Assert.Contains("400000", aboveMax, StringComparison.Ordinal);
+
+        Assert.Equal(0, server.Close(120_000));
+    }
+
+    [Fact]
+    public async Task MaxBytesDropsEvidenceAtMinimalPage()
+    {
+        var (_, anchorId) = await IndexFixtureAsync();
+        using var server = StartServer();
+        var timeout = TimeSpan.FromSeconds(60);
+        await server.Client.InitializeAsync("mcp-query-minimal-evidence", timeout);
+
+        object Arguments(string evidence, int? maxBytes = null)
+        {
+            var fields = new Dictionary<string, object?>
+            {
+                ["symbol"] = anchorId,
+                ["direction"] = "incoming",
+                ["relations"] = new[] { "Calls" },
+                ["evidence"] = evidence,
+                ["limit"] = 1
+            };
+            if (maxBytes != null)
+                fields["max_bytes"] = maxBytes;
+            return fields;
+        }
+
+        foreach (var evidence in new[] { "signature", "site_line" })
+        {
+            var (_, fullText) = await CallQueryAsync(server.Client, Arguments(evidence), timeout);
+            var minimalNode = MinimalPageNode(fullText);
+            var minimal = Encoding.UTF8.GetByteCount(minimalNode.ToJsonString(LurpJsonOptions.Compact));
+            var outcome = await SendQueryAsync(server.Client, Arguments(evidence, minimal), timeout);
+            Assert.False(outcome.IsError, outcome.ErrorText);
+            Assert.Equal(minimal, Encoding.UTF8.GetByteCount(outcome.Text!));
+            Assert.True(JsonNode.DeepEquals(minimalNode, JsonNode.Parse(outcome.Text!)));
+            Assert.True(outcome.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
+            Assert.Empty(outcome.Payload.GetProperty("rows")[0].GetProperty("evidence").EnumerateArray());
+            Assert.Empty(outcome.Payload.GetProperty("sources").EnumerateArray());
+            AssertCoverage(outcome.Payload);
+        }
+
+        Assert.Equal(0, server.Close(120_000));
+    }
+
+    [Fact]
+    public async Task MaxBytesNoEvidenceDoesNotFabricateShortened()
+    {
+        var (_, anchorId) = await IndexFixtureAsync();
+        using var server = StartServer();
+        var timeout = TimeSpan.FromSeconds(60);
+        await server.Client.InitializeAsync("mcp-query-no-evidence", timeout);
+
+        object Arguments(int? maxBytes = null)
+        {
+            var fields = new Dictionary<string, object?>
+            {
+                ["symbol"] = anchorId,
+                ["direction"] = "incoming",
+                ["relations"] = new[] { "Calls" },
+                ["evidence"] = "none",
+                ["limit"] = 1
+            };
+            if (maxBytes != null)
+                fields["max_bytes"] = maxBytes;
+            return fields;
+        }
+
+        var (fullPayload, fullText) = await CallQueryAsync(server.Client, Arguments(), timeout);
+        var fullBytes = Encoding.UTF8.GetByteCount(fullText);
+        Assert.Equal(1, fullPayload.GetProperty("rows").GetArrayLength());
+        var row = fullPayload.GetProperty("rows")[0];
+        Assert.False(row.TryGetProperty("shortened", out var shortened) && shortened.GetBoolean());
+        Assert.Equal(0, fullPayload.GetProperty("counts").GetProperty("relationships").GetProperty("shortened").GetInt32());
+
+        var error = await CallQueryErrorAsync(server.Client, Arguments(fullBytes - 1), timeout);
+        Assert.Contains($"{fullBytes} UTF-8 bytes", error, StringComparison.Ordinal);
+        Assert.Contains($"{fullBytes - 1}-byte ceiling", error, StringComparison.Ordinal);
+
+        Assert.Equal(0, server.Close(120_000));
+    }
+
+    [Fact]
+    public async Task MaxBytesSingleLineResumeProgress()
+    {
+        var longText = new string('x', 4_000);
+        var caller = "public class Caller\n{\n    public void RunBig() { var x = \"" + longText +
+                     "\"; global::LongLine.Hub.Go(); }\n}\n";
+        var snapshotId = await IndexFullAsync("LongLine", new Dictionary<string, string>
+        {
+            ["LongLine.cs"] = "namespace LongLine;\npublic static class Hub { public static void Go() { } }\n" + caller
+        });
+        var anchorId = ResolveSymbolId(snapshotId, "global::LongLine.Hub.Go");
+        using var server = StartServer();
+        var timeout = TimeSpan.FromSeconds(60);
+        await server.Client.InitializeAsync("mcp-query-single-line", timeout);
+
+        object Arguments(int? maxBytes = null, string? cursor = null)
+        {
+            var fields = new Dictionary<string, object?>
+            {
+                ["symbol"] = anchorId,
+                ["direction"] = "incoming",
+                ["relations"] = new[] { "Calls" },
+                ["evidence"] = "member_body",
+                ["limit"] = 1
+            };
+            if (maxBytes != null)
+                fields["max_bytes"] = maxBytes;
+            if (cursor != null)
+                fields["cursor"] = cursor;
+            return fields;
+        }
+
+        var (_, fullText) = await CallQueryAsync(server.Client, Arguments(), timeout);
+        var fullBytes = Encoding.UTF8.GetByteCount(fullText);
+        var budget = fullBytes - 1;
+        var first = await CallQueryAsync(server.Client, Arguments(budget), timeout);
+        Assert.True(first.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
+        Assert.Equal("size", first.Payload.GetProperty("page_end").GetString());
+        var cursor = first.Payload.GetProperty("next_cursor").GetString();
+        Assert.NotNull(cursor);
+        var bodyEntry = EvidenceOf(first.Payload.GetProperty("rows")[0], "body");
+        Assert.NotNull(bodyEntry);
+        var sourceIds = bodyEntry!.Value.GetProperty("source_ids").EnumerateArray().Select(static id => id.GetString()!).ToList();
+        var sourceId = Assert.Single(sourceIds);
+        var source = SourcesOf(first.Payload)[sourceId];
+        Assert.Equal(string.Empty, source.GetProperty("text").GetString());
+        var pending = Assert.Single(source.GetProperty("ranges").EnumerateArray());
+        Assert.False(pending.GetProperty("delivered").GetBoolean());
+
+        var second = await SendQueryAsync(server.Client, Arguments(budget, cursor), timeout);
+        if (!second.IsError)
+        {
+            var secondCursor = second.Payload.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+                ? null
+                : second.Payload.GetProperty("next_cursor").GetString();
+            Assert.NotEqual(cursor, secondCursor);
+        }
+        else
+        {
+            Assert.Contains("max_bytes", second.ErrorText, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, server.Close(120_000));
+    }
+
+    [Fact]
+    public async Task MaxBytesGroupedBoundary()
+    {
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace Core;\npublic class Hub { public static void Go() { } }\n"
+        });
+        CreateProject("ProjA", new Dictionary<string, string>
+        {
+            ["CallerA.cs"] = "namespace ProjA;\npublic class CallerA { public void RunA() => global::Core.Hub.Go(); }\n"
+        }, projectReferences: ["Core"]);
+        CreateProject("ProjB", new Dictionary<string, string>
+        {
+            ["CallerB.cs"] = "namespace ProjB;\npublic class CallerB { public void RunB() => global::Core.Hub.Go(); }\n"
+        }, projectReferences: ["Core"]);
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = ResolveSymbolId(snapshotId, "global::Core.Hub.Go");
+        using var server = StartServer();
+        var timeout = TimeSpan.FromSeconds(60);
+        await server.Client.InitializeAsync("mcp-query-grouped-max-bytes", timeout);
+
+        object Arguments(int? maxBytes = null, string? cursor = null)
+        {
+            var fields = new Dictionary<string, object?>
+            {
+                ["symbol"] = anchorId,
+                ["direction"] = "incoming",
+                ["relations"] = new[] { "Calls" },
+                ["group_by"] = new[] { "project" },
+                ["evidence"] = "signature",
+                ["evidence_name_contains"] = "Run",
+                ["limit"] = 50
+            };
+            if (maxBytes != null)
+                fields["max_bytes"] = maxBytes;
+            if (cursor != null)
+                fields["cursor"] = cursor;
+            return fields;
+        }
+
+        var (fullPayload, fullText) = await CallQueryAsync(server.Client, Arguments(), timeout);
+        Assert.Equal(2, fullPayload.GetProperty("groups").GetArrayLength());
+        var fullBytes = Encoding.UTF8.GetByteCount(fullText);
+        var budget = fullBytes - 1;
+
+        var outcome = await SendQueryAsync(server.Client, Arguments(budget), timeout);
+        Assert.False(outcome.IsError, outcome.ErrorText);
+        Assert.True(Encoding.UTF8.GetByteCount(outcome.Text!) <= budget);
+        var groups = outcome.Payload.GetProperty("groups").EnumerateArray().ToList();
+        var onlyGroup = Assert.Single(groups);
+        Assert.Equal("ProjA", onlyGroup.GetProperty("project").GetString());
+        Assert.Equal("size", outcome.Payload.GetProperty("page_end").GetString());
+        var cursor = outcome.Payload.GetProperty("next_cursor").GetString();
+        Assert.NotNull(cursor);
+
+        var second = await CallQueryAsync(server.Client, Arguments(cursor: cursor), timeout);
+        var secondGroup = Assert.Single(second.Payload.GetProperty("groups").EnumerateArray());
+        Assert.Equal("ProjB", secondGroup.GetProperty("project").GetString());
+        Assert.Equal(JsonValueKind.Null, second.Payload.GetProperty("page_end").ValueKind);
+        Assert.Equal(JsonValueKind.Null, second.Payload.GetProperty("next_cursor").ValueKind);
 
         Assert.Equal(0, server.Close(120_000));
     }

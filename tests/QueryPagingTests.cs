@@ -465,6 +465,128 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.Equal(5, seen.Count);
     }
 
+    [Fact]
+    public async Task ManySitesFinalPage()
+    {
+        var calls = string.Join('\n', Enumerable.Repeat("        a.Go();", 25));
+        var source = string.Join('\n',
+            "namespace Q;",
+            "public class Anchor { public void Go() { } }",
+            "public class Caller",
+            "{",
+            "    public void Run(Anchor a)",
+            "    {",
+            calls,
+            "    }",
+            "}",
+            "");
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string> { ["Many.cs"] = source });
+        var anchor = SymbolIdOf(snapshotId, "M:Q.Anchor.Go");
+        var caller = SymbolIdOf(snapshotId, "M:Q.Caller.Run(Q.Anchor)");
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", caller), ("@dst", anchor)));
+        var siteCount = Sql<long>("""
+            SELECT COUNT(*) FROM (
+                SELECT DISTINCT es.document_path, es.start_line, es.start_column, es.end_line, es.end_column
+                FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id
+                WHERE e.snapshot_id = @s AND e.source_symbol_id = @src AND e.target_symbol_id = @dst
+                  AND e.kind = 'Calls' AND es.provenance = e.provenance AND es.is_cross_generated = 0);
+            """, ("@s", snapshotId), ("@src", caller), ("@dst", anchor));
+        Assert.Equal(25L, siteCount);
+
+        var ungrouped = await FetchAsync($"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
+            "--dispatch=direct", "--limit=50");
+        var row = Assert.Single(RowsOf(ungrouped.Root));
+        Assert.Equal(25, row.GetProperty("site_count").GetInt32());
+        Assert.Equal(20, row.GetProperty("sites").GetArrayLength());
+        var ungroupedSites = ungrouped.Root.GetProperty("counts").GetProperty("sites");
+        Assert.Equal(25, ungroupedSites.GetProperty("matched").GetInt32());
+        Assert.Equal(25, ungroupedSites.GetProperty("shown").GetInt32());
+        Assert.Equal(0, ungroupedSites.GetProperty("remaining").GetInt32());
+        Assert.Equal(JsonValueKind.Null, ungrouped.Root.GetProperty("next_cursor").ValueKind);
+
+        var grouped = await FetchAsync($"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
+            "--dispatch=direct", "--group-by=project", "--limit=50");
+        var group = Assert.Single(grouped.Root.GetProperty("groups").EnumerateArray());
+        Assert.Equal(25, group.GetProperty("sites").GetInt32());
+        var groupedSites = grouped.Root.GetProperty("counts").GetProperty("sites");
+        Assert.Equal(25, groupedSites.GetProperty("matched").GetInt32());
+        Assert.Equal(25, groupedSites.GetProperty("shown").GetInt32());
+        Assert.Equal(0, groupedSites.GetProperty("remaining").GetInt32());
+        Assert.Equal(JsonValueKind.Null, grouped.Root.GetProperty("next_cursor").ValueKind);
+    }
+
+    [Fact]
+    public async Task EvidenceNameFilterKeepsCounts()
+    {
+        var source = string.Join('\n',
+            "namespace Q;",
+            "public class Anchor { public void Go() { } }",
+            "public class Alpha { public void AlphaGo(Anchor a) => a.Go(); }",
+            "public class Beta { public void BetaGo(Anchor a) => a.Go(); }",
+            "public class Gamma { public void GammaGo(Anchor a) => a.Go(); }",
+            "");
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string> { ["Callers.cs"] = source });
+        var anchor = SymbolIdOf(snapshotId, "M:Q.Anchor.Go");
+        Assert.Equal(3L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@dst", anchor)));
+
+        var basePage = await FetchAsync($"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
+            "--dispatch=direct", "--evidence=signature", "--limit=50");
+        var filtered = await FetchAsync($"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
+            "--dispatch=direct", "--evidence=signature", "--evidence-name-contains=BetaGo", "--limit=50");
+        var rows = RowsOf(filtered.Root);
+        var row = Assert.Single(rows);
+        Assert.Contains("BetaGo", row.GetProperty("symbol").GetProperty("fqn").GetString(), StringComparison.Ordinal);
+        Assert.Equal(JsonValueKind.Null, filtered.Root.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, filtered.Root.GetProperty("page_end").ValueKind);
+        var baseCounts = basePage.Root.GetProperty("counts");
+        var filteredCounts = filtered.Root.GetProperty("counts");
+        foreach (var unit in new[] { "symbols", "relationships", "sites" })
+        {
+            Assert.Equal(3, filteredCounts.GetProperty(unit).GetProperty("matched").GetInt32());
+            Assert.Equal(0, filteredCounts.GetProperty(unit).GetProperty("excluded").GetInt32());
+            Assert.Equal(3, filteredCounts.GetProperty(unit).GetProperty("shown").GetInt32());
+            Assert.Equal(0, filteredCounts.GetProperty(unit).GetProperty("remaining").GetInt32());
+            Assert.Equal(baseCounts.GetProperty(unit).GetProperty("shown").GetInt32(),
+                filteredCounts.GetProperty(unit).GetProperty("shown").GetInt32());
+            Assert.Equal(baseCounts.GetProperty(unit).GetProperty("remaining").GetInt32(),
+                filteredCounts.GetProperty(unit).GetProperty("remaining").GetInt32());
+        }
+
+        var cursor = (string?)null;
+        var pages = 0;
+        var listedBeta = 0;
+        do
+        {
+            var args = new List<string>
+            {
+                $"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
+                "--dispatch=direct", "--evidence=signature", "--evidence-name-contains=BetaGo", "--limit=1"
+            };
+            if (cursor != null)
+                args.Add($"--cursor={cursor}");
+            var page = await FetchAsync([.. args]);
+            var pageRows = RowsOf(page.Root);
+            listedBeta += pageRows.Count;
+            Assert.All(pageRows, candidate =>
+                Assert.Contains("BetaGo", candidate.GetProperty("symbol").GetProperty("fqn").GetString(), StringComparison.Ordinal));
+            var pageCounts = page.Root.GetProperty("counts").GetProperty("relationships");
+            Assert.Equal(3, pageCounts.GetProperty("matched").GetInt32());
+            Assert.Equal(1, pageCounts.GetProperty("shown").GetInt32());
+            Assert.Equal(2 - pages, pageCounts.GetProperty("remaining").GetInt32());
+            cursor = page.Root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+                ? null
+                : page.Root.GetProperty("next_cursor").GetString();
+            pages++;
+            Assert.True(pages <= 5, "cursor does not advance");
+        } while (cursor != null);
+        Assert.Equal(3, pages);
+        Assert.Equal(1, listedBeta);
+    }
+
     private sealed class PropertyPagingFixture : QueryFixture
     {
         internal async Task<string> IndexAsync()

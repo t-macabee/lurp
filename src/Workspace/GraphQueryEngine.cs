@@ -53,6 +53,7 @@ internal sealed class GraphQueryEngine
         int ExcludedRelationships,
         int MatchedSites,
         int ExcludedSites,
+        IReadOnlyDictionary<(string Source, string Target, string Kind), IReadOnlyList<QueryRowSite>> SitesByRelationship,
         bool Exact,
         bool SitesExact,
         QueryScan Scan);
@@ -165,19 +166,19 @@ internal sealed class GraphQueryEngine
 
     internal sealed record CountResults(QueryUnresolved Unresolved, IReadOnlyList<QueryUnmodeled> Unmodeled);
 
-    internal CountResults ComputeCounts(string anchorId, bool scanExact, CancellationToken token)
+    internal CountResults ComputeCounts(string anchorId, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var registration = RegistrationMarkers.Resolve(_graph, anchorId, _graph.IncludeGenerated, token);
-        var unresolved = BuildUnresolved(registration, scanExact, token);
+        var unresolved = BuildUnresolved(registration, token);
 
         var unmodeled = new List<QueryUnmodeled>();
-        unmodeled.AddRange(BuildReflectionUnmodeled(registration.Seeds, scanExact, token));
+        unmodeled.AddRange(BuildReflectionUnmodeled(registration.Seeds, token));
         unmodeled.AddRange(BuildBindingUnmodeled(anchorId, token));
         return new CountResults(unresolved, unmodeled);
     }
 
-    private QueryUnresolved BuildUnresolved(RegistrationMarkerSet registration, bool scanExact, CancellationToken token)
+    private QueryUnresolved BuildUnresolved(RegistrationMarkerSet registration, CancellationToken token)
     {
         var markers = registration.Markers;
         var scope = registration.ScopeIds.ToHashSet(StringComparer.Ordinal);
@@ -229,7 +230,10 @@ internal sealed class GraphQueryEngine
                 if (visibleSites > 0)
                     relationships++;
                 else
+                {
+                    relationships++;
                     unlocated++;
+                }
             }
         }
 
@@ -239,10 +243,10 @@ internal sealed class GraphQueryEngine
             .ThenBy(static pair => pair.Key.Form, StringComparer.Ordinal)
             .Select(static pair => new QueryUnresolvedGroup(pair.Key.Subject, pair.Key.Form, pair.Value))
             .ToList();
-        return new QueryUnresolved(sites, relationships, unlocated, scanExact && unlocated == 0, breakdown);
+        return new QueryUnresolved(sites, relationships, unlocated, unlocated == 0, breakdown);
     }
 
-    private IEnumerable<QueryUnmodeled> BuildReflectionUnmodeled(IReadOnlyList<string> seeds, bool scanExact,
+    private IEnumerable<QueryUnmodeled> BuildReflectionUnmodeled(IReadOnlyList<string> seeds,
         CancellationToken token)
     {
         var edges = _graph.ReadOutgoing(seeds, [nameof(EdgeKind.ReflectionTargetUnknown)], token)
@@ -272,7 +276,7 @@ internal sealed class GraphQueryEngine
         }
 
         yield return new QueryUnmodeled(
-            nameof(EdgeKind.ReflectionTargetUnknown), "seed", sites, scanExact && located, null);
+            nameof(EdgeKind.ReflectionTargetUnknown), "seed", sites, located, null);
     }
 
     private IEnumerable<QueryUnmodeled> BuildBindingUnmodeled(string anchorId, CancellationToken token)
@@ -554,11 +558,22 @@ internal sealed class GraphQueryEngine
                     AddOrigin(result, edge, initialRoute);
                 }
             }
-            else if (BridgeKinds.Contains(edge.Kind))
+            if (BridgeKinds.Contains(edge.Kind))
             {
                 if (!bridgeEvents.TryGetValue(parent, out var list))
                     bridgeEvents[parent] = list = [];
                 list.Add((edge, result));
+            }
+        }
+
+        if (seedIds.Count > 1 && bridgeEvents.Count > 0)
+        {
+            foreach (var edge in _graph.ReadOutgoing(seedIds, _relations, token).Values.SelectMany(static edges => edges))
+            {
+                if (edge.TargetSymbolId == edge.SourceSymbolId || !seedIds.Contains(edge.TargetSymbolId))
+                    continue;
+                var route = BridgeKinds.Contains(edge.Kind) ? ClassifyBridge(edge, token) : QueryRoutes.Direct;
+                AddOrigin(new ReachabilityWalk.State(edge.TargetSymbolId), edge, route);
             }
         }
 
@@ -659,18 +674,28 @@ internal sealed class GraphQueryEngine
                    sites.Count == 0;
         }
 
-        var matchedSymbols = orderedMatched.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).Count();
-        var excludedSymbols = excluded.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).Count();
+        var matchedSymbolIds = orderedMatched.Select(static row => row.FarSymbolId).ToHashSet(StringComparer.Ordinal);
+        var matchedSymbols = matchedSymbolIds.Count;
+        var excludedSymbols = excluded.Select(static row => row.FarSymbolId)
+            .Distinct(StringComparer.Ordinal)
+            .Count(id => !matchedSymbolIds.Contains(id));
 
         int DistinctRelationshipCount(IReadOnlyList<Row> rows) => rows
             .Select(static row => (row.Relationship.SourceSymbolId, row.Relationship.TargetSymbolId, row.Relationship.Kind))
             .Distinct()
             .Count();
 
-        var matchedRelationships = DistinctRelationshipCount(orderedMatched);
-        var excludedRelationships = DistinctRelationshipCount(excluded);
+        var matchedRelationshipTriples = orderedMatched
+            .Select(static row => (row.Relationship.SourceSymbolId, row.Relationship.TargetSymbolId, row.Relationship.Kind))
+            .ToHashSet();
+        var matchedRelationships = matchedRelationshipTriples.Count;
+        var excludedRelationships = excluded
+            .Select(static row => (row.Relationship.SourceSymbolId, row.Relationship.TargetSymbolId, row.Relationship.Kind))
+            .Distinct()
+            .Count(triple => !matchedRelationshipTriples.Contains(triple));
 
-        int SiteCount(IReadOnlyList<Row> rows, bool capPerRow)
+        HashSet<(string Document, int StartLine, int StartColumn, int EndLine, int EndColumn)> SiteSet(
+            IReadOnlyList<Row> rows)
         {
             var seen = new HashSet<(string Document, int StartLine, int StartColumn, int EndLine, int EndColumn)>();
             foreach (var row in rows)
@@ -678,16 +703,26 @@ internal sealed class GraphQueryEngine
                 var triple = (row.Relationship.SourceSymbolId, row.Relationship.TargetSymbolId, row.Relationship.Kind);
                 if (!sitesByTriple.TryGetValue(triple, out var sites))
                     continue;
-                var take = capPerRow ? ImpactHop.MaxSitesPerHop : int.MaxValue;
-                foreach (var site in sites.Take(take))
+                foreach (var site in sites)
                     seen.Add((site.DocumentPath, site.StartLine, site.StartColumn, site.EndLine, site.EndColumn));
             }
-            return seen.Count;
+            return seen;
         }
 
-        var matchedSites = SiteCount(orderedMatched, false);
-        var excludedSites = SiteCount(excluded, false);
+        var matchedSiteSet = SiteSet(orderedMatched);
+        var matchedSites = matchedSiteSet.Count;
+        var excludedSites = SiteSet(excluded).Count(site => !matchedSiteSet.Contains(site));
         var matchedUnlocated = orderedMatched.Any(row => IsUnlocated(row.Relationship));
+
+        QueryRowSite RowSite(EdgeSite site) => new(
+            site.DocumentPath,
+            LineNumbers.ToOneBased(site.StartLine),
+            site.StartColumn,
+            LineNumbers.ToOneBased(site.EndLine),
+            site.EndColumn);
+        var sitesByRelationship = sitesByTriple.ToDictionary(
+            static pair => pair.Key,
+            pair => (IReadOnlyList<QueryRowSite>)pair.Value.Select(RowSite).ToList());
 
         var responseRows = orderedMatched.Select(row =>
         {
@@ -707,12 +742,7 @@ internal sealed class GraphQueryEngine
                 key.AssemblyName,
                 SymbolMetadata.GetString(metadata, SymbolMetadataKeys.Signature));
             var listedSites = sites.Take(ImpactHop.MaxSitesPerHop)
-                .Select(static site => new QueryRowSite(
-                    site.DocumentPath,
-                    LineNumbers.ToOneBased(site.StartLine),
-                    site.StartColumn,
-                    LineNumbers.ToOneBased(site.EndLine),
-                    site.EndColumn))
+                .Select(RowSite)
                 .ToList();
             return new QueryRow(
                 row.Direction,
@@ -733,26 +763,11 @@ internal sealed class GraphQueryEngine
         {
             var exactByDirection = scans.ToDictionary(static scan => scan.Direction, static scan => scan.Exact,
                 StringComparer.Ordinal);
-            string[] GroupKeyOf(Row row)
-            {
-                var values = new List<string>(groupBy.Count + 1) { row.Direction };
-                foreach (var key in groupBy)
-                {
-                    values.Add(key switch
-                    {
-                        QueryGroupKeys.Project => SymbolKey(row.FarSymbolId).AssemblyName ?? string.Empty,
-                        QueryGroupKeys.Relation => row.Relation,
-                        QueryGroupKeys.DispatchRoute => row.Route,
-                        _ => string.Empty
-                    });
-                }
-                return values.ToArray();
-            }
-
             var grouped = new Dictionary<string[], List<Row>>(KeySequenceComparer.Ordinal);
             foreach (var row in orderedMatched)
             {
-                var key = GroupKeyOf(row);
+                var key = QueryGroupKeys.Key(row.Direction, SymbolKey(row.FarSymbolId).AssemblyName,
+                    row.Relation, row.Route, groupBy);
                 if (!grouped.TryGetValue(key, out var list))
                     grouped[key] = list = [];
                 list.Add(row);
@@ -768,13 +783,13 @@ internal sealed class GraphQueryEngine
                     foreach (var row in pair.Value)
                     {
                         var relationship = row.Relationship;
-                        var triple = (relationship.SourceSymbolId, relationship.TargetSymbolId, relationship.Kind);
-                        if (!sitesByTriple.TryGetValue(triple, out var sites) || sites.Count == 0)
+                        if (IsUnlocated(relationship))
                         {
                             unlocated = true;
                             continue;
                         }
-                        foreach (var site in sites)
+                        var triple = (relationship.SourceSymbolId, relationship.TargetSymbolId, relationship.Kind);
+                        foreach (var site in sitesByTriple[triple])
                             siteSet.Add((site.DocumentPath, site.StartLine, site.StartColumn, site.EndLine, site.EndColumn));
                     }
                     var exact = exactByDirection.TryGetValue(first.Direction, out var directionExact)
@@ -806,6 +821,7 @@ internal sealed class GraphQueryEngine
             excludedRelationships,
             matchedSites,
             excludedSites,
+            sitesByRelationship,
             scanExact,
             scanExact && !matchedUnlocated,
             scan);
@@ -813,9 +829,9 @@ internal sealed class GraphQueryEngine
 
     private static (string? AssemblyName, string DocCommentId) SymbolKey(string symbolId)
     {
-        var pipe = symbolId.IndexOf('|');
-        if (pipe < 0)
-            return (null, symbolId);
-        return (MetadataReferenceIdentity.SimpleName(symbolId[(pipe + 1)..]), symbolId[..pipe]);
+        var docCommentId = SymbolId.DocCommentIdOf(symbolId);
+        if (docCommentId.Length == symbolId.Length)
+            return (null, docCommentId);
+        return (MetadataReferenceIdentity.SimpleName(symbolId[(docCommentId.Length + 1)..]), docCommentId);
     }
 }

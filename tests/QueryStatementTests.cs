@@ -509,6 +509,55 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
     }
 
     [Fact]
+    public async Task EdgeCapAtDepthZeroSkipsOutgoingRead()
+    {
+        CreateProject("P", new Dictionary<string, string>
+        {
+            ["Types.cs"] = string.Join('\n',
+                "namespace P;",
+                "public class Base",
+                "{",
+                "    public virtual void M() { }",
+                "    public void Run() { M(); }",
+                "}",
+                "public class Derived : Base",
+                "{",
+                "    public override void M() { base.M(); }",
+                "}",
+                "")
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var baseType = SymbolIdOf(snapshotId, "T:P.Base");
+        var run = SymbolIdOf(snapshotId, "M:P.Base.Run");
+        var assembly = AssemblyOf(baseType);
+        static bool ReadsOutgoingCalls(string sql) =>
+            sql.Contains("FROM edges", StringComparison.Ordinal) &&
+            sql.Contains("ORDER BY source_symbol_id, target_symbol_id, kind", StringComparison.Ordinal) &&
+            sql.Contains("\"Calls\"", StringComparison.Ordinal) &&
+            !sql.Contains("\"Registers\"", StringComparison.Ordinal);
+
+        var before = TraceSelection(snapshotId, $"--symbol={baseType}", "--direction=outgoing", "--relations=Calls");
+        Assert.Equal(0, Classify(before.Statements).Unknown);
+        Assert.Equal(2, before.Root.GetProperty("scan").GetProperty("examined_edges").GetInt64());
+        Assert.Contains(before.Statements, ReadsOutgoingCalls);
+
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 25_000)
+                .Select(index => (run, SyntheticId("Targets", index, assembly)))
+                .ToList(),
+            assembly);
+
+        var capped = TraceSelection(snapshotId, $"--symbol={baseType}", "--direction=outgoing", "--relations=Calls");
+        var scan = capped.Root.GetProperty("scan");
+        Assert.Equal("edge_cap", scan.GetProperty("stop_reason").GetString());
+        Assert.Equal(0, scan.GetProperty("examined_edges").GetInt64());
+        Assert.Equal(25_002, scan.GetProperty("pending_edges").GetInt64());
+        Assert.Equal(0, capped.Root.GetProperty("rows").GetArrayLength());
+        Assert.DoesNotContain(capped.Statements, ReadsOutgoingCalls);
+        Assert.Equal(0, Classify(capped.Statements).Unknown);
+    }
+
+    [Fact]
     public async Task Grouping()
     {
         CreateProject("Hub", Fixture(5, false, false));

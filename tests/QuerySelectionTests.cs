@@ -157,6 +157,45 @@ public sealed class QuerySelectionTests : QueryFixture
     }
 
     [Fact]
+    public async Task IncomingPolymorphicMatchedSymbolNotExcluded()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["Incoming.cs"] = string.Join('\n',
+                "namespace Q;",
+                "public interface IGo { void Go(); }",
+                "public class Impl : IGo { public void Go() { } }",
+                "public class DualCaller { public void Both(Impl impl, IGo i) { impl.Go(); i.Go(); } }",
+                "")
+        });
+        var anchor = SymbolIdOf(snapshotId, "M:Q.Impl.Go");
+        var igoGo = SymbolIdOf(snapshotId, "M:Q.IGo.Go");
+        var dual = SymbolIdOf(snapshotId, "M:Q.DualCaller.Both(Q.Impl,Q.IGo)");
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", dual), ("@dst", anchor)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", dual), ("@dst", igoGo)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
+            ("@s", snapshotId), ("@src", igoGo), ("@dst", anchor)));
+
+        using var document = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
+            "--name-contains=Both", "--dispatch=polymorphic", "--limit=500");
+        var root = document.RootElement;
+        var only = Assert.Single(RowsOf(root));
+        Assert.Equal(dual, FarId(only));
+        var counts = root.GetProperty("counts");
+        Assert.Equal(1, counts.GetProperty("symbols").GetProperty("matched").GetInt32());
+        Assert.Equal(0, counts.GetProperty("symbols").GetProperty("excluded").GetInt32());
+        Assert.Equal(1, counts.GetProperty("relationships").GetProperty("matched").GetInt32());
+        Assert.Equal(1, counts.GetProperty("relationships").GetProperty("excluded").GetInt32());
+        Assert.Equal(1, counts.GetProperty("sites").GetProperty("matched").GetInt32());
+        Assert.Equal(1, counts.GetProperty("sites").GetProperty("excluded").GetInt32());
+    }
+
+    [Fact]
     public async Task SelectionValidation()
     {
         var (_, anchor, _) = await IndexNodeFilterAsync();
@@ -180,6 +219,8 @@ public sealed class QuerySelectionTests : QueryFixture
             "ERROR: --name-contains requires --direction.");
         await AssertFailure([$"--symbol={anchor}", "--limit=5"],
             "ERROR: --limit requires --direction.");
+        await AssertFailure([$"--symbol={anchor}", "--cursor="],
+            "ERROR: --cursor requires --direction.");
         await AssertFailure([$"--symbol={anchor}", "--direction=upstream"],
             "ERROR: --direction must be one of: incoming, outgoing, both.");
         await AssertFailure([$"--symbol={anchor}", "--direction=incoming", "--relations=Banana"],

@@ -632,6 +632,107 @@ public sealed class QueryCountTests : QueryFixture
     }
 
     [Fact]
+    public async Task MarkerWithoutVisibleRuntimeSite()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["Ghost.cs"] = "namespace Q; public class Ghost { }"
+        });
+        var ghost = SymbolIdOf(snapshotId, "T:Q.Ghost");
+        long edgeId;
+        using (var connection = OpenDbConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO edges (snapshot_id, source_symbol_id, target_symbol_id, kind, provenance, extractor_version, is_cross_generated)
+                VALUES (@s, @g, 'runtime:unknown', 'Registers', 'runtime_unknown', 'di-v3', 0);
+                SELECT last_insert_rowid();
+                """;
+            command.Parameters.AddWithValue("@s", snapshotId);
+            command.Parameters.AddWithValue("@g", ghost);
+            edgeId = Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            command.CommandText = """
+                INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column, end_line, end_column, extractor_version, is_cross_generated)
+                VALUES (@edge, 'compiler_proved', 'src/Q/Ghost.cs', 1, 0, 1, 10, 'di-v3', 0);
+                """;
+            command.Parameters.AddWithValue("@edge", edgeId);
+            command.ExecuteNonQuery();
+        }
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @g AND target_symbol_id = 'runtime:unknown' AND kind = 'Registers';",
+            ("@s", snapshotId), ("@g", ghost)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edge_sites WHERE edge_id = @edge AND provenance = 'compiler_proved';", ("@edge", edgeId)));
+        Assert.Equal(0L, Sql<long>(
+            "SELECT COUNT(*) FROM edge_sites WHERE edge_id = @edge AND provenance = 'runtime_unknown';", ("@edge", edgeId)));
+
+        using var document = await QueryJsonAsync($"--symbol={ghost}");
+        var unresolved = document.RootElement.GetProperty("unresolved");
+        AssertUnresolvedShape(unresolved, 0, 1, 1, false);
+        Assert.Empty(UnresolvedBy(unresolved));
+    }
+
+    [Fact]
+    public async Task CountsExactWhenWalkCapped()
+    {
+        var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = """
+                using System;
+                namespace Q;
+                public static class Anchor
+                {
+                    public static void Run(string name) { Type.GetType(name); }
+                }
+                """
+        });
+        var anchor = SymbolIdOf(snapshotId, "M:Q.Anchor.Run(System.String)");
+        var assembly = AssemblyOf(anchor);
+        using (var connection = OpenDbConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO edges (snapshot_id, source_symbol_id, target_symbol_id, kind, provenance, extractor_version, is_cross_generated)
+                VALUES (@s, @a, @a, 'Registers', 'runtime_unknown', 'di-v4', 0);
+                SELECT last_insert_rowid();
+                """;
+            command.Parameters.AddWithValue("@s", snapshotId);
+            command.Parameters.AddWithValue("@a", anchor);
+            var edgeId = Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            command.CommandText = """
+                INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column, end_line, end_column, extractor_version, is_cross_generated)
+                VALUES (@edge, 'runtime_unknown', 'src/Q/Anchor.cs', 5, 30, 5, 60, 'di-v4', 0);
+                """;
+            command.Parameters.AddWithValue("@edge", edgeId);
+            command.ExecuteNonQuery();
+        }
+        var reflectionSites = Sql<long>("""
+            SELECT COUNT(*) FROM edge_sites es JOIN edges e ON e.edge_id = es.edge_id
+            WHERE e.snapshot_id = @s AND e.source_symbol_id = @a
+              AND e.kind = 'ReflectionTargetUnknown' AND es.provenance = 'runtime_unknown'
+              AND es.is_cross_generated = 0;
+            """, ("@s", snapshotId), ("@a", anchor));
+        Assert.True(reflectionSites > 0);
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 10_001).Select(index => (SyntheticId("CapCaller", index, assembly), anchor)).ToList(),
+            assembly);
+        Assert.Equal(10_001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
+            ("@s", snapshotId), ("@a", anchor)));
+
+        using var document = await QueryJsonAsync($"--symbol={anchor}");
+        var root = document.RootElement;
+        Assert.Equal("node_cap", root.GetProperty("scan").GetProperty("stop_reason").GetString());
+        var unresolved = root.GetProperty("unresolved");
+        AssertUnresolvedShape(unresolved, 1, 1, 0, true);
+        Assert.Equal([("anchor", (string?)null, 1)], UnresolvedBy(unresolved));
+        var reflection = Assert.Single(root.GetProperty("unmodeled").EnumerateArray(),
+            static entry => entry.GetProperty("source").GetString() == "ReflectionTargetUnknown");
+        Assert.Equal((int)reflectionSites, reflection.GetProperty("sites").GetInt32());
+        Assert.True(reflection.GetProperty("exact").GetBoolean());
+    }
+
+    [Fact]
     public async Task UnlocatedMarker()
     {
         var snapshotId = await IndexFullAsync(ProjectName, new Dictionary<string, string>

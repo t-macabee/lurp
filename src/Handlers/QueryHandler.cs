@@ -96,7 +96,7 @@ internal static class QueryHandler
         if (request.Direction == null)
         {
             var facets = engine.ComputeFacets(binding.ResolvedSymbolId, token);
-            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, facets.Scan.stop_reason == null, token);
+            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);
             response = new QueryResponse(snapshotId, freshness,
                 pinned ? true : null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
                 null, null, null, null, null, null);
@@ -112,7 +112,7 @@ internal static class QueryHandler
             var selection = engine.Select(binding.ResolvedSymbolId, directions,
                 new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
                 request.GroupBy, token);
-            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, selection.Scan.stop_reason == null, token);
+            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);
             var pageRequest = new QueryPageRequest(snapshotId, binding.Fingerprint, anchor, freshness,
                 counts.Unresolved, counts.Unmodeled, request.Limit, request.GroupBy,
                 request.Evidence, request.EvidenceNameContains);

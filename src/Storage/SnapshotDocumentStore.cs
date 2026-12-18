@@ -102,8 +102,8 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
         SELECT d.relative_path, dv.document_version_id, length(dv.content)
         FROM json_each(@documentPaths) j
         CROSS JOIN documents d ON d.relative_path = j.value
-        JOIN document_versions dv ON dv.document_id = d.document_id
-        JOIN snapshot_documents sd ON sd.document_version_id = dv.document_version_id AND sd.snapshot_id = @snapshotId;
+        CROSS JOIN document_versions dv ON dv.document_id = d.document_id
+        CROSS JOIN snapshot_documents sd ON sd.document_version_id = dv.document_version_id AND sd.snapshot_id = @snapshotId;
         """;
 
     internal Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId,

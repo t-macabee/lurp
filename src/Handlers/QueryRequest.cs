@@ -114,7 +114,7 @@ internal sealed record QueryRequest(
                 return (null, RequiresDirection(FlagCatalog.EvidenceNameContains));
             if (limit != null)
                 return (null, RequiresDirection(FlagCatalog.Limit));
-            if (!string.IsNullOrEmpty(cursor))
+            if (cursor != null)
                 return (null, RequiresDirection(FlagCatalog.Cursor));
         }
 
