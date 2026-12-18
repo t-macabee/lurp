@@ -365,13 +365,10 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     internal bool IsProvedInterfaceDispatch(EdgeRecord edge)
     {
         if (edge.Kind != nameof(EdgeKind.MayDispatchTo) || edge.Provenance != Provenance.CompilerProved ||
-            edge.SourceSymbolId == edge.TargetSymbolId ||
-            SymbolId.DocCommentIdOf(edge.SourceSymbolId) is not [('M' or 'P' or 'E'), ':', ..])
+            edge.SourceSymbolId == edge.TargetSymbolId)
             return false;
 
-        return TraversalGraph.GetDeclaringTypeIds(edge.SourceSymbolId, CancellationToken).Any(owner =>
-            SymbolId.DocCommentIdOf(owner) is ['T', ':', ..] &&
-            SymbolMetadata.GetString(GetSymbolMetadata(owner), SymbolMetadataKeys.TypeKind) == "Interface");
+        return TraversalGraph.IsInterfaceMember(edge.SourceSymbolId, CancellationToken);
     }
 
     internal bool HasUnmodeledRegistrations()

@@ -370,4 +370,135 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(1, document.RootElement.GetProperty("unresolved").GetProperty("relationships").GetInt32());
         Assert.Equal(1, document.RootElement.GetProperty("unresolved").GetProperty("sites").GetInt32());
     }
+
+    private (List<string> Statements, JsonElement Root) TraceSelection(string snapshotId, params string[] args)
+    {
+        using var store = new SqliteIndexStore(DbPath);
+        store.OpenReadOnly();
+        using var trace = new StatementTrace(WriteObserver.GetStoreConnection(store));
+        trace.Start();
+        var sink = new CapturingOutputSink();
+        QueryHandler.Run(Args([.. args, "--quiet"]), store, sink);
+        Assert.Null(sink.Failure);
+        using var document = JsonDocument.Parse(sink.Stdout);
+        var root = document.RootElement;
+        Assert.Equal(snapshotId, root.GetProperty("snapshot_id").GetString());
+        return ([.. trace.Statements], root.Clone());
+    }
+
+    private static List<string> NormalizeStatements(IEnumerable<string> statements) =>
+        statements.Select(static sql => Regex.Replace(sql, @"\s+", " ").Trim()).ToList();
+
+    [Fact]
+    public async Task Selection()
+    {
+        CreateProject("Hub", new Dictionary<string, string>
+        {
+            ["Sel.cs"] = string.Join('\n',
+                "namespace Sel;",
+                "public static class Anchor { public static void Go() => Callee.Run(); }",
+                "public static class Callee { public static void Run() { } }",
+                "public static class Caller { public static void Run() => Anchor.Go(); }",
+                "")
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchor = SymbolIdOf(snapshotId, "M:Sel.Anchor.Go");
+        var callee = SymbolIdOf(snapshotId, "M:Sel.Callee.Run");
+        var caller = SymbolIdOf(snapshotId, "M:Sel.Caller.Run");
+        var assembly = AssemblyOf(anchor);
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", caller), ("@dst", anchor)));
+        Assert.Equal(1L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'Calls';",
+            ("@s", snapshotId), ("@src", anchor), ("@dst", callee)));
+
+        var incoming = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct");
+        var incomingSql = NormalizeStatements(incoming.Statements);
+        var incomingRows = incoming.Root.GetProperty("rows").EnumerateArray().ToList();
+        var onlyIncoming = Assert.Single(incomingRows);
+        Assert.Equal("direct", onlyIncoming.GetProperty("dispatch_route").GetString());
+        Assert.Equal(caller, onlyIncoming.GetProperty("symbol").GetProperty("symbol_id").GetString());
+        Assert.Equal(0, Classify(incoming.Statements).Unknown);
+
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Reads", index, assembly), anchor)).ToList(),
+            assembly, kind: "Reads");
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Reads';",
+            ("@s", snapshotId), ("@a", anchor)));
+        var withReads = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct");
+        Assert.Equal(incomingSql, NormalizeStatements(withReads.Statements));
+        Assert.Equal(1, withReads.Root.GetProperty("counts").GetProperty("relationships").GetProperty("matched").GetInt32());
+        Assert.Equal(0, withReads.Root.GetProperty("counts").GetProperty("relationships").GetProperty("excluded").GetInt32());
+
+        var outgoing = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=outgoing", "--relations=Calls");
+        var outgoingSql = NormalizeStatements(outgoing.Statements);
+        var onlyOutgoing = Assert.Single(outgoing.Root.GetProperty("rows").EnumerateArray());
+        Assert.Equal(callee, onlyOutgoing.GetProperty("symbol").GetProperty("symbol_id").GetString());
+        Assert.Equal(JsonValueKind.Null, outgoing.Root.GetProperty("scan").GetProperty("stop_reason").ValueKind);
+        Assert.Equal(0, Classify(outgoing.Statements).Unknown);
+
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 4001).Select(index => (callee, SyntheticId("Other", index, assembly))).ToList(),
+            assembly);
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @c AND kind = 'Calls';",
+            ("@s", snapshotId), ("@c", callee)));
+        var withCalleeCalls = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=outgoing", "--relations=Calls");
+        Assert.Equal(outgoingSql, NormalizeStatements(withCalleeCalls.Statements));
+        var onlyOutgoingAgain = Assert.Single(withCalleeCalls.Root.GetProperty("rows").EnumerateArray());
+        Assert.Equal(callee, onlyOutgoingAgain.GetProperty("symbol").GetProperty("symbol_id").GetString());
+        Assert.Equal(JsonValueKind.Null, withCalleeCalls.Root.GetProperty("scan").GetProperty("stop_reason").ValueKind);
+        Assert.Equal(1, withCalleeCalls.Root.GetProperty("counts").GetProperty("relationships").GetProperty("matched").GetInt32());
+
+        var direct = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=outgoing",
+            "--relations=Calls", "--dispatch=direct");
+        var polyTerms = Classify(outgoing.Statements);
+        var directTerms = Classify(direct.Statements);
+        Assert.Equal(polyTerms.OutgoingPreCounts - 1, directTerms.OutgoingPreCounts);
+        Assert.Equal(polyTerms.OutgoingPages - 1, directTerms.OutgoingPages);
+        Assert.Equal(0, directTerms.Unknown);
+
+        foreach (var filter in new[]
+                 {
+                     "--projects=Hub",
+                     "--exclude-tests",
+                     "--name-contains=Run"
+                 })
+        {
+            var filtered = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=incoming",
+                "--relations=Calls", "--dispatch=direct", filter);
+            Assert.Equal(incomingSql, NormalizeStatements(filtered.Statements));
+            Assert.Equal(1, filtered.Root.GetProperty("counts").GetProperty("relationships").GetProperty("matched").GetInt32());
+        }
+
+        var both = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=both",
+            "--relations=Calls", "--dispatch=direct", "--limit=1");
+        var bothCounts = both.Root.GetProperty("counts");
+        Assert.Equal(2, bothCounts.GetProperty("relationships").GetProperty("matched").GetInt32());
+        Assert.Equal(1, bothCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
+        Assert.Equal(1, bothCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
+        Assert.Equal("limit", both.Root.GetProperty("page_end").GetString());
+        Assert.Equal(0, Classify(both.Statements).Unknown);
+
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("DirectAdded", index, assembly), anchor)).ToList(),
+            assembly);
+        Assert.Equal(4002L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
+            ("@s", snapshotId), ("@a", anchor)));
+        var hub = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--limit=50");
+        var hubCounts = hub.Root.GetProperty("counts");
+        Assert.Equal(4002, hubCounts.GetProperty("relationships").GetProperty("matched").GetInt32());
+        Assert.Equal(50, hubCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
+        Assert.Equal(3952, hubCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
+        Assert.Equal("limit", hub.Root.GetProperty("page_end").GetString());
+        Assert.Equal(50, hub.Root.GetProperty("rows").GetArrayLength());
+        Assert.Equal(0, Classify(hub.Statements).Unknown);
+    }
+
 }

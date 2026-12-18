@@ -1,19 +1,45 @@
 using Lurp.Storage;
+using Lurp.Workspace;
 
 namespace Lurp.Handlers;
 
-internal sealed record QueryBinding(string ResolvedSymbolId);
+internal sealed record QueryBinding(string ResolvedSymbolId, IReadOnlySet<string>? ProjectAssemblies);
 
 internal sealed record QueryRequest(
     string? Symbol,
     string? File,
     int? Line,
+    string? Direction,
+    IReadOnlyList<string> Relations,
+    bool IncludeDirect,
+    bool IncludePolymorphic,
+    string? Projects,
+    bool ExcludeTests,
+    string? NameContains,
+    int Limit,
     bool IncludeGenerated)
 {
+    internal const int DefaultLimit = 50;
+
+    internal static readonly FlagSpec DirectionFlag = FlagCatalog.Direction with
+    {
+        Description = "Selection direction: `incoming`, `outgoing` or `both`. Omit it for the anchor-only response; any other selection flag requires it.",
+        AllowedValues = [QueryDirections.Incoming, QueryDirections.Outgoing, QueryDirections.Both]
+    };
+
+    private static readonly IReadOnlyList<string> DispatchNames = ["direct", "polymorphic"];
+
     internal static (QueryRequest? Request, RequestError? Error) Parse(
         string? symbol,
         string? file,
         string? line,
+        string? direction,
+        string? relations,
+        string? dispatch,
+        string? projects,
+        bool excludeTests,
+        string? nameContains,
+        string? limit,
         bool includeGenerated)
     {
         var normalizedFile = HandlerBootstrap.NormalizeDocumentPath(file);
@@ -41,6 +67,92 @@ internal sealed record QueryRequest(
                 SecondaryParameter: FlagCatalog.File,
                 TertiaryParameter: FlagCatalog.Line));
 
+        string? canonicalDirection = null;
+        if (direction != null)
+        {
+            var lowered = direction.ToLowerInvariant();
+            if (lowered is not (QueryDirections.Incoming or QueryDirections.Outgoing or QueryDirections.Both))
+                return (null, new RequestError(
+                    RequestErrorKind.NotOneOf,
+                    DirectionFlag,
+                    Value: direction,
+                    Allowed: DirectionFlag.AllowedValues));
+            canonicalDirection = lowered;
+        }
+
+        if (canonicalDirection == null)
+        {
+            if (relations != null)
+                return (null, RequiresDirection(FlagCatalog.Relations));
+            if (dispatch != null)
+                return (null, RequiresDirection(FlagCatalog.Dispatch));
+            if (projects != null)
+                return (null, RequiresDirection(FlagCatalog.Projects));
+            if (excludeTests)
+                return (null, RequiresDirection(FlagCatalog.ExcludeTests));
+            if (nameContains != null)
+                return (null, RequiresDirection(FlagCatalog.NameContains));
+            if (limit != null)
+                return (null, RequiresDirection(FlagCatalog.Limit));
+        }
+
+        IReadOnlyList<string> canonicalRelations;
+        if (relations is null)
+        {
+            canonicalRelations = ImpactReachability.DefaultTraversalKinds
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        }
+        else
+        {
+            var outcome = ImpactHandler.TryParseNameFilter([relations], ImpactRequest.EdgeKindNames,
+                out var parsedRelations, out var unknownKind);
+            if (outcome == ImpactHandler.NameFilterParseOutcome.EmptyItem)
+                return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.Relations));
+            if (outcome == ImpactHandler.NameFilterParseOutcome.UnknownName)
+                return (null, new RequestError(
+                    RequestErrorKind.UnknownName,
+                    FlagCatalog.Relations,
+                    Value: unknownKind,
+                    Allowed: ImpactRequest.EdgeKindNames,
+                    ItemLabel: "edge kind"));
+            if (parsedRelations is null)
+                return (null, new RequestError(
+                    RequestErrorKind.NoNames,
+                    FlagCatalog.Relations,
+                    Allowed: ImpactRequest.EdgeKindNames,
+                    ItemLabel: "edge kind"));
+            canonicalRelations = parsedRelations.Order(StringComparer.Ordinal).ToList();
+        }
+
+        var includeDirect = true;
+        var includePolymorphic = true;
+        if (dispatch is not null)
+        {
+            var outcome = ImpactHandler.TryParseNameFilter([dispatch], DispatchNames, out var parsedDispatch,
+                out var unknownDispatch);
+            if (outcome == ImpactHandler.NameFilterParseOutcome.EmptyItem)
+                return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.Dispatch));
+            if (outcome == ImpactHandler.NameFilterParseOutcome.UnknownName)
+                return (null, new RequestError(
+                    RequestErrorKind.UnknownName,
+                    FlagCatalog.Dispatch,
+                    Value: unknownDispatch,
+                    Allowed: DispatchNames,
+                    ItemLabel: "dispatch mode"));
+            if (parsedDispatch is null)
+                return (null, new RequestError(
+                    RequestErrorKind.NoNames,
+                    FlagCatalog.Dispatch,
+                    Allowed: DispatchNames,
+                    ItemLabel: "dispatch mode"));
+            includeDirect = parsedDispatch.Contains("direct", StringComparer.Ordinal);
+            includePolymorphic = parsedDispatch.Contains("polymorphic", StringComparer.Ordinal);
+        }
+
+        if (nameContains != null && nameContains.Length == 0)
+            return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.NameContains));
+
         int? parsedLine = null;
         if (hasFileArg)
         {
@@ -49,22 +161,87 @@ internal sealed record QueryRequest(
             parsedLine = parsed;
         }
 
-        return (new QueryRequest(symbol, normalizedFile, parsedLine, includeGenerated), null);
+        if (!RequestError.TryParsePositiveInt(limit, DefaultLimit, FlagCatalog.Limit, out var parsedLimit, out var limitError))
+            return (null, limitError);
+
+        return (new QueryRequest(
+            symbol,
+            normalizedFile,
+            parsedLine,
+            canonicalDirection,
+            canonicalRelations,
+            includeDirect,
+            includePolymorphic,
+            projects,
+            excludeTests,
+            nameContains,
+            parsedLimit,
+            includeGenerated), null);
     }
 
-    internal (QueryBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId)
+    private static RequestError RequiresDirection(FlagSpec parameter) =>
+        new(RequestErrorKind.Requires, parameter, SecondaryParameter: DirectionFlag);
+
+    internal (QueryBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId) =>
+        Bind(store, snapshotId, null);
+
+    internal (QueryBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId, SnapshotRow? snapshot)
     {
+        string resolved;
         if (!string.IsNullOrEmpty(Symbol))
-            return (new QueryBinding(HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, IncludeGenerated)), null);
+            resolved = HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, IncludeGenerated);
+        else
+        {
+            resolved = store.NavigateToLocation(File!, Line!.Value, snapshotId, IncludeGenerated)?.SymbolId ?? string.Empty;
+            if (string.IsNullOrEmpty(resolved))
+                return (null, new RequestError(
+                    RequestErrorKind.NoSymbolAtLocation,
+                    FlagCatalog.File,
+                    File: File,
+                    Line: Line));
+        }
 
-        var resolved = store.NavigateToLocation(File!, Line!.Value, snapshotId, IncludeGenerated)?.SymbolId;
-        if (string.IsNullOrEmpty(resolved))
-            return (null, new RequestError(
-                RequestErrorKind.NoSymbolAtLocation,
-                FlagCatalog.File,
-                File: File,
-                Line: Line));
+        IReadOnlySet<string>? projectAssemblies = null;
+        if (Projects != null)
+        {
+            snapshot ??= store.LoadSnapshotMetadata(snapshotId);
+            var projects = snapshot?.Projects ?? [];
+            var projectNames = projects.Select(static project => project.Name)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var project in projects)
+            {
+                var assembly = ProjectFacts.GetAssemblyName(project);
+                byName[project.Name] = assembly;
+                byName[assembly] = assembly;
+            }
 
-        return (new QueryBinding(resolved), null);
+            var known = byName.Keys.Order(StringComparer.Ordinal).ToList();
+            var outcome = ImpactHandler.TryParseNameFilter([Projects], known, out var parsedProjects, out var unknown);
+            if (outcome == ImpactHandler.NameFilterParseOutcome.EmptyItem)
+                return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.Projects));
+            if (outcome == ImpactHandler.NameFilterParseOutcome.UnknownName)
+                return (null, new RequestError(
+                    RequestErrorKind.UnknownName,
+                    FlagCatalog.Projects,
+                    Value: unknown,
+                    Allowed: projectNames,
+                    ItemLabel: "project"));
+            if (parsedProjects is null)
+                return (null, new RequestError(
+                    RequestErrorKind.NoNames,
+                    FlagCatalog.Projects,
+                    Allowed: projectNames,
+                    ItemLabel: "project"));
+
+            var assemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in parsedProjects)
+                assemblies.Add(byName[name]);
+            projectAssemblies = assemblies;
+        }
+
+        return (new QueryBinding(resolved, projectAssemblies), null);
     }
 }

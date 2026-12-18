@@ -118,7 +118,8 @@ public sealed class QueryStructureTests : IntegrationTestBase
         {
             "GraphQueryEngine", "EdgeSiteSelection", "QueryHandler", "QueryRequest", "QueryBinding",
             "QueryResponse", "QueryAnchor", "QuerySpan", "QueryFacet", "QueryUnresolved", "QueryUnresolvedGroup",
-            "QueryUnmodeled", "QueryScan", "QueryDirections", "QueryStopReasons", "RegistrationMarkers"
+            "QueryUnmodeled", "QueryScan", "QueryDirections", "QueryStopReasons", "RegistrationMarkers",
+            "QueryCount", "QueryCounts", "QueryRow", "QueryRowSymbol", "QueryRowSite", "QueryRoutes"
         };
         var edgeStoreCalls = new HashSet<(string Type, string Method)>();
         var engineCreators = new HashSet<string>(StringComparer.Ordinal);
@@ -425,6 +426,59 @@ public sealed class QueryStructureTests : IntegrationTestBase
             walk.Coverage.OrderBy(static pair => pair.Key, StringComparer.Ordinal)
                 .Select(static pair => $"{pair.Key}={pair.Value}").ToList(),
             [.. recorder.Calls]);
+    }
+
+
+    [Fact]
+    public void OneInterfaceRule()
+    {
+        var trees = SourceTrees();
+        var compilation = Compilation(trees);
+        var graphType = FindType(trees, "TraversalGraph");
+        Assert.NotNull(graphType);
+        var graphMethod = FindMethod(graphType!, "IsInterfaceMember");
+        Assert.NotNull(graphMethod);
+        var graphModel = compilation.GetSemanticModel(graphType!.SyntaxTree);
+        var target = graphModel.GetDeclaredSymbol(graphMethod!);
+        Assert.NotNull(target);
+
+        var callers = new List<(string Type, string Method)>();
+        foreach (var (_, tree) in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                var bound = BoundMethod(model, invocation);
+                if (!SymbolEqualityComparer.Default.Equals(bound, target))
+                    continue;
+                var method = invocation.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                var type = invocation.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                callers.Add((type?.Identifier.ValueText ?? string.Empty, method?.Identifier.ValueText ?? string.Empty));
+            }
+        }
+
+        Assert.Contains(("ContextTierContext", "IsProvedInterfaceDispatch"), callers);
+        Assert.Contains(callers, caller => caller.Type == "GraphQueryEngine");
+
+        var dispatchReaders = new List<(string Type, string Method)>();
+        foreach (var (_, tree) in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var member in tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+            {
+                if (member.Name.Identifier.ValueText != nameof(SymbolMetadataKeys.TypeKind))
+                    continue;
+                var enclosing = member.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                var enclosingType = member.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                var typeName = enclosingType?.Identifier.ValueText ?? string.Empty;
+                var methodName = enclosing?.Identifier.ValueText ?? string.Empty;
+                var body = enclosing?.ToFullString() ?? string.Empty;
+                if (body.Contains("\"Interface\"", StringComparison.Ordinal))
+                    dispatchReaders.Add((typeName, methodName));
+            }
+        }
+
+        Assert.Equal([("TraversalGraph", "IsInterfaceMember")], dispatchReaders.Distinct().ToList());
     }
 
     [Fact]

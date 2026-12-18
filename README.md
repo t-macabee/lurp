@@ -46,7 +46,7 @@ separately.
 |---|---|
 | `context` | Assemble a bounded capsule of relevant code from a symbol or source location. |
 | `impact` | Follow typed relationships outward and list the affected symbols with a witness path. |
-| `query` | Count an anchor's neighborhood: its spans and its relations by direction, without fetching the neighbors. |
+| `query` | List an anchor's neighborhood: its spans, counts and rows by direction, relation, route and node filter, without fetching source. |
 | `diff` | Show semantic changes between two snapshots. |
 | `search` | Full-text search over source and symbols. |
 | `grep` | Literal/exact-text search over source content with line numbers. |

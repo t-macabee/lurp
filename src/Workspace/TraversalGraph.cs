@@ -707,6 +707,16 @@ internal sealed class TraversalGraph
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)];
 
+    internal bool IsInterfaceMember(string symbolId, CancellationToken token)
+    {
+        if (SymbolId.DocCommentIdOf(symbolId) is not [('M' or 'P' or 'E'), ':', ..])
+            return false;
+
+        return GetDeclaringTypeIds(symbolId, token).Any(owner =>
+            SymbolId.DocCommentIdOf(owner) is ['T', ':', ..] &&
+            SymbolMetadata.GetString(GetMetadata(owner, token), SymbolMetadataKeys.TypeKind) == "Interface");
+    }
+
     internal List<EdgeRecord> GetMayDispatchEdges(string symbolId, CancellationToken token) =>
         ReadEdges(symbolId, ImpactDirection.Downstream, [nameof(EdgeKind.MayDispatchTo)], token);
 

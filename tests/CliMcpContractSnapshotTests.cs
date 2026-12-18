@@ -128,7 +128,7 @@ public sealed class CliMcpContractSnapshotTests
             "navigate:--file=,--line=,--include-generated,--snapshot=,--freshness=,--require-fresh,--quiet",
             "outline:--document=,--include-generated,--limit=,--cursor=,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "pin-snapshot:--snapshot=,--clear,--json,--output=",
-            "query:--symbol=,--file=,--line=,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
+            "query:--symbol=,--file=,--line=,--direction=,--relations=,--dispatch=,--projects=,--exclude-tests,--name-contains=,--limit=,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "retract-annotation:--annotation-id=,--snapshot=",
             "search:--query=,--type=,--kind=,--limit=,--snippet-tokens=,--cursor=,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "serve:--solution=,--enable-write-tools",

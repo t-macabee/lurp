@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Lurp.Mcp;
 using Lurp.Workspace;
 
 namespace Lurp.Handlers;
@@ -32,36 +33,69 @@ internal static class QueryHandler
             HandlerBootstrap.GetArgValue(args, "--symbol="),
             HandlerBootstrap.NormalizeDocumentPath(HandlerBootstrap.GetArgValue(args, "--file=")),
             HandlerBootstrap.GetArgValue(args, "--line="),
+            HandlerBootstrap.GetArgValue(args, "--direction="),
+            HandlerBootstrap.GetArgValue(args, "--relations="),
+            HandlerBootstrap.GetArgValue(args, "--dispatch="),
+            HandlerBootstrap.GetArgValue(args, "--projects="),
+            args.Contains("--exclude-tests"),
+            HandlerBootstrap.GetArgValue(args, "--name-contains="),
+            HandlerBootstrap.GetArgValue(args, "--limit="),
             args.Contains("--include-generated"));
         if (parseError != null)
             HandlerBootstrap.Fail(parseError.FormatCli());
+        if (request!.Limit > McpLimits.MaxLimit)
+            HandlerBootstrap.Fail($"ERROR: --limit must be <= {McpLimits.MaxLimit}.");
 
-        return (request!, HandlerBootstrap.ParseOutputMode(args));
+        return (request, HandlerBootstrap.ParseOutputMode(args));
     }
 
     private static void Execute(string[] args, QueryRequest request, OutputMode outputMode,
         SqliteIndexStore store, string snapshotId, IOutputSink output)
     {
-        var (binding, bindError) = request.Bind(store, snapshotId);
+        var snapshot = store.LoadSnapshotMetadata(snapshotId);
+        var (binding, bindError) = request.Bind(store, snapshotId, snapshot);
         if (bindError != null)
             HandlerBootstrap.Fail(bindError.FormatCli());
 
-        var snapshot = store.LoadSnapshotMetadata(snapshotId);
-        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, store, snapshot);
+        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, store, snapshot,
+            new HashSet<string>(request.Relations, StringComparer.Ordinal),
+            request.IncludeDirect, request.IncludePolymorphic);
         var anchor = engine.DescribeAnchor(binding!.ResolvedSymbolId, CancellationToken.None);
-        var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
-        var counts = engine.ComputeCounts(binding.ResolvedSymbolId, facets.Scan.stop_reason == null, CancellationToken.None);
-        var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot);
 
-        var response = new QueryResponse(snapshotId, FreshnessJson.Cheap(freshness), null, anchor, facets.Facets,
-            counts.Unresolved, counts.Unmodeled, facets.Scan);
+        QueryResponse response;
+        if (request.Direction == null)
+        {
+            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, CancellationToken.None);
+            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, facets.Scan.stop_reason == null,
+                CancellationToken.None);
+            response = new QueryResponse(snapshotId, FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot)),
+                null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
+                null, null, null, null);
+        }
+        else
+        {
+            var directions = request.Direction switch
+            {
+                QueryDirections.Both => new[] { ImpactDirection.Upstream, ImpactDirection.Downstream },
+                QueryDirections.Outgoing => new[] { ImpactDirection.Downstream },
+                _ => new[] { ImpactDirection.Upstream }
+            };
+            var selection = engine.Select(binding.ResolvedSymbolId, directions,
+                new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
+                request.Limit, CancellationToken.None);
+            var counts = engine.ComputeCounts(binding.ResolvedSymbolId, selection.Scan.stop_reason == null,
+                CancellationToken.None);
+            var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
+            response = new QueryResponse(snapshotId, freshness, null, anchor, null, counts.Unresolved, counts.Unmodeled,
+                selection.Scan, selection.Counts, selection.Rows, null, selection.PageEnd);
+        }
 
         CliOutputWriter.Write(outputMode, output,
             () => WriteSummary(response, output),
             () => response,
             () => BuildJsonlMeta(response),
             CliOutputWriter.JsonlItemTypes["query"],
-            Array.Empty<object>());
+            response.rows ?? Array.Empty<QueryRow>());
     }
 
     private static void WriteSummary(QueryResponse response, IOutputSink output)
@@ -71,15 +105,30 @@ internal static class QueryHandler
         output.WriteLine($"  {anchor.kind} in {anchor.project}, {anchor.line_count} line(s) in {anchor.spans.Count} span(s)");
         foreach (var span in anchor.spans)
             output.WriteLine($"  {span.document}:{span.start_line}-{span.end_line}");
-        foreach (var facet in response.facets)
-            output.WriteLine($"  {facet.direction} {facet.relation}: {facet.symbols} symbol(s), {facet.relationships} relationship(s), {facet.sites} site(s){(facet.exact ? "" : " (lower bound)")}");
+        if (response.facets != null)
+        {
+            foreach (var facet in response.facets)
+                output.WriteLine($"  {facet.direction} {facet.relation}: {facet.symbols} symbol(s), {facet.relationships} relationship(s), {facet.sites} site(s){(facet.exact ? "" : " (lower bound)")}");
+        }
+        if (response.counts is { } counts)
+        {
+            output.WriteLine($"  matched: {counts.symbols.matched} symbol(s), {counts.relationships.matched} relationship(s), {counts.sites.matched} site(s); excluded: {counts.symbols.excluded} symbol(s), {counts.relationships.excluded} relationship(s), {counts.sites.excluded} site(s); shown: {counts.relationships.shown} row(s), remaining: {counts.relationships.remaining}");
+            foreach (var row in response.rows ?? [])
+                output.WriteLine($"  {row.direction} {row.relation} {row.dispatch_route} {row.symbol.fqn ?? row.symbol.symbol_id} [{row.provenance}] sites={row.site_count}");
+        }
         output.WriteLine($"  unresolved: {response.unresolved.relationships} relationship(s), {response.unresolved.sites} site(s), {response.unresolved.unlocated} unlocated{(response.unresolved.exact ? "" : " (lower bound)")}");
         foreach (var entry in response.unmodeled)
             output.WriteLine($"  unmodeled {entry.source} {entry.scope}: {entry.sites} site(s){(entry.exact ? "" : " (lower bound)")}");
         if (response.scan.stop_reason != null)
             output.WriteLine($"  scan stopped: {response.scan.stop_reason}, {response.scan.pending_edges} edge(s) pending");
+        if (response.page_end != null)
+            output.WriteLine($"  page ended at {response.page_end}");
     }
 
-    private static JsonObject BuildJsonlMeta(QueryResponse response) =>
-        JsonSerializer.SerializeToNode(response, HandlerBootstrap.CompactJson)!.AsObject();
+    private static JsonObject BuildJsonlMeta(QueryResponse response)
+    {
+        var meta = JsonSerializer.SerializeToNode(response, HandlerBootstrap.CompactJson)!.AsObject();
+        meta.Remove("rows");
+        return meta;
+    }
 }

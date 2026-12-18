@@ -97,11 +97,14 @@ public static class Program
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],
             Sync(ImpactHandler.Run)),
-        new("query", "Count an anchor's neighborhood: its spans and its relations by direction, without fetching the neighbors.",
+        new("query", "List an anchor's neighborhood: its spans, counts and rows by direction, relation, route and node filter, without fetching source.",
             [
                 FlagCatalog.Symbol with { Requirement = FlagRequirement.Conditional },
                 FlagCatalog.File with { Description = "Source file path (use with `--line`).", Requirement = FlagRequirement.Conditional },
                 FlagCatalog.Line with { Description = "Line number in the source file.", Requirement = FlagRequirement.Conditional },
+                QueryRequest.DirectionFlag, FlagCatalog.Relations, FlagCatalog.Dispatch, FlagCatalog.Projects, FlagCatalog.ExcludeTests,
+                FlagCatalog.NameContains,
+                FlagCatalog.Limit with { Description = $"Most rows per page (default: {QueryRequest.DefaultLimit}, max: {McpLimits.MaxLimit})." },
                 FlagCatalog.IncludeGenerated,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
