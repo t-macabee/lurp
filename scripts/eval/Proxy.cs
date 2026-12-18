@@ -1,0 +1,222 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Lurp.Eval;
+
+internal static class EvalProxy
+{
+    internal static async Task<int> RunAsync(string[] args)
+    {
+        string? logPath = null;
+        EvalArm? arm = null;
+        var commandStart = -1;
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--log" && i + 1 < args.Length)
+                logPath = args[++i];
+            else if (args[i] == "--arm" && i + 1 < args.Length)
+                arm = EvalArms.Parse(args[++i]);
+            else if (args[i] == "--")
+            {
+                commandStart = i + 1;
+                break;
+            }
+        }
+        if (logPath is null || arm is null || commandStart < 0 || commandStart >= args.Length)
+            throw new EvalException("usage: eval proxy --log <file> --arm <A|B|C> -- <command...>");
+
+        var command = args[commandStart];
+        var commandArgs = args[(commandStart + 1)..];
+        var selectedArm = arm.Value;
+        var allowed = EvalArms.ToolNames(selectedArm).ToHashSet(StringComparer.Ordinal);
+
+        var directory = Path.GetDirectoryName(logPath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        await using var log = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
+        var logLock = new object();
+        var stopwatch = Stopwatch.StartNew();
+
+        double Timestamp() => stopwatch.Elapsed.TotalMilliseconds;
+
+        void WriteLog(string direction, string rawLine, double timestamp, bool hasResult = false, int? contentTextBytes = null, int? structuredBytes = null, string? text = null)
+        {
+            var entry = new Dictionary<string, object?>
+            {
+                ["direction"] = direction,
+                ["timestamp_ms"] = Math.Round(timestamp, 3),
+                ["raw_bytes"] = EvalJson.Utf8Bytes(rawLine)
+            };
+            if (hasResult)
+            {
+                entry["content_text_bytes"] = contentTextBytes ?? 0;
+                entry["structured_content_bytes"] = structuredBytes ?? 0;
+            }
+            if (text is not null)
+            {
+                entry["text"] = text;
+                entry.Remove("raw_bytes");
+                entry["raw_bytes"] = EvalJson.Utf8Bytes(text);
+            }
+            else
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(rawLine);
+                    entry["message"] = doc.RootElement.Clone();
+                }
+                catch (JsonException)
+                {
+                    entry["message"] = rawLine;
+                }
+            }
+            var line = EvalSecrets.Redact(JsonSerializer.Serialize(entry, EvalJson.Compact));
+            lock (logLock)
+                log.WriteLine(line);
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = command,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in commandArgs)
+            psi.ArgumentList.Add(arg);
+        using var child = Process.Start(psi) ?? throw new EvalException($"failed to start {command}");
+
+        var pending = new ConcurrentDictionary<long, string>();
+        var childStdout = Task.Run(async () =>
+        {
+            while (await child.StandardOutput.ReadLineAsync() is { } line)
+            {
+                var timestamp = Timestamp();
+                var outgoing = line;
+                var hasResult = false;
+                var contentTextBytes = -1;
+                var structuredBytes = -1;
+                var method = (string?)null;
+                long? requestId = null;
+                try
+                {
+                    var node = JsonNode.Parse(line);
+                    if (node is JsonObject obj)
+                    {
+                        if (obj["id"] is JsonValue idValue && idValue.TryGetValue<long>(out var id))
+                        {
+                            requestId = id;
+                            pending.TryRemove(id, out method);
+                        }
+                        if (method == "tools/list" && obj["result"] is JsonObject result && result["tools"] is JsonArray tools)
+                        {
+                            var filtered = new JsonArray();
+                            foreach (var tool in tools)
+                            {
+                                var name = tool?["name"]?.GetValue<string>();
+                                if (name is not null && allowed.Contains(name))
+                                    filtered.Add(tool!.DeepClone());
+                            }
+                            result["tools"] = filtered;
+                            outgoing = obj.ToJsonString(EvalJson.Compact);
+                        }
+                        if (method == "tools/call" && obj["result"] is JsonObject callResult)
+                        {
+                            hasResult = true;
+                            contentTextBytes = 0;
+                            if (callResult["content"] is JsonArray content)
+                            {
+                                foreach (var item in content)
+                                {
+                                    var text = item?["text"]?.GetValue<string>();
+                                    if (text is not null)
+                                        contentTextBytes += (int)EvalJson.Utf8Bytes(text);
+                                }
+                            }
+                            structuredBytes = callResult["structuredContent"] is { } structured
+                                ? (int)EvalJson.Utf8Bytes(structured.ToJsonString(EvalJson.Compact))
+                                : 0;
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+
+                if (hasResult)
+                    WriteLog("server", outgoing, timestamp, true, contentTextBytes, structuredBytes);
+                else
+                    WriteLog("server", outgoing, timestamp);
+                await Console.Out.WriteLineAsync(outgoing);
+                await Console.Out.FlushAsync();
+            }
+        });
+
+        var childStderr = Task.Run(async () =>
+        {
+            while (await child.StandardError.ReadLineAsync() is { } line)
+                WriteLog("stderr", line, Timestamp(), text: line);
+        });
+
+        var stdinTask = Task.Run(async () =>
+        {
+            while (await Console.In.ReadLineAsync() is { } line)
+            {
+                var timestamp = Timestamp();
+                WriteLog("client", line, timestamp);
+                long? requestId = null;
+                string? method = null;
+                string? toolName = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("id", out var idElement) && idElement.TryGetInt64(out var id))
+                        requestId = id;
+                    if (root.TryGetProperty("method", out var methodElement))
+                        method = methodElement.GetString();
+                    if (method == "tools/call" &&
+                        root.TryGetProperty("params", out var parameters) &&
+                        parameters.TryGetProperty("name", out var nameElement))
+                        toolName = nameElement.GetString();
+                }
+                catch (JsonException)
+                {
+                }
+
+                if (method == "tools/call" && toolName is not null && !allowed.Contains(toolName))
+                {
+                    var response = JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        id = requestId,
+                        error = new
+                        {
+                            code = -32601,
+                            message = $"Tool '{toolName}' is not available in arm {EvalArms.Name(selectedArm)}."
+                        }
+                    }, EvalJson.Compact);
+                    WriteLog("server", response, Timestamp());
+                    await Console.Out.WriteLineAsync(response);
+                    await Console.Out.FlushAsync();
+                    continue;
+                }
+
+                if (requestId.HasValue && method is not null)
+                    pending[requestId.Value] = method;
+                await child.StandardInput.WriteLineAsync(line);
+                await child.StandardInput.FlushAsync();
+            }
+            child.StandardInput.Close();
+        });
+
+        await Task.WhenAll(stdinTask, childStdout, childStderr);
+        await child.WaitForExitAsync();
+        return child.ExitCode;
+    }
+}

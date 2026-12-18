@@ -1,0 +1,1 @@
+{"direction": "server", "timestamp_ms": 1, "raw_bytes": 25, "content_text_bytes": 25, "structured_content_bytes": 0, "message": {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "M:Fixture.Anchor.A Foo.cs"}], "structuredContent": {}}}}

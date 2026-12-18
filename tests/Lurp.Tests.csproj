@@ -54,6 +54,8 @@
     <ProjectReference Include="..\scripts\perf\harness\harness.csproj" />
     <!-- The generator tests run gen.dll as a process. -->
     <ProjectReference Include="..\scripts\perf\gen\gen.csproj" />
+    <!-- The evaluation harness tests run eval.dll and its internal helpers. -->
+    <ProjectReference Include="..\scripts\eval\eval.csproj" />
   </ItemGroup>
 
   <!-- Fixtures are indexed, not compiled into the test assembly. -->

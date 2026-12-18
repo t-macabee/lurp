@@ -1,0 +1,38 @@
+{
+  "pin": "4ba9901a527b12978d3d86996026ce16fe2475e1",
+  "tasks": [
+    {
+      "id": "T-SCORE",
+      "kind": "no_match",
+      "prompt": "Find code related to A.",
+      "anchor_ids": ["M:Fixture.Anchor.A|Fixture, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"],
+      "anchor_sql": "SELECT 1",
+      "anchor_sql_result": [{"present": true}],
+      "truth": ["A"],
+      "evidence": [
+        {"symbol_id": "M:Fixture.Anchor.A", "path": "Fixture/Anchor.cs", "line": 1}
+      ],
+      "unknown": ["U"],
+      "absent": ["Z"],
+      "setup": {"kind": "none", "edits": []},
+      "named_tests": [],
+      "solution": "",
+      "test_project": "",
+      "hub": false
+    }
+  ],
+  "probes": [
+    {
+      "id": "large-group-table",
+      "kind": "large_group_table",
+      "anchor_ids": ["M:Fixture.Anchor.A|Fixture, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"],
+      "evidence": [{"path": "Fixture/Anchor.cs", "line": 1}]
+    },
+    {
+      "id": "budget-too-small",
+      "kind": "budget_too_small",
+      "anchor_ids": ["M:Fixture.Anchor.A|Fixture, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"],
+      "evidence": [{"path": "Fixture/Anchor.cs", "line": 1}]
+    }
+  ]
+}

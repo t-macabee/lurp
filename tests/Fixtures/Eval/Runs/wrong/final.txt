@@ -1,0 +1,3 @@
+```
+{"answer": ["B"], "evidence": [{"symbol_id": "M:Fixture.Anchor.A", "path": "Fixture/Anchor.cs", "line": 1}], "unknowns": ["U"], "absent": ["Z"]}
+```

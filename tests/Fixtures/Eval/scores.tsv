@@ -1,0 +1,6 @@
+run	no_answer	correct	recall	precision	exact	missed	unsupported	unknown_ok	absent_ok	swapped_unknown	swapped_absent
+correct	false	1	1	1	true	0	0	true	true	0	0
+wrong	false	0	0	0	false	1	0	true	true	0	0
+missing-block	true	0	0	0	false	0	0	false	false	0	0
+unsupported-claim	false	1	1	1	true	0	1	true	true	0	0
+swapped-unknown	false	1	1	1	true	0	0	false	false	1	1

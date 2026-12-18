@@ -1,0 +1,4 @@
+{
+  "claude": { "turns": 1, "input": 2, "cache_creation": 595, "cache_read": 1701, "output": 4 },
+  "pi": { "turns": 1, "input": 867, "cache_creation": 0, "cache_read": 0, "output": 23 }
+}

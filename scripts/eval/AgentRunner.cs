@@ -1,0 +1,435 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace Lurp.Eval;
+
+internal sealed class EvalRunRequest
+{
+    internal string TasksPath { get; init; } = "";
+    internal string TaskId { get; init; } = "";
+    internal EvalArm Arm { get; init; }
+    internal string Agent { get; init; } = "claude";
+    internal string Model { get; init; } = "";
+    internal int Repeat { get; init; } = 1;
+    internal string LurpPath { get; init; } = "";
+    internal string InputPath { get; init; } = "";
+    internal string IndexPath { get; init; } = "";
+    internal string OutPath { get; init; } = "";
+}
+
+internal sealed class EvalAgentLaunch
+{
+    internal string FileName { get; init; } = "";
+    internal List<string> Arguments { get; init; } = [];
+    internal Dictionary<string, string> Environment { get; init; } = new(StringComparer.Ordinal);
+    internal string WorkingDirectory { get; init; } = "";
+}
+
+internal static class EvalAgentRunner
+{
+    internal const int MaxTurns = 40;
+    internal const long MaxInputTokens = 2_000_000;
+    internal const string SystemPrompt =
+        "You answer questions about the C# repository in the current directory. Use only the tools provided. " +
+        "Investigate the code and return a final fenced JSON block with exactly these keys: " +
+        "answer (array of strings), evidence (array of objects with symbol_id, or path and line), " +
+        "unknowns (array of strings), and absent (array of strings). The final block must be the last fenced JSON block in your response.";
+
+    internal static async Task<int> RunCommandAsync(string[] args)
+    {
+        string? tasks = null, taskId = null, arm = null, agent = null, model = null, lurp = null, input = null, index = null, output = null;
+        var repeat = 1;
+        for (var i = 0; i < args.Length; i++)
+        {
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+            switch (args[i])
+            {
+                case "--tasks" when value is not null: tasks = value; i++; break;
+                case "--task" when value is not null: taskId = value; i++; break;
+                case "--arm" when value is not null: arm = value; i++; break;
+                case "--agent" when value is not null: agent = value; i++; break;
+                case "--model" when value is not null: model = value; i++; break;
+                case "--repeat" when value is not null: repeat = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture); i++; break;
+                case "--lurp" when value is not null: lurp = value; i++; break;
+                case "--input" when value is not null: input = value; i++; break;
+                case "--index" when value is not null: index = value; i++; break;
+                case "--out" when value is not null: output = value; i++; break;
+            }
+        }
+        if (tasks is null || taskId is null || arm is null || agent is null || model is null ||
+            lurp is null || input is null || index is null || output is null)
+            throw new EvalException("usage: eval run --tasks <file> --task <id> --arm <A|B|C> --agent <claude|pi> --model <id> --repeat <n> --lurp <dll> --input <tree> --index <dir> --out <dir>");
+        if (agent is not ("claude" or "pi"))
+            throw new EvalException($"unknown agent: {agent}");
+        var request = new EvalRunRequest
+        {
+            TasksPath = tasks,
+            TaskId = taskId,
+            Arm = EvalArms.Parse(arm),
+            Agent = agent,
+            Model = model,
+            Repeat = repeat,
+            LurpPath = Path.GetFullPath(lurp),
+            InputPath = Path.GetFullPath(input),
+            IndexPath = Path.GetFullPath(index),
+            OutPath = Path.GetFullPath(output)
+        };
+        var metadata = await RunAsync(request);
+        return metadata.StopReason is "agent_error" or "proxy_error" or "usage_limit" or "isolation_error" ? 1 : 0;
+    }
+
+    internal static async Task<EvalRunMetadata> RunAsync(EvalRunRequest request, EvalAgentLaunch? launchOverride = null)
+    {
+        var taskFile = EvalTaskFile.Load(request.TasksPath);
+        var task = taskFile.Task(request.TaskId);
+        var runName = $"{Sanitize(task.Id)}-{EvalArms.Name(request.Arm)}-{request.Agent}-{Sanitize(request.Model)}-r{request.Repeat}";
+        var runDirectory = Path.Combine(request.OutPath, runName);
+        Directory.CreateDirectory(runDirectory);
+
+        var metadata = new EvalRunMetadata
+        {
+            TaskId = task.Id,
+            Arm = EvalArms.Name(request.Arm),
+            Agent = request.Agent,
+            Model = request.Model,
+            Repeat = request.Repeat,
+            RunDirectory = runDirectory,
+            StartedUtc = DateTime.UtcNow.ToString("O")
+        };
+
+        var treeDirectory = Path.Combine(runDirectory, "tree");
+        var indexDirectory = Path.Combine(runDirectory, "index");
+        var credentials = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (launchOverride is null)
+        {
+            credentials = EvalSecrets.AgentCredentials(request.Agent, request.Model);
+            CopyDirectory(request.InputPath, treeDirectory);
+            CopyDirectory(request.IndexPath, indexDirectory);
+            ApplySetup(treeDirectory, task.Setup, task);
+        }
+        else
+        {
+            Directory.CreateDirectory(treeDirectory);
+            Directory.CreateDirectory(indexDirectory);
+        }
+
+        var solutionPath = FindSolution(treeDirectory, task);
+        var workingDirectory = solutionPath is not null
+            ? Path.GetDirectoryName(solutionPath) ?? treeDirectory
+            : treeDirectory;
+        if (launchOverride is not null && !string.IsNullOrEmpty(launchOverride.WorkingDirectory))
+            workingDirectory = launchOverride.WorkingDirectory;
+
+        var proxyLog = Path.Combine(runDirectory, "proxy.jsonl");
+        var mcpConfig = Path.Combine(runDirectory, "mcp-config.json");
+        var launch = launchOverride ?? BuildLaunch(request, task, runDirectory, indexDirectory, solutionPath, workingDirectory, proxyLog, mcpConfig, credentials);
+
+        var eventsPath = Path.Combine(runDirectory, "events.jsonl");
+        var finalPath = Path.Combine(runDirectory, "final.txt");
+        var stderrPath = Path.Combine(runDirectory, "stderr.txt");
+        var psi = new ProcessStartInfo
+        {
+            FileName = launch.FileName,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in launch.Arguments)
+            psi.ArgumentList.Add(arg);
+        foreach (var pair in launch.Environment)
+            psi.Environment[pair.Key] = pair.Value;
+
+        using var process = Process.Start(psi) ?? throw new EvalException($"failed to start {launch.FileName}");
+        process.StandardInput.Close();
+
+        var turns = 0;
+        var usage = new EvalTokenUsage(0, 0, 0, 0);
+        var toolCalls = 0;
+        string? finalMessage = null;
+        var stopReason = "";
+        var error = (string?)null;
+        var initSeen = false;
+        var eventLock = new object();
+
+        var stderrTask = Task.Run(async () =>
+        {
+            while (await process.StandardError.ReadLineAsync() is { } line)
+            {
+                lock (eventLock)
+                    EvalSecrets.AppendLine(stderrPath, line);
+                if (error is null)
+                    error = line;
+            }
+        });
+
+        var stdoutTask = Task.Run(async () =>
+        {
+            while (await process.StandardOutput.ReadLineAsync() is { } line)
+            {
+                var redacted = EvalSecrets.Redact(line);
+                lock (eventLock)
+                    File.AppendAllText(eventsPath, redacted + "\n", new UTF8Encoding(false));
+                if (request.Agent == "claude" && EvalEventParser.ReadClaudeInit(line) is { } init)
+                {
+                    initSeen = true;
+                    var problem = IsolationProblem(request.Arm, init.Tools, init.Servers);
+                    if (problem is not null)
+                    {
+                        stopReason = "isolation_error";
+                        error = problem;
+                        Kill(process);
+                        break;
+                    }
+                }
+                if (EvalEventParser.IsUsageLimit(request.Agent, line))
+                    stopReason = "usage_limit";
+                var single = EvalEventParser.ParseAgent(request.Agent, [line]);
+                turns += single.Turns;
+                usage = EvalTokenUsage.Add(usage, single.Usage);
+                toolCalls += single.ToolCalls.Count;
+                if (single.FinalMessage is not null)
+                    finalMessage = single.FinalMessage;
+                if (turns > MaxTurns)
+                {
+                    stopReason = "budget_turns";
+                    Kill(process);
+                    break;
+                }
+                if (usage.InputTotal >= MaxInputTokens)
+                {
+                    stopReason = "budget_tokens";
+                    Kill(process);
+                    break;
+                }
+            }
+        });
+
+        await Task.WhenAll(stdoutTask, stderrTask);
+        try
+        {
+            await process.WaitForExitAsync();
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        if (stopReason.Length == 0 && launchOverride is null && request.Agent == "claude" && !initSeen)
+        {
+            stopReason = "isolation_error";
+            error = "claude emitted no init event";
+        }
+        if (stopReason.Length == 0)
+        {
+            if (process.ExitCode != 0)
+            {
+                stopReason = "agent_error";
+                if (error is null)
+                    error = $"agent exited {process.ExitCode}";
+            }
+            else
+            {
+                stopReason = "completed";
+            }
+        }
+
+        if (!File.Exists(finalPath))
+            EvalSecrets.WriteAllText(finalPath, finalMessage ?? "");
+        EvalSecrets.WriteAllText(Path.Combine(runDirectory, "task.json"),
+            JsonSerializer.Serialize(task, EvalJson.Indented));
+
+        metadata.FinishedUtc = DateTime.UtcNow.ToString("O");
+        metadata.ExitCode = process.ExitCode;
+        metadata.StopReason = stopReason;
+        metadata.Turns = turns;
+        metadata.InputTokens = usage.Input;
+        metadata.CacheCreationInputTokens = usage.CacheCreation;
+        metadata.CacheReadInputTokens = usage.CacheRead;
+        metadata.OutputTokens = usage.Output;
+        metadata.ToolCalls = toolCalls;
+        metadata.Error = error is null ? null : EvalSecrets.Redact(error);
+        metadata.Write(runDirectory);
+        return metadata;
+    }
+
+    internal static string? IsolationProblem(EvalArm arm, IReadOnlyList<string> tools, IReadOnlyList<string> servers)
+    {
+        var allowed = new HashSet<string>(["Read", "Edit"], StringComparer.Ordinal);
+        foreach (var name in EvalArms.ToolNames(arm))
+            allowed.Add("mcp__lurp__" + name);
+        var extraTools = tools.Where(t => !allowed.Contains(t)).ToList();
+        var extraServers = servers.Where(static s => s != "lurp").ToList();
+        if (extraTools.Count == 0 && extraServers.Count == 0)
+            return null;
+        return $"unexpected tools: [{string.Join(", ", extraTools)}]; unexpected MCP servers: [{string.Join(", ", extraServers)}]";
+    }
+
+    private static void Kill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private static EvalAgentLaunch BuildLaunch(EvalRunRequest request, EvalTask task, string runDirectory,
+        string indexDirectory, string? solutionPath, string workingDirectory, string proxyLog, string mcpConfigPath,
+        Dictionary<string, string> credentials)
+    {
+        var evalAssembly = typeof(EvalAgentRunner).Assembly.Location;
+        var proxyArgs = new List<string>
+        {
+            evalAssembly, "proxy", "--log", proxyLog, "--arm", EvalArms.Name(request.Arm), "--",
+            "dotnet", request.LurpPath, "--mode=serve", $"--output-dir={indexDirectory}"
+        };
+        if (solutionPath is not null)
+            proxyArgs.Add($"--solution={solutionPath}");
+        WriteMcpConfig(mcpConfigPath, "dotnet", proxyArgs);
+
+        var environment = new Dictionary<string, string>(credentials, StringComparer.Ordinal);
+        if (request.Agent == "claude")
+        {
+            environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
+            return new EvalAgentLaunch
+            {
+                FileName = "claude",
+                WorkingDirectory = workingDirectory,
+                Environment = environment,
+                Arguments =
+                [
+                    "-p", "--model", request.Model, "--setting-sources", "", "--disable-slash-commands",
+                    "--strict-mcp-config", "--mcp-config", mcpConfigPath, "--tools", "Read,Edit", "--allowedTools", "Read Edit mcp__lurp__*", "--system-prompt", SystemPrompt,
+                    "--no-session-persistence", "--output-format", "stream-json", "--verbose", task.Prompt
+                ]
+            };
+        }
+
+        var agentDirectory = Path.Combine(runDirectory, "agent");
+        Directory.CreateDirectory(agentDirectory);
+        WriteMcpConfig(Path.Combine(agentDirectory, "mcp.json"), "dotnet", proxyArgs);
+        environment["PI_CODING_AGENT_DIR"] = agentDirectory;
+        environment["HOME"] = Path.Combine(runDirectory, "home");
+        Directory.CreateDirectory(environment["HOME"]);
+        return new EvalAgentLaunch
+        {
+            FileName = "pi",
+            WorkingDirectory = workingDirectory,
+            Environment = environment,
+            Arguments =
+            [
+                "-p", "--mode", "json", "--model", request.Model, "--thinking", "medium", "--no-session",
+                "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
+                "--tools", "read,edit", "--system-prompt", SystemPrompt, task.Prompt
+            ]
+        };
+    }
+
+    private static void WriteMcpConfig(string path, string command, List<string> args)
+    {
+        var config = new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                ["lurp"] = new
+                {
+                    command,
+                    args
+                }
+            }
+        };
+        EvalSecrets.WriteAllText(path, JsonSerializer.Serialize(config, EvalJson.Indented));
+    }
+
+    private static string? FindSolution(string treeDirectory, EvalTask task)
+    {
+        if (!string.IsNullOrEmpty(task.Solution))
+        {
+            foreach (var candidate in new[]
+                     {
+                         Path.Combine(treeDirectory, "eNote", task.Solution),
+                         Path.Combine(treeDirectory, task.Solution)
+                     })
+                if (File.Exists(candidate))
+                    return candidate;
+        }
+        var root = Directory.Exists(Path.Combine(treeDirectory, "eNote"))
+            ? Path.Combine(treeDirectory, "eNote")
+            : treeDirectory;
+        if (!Directory.Exists(root))
+            return null;
+        return Directory.EnumerateFiles(root, "*.sln*", SearchOption.TopDirectoryOnly).FirstOrDefault();
+    }
+
+    private static void ApplySetup(string treeDirectory, EvalSetup setup, EvalTask task)
+    {
+        if (setup.Kind is "none" or "")
+            return;
+        var root = treeDirectory;
+        if (Directory.Exists(Path.Combine(treeDirectory, "eNote")))
+            root = Path.Combine(treeDirectory, "eNote");
+        foreach (var edit in setup.Edits)
+        {
+            var path = Path.Combine(root, edit.Path);
+            var parent = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+            if (edit.Content is not null)
+            {
+                File.WriteAllText(path, edit.Content);
+            }
+            else if (edit.Append is not null)
+            {
+                File.AppendAllText(path, edit.Append);
+            }
+            else if (edit.Find is not null && edit.Replace is not null)
+            {
+                var text = File.ReadAllText(path);
+                if (!text.Contains(edit.Find, StringComparison.Ordinal))
+                    throw new EvalException($"setup find text not found in {edit.Path}");
+                File.WriteAllText(path, text.Replace(edit.Find, edit.Replace, StringComparison.Ordinal));
+            }
+        }
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        if (!Directory.Exists(source))
+            throw new EvalException($"input directory not found: {source}");
+        Directory.CreateDirectory(destination);
+        var sourceFull = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            if (directory.Contains("/.git/", StringComparison.Ordinal) || directory.EndsWith("/.git", StringComparison.Ordinal))
+                continue;
+            var relative = Path.GetRelativePath(source, directory);
+            Directory.CreateDirectory(Path.Combine(destination, relative));
+        }
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            if (file.Contains("/.git/", StringComparison.Ordinal))
+                continue;
+            var relative = Path.GetRelativePath(source, file);
+            var target = Path.Combine(destination, relative);
+            var parent = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+            File.Copy(file, target, overwrite: true);
+        }
+        _ = sourceFull;
+    }
+
+    private static string Sanitize(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        foreach (var ch in value)
+            builder.Append(char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' ? ch : '_');
+        return builder.ToString();
+    }
+}
