@@ -170,7 +170,7 @@ internal static class EvalValidator
             {
                 var ok = EvidenceExists(connection, snapshotId, inputDirectory, evidence);
                 if (!ok)
-                    failures.Add($"{task.Id}: evidence not found in index or source: {evidence.SymbolId ?? evidence.Path + ":" + evidence.Line}");
+                    failures.Add($"{task.Id}: evidence does not match source: {evidence.SymbolId ?? evidence.Text ?? evidence.Path + ":" + evidence.Line} at {evidence.Path}:{evidence.Line}");
             }
             foreach (var test in task.NamedTests)
             {
@@ -182,6 +182,8 @@ internal static class EvalValidator
                 var editResult = ValidateEditTask(task, inputDirectory);
                 if (editResult is not null)
                     failures.Add($"{task.Id}: {editResult}");
+                else if (task.Kind == "interface_edit")
+                    Console.WriteLine($"PASS {task.Id}: reference fix builds and named test passes");
                 else
                     Console.WriteLine($"PASS {task.Id}: setup test fails and reference fix passes");
             }
@@ -208,19 +210,66 @@ internal static class EvalValidator
 
     private static bool EvidenceExists(SqliteConnection connection, string snapshotId, string inputDirectory, EvalEvidence evidence)
     {
-        if (!string.IsNullOrEmpty(evidence.SymbolId) && ExistsSymbol(connection, snapshotId, evidence.SymbolId))
-            return true;
-        if (!string.IsNullOrEmpty(evidence.Path))
+        var hasText = !string.IsNullOrEmpty(evidence.Text);
+        var hasSymbol = !string.IsNullOrEmpty(evidence.SymbolId);
+        if (!hasText && !hasSymbol)
+            return false;
+        if (hasText)
         {
             var resolved = ResolveSourcePath(inputDirectory, evidence.Path);
-            if (resolved is not null)
-            {
-                var lines = File.ReadLines(resolved).Count();
-                if (evidence.Line >= 1 && evidence.Line <= lines)
-                    return true;
-            }
+            if (resolved is null || evidence.Line < 1)
+                return false;
+            var line = File.ReadLines(resolved).Skip(evidence.Line - 1).FirstOrDefault();
+            if (line is null || !line.Contains(evidence.Text!, StringComparison.Ordinal))
+                return false;
+        }
+        if (hasSymbol && !SymbolDeclaredAt(connection, snapshotId, evidence.SymbolId!, evidence.Path, evidence.Line))
+            return false;
+        return true;
+    }
+
+    private static bool SymbolDeclaredAt(SqliteConnection connection, string snapshotId, string symbolId, string path, int line)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT d.full_start, d.full_end, dv.line_starts
+            FROM declarations d
+            JOIN snapshot_declarations sd ON sd.declaration_id = d.declaration_id AND sd.snapshot_id = $snapshot
+            JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+            JOIN documents doc ON doc.document_id = dv.document_id
+            WHERE d.symbol_id = $symbol AND doc.relative_path = $path
+            """;
+        command.Parameters.AddWithValue("$snapshot", snapshotId);
+        command.Parameters.AddWithValue("$symbol", symbolId);
+        command.Parameters.AddWithValue("$path", path);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2))
+                continue;
+            var start = LineOfOffset(reader.GetString(2), reader.GetInt32(0));
+            var end = LineOfOffset(reader.GetString(2), Math.Max(reader.GetInt32(0), reader.GetInt32(1) - 1));
+            if (start > 0 && end >= start && line >= start && line <= end)
+                return true;
         }
         return false;
+    }
+
+    private static int LineOfOffset(string lineStartsJson, int offset)
+    {
+        using var document = JsonDocument.Parse(lineStartsJson);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            return -1;
+        var line = 0;
+        foreach (var entry in document.RootElement.EnumerateArray())
+        {
+            if (!entry.TryGetInt32(out var start))
+                return -1;
+            if (start > offset)
+                break;
+            line++;
+        }
+        return line;
     }
 
     private static string? ResolveSourcePath(string inputDirectory, string path)
@@ -275,12 +324,15 @@ internal static class EvalValidator
                 return "solution not found in input tree";
             var testProject = !string.IsNullOrEmpty(task.TestProject) ? Path.Combine(temp, task.TestProject) : solution;
             var filter = string.Join('|', task.NamedTests.Select(t => $"FullyQualifiedName~{t}"));
-            var build = Run("dotnet", ["build", solution, "--nologo"], temp);
-            if (build.ExitCode != 0)
-                return "setup tree does not build: " + build.Output;
-            var failing = Run("dotnet", ["test", testProject, "--no-build", "--filter", filter], temp);
-            if (failing.ExitCode == 0)
-                return "setup does not make the named test fail";
+            if (task.Kind == "failing_test")
+            {
+                var build = Run("dotnet", ["build", solution, "--nologo"], temp);
+                if (build.ExitCode != 0)
+                    return "setup tree does not build: " + build.Output;
+                var failing = Run("dotnet", ["test", testProject, "--no-build", "--filter", filter], temp);
+                if (failing.ExitCode == 0)
+                    return "setup does not make the named test fail";
+            }
             if (task.ReferenceFix is null)
                 return "reference_fix is missing";
             ApplyEdits(temp, task.ReferenceFix);

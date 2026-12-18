@@ -45,6 +45,62 @@ public sealed class EvalHarnessTests : IntegrationTestBase
     }
 
     [Fact]
+    public void TaskFileSchema()
+    {
+        var root = TestRepoRoot.Find();
+        var evalDll = Path.Combine(root, "scripts", "eval", "bin", "Release", "net10.0", "eval.dll");
+        Assert.True(File.Exists(evalDll), $"missing {evalDll}");
+        var taskFile = Path.Combine(root, "scripts", "eval", "tasks", "enote-4ba9901.json");
+        var result = TestProcess.Run("dotnet", [evalDll, "validate", "--tasks", taskFile, "--schema-only"], TimeSpan.FromMinutes(1));
+        Assert.True(result.ExitCode == 0, $"schema validation failed: {result.Stdout}\n{result.Stderr}");
+        Assert.Contains("PASS schema", result.Stdout);
+    }
+
+    [Fact]
+    public async Task ValidateRejectsEvidenceOutsideDeclaration()
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace ValidateFixture;\npublic static class Anchor\n{\n    public static void Target() { }\n}\n"
+        };
+        var snapshotId = await IndexFullAsync("ValidateFixture", files);
+        var anchorId = ResolveSymbolId(snapshotId, "global::ValidateFixture.Anchor.Target");
+        var root = TestRepoRoot.Find();
+        var evalDll = Path.Combine(root, "scripts", "eval", "bin", "Release", "net10.0", "eval.dll");
+        Assert.True(File.Exists(evalDll), $"missing {evalDll}");
+        var kinds = new[] { "interface_edit", "interface_edit", "failing_test", "failing_test", "oversized_target", "unresolved_registration", "unresolved_registration", "no_match", "stale_snapshot", "large_group_table" };
+        var tasks = kinds.Select((kind, index) => (object)new
+        {
+            id = $"task-{index}",
+            kind,
+            prompt = "p",
+            anchor_ids = new[] { anchorId },
+            anchor_sql = "SELECT 1",
+            anchor_sql_result = new[] { new { present = true } },
+            truth = new List<string> { "A" },
+            evidence = new[] { new { symbol_id = anchorId, path = "src/ValidateFixture/Anchor.cs", line = index == 0 ? 1 : 4 } },
+            unknown = Array.Empty<string>(),
+            absent = Array.Empty<string>(),
+            setup = new { kind = "none", edits = Array.Empty<object>() },
+            named_tests = Array.Empty<string>(),
+            reference_fix = (object?)null,
+            solution = "",
+            test_project = "",
+            hub = false
+        }).ToList();
+        var probes = new object[]
+        {
+            new { id = "large-group-table", kind = "large_group_table", anchor_ids = new[] { anchorId }, evidence = new[] { new { symbol_id = anchorId, path = "src/ValidateFixture/Anchor.cs", line = 4 } } },
+            new { id = "budget-too-small", kind = "budget_too_small", anchor_ids = new[] { anchorId }, evidence = new[] { new { symbol_id = anchorId, path = "src/ValidateFixture/Anchor.cs", line = 4 } } }
+        };
+        var taskFile = Path.Combine(TestDir, "validate-task.json");
+        File.WriteAllText(taskFile, JsonSerializer.Serialize(new { pin = "test", tasks, probes }, EvalJson.Indented));
+        var result = TestProcess.Run("dotnet", [evalDll, "validate", "--tasks", taskFile, "--index", TestDir, "--input", TestDir], TimeSpan.FromMinutes(2));
+        Assert.True(result.ExitCode != 0, "validator accepted bad evidence");
+        Assert.Contains("task-0: evidence does not match source", result.Stderr);
+    }
+
+    [Fact]
     public async Task BudgetStops()
     {
         var taskPath = FixturePath("task.json");

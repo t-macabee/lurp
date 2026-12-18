@@ -1,0 +1,661 @@
+{
+  "pin": "4ba9901a527b12978d3d86996026ce16fe2475e1",
+  "tasks": [
+    {
+      "id": "IE-set",
+      "kind": "interface_edit",
+      "prompt": "In the eNote solution, add an optional bool parameter named trackChanges with default value true to IAppDbContext.Set<TEntity>() so existing callers still compile. Update every implementation so the solution builds with no behavior change. In answer, list the symbol ID of the interface member followed by the symbol IDs of every implementing type.",
+      "anchor_ids": [
+        "M:eNote.Application.Common.Persistence.IAppDbContext.Set``1|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH iface_members AS (\n  SELECT e.target_symbol_id AS member_id, e.source_symbol_id AS interface_id\n  FROM edges e\n  JOIN snapshot_symbols ss ON ss.snapshot_id=e.snapshot_id AND ss.symbol_id=e.source_symbol_id\n  WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.kind='Declares'\n    AND ss.metadata_json LIKE '%\"type_kind\":\"Interface\"%'\n    AND e.target_symbol_id LIKE 'M:%'\n),\ncallers AS (\n  SELECT x.target_symbol_id AS member_id,\n         COUNT(DISTINCT x.source_symbol_id) AS distinct_callers,\n         COUNT(DISTINCT CASE WHEN instr(x.source_symbol_id,'|')>0 THEN substr(substr(x.source_symbol_id,instr(x.source_symbol_id,'|')+1),1,instr(substr(x.source_symbol_id,instr(x.source_symbol_id,'|')+1),',')-1) ELSE '' END) AS caller_projects\n  FROM edges x\n  WHERE x.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND x.kind='Calls'\n    AND x.target_symbol_id IN (SELECT member_id FROM iface_members)\n  GROUP BY x.target_symbol_id\n),\nimpls AS (\n  SELECT im.member_id, COUNT(DISTINCT i.source_symbol_id) AS implementations\n  FROM iface_members im\n  JOIN edges i ON i.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND i.kind='Implements' AND i.target_symbol_id=im.interface_id\n  GROUP BY im.member_id\n)\nSELECT im.member_id AS anchor_id, impls.implementations, callers.distinct_callers, callers.caller_projects,\n       (SELECT COUNT(*) FROM edges x WHERE x.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND x.target_symbol_id=im.member_id AND x.kind NOT IN ('Declares','Contains','TestedBy')) AS incoming_relationships\nFROM iface_members im\nJOIN impls ON impls.member_id=im.member_id\nJOIN callers ON callers.member_id=im.member_id\nWHERE substr(im.member_id,1,instr(im.member_id,'|')-1) NOT IN ('M:eNote.Infrastructure.Data.ENoteContext.SaveChangesAsync(System.Threading.CancellationToken)','M:eNote.Application.Common.Persistence.IAppDbContext.SaveChangesAsync(System.Threading.CancellationToken)','M:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.GetRecommendedInstrumentsAsync(System.Int32,System.Threading.CancellationToken)','M:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.NormalizeCount(System.Int32)','F:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.MaxCount','M:eNote.Application.Common.Persistence.SaveConflictExtensions.SaveChangesMappingConflictAsync(eNote.Application.Common.Persistence.IAppDbContext,System.String,System.Threading.CancellationToken)')\n  AND impls.implementations>=2 AND callers.caller_projects>=2\nORDER BY callers.distinct_callers DESC, im.member_id\nLIMIT 1 OFFSET 0",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Application.Common.Persistence.IAppDbContext.Set``1|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "implementations": 3,
+          "distinct_callers": 93,
+          "caller_projects": 3,
+          "incoming_relationships": 186
+        }
+      ],
+      "truth": [
+        "M:eNote.Application.Common.Persistence.IAppDbContext.Set``1|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Infrastructure.Data.ENoteContext|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Tests.Users.CurrentActorTests.ThrowingDbContext|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Tests.Users.UserProfileServiceTests.ThrowingDbContext|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Common/Persistence/IAppDbContext.cs",
+          "line": 7,
+          "symbol_id": "M:eNote.Application.Common.Persistence.IAppDbContext.Set``1|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Infrastructure/Data/ENoteContext.cs",
+          "line": 14,
+          "symbol_id": "T:eNote.Infrastructure.Data.ENoteContext|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Tests/Users/CurrentActorTests.cs",
+          "line": 47,
+          "symbol_id": "T:eNote.Tests.Users.CurrentActorTests.ThrowingDbContext|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Tests/Users/UserProfileServiceTests.cs",
+          "line": 134,
+          "symbol_id": "T:eNote.Tests.Users.UserProfileServiceTests.ThrowingDbContext|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [
+        "eNote.Tests.Users.CurrentActorTests.GetStudentAsync_ResolvesStudentOnlyOnce"
+      ],
+      "reference_fix": {
+        "kind": "signature_change",
+        "edits": [
+          {
+            "path": "eNote.Application/Common/Persistence/IAppDbContext.cs",
+            "find": "DbSet<TEntity> Set<TEntity>() where TEntity : class;",
+            "replace": "DbSet<TEntity> Set<TEntity>(bool trackChanges = true) where TEntity : class;"
+          },
+          {
+            "path": "eNote.Infrastructure/Data/ENoteContext.cs",
+            "find": "    public async Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)",
+            "replace": "    DbSet<TEntity> IAppDbContext.Set<TEntity>(bool trackChanges) => base.Set<TEntity>();\n\n    public async Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)"
+          },
+          {
+            "path": "eNote.Tests/Users/CurrentActorTests.cs",
+            "find": "public DbSet<TEntity> Set<TEntity>() where TEntity : class => throw new NotSupportedException();",
+            "replace": "public DbSet<TEntity> Set<TEntity>(bool trackChanges = true) where TEntity : class => throw new NotSupportedException();"
+          },
+          {
+            "path": "eNote.Tests/Users/UserProfileServiceTests.cs",
+            "find": "public DbSet<TEntity> Set<TEntity>() where TEntity : class => throw new NotSupportedException();",
+            "replace": "public DbSet<TEntity> Set<TEntity>(bool trackChanges = true) where TEntity : class => throw new NotSupportedException();"
+          }
+        ]
+      },
+      "solution": "eNote.sln",
+      "test_project": "eNote.Tests/eNote.Tests.csproj",
+      "hub": true
+    },
+    {
+      "id": "IE-current-actor",
+      "kind": "interface_edit",
+      "prompt": "In the eNote solution, add an optional bool parameter named required with default value true to ICurrentActor.GetCurrentStoreIdAsync(...) so existing callers still compile. Update every implementation so the solution builds with no behavior change. In answer, list the symbol ID of the interface member followed by the symbol IDs of every implementing type.",
+      "anchor_ids": [
+        "M:eNote.Application.Common.Interfaces.ICurrentActor.GetCurrentStoreIdAsync(System.Threading.CancellationToken)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH iface_members AS (\n  SELECT e.target_symbol_id AS member_id, e.source_symbol_id AS interface_id\n  FROM edges e\n  JOIN snapshot_symbols ss ON ss.snapshot_id=e.snapshot_id AND ss.symbol_id=e.source_symbol_id\n  WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.kind='Declares'\n    AND ss.metadata_json LIKE '%\"type_kind\":\"Interface\"%'\n    AND e.target_symbol_id LIKE 'M:%'\n),\ncallers AS (\n  SELECT x.target_symbol_id AS member_id,\n         COUNT(DISTINCT x.source_symbol_id) AS distinct_callers,\n         COUNT(DISTINCT CASE WHEN instr(x.source_symbol_id,'|')>0 THEN substr(substr(x.source_symbol_id,instr(x.source_symbol_id,'|')+1),1,instr(substr(x.source_symbol_id,instr(x.source_symbol_id,'|')+1),',')-1) ELSE '' END) AS caller_projects\n  FROM edges x\n  WHERE x.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND x.kind='Calls'\n    AND x.target_symbol_id IN (SELECT member_id FROM iface_members)\n  GROUP BY x.target_symbol_id\n),\nimpls AS (\n  SELECT im.member_id, COUNT(DISTINCT i.source_symbol_id) AS implementations\n  FROM iface_members im\n  JOIN edges i ON i.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND i.kind='Implements' AND i.target_symbol_id=im.interface_id\n  GROUP BY im.member_id\n)\nSELECT im.member_id AS anchor_id, impls.implementations, callers.distinct_callers, callers.caller_projects,\n       (SELECT COUNT(*) FROM edges x WHERE x.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND x.target_symbol_id=im.member_id AND x.kind NOT IN ('Declares','Contains','TestedBy')) AS incoming_relationships\nFROM iface_members im\nJOIN impls ON impls.member_id=im.member_id\nJOIN callers ON callers.member_id=im.member_id\nWHERE substr(im.member_id,1,instr(im.member_id,'|')-1) NOT IN ('M:eNote.Infrastructure.Data.ENoteContext.SaveChangesAsync(System.Threading.CancellationToken)','M:eNote.Application.Common.Persistence.IAppDbContext.SaveChangesAsync(System.Threading.CancellationToken)','M:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.GetRecommendedInstrumentsAsync(System.Int32,System.Threading.CancellationToken)','M:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.NormalizeCount(System.Int32)','F:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.MaxCount','M:eNote.Application.Common.Persistence.SaveConflictExtensions.SaveChangesMappingConflictAsync(eNote.Application.Common.Persistence.IAppDbContext,System.String,System.Threading.CancellationToken)')\n  AND impls.implementations>=2 AND callers.caller_projects>=2\nORDER BY callers.distinct_callers DESC, im.member_id\nLIMIT 1 OFFSET 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Application.Common.Interfaces.ICurrentActor.GetCurrentStoreIdAsync(System.Threading.CancellationToken)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "implementations": 5,
+          "distinct_callers": 9,
+          "caller_projects": 3,
+          "incoming_relationships": 18
+        }
+      ],
+      "truth": [
+        "M:eNote.Application.Common.Interfaces.ICurrentActor.GetCurrentStoreIdAsync(System.Threading.CancellationToken)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Application.Features.Identity.Users.Services.CurrentActor|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Infrastructure.Data.ENoteContextFactory.DesignTimeActor|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Tests.Data.DiResolutionTests.StubCurrentActor|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Tests.TestUtils.StubCurrentActor|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "T:eNote.Worker.WorkerActor|eNote.Worker, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Common/Interfaces/ICurrentActor.cs",
+          "line": 9,
+          "symbol_id": "M:eNote.Application.Common.Interfaces.ICurrentActor.GetCurrentStoreIdAsync(System.Threading.CancellationToken)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Application/Features/Identity/Users/Services/CurrentActor.cs",
+          "line": 5,
+          "symbol_id": "T:eNote.Application.Features.Identity.Users.Services.CurrentActor|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Infrastructure/Data/ENoteContextFactory.cs",
+          "line": 30,
+          "symbol_id": "T:eNote.Infrastructure.Data.ENoteContextFactory.DesignTimeActor|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Tests/Data/DiResolutionTests.cs",
+          "line": 48,
+          "symbol_id": "T:eNote.Tests.Data.DiResolutionTests.StubCurrentActor|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Tests/TestUtils/StubCurrentActor.cs",
+          "line": 3,
+          "symbol_id": "T:eNote.Tests.TestUtils.StubCurrentActor|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Worker/WorkerActor.cs",
+          "line": 8,
+          "symbol_id": "T:eNote.Worker.WorkerActor|eNote.Worker, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [
+        "eNote.Tests.Users.CurrentActorTests.GetStudentAsync_ResolvesStudentOnlyOnce"
+      ],
+      "reference_fix": {
+        "kind": "signature_change",
+        "edits": [
+          {
+            "path": "eNote.Application/Common/Interfaces/ICurrentActor.cs",
+            "find": "Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default);",
+            "replace": "Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default, bool required = true);"
+          },
+          {
+            "path": "eNote.Application/Features/Identity/Users/Services/CurrentActor.cs",
+            "find": "public async Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default)",
+            "replace": "public async Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default, bool required = true)"
+          },
+          {
+            "path": "eNote.Infrastructure/Data/ENoteContextFactory.cs",
+            "find": "public Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default) => Task.FromResult(1); // design-time only: single-store seed context",
+            "replace": "public Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default, bool required = true) => Task.FromResult(1); // design-time only: single-store seed context"
+          },
+          {
+            "path": "eNote.Worker/WorkerActor.cs",
+            "find": "public Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default) => Task.FromException<int>(new StoreNotResolvedException());",
+            "replace": "public Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default, bool required = true) => Task.FromException<int>(new StoreNotResolvedException());"
+          },
+          {
+            "path": "eNote.Tests/TestUtils/StubCurrentActor.cs",
+            "find": "public Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default) =>",
+            "replace": "public Task<int> GetCurrentStoreIdAsync(CancellationToken cancellationToken = default, bool required = true) =>"
+          },
+          {
+            "path": "eNote.Tests/Data/DiResolutionTests.cs",
+            "find": "public Task<int> GetCurrentStoreIdAsync(CancellationToken ct = default)",
+            "replace": "public Task<int> GetCurrentStoreIdAsync(CancellationToken ct = default, bool required = true)"
+          }
+        ]
+      },
+      "solution": "eNote.sln",
+      "test_project": "eNote.Tests/eNote.Tests.csproj",
+      "hub": false
+    },
+    {
+      "id": "FT-billing",
+      "kind": "failing_test",
+      "prompt": "The test eNote.Tests.InstrumentRentals.RentalBillingTests.ApplyBilling_ReturnedEarly_UsesProratedDailyFee is failing. Find the production code defect, fix it so the test passes, and report the symbol ID of the public method whose behavior is wrong in answer.",
+      "anchor_ids": [
+        "M:eNote.Application.Features.Rentals.InstrumentRentals.Billing.RentalBilling.ApplyBilling(eNote.Domain.Entities.Rentals.InstrumentRental,eNote.Application.Features.Rentals.InstrumentRentals.InstrumentRentalDto,System.DateTime)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH tested AS (\n  SELECT DISTINCT e.source_symbol_id AS type_id\n  FROM edges e\n  JOIN snapshot_symbols ts ON ts.snapshot_id=e.snapshot_id AND ts.symbol_id=e.target_symbol_id\n  WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.kind='TestedBy' AND ts.bare_fqn LIKE '%ApplyBilling_ReturnedEarly_UsesProratedDailyFee'\n),\nmethods AS (\n  SELECT d.source_symbol_id AS type_id, d.target_symbol_id AS member_id\n  FROM edges d\n  JOIN tested t ON t.type_id=d.source_symbol_id\n  JOIN snapshot_symbols m ON m.snapshot_id=d.snapshot_id AND m.symbol_id=d.target_symbol_id\n  WHERE d.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND d.kind='Declares'\n    AND m.metadata_json LIKE '%\"accessibility\":\"Public\"%'\n    AND m.bare_fqn LIKE '%ApplyBilling'\n)\nSELECT m.member_id AS anchor_id, m.type_id AS tested_type_id\nFROM methods m ORDER BY m.member_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Application.Features.Rentals.InstrumentRentals.Billing.RentalBilling.ApplyBilling(eNote.Domain.Entities.Rentals.InstrumentRental,eNote.Application.Features.Rentals.InstrumentRentals.InstrumentRentalDto,System.DateTime)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "tested_type_id": "T:eNote.Application.Features.Rentals.InstrumentRentals.Billing.RentalBilling|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "truth": [
+        "M:eNote.Application.Features.Rentals.InstrumentRentals.Billing.RentalBilling.ApplyBilling(eNote.Domain.Entities.Rentals.InstrumentRental,eNote.Application.Features.Rentals.InstrumentRentals.InstrumentRentalDto,System.DateTime)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Features/Rentals/InstrumentRentals/Billing/RentalBilling.cs",
+          "line": 5,
+          "text": "private const int DaysPerBillingCycle = 30;"
+        },
+        {
+          "path": "eNote.Application/Features/Rentals/InstrumentRentals/Billing/RentalBilling.cs",
+          "line": 7,
+          "symbol_id": "M:eNote.Application.Features.Rentals.InstrumentRentals.Billing.RentalBilling.ApplyBilling(eNote.Domain.Entities.Rentals.InstrumentRental,eNote.Application.Features.Rentals.InstrumentRentals.InstrumentRentalDto,System.DateTime)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "defect",
+        "edits": [
+          {
+            "path": "eNote.Application/Features/Rentals/InstrumentRentals/Billing/RentalBilling.cs",
+            "find": "private const int DaysPerBillingCycle = 30;",
+            "replace": "private const int DaysPerBillingCycle = 20;"
+          }
+        ]
+      },
+      "named_tests": [
+        "eNote.Tests.InstrumentRentals.RentalBillingTests.ApplyBilling_ReturnedEarly_UsesProratedDailyFee"
+      ],
+      "reference_fix": {
+        "kind": "fix",
+        "edits": [
+          {
+            "path": "eNote.Application/Features/Rentals/InstrumentRentals/Billing/RentalBilling.cs",
+            "find": "private const int DaysPerBillingCycle = 20;",
+            "replace": "private const int DaysPerBillingCycle = 30;"
+          }
+        ]
+      },
+      "solution": "eNote.sln",
+      "test_project": "eNote.Tests/eNote.Tests.csproj",
+      "hub": false
+    },
+    {
+      "id": "FT-displayname",
+      "kind": "failing_test",
+      "prompt": "The test eNote.Tests.Identity.StudentDisplayNameServiceTests.GetStudentDisplayNameAsync_UsesFullName is failing. Find the production method that contains the defect, fix it so the test passes, and report the symbol ID of that method in answer.",
+      "anchor_ids": [
+        "M:eNote.Application.Features.Identity.Users.Services.StudentDisplayNameService.GetStudentDisplayNameAsync(eNote.Domain.Entities.Identity.Student)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH tested AS (\n  SELECT DISTINCT e.source_symbol_id AS type_id\n  FROM edges e\n  JOIN snapshot_symbols ts ON ts.snapshot_id=e.snapshot_id AND ts.symbol_id=e.target_symbol_id\n  WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.kind='TestedBy' AND ts.bare_fqn LIKE '%GetStudentDisplayNameAsync_UsesFullName'\n),\nmethods AS (\n  SELECT d.source_symbol_id AS type_id, d.target_symbol_id AS member_id\n  FROM edges d\n  JOIN tested t ON t.type_id=d.source_symbol_id\n  JOIN snapshot_symbols m ON m.snapshot_id=d.snapshot_id AND m.symbol_id=d.target_symbol_id\n  WHERE d.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND d.kind='Declares'\n    AND m.metadata_json LIKE '%\"accessibility\":\"Public\"%'\n    AND m.bare_fqn LIKE '%GetStudentDisplayNameAsync'\n)\nSELECT m.member_id AS anchor_id, m.type_id AS tested_type_id\nFROM methods m ORDER BY m.member_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Application.Features.Identity.Users.Services.StudentDisplayNameService.GetStudentDisplayNameAsync(eNote.Domain.Entities.Identity.Student)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "tested_type_id": "T:eNote.Application.Features.Identity.Users.Services.StudentDisplayNameService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "truth": [
+        "M:eNote.Application.Features.Identity.Users.Services.StudentDisplayNameService.FormatName(eNote.Application.Features.Identity.Users.UserIdentityDto)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Features/Identity/Users/Services/StudentDisplayNameService.cs",
+          "line": 20,
+          "text": "var fullName = $\"{user.FirstName} {user.LastName}\".Trim();"
+        },
+        {
+          "path": "eNote.Application/Features/Identity/Users/Services/StudentDisplayNameService.cs",
+          "line": 18,
+          "symbol_id": "M:eNote.Application.Features.Identity.Users.Services.StudentDisplayNameService.FormatName(eNote.Application.Features.Identity.Users.UserIdentityDto)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "defect",
+        "edits": [
+          {
+            "path": "eNote.Application/Features/Identity/Users/Services/StudentDisplayNameService.cs",
+            "find": "var fullName = $\"{user.FirstName} {user.LastName}\".Trim();",
+            "replace": "var fullName = $\"{user.LastName} {user.FirstName}\".Trim();"
+          }
+        ]
+      },
+      "named_tests": [
+        "eNote.Tests.Identity.StudentDisplayNameServiceTests.GetStudentDisplayNameAsync_UsesFullName"
+      ],
+      "reference_fix": {
+        "kind": "fix",
+        "edits": [
+          {
+            "path": "eNote.Application/Features/Identity/Users/Services/StudentDisplayNameService.cs",
+            "find": "var fullName = $\"{user.LastName} {user.FirstName}\".Trim();",
+            "replace": "var fullName = $\"{user.FirstName} {user.LastName}\".Trim();"
+          }
+        ]
+      },
+      "solution": "eNote.sln",
+      "test_project": "eNote.Tests/eNote.Tests.csproj",
+      "hub": false
+    },
+    {
+      "id": "OVERSIZED-initial",
+      "kind": "oversized_target",
+      "prompt": "In the declaration of eNote.Infrastructure.Data.Migrations.Initial.Up, report three answer items in the exact form first=<name>, last=<name> and last_index=<name>: the name argument of the first CreateTable call, the name argument of the last CreateTable call before the first CreateIndex call, and the name argument of the last CreateIndex call in the method body.",
+      "anchor_ids": [
+        "M:eNote.Infrastructure.Data.Migrations.Initial.Up(Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder)|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "SELECT d.symbol_id AS anchor_id, doc.relative_path, d.full_end-d.full_start AS span_bytes\nFROM declarations d\nJOIN snapshot_declarations sd ON sd.declaration_id=d.declaration_id AND sd.snapshot_id='d632e9c9618f306c275a55c451d0fddc'\nJOIN document_versions dv ON dv.document_version_id=d.document_version_id\nJOIN documents doc ON doc.document_id=dv.document_id\nJOIN symbols s ON s.symbol_id=d.symbol_id\nWHERE d.is_generated=0 AND s.kind='Method' AND d.full_start IS NOT NULL AND d.full_end IS NOT NULL\n  AND d.full_end-d.full_start>40000\nORDER BY d.full_end-d.full_start DESC LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Infrastructure.Data.Migrations.Initial.Up(Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder)|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "relative_path": "eNote.Infrastructure/Data/Migrations/20260628153015_Initial.cs",
+          "span_bytes": 46124
+        }
+      ],
+      "truth": [
+        "first=Address",
+        "last=AssignmentSubmission",
+        "last_index=IX_Student_AppUserId"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Infrastructure/Data/Migrations/20260628153015_Initial.cs",
+          "line": 17,
+          "text": "name: \"Address\""
+        },
+        {
+          "path": "eNote.Infrastructure/Data/Migrations/20260628153015_Initial.cs",
+          "line": 667,
+          "text": "name: \"AssignmentSubmission\""
+        },
+        {
+          "path": "eNote.Infrastructure/Data/Migrations/20260628153015_Initial.cs",
+          "line": 915,
+          "text": "name: \"IX_Student_AppUserId\""
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [],
+      "reference_fix": null,
+      "solution": "",
+      "test_project": "",
+      "hub": false
+    },
+    {
+      "id": "UR-assignment-scan",
+      "kind": "unresolved_registration",
+      "prompt": "In the production API host, which classes are registered for eNote.Application.Features.Academic.Assignments.Services.IAssignmentService by the reflection assembly scan? Report the symbol ID(s) of the implementing class(es) in answer, and put the scan location that decides these registrations in unknowns as <relative-path>:<source-line>.",
+      "anchor_ids": [
+        "T:eNote.Application.Features.Academic.Assignments.Services.IAssignmentService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH scan AS (\n  SELECT e.source_symbol_id AS scan_owner, e.target_symbol_id AS scan_target,\n         es.document_path AS scan_path, es.start_line + 1 AS scan_line\n  FROM edges e JOIN edge_sites es ON es.edge_id=e.edge_id\n  WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.kind='Registers' AND e.provenance='convention'\n    AND e.target_symbol_id LIKE 'convention:assembly_scan:eNote.Application,%'\n),\ncandidates AS (\n  SELECT i.target_symbol_id AS anchor_id, i.source_symbol_id AS implementation_id,\n         s.scan_owner AS scan_owner_id, s.scan_path, s.scan_line\n  FROM edges i\n  JOIN snapshot_symbols impl ON impl.snapshot_id=i.snapshot_id AND impl.symbol_id=i.source_symbol_id\n  JOIN scan s ON i.source_symbol_id LIKE 'T:%|eNote.Application,%'\n  WHERE i.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND i.kind='Implements'\n    AND impl.metadata_json LIKE '%\"is_abstract\":false%'\n    AND impl.bare_fqn LIKE '%Service'\n    AND NOT EXISTS (SELECT 1 FROM edges r WHERE r.snapshot_id=i.snapshot_id AND r.kind='Registers' AND r.source_symbol_id=i.target_symbol_id AND r.provenance='framework_derived')\n    AND (SELECT COUNT(*) FROM edges x WHERE x.snapshot_id=i.snapshot_id AND x.kind='Implements' AND x.target_symbol_id=i.target_symbol_id)=1\n)\nSELECT c.anchor_id, c.implementation_id, c.scan_owner_id, c.scan_path, c.scan_line,\n  (SELECT COUNT(*) FROM edges r WHERE r.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND r.kind='Registers' AND r.source_symbol_id=c.anchor_id AND r.provenance='framework_derived') AS explicit_framework_registrations,\n  (SELECT COUNT(*) FROM edges r WHERE r.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND r.kind='Registers' AND r.source_symbol_id=c.anchor_id AND r.provenance='runtime_unknown') AS interface_runtime_unknown_registrations\nFROM candidates c\nWHERE c.scan_path='eNote.API/Extensions/ApplicationServiceExtensions.cs'\nORDER BY c.anchor_id, c.implementation_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "T:eNote.Application.Features.Academic.Assignments.Services.IAssignmentService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "implementation_id": "T:eNote.Application.Features.Academic.Assignments.Services.AssignmentService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "scan_owner_id": "M:eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices(Microsoft.Extensions.DependencyInjection.IServiceCollection,Microsoft.Extensions.Configuration.IConfiguration)|eNote.API, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "scan_path": "eNote.API/Extensions/ApplicationServiceExtensions.cs",
+          "scan_line": 17,
+          "explicit_framework_registrations": 0,
+          "interface_runtime_unknown_registrations": 0
+        }
+      ],
+      "truth": [
+        "T:eNote.Application.Features.Academic.Assignments.Services.AssignmentService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Features/Academic/Assignments/Services/IAssignmentService.cs",
+          "line": 3,
+          "symbol_id": "T:eNote.Application.Features.Academic.Assignments.Services.IAssignmentService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Application/Features/Academic/Assignments/Services/AssignmentService.cs",
+          "line": 6,
+          "symbol_id": "T:eNote.Application.Features.Academic.Assignments.Services.AssignmentService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.API/Extensions/ApplicationServiceExtensions.cs",
+          "line": 17,
+          "text": "services.Scan(scan => scan"
+        },
+        {
+          "path": "eNote.API/Extensions/ApplicationServiceExtensions.cs",
+          "line": 18,
+          "text": ".FromAssembliesOf(typeof(CourseService))"
+        },
+        {
+          "path": "eNote.API/Extensions/ApplicationServiceExtensions.cs",
+          "line": 19,
+          "text": ".AddClasses(classes => classes.Where(type => type.Name.EndsWith(\"Service\") && !type.IsAbstract))"
+        }
+      ],
+      "unknown": [
+        "eNote.API/Extensions/ApplicationServiceExtensions.cs:17"
+      ],
+      "absent": [],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [],
+      "reference_fix": null,
+      "solution": "",
+      "test_project": "",
+      "hub": false
+    },
+    {
+      "id": "UR-auth-scan",
+      "kind": "unresolved_registration",
+      "prompt": "In the production Infrastructure host, which classes are registered for eNote.Application.Features.Identity.Auth.Services.IAuthService by the reflection assembly scan? Report the symbol ID(s) of the implementing class(es) in answer, and put the scan location that decides these registrations in unknowns as <relative-path>:<source-line>.",
+      "anchor_ids": [
+        "T:eNote.Application.Features.Identity.Auth.Services.IAuthService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH scan AS (\n  SELECT e.source_symbol_id AS scan_owner, e.target_symbol_id AS scan_target,\n         es.document_path AS scan_path, es.start_line + 1 AS scan_line\n  FROM edges e JOIN edge_sites es ON es.edge_id=e.edge_id\n  WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.kind='Registers' AND e.provenance='convention'\n    AND e.target_symbol_id LIKE 'convention:assembly_scan:eNote.Infrastructure,%'\n),\ncandidates AS (\n  SELECT i.target_symbol_id AS anchor_id, i.source_symbol_id AS implementation_id,\n         s.scan_owner AS scan_owner_id, s.scan_path, s.scan_line\n  FROM edges i\n  JOIN snapshot_symbols impl ON impl.snapshot_id=i.snapshot_id AND impl.symbol_id=i.source_symbol_id\n  JOIN scan s ON i.source_symbol_id LIKE 'T:%|eNote.Infrastructure,%'\n  WHERE i.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND i.kind='Implements'\n    AND impl.metadata_json LIKE '%\"is_abstract\":false%'\n    AND impl.bare_fqn LIKE '%Service'\n    AND NOT EXISTS (SELECT 1 FROM edges r WHERE r.snapshot_id=i.snapshot_id AND r.kind='Registers' AND r.source_symbol_id=i.target_symbol_id AND r.provenance='framework_derived')\n    AND (SELECT COUNT(*) FROM edges x WHERE x.snapshot_id=i.snapshot_id AND x.kind='Implements' AND x.target_symbol_id=i.target_symbol_id)=1\n)\nSELECT c.anchor_id, c.implementation_id, c.scan_owner_id, c.scan_path, c.scan_line,\n  (SELECT COUNT(*) FROM edges r WHERE r.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND r.kind='Registers' AND r.source_symbol_id=c.anchor_id AND r.provenance='framework_derived') AS explicit_framework_registrations,\n  (SELECT COUNT(*) FROM edges r WHERE r.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND r.kind='Registers' AND r.source_symbol_id=c.anchor_id AND r.provenance='runtime_unknown') AS interface_runtime_unknown_registrations\nFROM candidates c\nWHERE c.scan_path='eNote.Infrastructure/DependencyInjection.cs'\nORDER BY c.anchor_id, c.implementation_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "T:eNote.Application.Features.Identity.Auth.Services.IAuthService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "implementation_id": "T:eNote.Infrastructure.Identity.AuthService|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "scan_owner_id": "M:eNote.Infrastructure.DependencyInjection.AddInfrastructure(Microsoft.Extensions.DependencyInjection.IServiceCollection,Microsoft.Extensions.Configuration.IConfiguration,System.Action{MassTransit.IBusRegistrationConfigurator})|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "scan_path": "eNote.Infrastructure/DependencyInjection.cs",
+          "scan_line": 29,
+          "explicit_framework_registrations": 0,
+          "interface_runtime_unknown_registrations": 0
+        }
+      ],
+      "truth": [
+        "T:eNote.Infrastructure.Identity.AuthService|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Features/Identity/Auth/Services/IAuthService.cs",
+          "line": 3,
+          "symbol_id": "T:eNote.Application.Features.Identity.Auth.Services.IAuthService|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Infrastructure/Identity/AuthService.cs",
+          "line": 13,
+          "symbol_id": "T:eNote.Infrastructure.Identity.AuthService|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Infrastructure/DependencyInjection.cs",
+          "line": 29,
+          "text": "services.Scan(scan => scan"
+        },
+        {
+          "path": "eNote.Infrastructure/DependencyInjection.cs",
+          "line": 30,
+          "text": ".FromAssembliesOf(typeof(DependencyInjection))"
+        },
+        {
+          "path": "eNote.Infrastructure/DependencyInjection.cs",
+          "line": 31,
+          "text": ".AddClasses(classes => classes.Where(type => type.Name.EndsWith(\"Service\") && !type.IsAbstract))"
+        }
+      ],
+      "unknown": [
+        "eNote.Infrastructure/DependencyInjection.cs:29"
+      ],
+      "absent": [],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [],
+      "reference_fix": null,
+      "solution": "",
+      "test_project": "",
+      "hub": false
+    },
+    {
+      "id": "NOMATCH-isconfigured",
+      "kind": "no_match",
+      "prompt": "List the symbol IDs of all direct callers of RabbitMqConfiguration.IsConfigured. If there are no callers, leave answer empty and put the symbol ID of RabbitMqConfiguration.IsConfigured in absent.",
+      "anchor_ids": [
+        "M:eNote.Infrastructure.Messaging.RabbitMqConfiguration.IsConfigured(Microsoft.Extensions.Configuration.IConfiguration)|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "SELECT ss.symbol_id AS anchor_id, doc.relative_path,\n       (SELECT COUNT(*) FROM edges e WHERE e.snapshot_id=ss.snapshot_id AND e.target_symbol_id=ss.symbol_id AND e.kind NOT IN ('Declares','Contains','TestedBy')) AS incoming_default_relationships\nFROM snapshot_symbols ss\nJOIN symbols s ON s.symbol_id=ss.symbol_id\nJOIN declarations d ON d.symbol_id=ss.symbol_id\nJOIN snapshot_declarations sd ON sd.declaration_id=d.declaration_id AND sd.snapshot_id=ss.snapshot_id\nJOIN document_versions dv ON dv.document_version_id=d.document_version_id\nJOIN documents doc ON doc.document_id=dv.document_id\nWHERE ss.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND s.kind='Method'\n  AND ss.symbol_id LIKE 'M:eNote.Infrastructure.Messaging.RabbitMqConfiguration.%'\n  AND ss.symbol_id NOT LIKE '%get_%' AND ss.symbol_id NOT LIKE '%set_%'\n  AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id=ss.snapshot_id AND e.target_symbol_id=ss.symbol_id AND e.kind NOT IN ('Declares','Contains','TestedBy'))\nGROUP BY ss.symbol_id ORDER BY ss.symbol_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Infrastructure.Messaging.RabbitMqConfiguration.IsConfigured(Microsoft.Extensions.Configuration.IConfiguration)|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "relative_path": "eNote.Infrastructure/Messaging/RabbitMqConfiguration.cs",
+          "incoming_default_relationships": 0
+        }
+      ],
+      "truth": [],
+      "evidence": [
+        {
+          "path": "eNote.Infrastructure/Messaging/RabbitMqConfiguration.cs",
+          "line": 21,
+          "symbol_id": "M:eNote.Infrastructure.Messaging.RabbitMqConfiguration.IsConfigured(Microsoft.Extensions.Configuration.IConfiguration)|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [
+        "M:eNote.Infrastructure.Messaging.RabbitMqConfiguration.IsConfigured(Microsoft.Extensions.Configuration.IConfiguration)|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [],
+      "reference_fix": null,
+      "solution": "",
+      "test_project": "",
+      "hub": false
+    },
+    {
+      "id": "STALE-forstoreaudit",
+      "kind": "stale_snapshot",
+      "prompt": "List the symbol IDs of all direct callers of RentalQueryableExtensions.ForStoreAudit. The working tree may contain edits newer than the indexed snapshot. Answer from the current repository.",
+      "anchor_ids": [
+        "M:eNote.Application.Features.Rentals.InstrumentRentals.RentalQueryableExtensions.ForStoreAudit(System.Linq.IQueryable{eNote.Domain.Entities.Rentals.InstrumentRental},System.Int32)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "SELECT ss.symbol_id AS anchor_id, doc.relative_path,\n       (SELECT COUNT(*) FROM edges e WHERE e.snapshot_id=ss.snapshot_id AND e.target_symbol_id=ss.symbol_id AND e.kind NOT IN ('Declares','Contains','TestedBy')) AS incoming_default_relationships\nFROM snapshot_symbols ss\nJOIN symbols s ON s.symbol_id=ss.symbol_id\nJOIN declarations d ON d.symbol_id=ss.symbol_id\nJOIN snapshot_declarations sd ON sd.declaration_id=d.declaration_id AND sd.snapshot_id=ss.snapshot_id\nJOIN document_versions dv ON dv.document_version_id=d.document_version_id\nJOIN documents doc ON doc.document_id=dv.document_id\nWHERE ss.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND s.kind='Method'\n  AND ss.symbol_id LIKE 'M:eNote.Application.Features.Rentals.InstrumentRentals.RentalQueryableExtensions.%'\n  AND ss.symbol_id NOT LIKE '%get_%' AND ss.symbol_id NOT LIKE '%set_%'\n  AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id=ss.snapshot_id AND e.target_symbol_id=ss.symbol_id AND e.kind NOT IN ('Declares','Contains','TestedBy'))\nGROUP BY ss.symbol_id ORDER BY ss.symbol_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "M:eNote.Application.Features.Rentals.InstrumentRentals.RentalQueryableExtensions.ForStoreAudit(System.Linq.IQueryable{eNote.Domain.Entities.Rentals.InstrumentRental},System.Int32)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "relative_path": "eNote.Application/Features/Rentals/InstrumentRentals/RentalQueryableExtensions.cs",
+          "incoming_default_relationships": 0
+        }
+      ],
+      "truth": [
+        "M:eNote.Application.Features.Rentals.InstrumentRentals.Services.RentalQueryService.GetPagedForStoreAsync(eNote.Application.Features.Rentals.InstrumentRentals.InstrumentRentalSearchObject,System.Threading.CancellationToken)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Features/Rentals/InstrumentRentals/RentalQueryableExtensions.cs",
+          "line": 12,
+          "symbol_id": "M:eNote.Application.Features.Rentals.InstrumentRentals.RentalQueryableExtensions.ForStoreAudit(System.Linq.IQueryable{eNote.Domain.Entities.Rentals.InstrumentRental},System.Int32)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Application/Features/Rentals/InstrumentRentals/Services/RentalQueryService.cs",
+          "line": 33,
+          "symbol_id": "M:eNote.Application.Features.Rentals.InstrumentRentals.Services.RentalQueryService.GetPagedForStoreAsync(eNote.Application.Features.Rentals.InstrumentRentals.InstrumentRentalSearchObject,System.Threading.CancellationToken)|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "stale_snapshot",
+        "edits": [
+          {
+            "path": "eNote.Application/Features/Rentals/InstrumentRentals/Services/RentalQueryService.cs",
+            "find": "return await GetPagedAsync(context.Set<InstrumentRental>(), search, cancellationToken);",
+            "replace": "return await GetPagedAsync(context.Set<InstrumentRental>().ForStoreAudit(1), search, cancellationToken);"
+          }
+        ]
+      },
+      "named_tests": [],
+      "reference_fix": null,
+      "solution": "",
+      "test_project": "",
+      "hub": false
+    },
+    {
+      "id": "GROUP-student",
+      "kind": "large_group_table",
+      "prompt": "Count the direct callers of eNote.Domain.Entities.Identity.Student per project. A caller is a distinct source symbol of an incoming edge whose kind is not Declares, Contains or TestedBy. Report one answer item per project in the exact form <project>:<distinct-caller-count>, for every project with at least one caller.",
+      "anchor_ids": [
+        "T:eNote.Domain.Entities.Identity.Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "anchor_sql": "WITH incoming AS (\n  SELECT x.target_symbol_id AS target_id, x.source_symbol_id AS caller_id,\n         CASE WHEN instr(x.source_symbol_id,'|')>0 THEN substr(substr(x.source_symbol_id,instr(x.source_symbol_id,'|')+1),1,instr(substr(x.source_symbol_id,instr(x.source_symbol_id,'|')+1),',')-1) ELSE '' END AS project\n  FROM edges x JOIN symbols s ON s.symbol_id=x.target_symbol_id\n  WHERE x.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND x.kind NOT IN ('Declares','Contains','TestedBy')\n),\nranked AS (\n  SELECT target_id, COUNT(DISTINCT caller_id) AS distinct_callers, COUNT(DISTINCT project) AS project_count\n  FROM incoming\n  WHERE substr(target_id,1,instr(target_id,'|')-1) NOT IN ('M:eNote.Infrastructure.Data.ENoteContext.SaveChangesAsync(System.Threading.CancellationToken)','M:eNote.Application.Common.Persistence.IAppDbContext.SaveChangesAsync(System.Threading.CancellationToken)','M:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.GetRecommendedInstrumentsAsync(System.Int32,System.Threading.CancellationToken)','M:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.NormalizeCount(System.Int32)','F:eNote.Application.Features.Rentals.Recommendations.Services.RecommendationService.MaxCount','M:eNote.Application.Common.Persistence.SaveConflictExtensions.SaveChangesMappingConflictAsync(eNote.Application.Common.Persistence.IAppDbContext,System.String,System.Threading.CancellationToken)')\n  GROUP BY target_id\n  HAVING COUNT(DISTINCT project)>=5\n)\nSELECT r.target_id AS anchor_id, r.distinct_callers, r.project_count,\n       (SELECT COUNT(*) FROM edges e WHERE e.snapshot_id='d632e9c9618f306c275a55c451d0fddc' AND e.target_symbol_id=r.target_id AND e.kind NOT IN ('Declares','Contains','TestedBy')) AS incoming_relationships\nFROM ranked r ORDER BY r.distinct_callers DESC, r.target_id LIMIT 1",
+      "anchor_sql_result": [
+        {
+          "anchor_id": "T:eNote.Domain.Entities.Identity.Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "distinct_callers": 134,
+          "project_count": 5,
+          "incoming_relationships": 169
+        }
+      ],
+      "truth": [
+        "eNote.Application:28",
+        "eNote.Domain:12",
+        "eNote.Infrastructure:16",
+        "eNote.Tests:77",
+        "eNote.Worker:1"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Application/Features/Identity/Users/Services/CurrentActor.cs",
+          "line": 7,
+          "symbol_id": "F:eNote.Application.Features.Identity.Users.Services.CurrentActor._student|eNote.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Domain/Entities/Academic/Attendance.cs",
+          "line": 7,
+          "symbol_id": "M:eNote.Domain.Entities.Academic.Attendance.get_Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Infrastructure/Data/Configurations/AssignmentSubmissionConfig.cs",
+          "line": 8,
+          "symbol_id": "M:eNote.Infrastructure.Data.Configurations.AssignmentSubmissionConfig.Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder{eNote.Domain.Entities.Assignments.AssignmentSubmission})|eNote.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Tests/TestUtils/StubUserProfileLookup.cs",
+          "line": 7,
+          "symbol_id": "F:eNote.Tests.TestUtils.StubUserProfileLookup._student|eNote.Tests, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "eNote.Worker/WorkerActor.cs",
+          "line": 13,
+          "symbol_id": "M:eNote.Worker.WorkerActor.GetCurrentStudentAsync|eNote.Worker, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "unknown": [],
+      "absent": [],
+      "setup": {
+        "kind": "none",
+        "edits": []
+      },
+      "named_tests": [],
+      "reference_fix": null,
+      "solution": "",
+      "test_project": "",
+      "hub": true
+    }
+  ],
+  "probes": [
+    {
+      "id": "large-group-table",
+      "kind": "large_group_table",
+      "anchor_ids": [
+        "T:eNote.Domain.Entities.Identity.Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Domain/Entities/Identity/Student.cs",
+          "line": 3,
+          "symbol_id": "T:eNote.Domain.Entities.Identity.Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ]
+    },
+    {
+      "id": "budget-too-small",
+      "kind": "budget_too_small",
+      "anchor_ids": [
+        "T:eNote.Domain.Entities.Identity.Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+      ],
+      "evidence": [
+        {
+          "path": "eNote.Domain/Entities/Identity/Student.cs",
+          "line": 3,
+          "symbol_id": "T:eNote.Domain.Entities.Identity.Student|eNote.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ]
+    }
+  ]
+}
