@@ -36,8 +36,8 @@ internal static class Program
     // The surface audited against the analyzed tree. The gate derives both
     // lists from the tool at run time (--help and MCP tools/list) and fails if
     // either count drifts, so a stale list cannot hide a missing member.
-    private const int ExpectedCliModes = 20;
-    private const int ExpectedMcpTools = 18;
+    private const int ExpectedCliModes = 21;
+    private const int ExpectedMcpTools = 19;
 
     private static readonly string[] IntegrityOptions = ["--solution", "--lurp-cmd"];
 
@@ -351,6 +351,7 @@ internal static class Program
         "navigate" => ["--file=" + context.Document, "--line=" + context.Line.ToString(CultureInfo.InvariantCulture), "--quiet", "--solution=" + context.Solution],
         "diff" => ["--from-snapshot=" + context.Snapshot, "--to-snapshot=" + context.Snapshot, "--solution=" + context.Solution],
         "impact" => ["--symbol=" + context.SymbolId, "--direction=upstream", "--output=json", "--quiet", "--solution=" + context.Solution],
+        "query" => ["--symbol=" + context.SymbolId, "--output=json", "--quiet", "--solution=" + context.Solution],
         "context" => ["--symbol=" + context.SymbolId, "--output=summary", "--quiet", "--solution=" + context.Solution],
         "timings" => ["--json", "--solution=" + context.Solution],
         "get-annotations" => ["--symbol=" + context.SymbolId, "--output=json", "--quiet", "--solution=" + context.Solution],
@@ -463,6 +464,7 @@ internal static class Program
         "lurp_get_symbol" => new { symbol = context.SymbolId, view = "summary" },
         "lurp_grep" => new { query = context.Query },
         "lurp_impact" => new { symbol = context.SymbolId, direction = "upstream" },
+        "lurp_query" => new { symbol = context.SymbolId },
         "lurp_navigate" => new { file = context.Document, line = context.Line },
         "lurp_outline" => new { document = context.Document },
         "lurp_retract_annotation" => new { annotation_id = context.McpAnnotationId },
