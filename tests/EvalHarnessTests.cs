@@ -302,6 +302,197 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Contains($"- {Path.GetFileName(metadata.RunDirectory)}: usage_limit", report);
     }
 
+    [Fact]
+    public async Task RealLaunch_ClaudeConfigIsAccepted()
+    {
+        var run = await RunRealLaunchAsync("claude", "fake", "connect");
+        Assert.True(run.Metadata.StopReason == "completed", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}\n{run.Stderr}");
+        Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], ListedTools(run.RunDirectory));
+    }
+
+    [Fact]
+    public async Task RealLaunch_PiConfigIsAccepted()
+    {
+        var run = await RunRealLaunchAsync("pi", "deepseek/fake", "connect");
+        Assert.True(run.Metadata.StopReason == "completed", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}\n{run.Stderr}");
+        Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], ListedTools(run.RunDirectory));
+        Assert.True(File.Exists(Path.Combine(run.RunDirectory, "agent", "mcp.json")));
+        foreach (var file in Directory.EnumerateFiles(run.RunDirectory, "*", SearchOption.AllDirectories))
+            Assert.DoesNotContain(run.Marker, File.ReadAllText(file), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RealLaunch_NoLurpConnectionIsIsolationError()
+    {
+        var run = await RunRealLaunchAsync("claude", "fake", "noconnect");
+        Assert.Contains("\"type\": \"result\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
+        Assert.Empty(ListedTools(run.RunDirectory));
+        Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
+        Assert.Equal("agent never listed Lurp tools", run.Metadata.Error);
+    }
+
+    [Fact]
+    public async Task RealLaunch_PiCodemodeToolIsIsolationError()
+    {
+        var run = await RunRealLaunchAsync("pi", "deepseek/fake", "codemode");
+        Assert.Contains("\"toolName\": \"codemode\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
+        Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
+        Assert.Equal("unexpected tools: [codemode]", run.Metadata.Error);
+    }
+
+    [Fact]
+    public async Task RealLaunch_ClaudeWithoutLurpToolsIsIsolationError()
+    {
+        Assert.Contains("\"type\": \"assistant\"", File.ReadAllText(FixturePath("fake-agent-real.py")));
+        var run = await RunRealLaunchAsync("claude", "fake", "notools");
+        Assert.Contains("\"subtype\": \"init\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
+        Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
+        Assert.Equal("missing tools: [mcp__lurp__lurp_status, mcp__lurp__lurp_refresh, mcp__lurp__lurp_query]", run.Metadata.Error);
+        Assert.Equal(0, run.Metadata.Turns);
+    }
+
+    [Fact]
+    public async Task RealLaunch_PiWithoutLurpToolsIsIsolationError()
+    {
+        var run = await RunRealLaunchAsync("pi", "deepseek/fake", "notools");
+        Assert.Contains("\"toolsAdded\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
+        Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
+        Assert.Equal("missing tools: [mcp__lurp__lurp_status, mcp__lurp__lurp_refresh, mcp__lurp__lurp_query]", run.Metadata.Error);
+        Assert.Equal(0, run.Metadata.Turns);
+    }
+
+    [Fact]
+    public async Task ProxyEchoesStringIds()
+    {
+        await IndexFullAsync("EvalProxyIds", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace Eval;\npublic static class Anchor\n{\n    public static void Target() { }\n}\n"
+        });
+        var root = TestRepoRoot.Find();
+        var evalDll = Path.Combine(root, "scripts", "eval", "bin", "Release", "net10.0", "eval.dll");
+        var lurpDll = Path.Combine(root, "src", "bin", "Release", "net10.0", "Lurp.dll");
+        Assert.True(File.Exists(evalDll), $"missing {evalDll}");
+        Assert.True(File.Exists(Path.Combine(TestDir, "index.db")));
+        var logPath = Path.Combine(TestDir, "proxy-ids.jsonl");
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var arg in new[] { evalDll, "proxy", "--log", logPath, "--arm", "C", "--", "dotnet", lurpDll, "--mode=serve", $"--output-dir={TestDir}" })
+            psi.ArgumentList.Add(arg);
+        using var process = Process.Start(psi)!;
+        var stderr = process.StandardError.ReadToEndAsync();
+        var requests = new[]
+        {
+            "{\"jsonrpc\":\"2.0\",\"id\":\"init-a\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"list-b\",\"method\":\"tools/list\",\"params\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"call-c\",\"method\":\"tools/call\",\"params\":{\"name\":\"lurp_context\",\"arguments\":{}}}"
+        };
+        var replies = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var reader = Task.Run(async () =>
+        {
+            while (replies.Count < 3 && await process.StandardOutput.ReadLineAsync() is { } line)
+            {
+                using var document = JsonDocument.Parse(line);
+                if (document.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+                    replies[id.GetString()!] = document.RootElement.Clone();
+            }
+        });
+        foreach (var request in requests)
+        {
+            await process.StandardInput.WriteLineAsync(request);
+            await process.StandardInput.FlushAsync();
+        }
+        var finished = await Task.WhenAny(reader, Task.Delay(TimeSpan.FromMinutes(1)));
+        process.StandardInput.Close();
+        if (!process.WaitForExit(15000))
+            process.Kill(entireProcessTree: true);
+        Assert.True(finished == reader, $"replies {string.Join(",", replies.Keys)}; stderr {await stderr}");
+        Assert.True(replies["init-a"].TryGetProperty("result", out _));
+        var tools = replies["list-b"].GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(static tool => tool.GetProperty("name").GetString()!).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], tools);
+        Assert.Equal(-32601, replies["call-c"].GetProperty("error").GetProperty("code").GetInt32());
+    }
+
+    private sealed record RealLaunchRun(EvalRunMetadata Metadata, string RunDirectory, string Marker, string Stderr);
+
+    private async Task<RealLaunchRun> RunRealLaunchAsync(string agent, string model, string mode)
+    {
+        var root = TestRepoRoot.Find();
+        var evalDll = Path.Combine(root, "scripts", "eval", "bin", "Release", "net10.0", "eval.dll");
+        var lurpDll = Path.Combine(root, "src", "bin", "Release", "net10.0", "Lurp.dll");
+        Assert.True(File.Exists(evalDll), $"missing {evalDll}");
+        Assert.True(File.Exists(lurpDll), $"missing {lurpDll}");
+        var fake = FixturePath("fake-agent-real.py");
+        Assert.Contains("mcpServers", File.ReadAllText(fake));
+
+        var bin = Path.Combine(TestDir, "bin");
+        Directory.CreateDirectory(bin);
+        foreach (var name in new[] { "claude", "pi" })
+        {
+            var shim = Path.Combine(bin, name);
+            File.WriteAllText(shim, $"#!/usr/bin/env bash\nexec python3 -I '{fake}' {name} \"$@\"\n");
+            Assert.Equal(0, TestProcess.Run("chmod", ["755", shim], TimeSpan.FromSeconds(10)).ExitCode);
+        }
+        var input = Path.Combine(TestDir, "input");
+        Directory.CreateDirectory(input);
+        File.WriteAllText(Path.Combine(input, "README.txt"), "fixture\n");
+        await IndexFullAsync("EvalLaunch", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace Eval;\npublic static class Anchor\n{\n    public static void Target() { }\n}\n"
+        });
+        var index = Path.Combine(TestDir, "index");
+        Directory.CreateDirectory(index);
+        foreach (var file in Directory.EnumerateFiles(TestDir, "index.db*"))
+            File.Copy(file, Path.Combine(index, Path.GetFileName(file)));
+        Assert.True(File.Exists(Path.Combine(index, "index.db")));
+        var output = Path.Combine(TestDir, $"out-{agent}-{mode}");
+        Directory.CreateDirectory(output);
+        var marker = "EvalRealLaunch_" + Guid.NewGuid().ToString("N");
+        var path = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        var which = TestProcess.Run("/bin/sh", ["-c", $"command -v {agent}"], TimeSpan.FromSeconds(10),
+            new Dictionary<string, string> { ["PATH"] = path });
+        Assert.Equal(Path.Combine(bin, agent), which.Stdout.Trim());
+
+        var result = TestProcess.Run("dotnet",
+        [
+            evalDll, "run", "--tasks", FixturePath("task.json"), "--task", "T-SCORE", "--arm", "C", "--agent", agent,
+            "--model", model, "--repeat", "1", "--lurp", lurpDll, "--input", input, "--index", index, "--out", output
+        ], TimeSpan.FromMinutes(3), new Dictionary<string, string>
+        {
+            ["PATH"] = path,
+            ["DEEPSEEK_API_KEY"] = marker,
+            ["FAKE_EVAL_MODE"] = mode
+        }, ["MCP_TOOL_TIMEOUT", "PI_CODING_AGENT_DIR"]);
+        var runDirectory = Assert.Single(Directory.GetDirectories(output));
+        return new RealLaunchRun(EvalRunMetadata.Read(runDirectory), runDirectory, marker, result.Stdout + result.Stderr);
+    }
+
+    private static List<string> ListedTools(string runDirectory)
+    {
+        var names = new List<string>();
+        var proxyLog = Path.Combine(runDirectory, "proxy.jsonl");
+        if (!File.Exists(proxyLog))
+            return names;
+        foreach (var line in File.ReadLines(proxyLog))
+        {
+            using var document = JsonDocument.Parse(line);
+            var entry = document.RootElement;
+            if (entry.GetProperty("direction").GetString() == "server" &&
+                entry.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object &&
+                message.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object &&
+                result.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array)
+                names.AddRange(tools.EnumerateArray().Select(static tool => tool.GetProperty("name").GetString()!));
+        }
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
+
     private static EvalRunRequest FakeRequest(string outDirectory) => new()
     {
         TasksPath = FixturePath("task.json"),

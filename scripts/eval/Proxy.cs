@@ -91,7 +91,7 @@ internal static class EvalProxy
             psi.ArgumentList.Add(arg);
         using var child = Process.Start(psi) ?? throw new EvalException($"failed to start {command}");
 
-        var pending = new ConcurrentDictionary<long, string>();
+        var pending = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var childStdout = Task.Run(async () =>
         {
             while (await child.StandardOutput.ReadLineAsync() is { } line)
@@ -102,17 +102,13 @@ internal static class EvalProxy
                 var contentTextBytes = -1;
                 var structuredBytes = -1;
                 var method = (string?)null;
-                long? requestId = null;
                 try
                 {
                     var node = JsonNode.Parse(line);
                     if (node is JsonObject obj)
                     {
-                        if (obj["id"] is JsonValue idValue && idValue.TryGetValue<long>(out var id))
-                        {
-                            requestId = id;
-                            pending.TryRemove(id, out method);
-                        }
+                        if (obj["id"] is JsonValue idValue)
+                            pending.TryRemove(idValue.ToJsonString(), out method);
                         if (method == "tools/list" && obj["result"] is JsonObject result && result["tools"] is JsonArray tools)
                         {
                             var filtered = new JsonArray();
@@ -169,15 +165,16 @@ internal static class EvalProxy
             {
                 var timestamp = Timestamp();
                 WriteLog("client", line, timestamp);
-                long? requestId = null;
+                JsonNode? requestId = null;
                 string? method = null;
                 string? toolName = null;
                 try
                 {
                     using var doc = JsonDocument.Parse(line);
                     var root = doc.RootElement;
-                    if (root.TryGetProperty("id", out var idElement) && idElement.TryGetInt64(out var id))
-                        requestId = id;
+                    if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var idElement) &&
+                        idElement.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+                        requestId = JsonNode.Parse(idElement.GetRawText());
                     if (root.TryGetProperty("method", out var methodElement))
                         method = methodElement.GetString();
                     if (method == "tools/call" &&
@@ -191,24 +188,24 @@ internal static class EvalProxy
 
                 if (method == "tools/call" && toolName is not null && !allowed.Contains(toolName))
                 {
-                    var response = JsonSerializer.Serialize(new
+                    var response = new JsonObject
                     {
-                        jsonrpc = "2.0",
-                        id = requestId,
-                        error = new
+                        ["jsonrpc"] = "2.0",
+                        ["id"] = requestId?.DeepClone(),
+                        ["error"] = new JsonObject
                         {
-                            code = -32601,
-                            message = $"Tool '{toolName}' is not available in arm {EvalArms.Name(selectedArm)}."
+                            ["code"] = -32601,
+                            ["message"] = $"Tool '{toolName}' is not available in arm {EvalArms.Name(selectedArm)}."
                         }
-                    }, EvalJson.Compact);
+                    }.ToJsonString(EvalJson.Compact);
                     WriteLog("server", response, Timestamp());
                     await Console.Out.WriteLineAsync(response);
                     await Console.Out.FlushAsync();
                     continue;
                 }
 
-                if (requestId.HasValue && method is not null)
-                    pending[requestId.Value] = method;
+                if (requestId is not null && method is not null)
+                    pending[requestId.ToJsonString()] = method;
                 await child.StandardInput.WriteLineAsync(line);
                 await child.StandardInput.FlushAsync();
             }

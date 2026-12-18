@@ -23,6 +23,14 @@ internal sealed class EvalEventSummary
     internal long TotalOutput => Usage.Output;
 }
 
+internal sealed class EvalPiToolEvent
+{
+    public List<string> Added { get; } = [];
+    public List<string> Removed { get; } = [];
+    public string? Called { get; set; }
+    public bool AssistantStart { get; set; }
+}
+
 internal static class EvalEventParser
 {
     internal static EvalEventSummary ParseClaude(IEnumerable<string> lines)
@@ -121,6 +129,47 @@ internal static class EvalEventParser
                     ? name.GetString() ?? ""
                     : server.GetString() ?? "");
         return (tools, servers);
+    }
+
+    internal static EvalPiToolEvent ReadPiToolEvent(string line)
+    {
+        var result = new EvalPiToolEvent();
+        using var document = ParseLine(line);
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+            return result;
+        var root = document.RootElement;
+        if (!root.TryGetProperty("type", out var typeElement))
+            return result;
+        var type = typeElement.GetString();
+        if (type == "tool_execution_start" && root.TryGetProperty("toolName", out var toolName) &&
+            toolName.ValueKind == JsonValueKind.String)
+        {
+            result.Called = toolName.GetString();
+            return result;
+        }
+        if (type != "message_start" || !root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object)
+            return result;
+        var role = message.TryGetProperty("role", out var roleElement) ? roleElement.GetString() : null;
+        if (role == "assistant")
+        {
+            result.AssistantStart = true;
+            return result;
+        }
+        if (role != "system")
+            return result;
+        ReadToolNames(message, "toolsAdded", result.Added);
+        ReadToolNames(message, "toolsRemoved", result.Removed);
+        return result;
+    }
+
+    private static void ReadToolNames(JsonElement message, string property, List<string> names)
+    {
+        if (!message.TryGetProperty(property, out var tools) || tools.ValueKind != JsonValueKind.Array)
+            return;
+        foreach (var tool in tools.EnumerateArray())
+            if (tool.ValueKind == JsonValueKind.Object && tool.TryGetProperty("name", out var name) &&
+                name.ValueKind == JsonValueKind.String)
+                names.Add(name.GetString()!);
     }
 
     internal static bool IsUsageLimit(string agent, string line)

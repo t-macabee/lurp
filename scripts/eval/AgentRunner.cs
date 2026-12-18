@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Lurp.Eval;
 
@@ -30,6 +31,7 @@ internal static class EvalAgentRunner
 {
     internal const int MaxTurns = 40;
     internal const long MaxInputTokens = 2_000_000;
+    internal const int McpToolTimeoutSeconds = 600;
     internal const string SystemPrompt =
         "You answer questions about the C# repository in the current directory. Use only the tools provided. " +
         "Investigate the code and return a final fenced JSON block with exactly these keys: " +
@@ -153,6 +155,8 @@ internal static class EvalAgentRunner
         var stopReason = "";
         var error = (string?)null;
         var initSeen = false;
+        var piDeclared = new List<string>();
+        var piAssistantSeen = false;
         var eventLock = new object();
 
         var stderrTask = Task.Run(async () =>
@@ -184,6 +188,13 @@ internal static class EvalAgentRunner
                         Kill(process);
                         break;
                     }
+                }
+                if (request.Agent == "pi" && PiToolProblem(request.Arm, EvalEventParser.ReadPiToolEvent(line), piDeclared, ref piAssistantSeen) is { } piProblem)
+                {
+                    stopReason = "isolation_error";
+                    error = piProblem;
+                    Kill(process);
+                    break;
                 }
                 if (EvalEventParser.IsUsageLimit(request.Agent, line))
                     stopReason = "usage_limit";
@@ -221,6 +232,11 @@ internal static class EvalAgentRunner
         {
             stopReason = "isolation_error";
             error = "claude emitted no init event";
+        }
+        if (stopReason.Length == 0 && launchOverride is null && process.ExitCode == 0 && !ProxyListedTools(proxyLog))
+        {
+            stopReason = "isolation_error";
+            error = "agent never listed Lurp tools";
         }
         if (stopReason.Length == 0)
         {
@@ -262,9 +278,72 @@ internal static class EvalAgentRunner
             allowed.Add("mcp__lurp__" + name);
         var extraTools = tools.Where(t => !allowed.Contains(t)).ToList();
         var extraServers = servers.Where(static s => s != "lurp").ToList();
-        if (extraTools.Count == 0 && extraServers.Count == 0)
-            return null;
-        return $"unexpected tools: [{string.Join(", ", extraTools)}]; unexpected MCP servers: [{string.Join(", ", extraServers)}]";
+        var problems = new List<string>();
+        if (extraTools.Count > 0 || extraServers.Count > 0)
+            problems.Add($"unexpected tools: [{string.Join(", ", extraTools)}]; unexpected MCP servers: [{string.Join(", ", extraServers)}]");
+        if (MissingLurpTools(arm, tools) is { } missing)
+            problems.Add(missing);
+        return problems.Count == 0 ? null : string.Join("; ", problems);
+    }
+
+    private static string? PiToolProblem(EvalArm arm, EvalPiToolEvent piEvent, List<string> declared, ref bool assistantSeen)
+    {
+        piEvent.Removed.ForEach(name => declared.Remove(name));
+        declared.AddRange(piEvent.Added);
+        if (piEvent.Called is { } called)
+            return PiIsolationProblem(arm, [called], false);
+        if (piEvent.Added.Count > 0)
+            return PiIsolationProblem(arm, piEvent.Added, false);
+        if (piEvent.AssistantStart && !assistantSeen)
+        {
+            assistantSeen = true;
+            return PiIsolationProblem(arm, declared, true);
+        }
+        return null;
+    }
+
+    internal static string? PiIsolationProblem(EvalArm arm, IReadOnlyList<string> tools, bool declared)
+    {
+        var allowed = new HashSet<string>(["read", "edit"], StringComparer.Ordinal);
+        foreach (var name in EvalArms.ToolNames(arm))
+            allowed.Add("mcp__lurp__" + name);
+        var problems = new List<string>();
+        var extraTools = tools.Where(t => !allowed.Contains(t)).Distinct(StringComparer.Ordinal).ToList();
+        if (extraTools.Count > 0)
+            problems.Add($"unexpected tools: [{string.Join(", ", extraTools)}]");
+        if (declared && MissingLurpTools(arm, tools) is { } missing)
+            problems.Add(missing);
+        return problems.Count == 0 ? null : string.Join("; ", problems);
+    }
+
+    private static string? MissingLurpTools(EvalArm arm, IReadOnlyList<string> tools)
+    {
+        var missing = EvalArms.ToolNames(arm).Select(static name => "mcp__lurp__" + name)
+            .Where(name => !tools.Contains(name, StringComparer.Ordinal)).ToList();
+        return missing.Count == 0 ? null : $"missing tools: [{string.Join(", ", missing)}]";
+    }
+
+    private static bool ProxyListedTools(string proxyLog)
+    {
+        if (!File.Exists(proxyLog))
+            return false;
+        foreach (var line in File.ReadLines(proxyLog))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(line);
+                var entry = document.RootElement;
+                if (entry.TryGetProperty("direction", out var direction) && direction.GetString() == "server" &&
+                    entry.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object &&
+                    message.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object &&
+                    result.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array)
+                    return true;
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return false;
     }
 
     private static void Kill(Process process)
@@ -291,12 +370,13 @@ internal static class EvalAgentRunner
         };
         if (solutionPath is not null)
             proxyArgs.Add($"--solution={solutionPath}");
-        WriteMcpConfig(mcpConfigPath, "dotnet", proxyArgs);
+        WriteMcpConfig(mcpConfigPath, request.Agent, "dotnet", proxyArgs);
 
         var environment = new Dictionary<string, string>(credentials, StringComparer.Ordinal);
         if (request.Agent == "claude")
         {
             environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
+            environment["MCP_TOOL_TIMEOUT"] = (McpToolTimeoutSeconds * 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
             return new EvalAgentLaunch
             {
                 FileName = "claude",
@@ -313,7 +393,7 @@ internal static class EvalAgentRunner
 
         var agentDirectory = Path.Combine(runDirectory, "agent");
         Directory.CreateDirectory(agentDirectory);
-        WriteMcpConfig(Path.Combine(agentDirectory, "mcp.json"), "dotnet", proxyArgs);
+        WriteMcpConfig(Path.Combine(agentDirectory, "mcp.json"), request.Agent, "dotnet", proxyArgs);
         environment["PI_CODING_AGENT_DIR"] = agentDirectory;
         environment["HOME"] = Path.Combine(runDirectory, "home");
         Directory.CreateDirectory(environment["HOME"]);
@@ -325,26 +405,27 @@ internal static class EvalAgentRunner
             Arguments =
             [
                 "-p", "--mode", "json", "--model", request.Model, "--thinking", "medium", "--no-session",
-                "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
-                "--tools", "read,edit", "--system-prompt", SystemPrompt, task.Prompt
+                "--no-context-files", "--no-extensions", "--extension", "builtin:mcp", "--no-skills", "--no-prompt-templates", "--no-themes",
+                "--tools", "read,edit," + string.Join(",", EvalArms.ToolNames(request.Arm).Select(static name => "mcp__lurp__" + name)),
+                "--system-prompt", SystemPrompt, task.Prompt
             ]
         };
     }
 
-    private static void WriteMcpConfig(string path, string command, List<string> args)
+    private static void WriteMcpConfig(string path, string agent, string command, List<string> args)
     {
-        var config = new
+        var server = new JsonObject
         {
-            mcpServers = new Dictionary<string, object>
-            {
-                ["lurp"] = new
-                {
-                    command,
-                    args
-                }
-            }
+            ["command"] = command,
+            ["args"] = new JsonArray(args.Select(static arg => (JsonNode?)JsonValue.Create(arg)).ToArray())
         };
-        EvalSecrets.WriteAllText(path, JsonSerializer.Serialize(config, EvalJson.Indented));
+        if (agent == "pi")
+        {
+            server["exposure"] = "direct";
+            server["timeout"] = McpToolTimeoutSeconds;
+        }
+        var config = new JsonObject { ["mcpServers"] = new JsonObject { ["lurp"] = server } };
+        EvalSecrets.WriteAllText(path, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static string? FindSolution(string treeDirectory, EvalTask task)
