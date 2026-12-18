@@ -1412,6 +1412,24 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
         return result;
     }
 
+    public Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId, IEnumerable<string> documentPaths)
+    {
+        var result = new Dictionary<string, SnapshotDocumentInfo>(StringComparer.Ordinal);
+        foreach (var path in documentPaths.Distinct(StringComparer.Ordinal))
+        {
+            foreach (var pair in _documents)
+            {
+                if (_locations.Values.SelectMany(locations => locations).Any(location => location.DocumentPath == path) &&
+                    pair.Value.Content != null)
+                {
+                    result[path] = new SnapshotDocumentInfo(path, pair.Key, pair.Value.Content.Length);
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
     public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated) => null;
 
     public string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated) => null;

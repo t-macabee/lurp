@@ -36,26 +36,34 @@ public sealed class CursorFingerprintTests
         var filtered = (string)method!.Invoke(null,
         [
             "M:App.Target.Hit", "incoming", QueryRelations,
-            true, false, QueryProjects, false, "Run", Array.Empty<string>(), false
+            true, false, QueryProjects, false, "Run", null, Array.Empty<string>(), false
         ])!;
-        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001\u0001False",
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001\u0001\u0001False",
             filtered);
 
         var defaults = (string)method!.Invoke(null,
         [
             "M:App.Target.Hit", "both", QueryDefaultRelations,
-            true, true, null, false, null, Array.Empty<string>(), true
+            true, true, null, false, null, null, Array.Empty<string>(), true
         ])!;
-        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001both\u0001Calls\u0001direct,polymorphic\u0001\u0001False\u0001\u0001\u0001True",
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001both\u0001Calls\u0001direct,polymorphic\u0001\u0001False\u0001\u0001\u0001\u0001True",
             defaults);
 
         var grouped = (string)method!.Invoke(null,
         [
             "M:App.Target.Hit", "incoming", QueryRelations,
-            true, false, QueryProjects, false, "Run", QueryGroupBy, false
+            true, false, QueryProjects, false, "Run", null, QueryGroupBy, false
         ])!;
-        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001project,dispatch_route\u0001False",
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001\u0001project,dispatch_route\u0001False",
             grouped);
+
+        var evidence = (string)method!.Invoke(null,
+        [
+            "M:App.Target.Hit", "incoming", QueryRelations,
+            true, false, QueryProjects, false, "Run", "Mapping", Array.Empty<string>(), false
+        ])!;
+        Assert.Equal("query-v1\u0001M:App.Target.Hit\u0001incoming\u0001Calls,Reads\u0001direct\u0001A,B\u0001False\u0001Run\u0001Mapping\u0001\u0001False",
+            evidence);
     }
 
     [Fact]

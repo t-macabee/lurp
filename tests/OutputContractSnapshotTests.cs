@@ -238,6 +238,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--limit=5", "--output=json"));
         ExtractJsonShape("cli:query:groups:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--group-by=project,dispatch_route", "--limit=5", "--output=json"));
+        ExtractJsonShape("cli:query:evidence:json",
+            await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--evidence=member_body", "--limit=5", "--output=json"));
 
         // context: a capsule for each anchor, then a real tier page and its cursor page.
         // JSON carries two payload variants (capsule and tier); JSONL is tier only, so its
@@ -292,6 +294,9 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractJsonlShape("query",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--group-by=project", "--output=jsonl"),
             "groups");
+        ExtractJsonlShape("query",
+            await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--evidence=member_body", "--limit=5", "--output=jsonl"),
+            "evidence");
         ExtractJsonlShape("diagnostics",
             await RunMode("diagnostics", $"--document={fixture.DocPath}", "--output=jsonl"));
         ExtractJsonlShape("grep",

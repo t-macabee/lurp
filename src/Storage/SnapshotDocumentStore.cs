@@ -97,6 +97,40 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
         return new SourceSlice(sliced, expandedStart, expandedEnd, totalLines, truncated);
     }
 
+
+    internal static string SnapshotDocumentsByPathSql() => """
+        SELECT d.relative_path, dv.document_version_id, length(dv.content)
+        FROM json_each(@documentPaths) j
+        CROSS JOIN documents d ON d.relative_path = j.value
+        JOIN document_versions dv ON dv.document_id = d.document_id
+        JOIN snapshot_documents sd ON sd.document_version_id = dv.document_version_id AND sd.snapshot_id = @snapshotId;
+        """;
+
+    internal Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId,
+        IEnumerable<string> documentPaths)
+    {
+        var paths = documentPaths.Distinct(StringComparer.Ordinal).ToList();
+        var result = new Dictionary<string, SnapshotDocumentInfo>(StringComparer.Ordinal);
+        if (paths.Count == 0)
+            return result;
+
+        using var command = _connection.CreateCommand();
+        command.CommandText = SnapshotDocumentsByPathSql();
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@documentPaths", paths);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var path = reader.GetString(0);
+            result[path] = new SnapshotDocumentInfo(
+                path,
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetInt32(2));
+        }
+
+        return result;
+    }
+
     internal Dictionary<string, string> GetDocumentVersionIdsByPath(string snapshotId, bool sourceOnly = false)
     {
         using var command = _connection.CreateCommand();

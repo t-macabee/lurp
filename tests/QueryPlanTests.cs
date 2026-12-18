@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Lurp.Storage;
 using Lurp.Storage.Migrations;
 using Microsoft.Data.Sqlite;
@@ -10,6 +11,7 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
     private static readonly bool[] Flags = [false, true];
 
     private static readonly ViewKind[] Views = [ViewKind.Declaration, ViewKind.Signature, ViewKind.Body];
+    private static readonly int[] ManyCounts = [1, 2000];
 
     private readonly List<string> _paths = [];
 
@@ -194,4 +196,60 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
         Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN edges", StringComparison.Ordinal) ||
                                               detail.StartsWith("SCAN e", StringComparison.Ordinal));
     }
+    [Fact]
+    public void DeclarationPartsMany()
+    {
+        InThreeStatisticsStates((connection, _) =>
+        {
+            foreach (var view in Views)
+            {
+                var (viewStart, viewEnd) = DeclarationReadStore.ViewColumns(view);
+                foreach (var count in ManyCounts)
+                {
+                    var ids = JsonSerializer.Serialize(Enumerable.Range(0, count).Select(index => $"sym-{index}").ToArray());
+                    var parameters = new Dictionary<string, object>
+                    {
+                        ["@snapshotId"] = "s1",
+                        ["@symbolIds"] = ids
+                    };
+                    var plan = QueryPlanFixture.Explain(connection,
+                        DeclarationReadStore.DeclarationPartsSql(false, viewStart, viewEnd, false), parameters);
+                    var label = $"{view}/{count}: {string.Join(" | ", plan)}";
+                    output.WriteLine($"PLAN declaration-parts-many {label}");
+                    Assert.True(plan.Any(detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
+                                                   detail.Contains("snapshot_id=? AND symbol_id=?", StringComparison.Ordinal)), label);
+                    Assert.True(plan.Any(detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
+                                                   detail.Contains("idx_declarations_unique (symbol_id=?)", StringComparison.Ordinal)), label);
+                    Assert.True(plan.Any(detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
+                                                   detail.Contains("snapshot_id=? AND declaration_id=?", StringComparison.Ordinal)), label);
+                    Assert.DoesNotContain(plan, detail =>
+                        detail.StartsWith("SCAN ", StringComparison.Ordinal) &&
+                        !detail.StartsWith("SCAN j", StringComparison.Ordinal));
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void SnapshotDocumentsByPath()
+    {
+        InThreeStatisticsStates((connection, _) =>
+        {
+            var paths = JsonSerializer.Serialize(Enumerable.Range(0, 50).Select(index => $"src/doc-{index}.cs").ToArray());
+            var parameters = new Dictionary<string, object>
+            {
+                ["@snapshotId"] = "s1",
+                ["@documentPaths"] = paths
+            };
+            var plan = QueryPlanFixture.Explain(connection, SnapshotDocumentStore.SnapshotDocumentsByPathSql(), parameters);
+            var label = string.Join(" | ", plan);
+            output.WriteLine($"PLAN snapshot-documents-by-path: {label}");
+            Assert.Contains(plan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
+                                             detail.Contains("index", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN documents", StringComparison.Ordinal) ||
+                                                  detail.StartsWith("SCAN document_versions", StringComparison.Ordinal) ||
+                                                  detail.StartsWith("SCAN snapshot_documents", StringComparison.Ordinal));
+        });
+    }
+
 }

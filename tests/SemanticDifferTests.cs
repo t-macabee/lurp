@@ -1600,6 +1600,9 @@ public sealed class SemanticDifferTests : IDisposable
             IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
             inner.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
 
+        public Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId, IEnumerable<string> documentPaths) =>
+            inner.LookupSnapshotDocuments(snapshotId, documentPaths);
+
         public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
             inner.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
 
@@ -1682,6 +1685,9 @@ public sealed class SemanticDifferTests : IDisposable
         public Dictionary<string, DeclarationDocument> GetDeclarationDocuments(string snapshotId,
             IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
             inner.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
+
+        public Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId, IEnumerable<string> documentPaths) =>
+            inner.LookupSnapshotDocuments(snapshotId, documentPaths);
 
         public string? GetSymbolSource(string symbolId, string snapshotId, ViewKind viewKind, bool includeGenerated = false)
         {

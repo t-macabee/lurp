@@ -580,6 +580,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
     }
 
+    public Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId, IEnumerable<string> documentPaths)
+    {
+        EnsureOpen();
+        return _documents!.LookupSnapshotDocuments(snapshotId, documentPaths);
+    }
+
     public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds)
     {
         EnsureOpen();

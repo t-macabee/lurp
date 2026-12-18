@@ -103,7 +103,7 @@ public static class Program
                 FlagCatalog.File with { Description = "Source file path (use with `--line`).", Requirement = FlagRequirement.Conditional },
                 FlagCatalog.Line with { Description = "Line number in the source file.", Requirement = FlagRequirement.Conditional },
                 QueryRequest.DirectionFlag, FlagCatalog.Relations, FlagCatalog.Dispatch, FlagCatalog.Projects, FlagCatalog.ExcludeTests,
-                FlagCatalog.NameContains, FlagCatalog.GroupBy,
+                FlagCatalog.NameContains, FlagCatalog.GroupBy, FlagCatalog.Evidence, FlagCatalog.EvidenceNameContains,
                 FlagCatalog.Limit with { Description = $"Most rows per page, or groups per page with `--group-by=` (default: {QueryRequest.DefaultLimit}, max: {McpLimits.MaxLimit})." },
                 FlagCatalog.Cursor with { Description = "Continue from a previous page's `next_cursor`. The cursor is bound to the snapshot, anchor, filters and order." },
                 FlagCatalog.IncludeGenerated,

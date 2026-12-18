@@ -159,6 +159,11 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
                 siteReads++;
                 continue;
             }
+            if (sql.Contains("SELECT d.relative_path, dv.document_version_id, length(dv.content)", StringComparison.Ordinal))
+            {
+                spanReads++;
+                continue;
+            }
             if (sql.Contains("FROM binding_incompleteness WHERE snapshot_id =", StringComparison.Ordinal))
             {
                 bindingReads++;
@@ -608,6 +613,53 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
                 ? null
                 : traced.Root.GetProperty("next_cursor").GetString();
         }
+    }
+
+
+    [Theory]
+    [InlineData(1, "signature")]
+    [InlineData(10, "signature")]
+    [InlineData(1, "site_line")]
+    [InlineData(10, "site_line")]
+    [InlineData(1, "member_body")]
+    [InlineData(10, "member_body")]
+    public async Task Evidence(int count, string evidence)
+    {
+        CreateProject("Hub", Fixture(count, false, false));
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = SymbolIdOf(snapshotId, "M:Hub.Anchor.Go");
+        Assert.Equal((long)count, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
+            ("@s", snapshotId), ("@a", anchorId)));
+
+        var traced = TraceSelection(snapshotId, $"--symbol={anchorId}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", $"--evidence={evidence}", "--limit=50");
+        var terms = Classify(traced.Statements);
+        var expected = evidence == "member_body"
+            ? new Terms(0, 2, 3, 1, 2, 3, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 27)
+            : new Terms(0, 2, 3, 1, 2, 2, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 26);
+        output.WriteLine($"TERMS evidence={evidence} count={count}: {terms}");
+        Assert.Equal(expected, terms);
+        Assert.Equal(expected.Total, traced.Statements.Count);
+        if (evidence == "site_line")
+        {
+            Assert.Single(traced.Statements, static sql =>
+                sql.Contains("SELECT d.relative_path, dv.document_version_id, length(dv.content)", StringComparison.Ordinal));
+        }
+        Assert.Equal(count, traced.Root.GetProperty("rows").GetArrayLength());
+        var sourceItems = traced.Root.GetProperty("sources").EnumerateArray().ToList();
+        var expectedSources = evidence == "member_body" ? count * 2 : count;
+        Assert.Equal(expectedSources, sourceItems.Count);
+        Assert.Equal(Enumerable.Range(1, expectedSources).Select(index => $"s{index}"),
+            sourceItems.Select(item => item.GetProperty("id").GetString()));
+        var sourceIds = sourceItems.Select(item => item.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal);
+        Assert.All(traced.Root.GetProperty("rows").EnumerateArray(), row =>
+        {
+            Assert.All(row.GetProperty("evidence").EnumerateArray(), entry =>
+                Assert.All(entry.GetProperty("source_ids").EnumerateArray(), id =>
+                    Assert.Contains(id.GetString()!, sourceIds)));
+        });
+        Assert.Equal("s1", traced.Root.GetProperty("rows")[0].GetProperty("evidence")[0].GetProperty("source_ids")[0].GetString());
     }
 
 }

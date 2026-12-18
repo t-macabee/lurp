@@ -40,6 +40,8 @@ internal static class QueryHandler
             args.Contains("--exclude-tests"),
             HandlerBootstrap.GetArgValue(args, "--name-contains="),
             HandlerBootstrap.GetArgValue(args, "--group-by="),
+            HandlerBootstrap.GetArgValue(args, "--evidence="),
+            HandlerBootstrap.GetArgValue(args, "--evidence-name-contains="),
             HandlerBootstrap.GetArgValue(args, "--limit="),
             HandlerBootstrap.GetArgValue(args, "--cursor="),
             args.Contains("--include-generated"));
@@ -72,7 +74,7 @@ internal static class QueryHandler
                 CancellationToken.None);
             response = new QueryResponse(snapshotId, FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot)),
                 null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
         }
         else
         {
@@ -89,8 +91,12 @@ internal static class QueryHandler
                 CancellationToken.None);
             var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
             var pageRequest = new QueryPageRequest(snapshotId, binding.Fingerprint, anchor, freshness,
-                counts.Unresolved, counts.Unmodeled, request.Limit, request.GroupBy);
-            response = QueryPaging.BuildPage(selection, pageRequest, binding.Cursor,
+                counts.Unresolved, counts.Unmodeled, request.Limit, request.GroupBy,
+                request.Evidence, request.EvidenceNameContains);
+            var evidence = request.Evidence == QueryEvidenceLevels.None
+                ? null
+                : new QueryEvidence(store, snapshotId, request.IncludeGenerated, request.Evidence);
+            response = QueryPaging.BuildPage(selection, pageRequest, binding.Cursor, evidence,
                 candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
                     CliOutputWriter.JsonlItemTypes["query"], PageItems(candidate)),
                 PageByteCap.MaxBytes);
@@ -138,7 +144,9 @@ internal static class QueryHandler
                 output.WriteLine($"  {string.Join(" ", parts)}: {group.symbols} symbol(s), {group.relationships} relationship(s), {group.sites} site(s){(group.exact && group.sites_exact ? "" : " (lower bound)")}");
             }
             foreach (var row in response.rows ?? [])
-                output.WriteLine($"  {row.direction} {row.relation} {row.dispatch_route} {row.symbol.fqn ?? row.symbol.symbol_id} [{row.provenance}] sites={row.site_count}");
+                output.WriteLine($"  {row.direction} {row.relation} {row.dispatch_route} {row.symbol.fqn ?? row.symbol.symbol_id} [{row.provenance}] sites={row.site_count}{(row.shortened == true ? " (shortened)" : "")}");
+            if (response.sources is { } sources)
+                output.WriteLine($"  sources: {sources.Count} span(s), {sources.Sum(static source => source.text.Length)} char(s)");
         }
         output.WriteLine($"  unresolved: {response.unresolved.relationships} relationship(s), {response.unresolved.sites} site(s), {response.unresolved.unlocated} unlocated{(response.unresolved.exact ? "" : " (lower bound)")}");
         foreach (var entry in response.unmodeled)

@@ -17,3 +17,8 @@ public sealed record DeclarationDocument(
     string DocumentVersionId,
     byte[]? Content,
     int[]? LineStarts);
+
+public sealed record SnapshotDocumentInfo(
+    string DocumentPath,
+    string DocumentVersionId,
+    int? DocumentBytes);

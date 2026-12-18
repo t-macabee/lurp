@@ -933,6 +933,9 @@ public sealed class GeneratedTraversalTests : IntegrationTestBase
             IEnumerable<string> documentVersionIds, CancellationToken cancellationToken = default) =>
             inner.GetDeclarationDocuments(snapshotId, documentVersionIds, cancellationToken);
 
+        public Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId, IEnumerable<string> documentPaths) =>
+            inner.LookupSnapshotDocuments(snapshotId, documentPaths);
+
         public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated) =>
             inner.GetDeclarationSourceSpans(snapshotId, symbolIds, includeGenerated);
 

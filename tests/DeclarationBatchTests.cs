@@ -224,6 +224,9 @@ public sealed class DeclarationBatchTests : IDisposable
             return documents;
         }
 
+        public Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(string snapshotId, IEnumerable<string> documentPaths) =>
+            inner.LookupSnapshotDocuments(snapshotId, documentPaths);
+
         public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
             inner.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
 

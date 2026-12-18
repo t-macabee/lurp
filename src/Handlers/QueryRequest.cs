@@ -21,6 +21,8 @@ internal sealed record QueryRequest(
     bool ExcludeTests,
     string? NameContains,
     IReadOnlyList<string> GroupBy,
+    string Evidence,
+    string? EvidenceNameContains,
     int Limit,
     string? Cursor,
     bool IncludeGenerated)
@@ -48,6 +50,8 @@ internal sealed record QueryRequest(
         bool excludeTests,
         string? nameContains,
         string? groupBy,
+        string? evidence,
+        string? evidenceNameContains,
         string? limit,
         string? cursor,
         bool includeGenerated)
@@ -104,6 +108,10 @@ internal sealed record QueryRequest(
                 return (null, RequiresDirection(FlagCatalog.NameContains));
             if (groupBy != null)
                 return (null, RequiresDirection(FlagCatalog.GroupBy));
+            if (evidence != null)
+                return (null, RequiresDirection(FlagCatalog.Evidence));
+            if (evidenceNameContains != null)
+                return (null, RequiresDirection(FlagCatalog.EvidenceNameContains));
             if (limit != null)
                 return (null, RequiresDirection(FlagCatalog.Limit));
             if (!string.IsNullOrEmpty(cursor))
@@ -194,6 +202,28 @@ internal sealed record QueryRequest(
             canonicalGroupBy = parsedGroupBy;
         }
 
+        var canonicalEvidence = QueryEvidenceLevels.None;
+        if (evidence != null)
+        {
+            var lowered = evidence.ToLowerInvariant();
+            if (!QueryEvidenceLevels.Values.Contains(lowered, StringComparer.Ordinal))
+                return (null, new RequestError(
+                    RequestErrorKind.NotOneOf,
+                    FlagCatalog.Evidence,
+                    Value: evidence,
+                    Allowed: QueryEvidenceLevels.Values));
+            canonicalEvidence = lowered;
+        }
+
+        if (evidenceNameContains != null && evidenceNameContains.Length == 0)
+            return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.EvidenceNameContains));
+
+        if (evidenceNameContains != null && canonicalEvidence == QueryEvidenceLevels.None)
+            return (null, new RequestError(
+                RequestErrorKind.Requires,
+                FlagCatalog.EvidenceNameContains,
+                SecondaryParameter: FlagCatalog.Evidence));
+
         int? parsedLine = null;
         if (hasFileArg)
         {
@@ -217,6 +247,8 @@ internal sealed record QueryRequest(
             excludeTests,
             nameContains,
             canonicalGroupBy,
+            canonicalEvidence,
+            evidenceNameContains,
             parsedLimit,
             cursor,
             includeGenerated), null);
@@ -297,6 +329,7 @@ internal sealed record QueryRequest(
             normalizedProjects,
             ExcludeTests,
             NameContains,
+            EvidenceNameContains,
             GroupBy,
             IncludeGenerated);
 
@@ -329,6 +362,7 @@ internal sealed record QueryRequest(
         IReadOnlyList<string>? normalizedProjects,
         bool excludeTests,
         string? nameContains,
+        string? evidenceNameContains,
         IReadOnlyList<string>? groupBy,
         bool includeGenerated)
     {
@@ -346,6 +380,7 @@ internal sealed record QueryRequest(
             projects,
             excludeTests,
             nameContains,
+            evidenceNameContains,
             groups,
             includeGenerated);
     }
