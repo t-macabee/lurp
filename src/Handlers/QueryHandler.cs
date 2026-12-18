@@ -40,6 +40,7 @@ internal static class QueryHandler
             args.Contains("--exclude-tests"),
             HandlerBootstrap.GetArgValue(args, "--name-contains="),
             HandlerBootstrap.GetArgValue(args, "--limit="),
+            HandlerBootstrap.GetArgValue(args, "--cursor="),
             args.Contains("--include-generated"));
         if (parseError != null)
             HandlerBootstrap.Fail(parseError.FormatCli());
@@ -82,12 +83,16 @@ internal static class QueryHandler
             };
             var selection = engine.Select(binding.ResolvedSymbolId, directions,
                 new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
-                request.Limit, CancellationToken.None);
+                CancellationToken.None);
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, selection.Scan.stop_reason == null,
                 CancellationToken.None);
             var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
-            response = new QueryResponse(snapshotId, freshness, null, anchor, null, counts.Unresolved, counts.Unmodeled,
-                selection.Scan, selection.Counts, selection.Rows, null, selection.PageEnd);
+            var pageRequest = new QueryPageRequest(snapshotId, binding.Fingerprint, anchor, freshness,
+                counts.Unresolved, counts.Unmodeled, request.Limit);
+            response = QueryPaging.BuildPage(selection, pageRequest, binding.Cursor,
+                candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
+                    CliOutputWriter.JsonlItemTypes["query"], candidate.rows ?? Array.Empty<QueryRow>()),
+                PageByteCap.MaxBytes);
         }
 
         CliOutputWriter.Write(outputMode, output,

@@ -44,7 +44,17 @@ internal sealed class GraphQueryEngine
 
     internal sealed record QueryNodeFilter(IReadOnlySet<string>? Projects, bool ExcludeTests, string? NameContains);
 
-    internal sealed record SelectionResult(IReadOnlyList<QueryRow> Rows, QueryCounts Counts, string? PageEnd, QueryScan Scan);
+    internal sealed record SelectionResult(
+        IReadOnlyList<QueryRow> Rows,
+        int MatchedSymbols,
+        int ExcludedSymbols,
+        int MatchedRelationships,
+        int ExcludedRelationships,
+        int MatchedSites,
+        int ExcludedSites,
+        bool Exact,
+        bool SitesExact,
+        QueryScan Scan);
 
     internal sealed record DirectionScan(
         string Direction,
@@ -581,7 +591,7 @@ internal sealed class GraphQueryEngine
         .ToList();
 
     internal SelectionResult Select(string anchorId, IReadOnlyList<ImpactDirection> directions,
-        QueryNodeFilter filter, int limit, CancellationToken token)
+        QueryNodeFilter filter, CancellationToken token)
     {
         var scans = directions.Select(direction => Scan(anchorId, direction, token)).ToList();
         var observed = scans.SelectMany(static scan => scan.Rows).ToList();
@@ -630,7 +640,6 @@ internal sealed class GraphQueryEngine
         }
 
         var orderedMatched = Ordered(matched);
-        var pageRows = orderedMatched.Take(limit).ToList();
         var scanExact = scans.All(static scan => scan.Exact);
         var stop = scans.Select(static scan => scan.StopReason)
             .FirstOrDefault(static reason => reason == QueryStopReasons.EdgeCap)
@@ -650,7 +659,6 @@ internal sealed class GraphQueryEngine
         }
 
         var matchedSymbols = orderedMatched.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).Count();
-        var pageSymbols = pageRows.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).Count();
         var excludedSymbols = excluded.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).Count();
 
         int DistinctRelationshipCount(IReadOnlyList<Row> rows) => rows
@@ -659,7 +667,6 @@ internal sealed class GraphQueryEngine
             .Count();
 
         var matchedRelationships = DistinctRelationshipCount(orderedMatched);
-        var pageRelationships = DistinctRelationshipCount(pageRows);
         var excludedRelationships = DistinctRelationshipCount(excluded);
 
         int SiteCount(IReadOnlyList<Row> rows, bool capPerRow)
@@ -678,19 +685,10 @@ internal sealed class GraphQueryEngine
         }
 
         var matchedSites = SiteCount(orderedMatched, false);
-        var pageSites = SiteCount(pageRows, true);
         var excludedSites = SiteCount(excluded, false);
         var matchedUnlocated = orderedMatched.Any(row => IsUnlocated(row.Relationship));
-        var excludedUnlocated = excluded.Any(row => IsUnlocated(row.Relationship));
 
-        var counts = new QueryCounts(
-            new QueryCount(matchedSymbols, excludedSymbols, pageSymbols, 0, matchedSymbols - pageSymbols, scanExact),
-            new QueryCount(matchedRelationships, excludedRelationships, pageRelationships, 0,
-                matchedRelationships - pageRelationships, scanExact),
-            new QueryCount(matchedSites, excludedSites, pageSites, 0, matchedSites - pageSites,
-                scanExact && !matchedUnlocated));
-
-        var responseRows = pageRows.Select(row =>
+        var responseRows = orderedMatched.Select(row =>
         {
             var relationship = row.Relationship;
             var triple = (relationship.SourceSymbolId, relationship.TargetSymbolId, relationship.Kind);
@@ -731,8 +729,14 @@ internal sealed class GraphQueryEngine
 
         return new SelectionResult(
             responseRows,
-            counts,
-            orderedMatched.Count > pageRows.Count ? PageEnds.Limit : null,
+            matchedSymbols,
+            excludedSymbols,
+            matchedRelationships,
+            excludedRelationships,
+            matchedSites,
+            excludedSites,
+            scanExact,
+            scanExact && !matchedUnlocated,
             scan);
     }
 

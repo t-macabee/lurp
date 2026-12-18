@@ -493,12 +493,87 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var hub = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=incoming",
             "--relations=Calls", "--dispatch=direct", "--limit=50");
         var hubCounts = hub.Root.GetProperty("counts");
+        var hubRows = hub.Root.GetProperty("rows").GetArrayLength();
         Assert.Equal(4002, hubCounts.GetProperty("relationships").GetProperty("matched").GetInt32());
-        Assert.Equal(50, hubCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
-        Assert.Equal(3952, hubCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
-        Assert.Equal("limit", hub.Root.GetProperty("page_end").GetString());
-        Assert.Equal(50, hub.Root.GetProperty("rows").GetArrayLength());
+        Assert.InRange(hubRows, 1, 49);
+        Assert.Equal(hubRows, hubCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
+        Assert.Equal(4002 - hubRows, hubCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
+        Assert.Equal("size", hub.Root.GetProperty("page_end").GetString());
+        Assert.Equal(JsonValueKind.String, hub.Root.GetProperty("next_cursor").ValueKind);
         Assert.Equal(0, Classify(hub.Statements).Unknown);
+    }
+
+    [Fact]
+    public async Task PageWalk()
+    {
+        CreateProject("Hub", Fixture(5, false, false));
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = SymbolIdOf(snapshotId, "M:Hub.Anchor.Go");
+        var assembly = AssemblyOf(anchorId);
+        Assert.Equal(5L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
+            ("@s", snapshotId), ("@a", anchorId)));
+
+        var expected = new Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 24);
+        var cursor = (string?)null;
+        var baseline = new List<List<string>>();
+        var pageRows = new List<int>();
+        for (var page = 0; page < 3; page++)
+        {
+            var args = new List<string>
+            {
+                $"--symbol={anchorId}", "--direction=incoming", "--relations=Calls",
+                "--dispatch=direct", "--limit=2"
+            };
+            if (cursor != null)
+                args.Add($"--cursor={cursor}");
+            var traced = TraceSelection(snapshotId, [.. args]);
+            var terms = Classify(traced.Statements);
+            Assert.Equal(expected, terms);
+            Assert.Equal(expected.Total, traced.Statements.Count);
+            var root = traced.Root;
+            var rows = root.GetProperty("rows");
+            pageRows.Add(rows.GetArrayLength());
+            var counts = root.GetProperty("counts");
+            Assert.Equal(5, counts.GetProperty("relationships").GetProperty("matched").GetInt32());
+            Assert.Equal(rows.GetArrayLength(), counts.GetProperty("relationships").GetProperty("shown").GetInt32());
+            Assert.Equal(5 - ((page + 1) * 2 < 5 ? (page + 1) * 2 : 5),
+                counts.GetProperty("relationships").GetProperty("remaining").GetInt32());
+            cursor = root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+                ? null
+                : root.GetProperty("next_cursor").GetString();
+            Assert.Equal(page < 2, cursor != null);
+            baseline.Add(NormalizeStatements(traced.Statements));
+        }
+
+        Assert.Equal([2, 2, 1], pageRows);
+        Assert.Null(cursor);
+
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Unrelated", index, assembly), anchorId)).ToList(),
+            assembly, kind: "Reads");
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Reads';",
+            ("@s", snapshotId), ("@a", anchorId)));
+
+        cursor = null;
+        for (var page = 0; page < 3; page++)
+        {
+            var args = new List<string>
+            {
+                $"--symbol={anchorId}", "--direction=incoming", "--relations=Calls",
+                "--dispatch=direct", "--limit=2"
+            };
+            if (cursor != null)
+                args.Add($"--cursor={cursor}");
+            var traced = TraceSelection(snapshotId, [.. args]);
+            Assert.Equal(baseline[page], NormalizeStatements(traced.Statements));
+            Assert.Equal(expected, Classify(traced.Statements));
+            Assert.Equal(pageRows[page], traced.Root.GetProperty("rows").GetArrayLength());
+            cursor = traced.Root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+                ? null
+                : traced.Root.GetProperty("next_cursor").GetString();
+        }
     }
 
 }

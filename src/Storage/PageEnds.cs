@@ -12,4 +12,6 @@ public static class PageEnds
 
     /// <summary>The byte cap of the page ended it (see <c>PageByteCap</c>).</summary>
     public const string Size = "size";
+
+    public const string SourceCap = "source_cap";
 }

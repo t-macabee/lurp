@@ -3,7 +3,11 @@ using Lurp.Workspace;
 
 namespace Lurp.Handlers;
 
-internal sealed record QueryBinding(string ResolvedSymbolId, IReadOnlySet<string>? ProjectAssemblies);
+internal sealed record QueryBinding(
+    string ResolvedSymbolId,
+    IReadOnlySet<string>? ProjectAssemblies,
+    string Fingerprint,
+    QueryCursor? Cursor);
 
 internal sealed record QueryRequest(
     string? Symbol,
@@ -17,9 +21,12 @@ internal sealed record QueryRequest(
     bool ExcludeTests,
     string? NameContains,
     int Limit,
+    string? Cursor,
     bool IncludeGenerated)
 {
     internal const int DefaultLimit = 50;
+    internal const string CursorKind = "query";
+    private const string FingerprintMarker = "query-v1";
 
     internal static readonly FlagSpec DirectionFlag = FlagCatalog.Direction with
     {
@@ -40,6 +47,7 @@ internal sealed record QueryRequest(
         bool excludeTests,
         string? nameContains,
         string? limit,
+        string? cursor,
         bool includeGenerated)
     {
         var normalizedFile = HandlerBootstrap.NormalizeDocumentPath(file);
@@ -94,6 +102,8 @@ internal sealed record QueryRequest(
                 return (null, RequiresDirection(FlagCatalog.NameContains));
             if (limit != null)
                 return (null, RequiresDirection(FlagCatalog.Limit));
+            if (!string.IsNullOrEmpty(cursor))
+                return (null, RequiresDirection(FlagCatalog.Cursor));
         }
 
         IReadOnlyList<string> canonicalRelations;
@@ -176,6 +186,7 @@ internal sealed record QueryRequest(
             excludeTests,
             nameContains,
             parsedLimit,
+            cursor,
             includeGenerated), null);
     }
 
@@ -242,6 +253,64 @@ internal sealed record QueryRequest(
             projectAssemblies = assemblies;
         }
 
-        return (new QueryBinding(resolved, projectAssemblies), null);
+        var normalizedProjects = projectAssemblies?
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        var fingerprint = ComputeFingerprint(
+            resolved,
+            Direction,
+            Relations,
+            IncludeDirect,
+            IncludePolymorphic,
+            normalizedProjects,
+            ExcludeTests,
+            NameContains,
+            IncludeGenerated);
+
+        QueryCursor? queryCursor = null;
+        if (!string.IsNullOrEmpty(Cursor))
+        {
+            queryCursor = QueryCursor.TryDecode(Cursor);
+            if (queryCursor == null || queryCursor.LastKey == null)
+                return (null, new RequestError(RequestErrorKind.InvalidCursor, FlagCatalog.Cursor));
+
+            try
+            {
+                queryCursor.Validate(snapshotId, fingerprint);
+            }
+            catch (ArgumentException ex)
+            {
+                return (null, new RequestError(RequestErrorKind.InvalidCursor, FlagCatalog.Cursor, Message: ex.Message));
+            }
+        }
+
+        return (new QueryBinding(resolved, projectAssemblies, fingerprint, queryCursor), null);
+    }
+
+    internal static string ComputeFingerprint(
+        string resolvedSymbolId,
+        string? direction,
+        IReadOnlyList<string> canonicalRelations,
+        bool includeDirect,
+        bool includePolymorphic,
+        IReadOnlyList<string>? normalizedProjects,
+        bool excludeTests,
+        string? nameContains,
+        bool includeGenerated)
+    {
+        var dispatch = string.Join(",", new[] { includeDirect ? "direct" : null, includePolymorphic ? "polymorphic" : null }
+            .Where(static value => value != null)
+            .Order(StringComparer.Ordinal));
+        var projects = normalizedProjects == null ? null : string.Join(",", normalizedProjects);
+        return CursorUtils.JoinFingerprint(
+            FingerprintMarker,
+            resolvedSymbolId,
+            direction,
+            string.Join(",", canonicalRelations),
+            dispatch,
+            projects,
+            excludeTests,
+            nameContains,
+            includeGenerated);
     }
 }

@@ -147,7 +147,7 @@ public sealed class QueryRouteTests : QueryFixture
             AssertCount(counts.GetProperty("relationships"), 4052, 0, 10, 4042, true);
             AssertCount(counts.GetProperty("sites"), 4052, 0, 10, 4042, true);
             Assert.Equal("limit", root.GetProperty("page_end").GetString());
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
         }
 
         using (var polymorphic = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
@@ -155,12 +155,13 @@ public sealed class QueryRouteTests : QueryFixture
         {
             var root = polymorphic.RootElement;
             var rows = RowsOf(root);
-            Assert.Equal(51, rows.Count);
+            Assert.InRange(rows.Count, 1, 50);
             Assert.All(rows, row => Assert.Equal("Calls", row.GetProperty("relation").GetString()));
             Assert.All(rows, row => Assert.Equal("via_contract", row.GetProperty("dispatch_route").GetString()));
             var counts = root.GetProperty("counts");
-            AssertCount(counts.GetProperty("relationships"), 51, 4001, 51, 0, true);
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("page_end").ValueKind);
+            AssertCount(counts.GetProperty("relationships"), 51, 4001, rows.Count, 51 - rows.Count, true);
+            Assert.Equal("size", root.GetProperty("page_end").GetString());
+            Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
         }
     }
 

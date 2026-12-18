@@ -105,6 +105,7 @@ public static class Program
                 QueryRequest.DirectionFlag, FlagCatalog.Relations, FlagCatalog.Dispatch, FlagCatalog.Projects, FlagCatalog.ExcludeTests,
                 FlagCatalog.NameContains,
                 FlagCatalog.Limit with { Description = $"Most rows per page (default: {QueryRequest.DefaultLimit}, max: {McpLimits.MaxLimit})." },
+                FlagCatalog.Cursor with { Description = "Continue from a previous page's `next_cursor`. The cursor is bound to the snapshot, anchor, filters and order." },
                 FlagCatalog.IncludeGenerated,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
