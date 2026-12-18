@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.Data.Sqlite;
 
 namespace Lurp.Tests;
 
@@ -7,12 +8,14 @@ internal static class TestFiles
 {
     internal static void DeleteFile(string path)
     {
+        SqliteConnection.ClearAllPools();
         Guard(path, directory: false);
         File.Delete(path);
     }
 
     internal static void DeleteDirectory(string path, bool recursive = true)
     {
+        SqliteConnection.ClearAllPools();
         Guard(path, directory: true);
         Directory.Delete(path, recursive);
     }
@@ -37,7 +40,7 @@ internal static class TestFiles
                 var link = new FileInfo(entry).LinkTarget;
                 if (string.IsNullOrEmpty(link))
                     continue;
-                if (Matches(resolvedTarget, ResolvePath(link), directory))
+                if (Matches(resolvedTarget, link, directory))
                     held.Add((link, "file descriptor"));
             }
             catch (IOException)
@@ -53,7 +56,7 @@ internal static class TestFiles
             var path = ExtractMapsPath(line);
             if (path == null)
                 continue;
-            if (Matches(resolvedTarget, ResolvePath(path), directory))
+            if (Matches(resolvedTarget, path, directory))
                 held.Add((path, "memory mapping"));
         }
 
@@ -122,9 +125,6 @@ internal static class TestFiles
         var path = line[index..].Trim();
         if (!path.StartsWith(Path.DirectorySeparatorChar))
             return null;
-        const string deleted = " (deleted)";
-        if (path.EndsWith(deleted, StringComparison.Ordinal))
-            path = path[..^deleted.Length];
         return path;
     }
 }
