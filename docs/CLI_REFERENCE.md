@@ -19,7 +19,7 @@ This creates `./out/index.db` containing all indexed symbols, edges, and source 
 
 **Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=`; see [Environment Variables](#environment-variables).
 
-**This document describes the CLI as of <!-- generated:versions -->tool 4.4.1, schema v61, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->.** Run `lurp --version` to compare.
+**This document describes the CLI as of <!-- generated:versions -->tool 4.4.1, schema v61, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->.** Run `lurp --version` to compare.
 
 `--mode=index` always indexes the entire solution named by `--solution=`; there is
 no per-project or per-directory scoping flag. To point Lurp at one part of a larger
@@ -563,7 +563,7 @@ The top-level JSON records `snapshot_id`, `tool_version`, and `output_schema_ver
 
 Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. Outgoing paths start from the anchor and, for a type, property or event, its depth-zero members or accessors. Incoming paths start from the same depth-zero points, so a type anchor's incoming paths include its members' callers. With `--include-generated` off, which is the capsule default, path traversal uses only visible evidence: a symbol whose declarations are all generated is not admitted at any depth, as a seed, through an accessor bridge, as a dispatch marker or witness, or as test evidence, so a generated caller cannot lead a path to a handwritten caller. A mixed declaration stays. For a relation with both generated and handwritten sites, the hop shows the first site of its highest visible provenance and lists the visible sites at that provenance, up to 20 with `site_count` giving the visible total; a relation with only generated sites disappears. Type arguments and receiver-type constraints are stored per site, so excluding generated evidence uses the union of visible sites and a handwritten winner does not keep bounds from a hidden generated site. Snapshots below fact generation 61 fall back to the relation's stored union.
 
-`topology.current` reports the reach before the budget trim: `incoming_symbol_count` and `outgoing_symbol_count` (reached symbols), `incoming_witness_path_count` and `outgoing_witness_path_count` (witness paths), and `total_hop_count` (hops over those witness paths). `--output=summary` prints the trimmed counts as `incoming_witness_paths` / `outgoing_witness_paths`.
+`topology` is `null` on a gap capsule, where no symbol resolved and no topology walk ran; the field stays present. `topology.current` reports the reach before the budget trim: `incoming_symbol_count` and `outgoing_symbol_count` (reached symbols), `incoming_witness_path_count` and `outgoing_witness_path_count` (witness paths), and `total_hop_count` (hops over those witness paths). `--output=summary` prints the trimmed counts as `incoming_witness_paths` / `outgoing_witness_paths`.
 
 `semantic_causes` lists the anchor's persisted semantic changes in the capsule's snapshot (`from_snapshot_id`, `to_snapshot_id`, `change_type`, `symbol_id`, `detail`) once, at the top level; paths carry none. Over the budget, after the path bounds, the list is cut to the first 10 and `omitted_tiers` names `semantic_causes` as `summarized`; if a path bound already fits, the list is untouched.
 

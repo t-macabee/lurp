@@ -251,7 +251,7 @@ cli:context:json[capsule] $.token_estimate object
 cli:context:json[capsule] $.token_estimate.budget_basis number
 cli:context:json[capsule] $.token_estimate.delivery number
 cli:context:json[capsule] $.tool_version string
-cli:context:json[capsule] $.topology object
+cli:context:json[capsule] $.topology null|object
 cli:context:json[capsule] $.topology.current object
 cli:context:json[capsule] $.topology.current.incoming_reference string
 cli:context:json[capsule] $.topology.current.incoming_symbol_count number
@@ -2108,7 +2108,7 @@ mcp:context $.capsule.token_estimate object
 mcp:context $.capsule.token_estimate.budget_basis number
 mcp:context $.capsule.token_estimate.delivery number
 mcp:context $.capsule.tool_version string
-mcp:context $.capsule.topology object
+mcp:context $.capsule.topology null|object
 mcp:context $.capsule.topology.current object
 mcp:context $.capsule.topology.current.incoming_reference string
 mcp:context $.capsule.topology.current.incoming_symbol_count number

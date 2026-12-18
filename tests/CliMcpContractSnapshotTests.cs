@@ -22,18 +22,18 @@ public sealed class CliMcpContractSnapshotTests
     [Fact]
     public void ContractVersion_IsExpected()
     {
-        // Source: RELEASE_NOTES_4.4.0.md "(CLI/MCP contract version 11)": impact hop table,
-        // the 40,000-byte page cap and page_end.
-        Assert.Equal(11, VersionConstants.CliMcpContractVersion);
+        // Source: RELEASE_NOTES_5.0.0.md "(CLI/MCP contract version 12)": the gap capsule
+        // reports a null topology.
+        Assert.Equal(12, VersionConstants.CliMcpContractVersion);
     }
 
     [Fact]
     public void OutputSchemaVersion_IsExpected()
     {
-        // D102: the capsule document version. Source: RELEASE_NOTES_4.4.0.md "Versions" table
-        // (Output schema v9, from v8) and its "Capsule source appears once" section. It moves only
+        // D102: the capsule document version. Source: RELEASE_NOTES_5.0.0.md "Versions" table
+        // (Output schema v10, from v9) and its gap-capsule section. It moves only
         // on a breaking change of the capsule document (VERSIONING.md).
-        Assert.Equal(9, VersionConstants.OutputSchemaVersion);
+        Assert.Equal(10, VersionConstants.OutputSchemaVersion);
     }
 
     [Fact]

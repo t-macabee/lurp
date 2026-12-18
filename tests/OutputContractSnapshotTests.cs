@@ -257,6 +257,9 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractJsonShape("cli:context:json",
             await RunMode("context", $"--symbol={fixture.TypeSymbolId}", "--content-budget=2000", "--output=json"),
             "capsule");
+        ExtractJsonShape("cli:context:json",
+            await RunMode("context", $"--file={fixture.NavDocPath}", "--line=9999", "--output=json"),
+            "capsule");
 
         // T7: find a real continuation cursor; no cursor is invented. The tier page is
         // run first-page and cursor-page in both output modes. --output=jsonl is accepted
@@ -382,6 +385,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         // The limited capsules of the CLI runs above, CLI/MCP parity.
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.CallerSymbolId, max_hops: 1));
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.TypeSymbolId, content_budget: 2000));
+        ExtractToolShape("lurp_context", () => contextTool.LurpContext(file: fixture.NavDocPath, line: 9999));
 
         var (mcpCursorSymbol, mcpCursorTier, mcpCursor) = FindMcpContextCursor(session);
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: mcpCursorSymbol, tier: mcpCursorTier, tier_limit: 1));

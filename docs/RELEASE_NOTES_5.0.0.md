@@ -1,8 +1,8 @@
 # Lurp 5.0.0 (draft)
 
 5.0.0 corrects capsule assembly, MCP, cleanup and storage behavior, and
-extraction. The database schema moves from v59 to v61; the CLI/MCP contract
-(11) and the output schema (9) do not change.
+extraction. The database schema moves from v59 to v61, the CLI/MCP contract
+moves from 11 to 12, and the output schema moves from 9 to 10.
 
 CLI and MCP symbol lookups now expose `metadata.constant_value` for known
 field and enum constants. A known null appears as JSON null. Older snapshots
@@ -95,6 +95,15 @@ needed.
 
 ## Changes
 
+### The gap capsule reports no topology (CLI/MCP contract version 12)
+
+`lurp_context` and `--mode=context` now serialize `topology` as `null` when no
+symbol resolves at the requested file and line. No topology walk runs for a gap
+capsule, so the previous zero-count object implied that no paths existed. The
+field stays present; treat `null` as "not computed". A normal capsule still
+carries the `topology` object, and a topology dropped by the budget remains
+absent and is declared in `omitted_tiers`.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
@@ -106,8 +115,8 @@ answer; any selection flag requires it), the four dispatch routes (`direct`,
 cap, and that `max_bytes` counts the compact payload once. New parameter
 descriptions state the direction rule, relation and dispatch defaults, project,
 test and name filters, group keys, evidence levels, paging, generated handling
-and the `max_bytes` ceiling. The tool is additive: the CLI/MCP contract stays
-at 11 and the output schema stays at 9, and no index run is needed.
+and the `max_bytes` ceiling. The tool is additive: this change does not move
+the CLI/MCP contract or the output schema, and no index run is needed.
 
 ### Upstream impact from a type starts from its members, and caller tiers continue through framework entry points
 
@@ -678,9 +687,9 @@ returns that value as both `structuredContent` and the `content[0].text`
 string. The two wire copies are byte for byte the same payload as before,
 including the capsule's omitted null fields, the explicit envelope nulls and
 the nested `detail` and diff `detail` objects. Error results, `isError`,
-output schemas and all tool parameters do not change. The CLI/MCP contract and
-the output schema stay at v11 and v9; the database schema moves to v61 in this
-release's storage upgrade below. No re-extraction is needed.
+output schemas and all tool parameters do not change. This change does not move
+the CLI/MCP contract or the output schema; the database schema moves to v61 in
+this release's storage upgrade below. No re-extraction is needed.
 
 ### Read tools accept an optional whole-payload byte ceiling
 
@@ -697,9 +706,9 @@ reply is sized before the pin advances.
 `lurp_status` keeps its existing `max_bytes` meaning (a manifest-trimming
 target with a 40,000 default), and the write tools take no `max_bytes`.
 Existing page caps and trimming run first, so a byte-trimmed page is charged
-at its final size. The CLI is unchanged. No re-extraction is needed, and the
-CLI/MCP contract and the output schema stay at v11 and v9; the database schema
-moves to v61 in this release's storage upgrade below.
+at its final size. The CLI is unchanged. No re-extraction is needed, and this
+change does not move the CLI/MCP contract or the output schema; the database
+schema moves to v61 in this release's storage upgrade below.
 
 ### Incremental invalidation follows every evidence file of an edge
 
@@ -826,8 +835,9 @@ separately and the live result alone is carried to the next cycle. Later
 optimized and final phases replay each cycle from the frozen baseline seeds
 without feeding replay results into the live chain, and run one observer on the
 reserved copy with `R1_SCOPE_FILE` set only for that child. The extractor
-version, CLI/MCP contract and output schema stay at v1.17.0, v11 and v9; the
-database schema moves to v61 in this release's storage upgrade below.
+version stays at 1.17.0 and this change does not move the CLI/MCP contract or
+output schema; the database schema moves to v61 in this release's storage
+upgrade below.
 
 ### `nameof` records the complete overload group
 
@@ -1055,15 +1065,16 @@ select only their own view regardless of `context_lines`; `surrounding`
 defaults to 3 lines and accepts zero, and every view rejects a negative
 `context_lines`. Missing requested text returns InvalidParams naming the symbol
 and view instead of substituting another view. The accepted values are
-additive; the CLI/MCP contract stays v11 and the output schema v9, and no
-stored fact or version changes.
+additive; this change does not move the CLI/MCP contract or output schema, and
+no stored fact or version changes.
 
 ### Extractor identity advances once to 1.17.0
 
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with reflection-v5 to v6,
 operation-shapes-v3 to v4, polymorphism-v3 to v4 and test-v6 to v7. Structural
 shares the aggregate label. The database schema move to 61 is separate from
-this extractor change; CLI/MCP contract 11 and output schema 9 do not change.
+this extractor change; this change does not move the CLI/MCP contract or
+output schema.
 OperationShapes stays at operation-shapes-v4 in the draft while its rows gain
 `Catches` and the external exception boundary; the extractor gate records the
 changed rows without a version bump.
@@ -1084,5 +1095,5 @@ alone.
 | Tool | 4.4.1 | 5.0.0 |
 | Database schema | v59 | v61 |
 | Extractor | 1.16.0 | 1.17.0 |
-| CLI/MCP contract | v11 | v11 |
-| Output schema | v9 | v9 |
+| CLI/MCP contract | v11 | v12 |
+| Output schema | v9 | v10 |

@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 4.4.1, schema v61, extractor 1.17.0, CLI/MCP contract v11, output schema v9<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 4.4.1, schema v61, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -413,7 +413,8 @@ additional serialized characters for `uncertainties` and
 warnings), unused space to warnings first and then to verification, whole
 ordered prefixes only. A cut list records one `budget_exhausted` entry, and
 `uncertainties_omitted` counts the omitted warnings. A gap capsule retains
-its one `location_gap` warning even below that floor. Over the budget, the capsule
+its one `location_gap` warning even below that floor, and its `topology` is
+`null` because no topology walk ran; the field stays present. Over the budget, the capsule
 stops at the first cut that fits: it bounds incoming paths to their first three
 whole paths, then outgoing paths likewise, then semantic causes to ten
 (`summarized`), never cutting a path, and leaves later sections untouched once

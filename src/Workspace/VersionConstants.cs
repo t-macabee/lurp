@@ -5,7 +5,7 @@ namespace Lurp.Workspace;
 
 internal static class VersionConstants
 {
-    internal const int OutputSchemaVersion = 9;
+    internal const int OutputSchemaVersion = 10;
     internal const int MinimumFactGeneration = MigrationRunner.MinimumFactGeneration;
     // Move this value when any extraction output changes, and move the string of each extractor
     // whose rows change (ExtractorConstants, an adapter's Version). ExtractorVersionGateTests and
@@ -19,5 +19,5 @@ internal static class VersionConstants
          ?? throw new InvalidOperationException("The Lurp assembly has no AssemblyInformationalVersionAttribute."))
         .InformationalVersion.Split('+')[0];
 
-    internal const int CliMcpContractVersion = 11;
+    internal const int CliMcpContractVersion = 12;
 }

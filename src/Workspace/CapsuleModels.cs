@@ -270,7 +270,6 @@ internal sealed record CapsuleTopologyReference(
     [property: JsonPropertyName("total_hop_count")]
     int TotalHopCount)
 {
-    public static CapsuleTopologyReference Empty { get; } = new("", "", 0, 0, 0, 0, 0);
 }
 
 internal sealed class UncertaintyEntry
@@ -403,7 +402,7 @@ internal sealed class ContextCapsule
 
     // Null once the budget enforcer drops it: zeroed counts would read as a
     // positive "no references" claim. Its absence is declared in omitted_tiers.
-    [JsonPropertyName("topology")] public CapsuleTopology? Topology { get; set; } = new(CapsuleTopologyReference.Empty);
+    [JsonPropertyName("topology")] [JsonIgnore(Condition = JsonIgnoreCondition.Never)] public CapsuleTopology? Topology { get; set; }
 
     [JsonPropertyName("completeness")] public SnapshotCompleteness? Completeness { get; set; }
 
