@@ -37,6 +37,7 @@ internal static partial class EvalScorer
 
     internal static EvalScore Score(EvalTask task, string runDirectory, bool runEditChecks = false)
     {
+        runDirectory = Path.GetFullPath(runDirectory);
         var finalMessage = ReadFinalMessage(runDirectory);
         var eventsPath = Path.Combine(runDirectory, "events.jsonl");
         var proxyPath = Path.Combine(runDirectory, "proxy.jsonl");
@@ -60,7 +61,7 @@ internal static partial class EvalScorer
         {
             score.NoAnswer = true;
             score.NoAnswerReason = reason;
-            score.PassingEdits = runEditChecks && IsEditTask(task) ? CheckEdits(task, runDirectory) : null;
+            ApplyEditCheck(task, runDirectory, runEditChecks, score);
             return score;
         }
 
@@ -97,8 +98,17 @@ internal static partial class EvalScorer
         score.UnknownOk = score.MissingUnknowns.Count == 0 && score.SwappedUnknown.Count == 0;
         score.AbsentOk = score.MissingAbsent.Count == 0 && score.SwappedAbsent.Count == 0;
 
-        score.PassingEdits = runEditChecks && IsEditTask(task) ? CheckEdits(task, runDirectory) : null;
+        ApplyEditCheck(task, runDirectory, runEditChecks, score);
         return score;
+    }
+
+    private static void ApplyEditCheck(EvalTask task, string runDirectory, bool runEditChecks, EvalScore score)
+    {
+        if (!runEditChecks || !IsEditTask(task))
+            return;
+        var (passed, detail) = CheckEdits(task, runDirectory);
+        score.PassingEdits = passed;
+        score.PassingEditsDetail = passed ? null : detail;
     }
 
     internal static bool IsEditTask(EvalTask task) =>
@@ -259,30 +269,89 @@ internal static partial class EvalScorer
 
     internal static string NormalizePath(string path) => path.Replace('\\', '/');
 
-    private static bool? CheckEdits(EvalTask task, string runDirectory)
+    private static (bool Passed, string? Detail) CheckEdits(EvalTask task, string runDirectory)
     {
+        runDirectory = Path.GetFullPath(runDirectory);
         var treeRoot = Path.Combine(runDirectory, "tree", "eNote");
         if (!Directory.Exists(treeRoot))
             treeRoot = Path.Combine(runDirectory, "tree");
         if (!Directory.Exists(treeRoot))
-            return false;
+            return (false, $"tree directory not found under {runDirectory}");
         var solution = !string.IsNullOrEmpty(task.Solution) ? Path.Combine(treeRoot, task.Solution) : null;
         if (solution is null || !File.Exists(solution))
         {
             var candidates = Directory.EnumerateFiles(treeRoot, "*.sln*", SearchOption.TopDirectoryOnly).ToList();
             if (candidates.Count == 0)
-                return false;
+                return (false, $"solution not found under {treeRoot}");
             solution = candidates[0];
         }
         var target = !string.IsNullOrEmpty(task.TestProject) ? Path.Combine(treeRoot, task.TestProject) : solution;
         var build = RunProcess("dotnet", ["build", solution, "-c", "Release", "--nologo"], treeRoot);
         if (build.ExitCode != 0)
-            return false;
+            return (false, "build failed" + Environment.NewLine + build.Output);
+        if (task.Kind == "interface_edit")
+        {
+            var interfaceFailure = CheckInterfaceEdit(task, treeRoot);
+            if (interfaceFailure is not null)
+                return (false, interfaceFailure);
+        }
         var filter = string.Join('|', task.NamedTests.Select(test => $"FullyQualifiedName~{test}"));
         if (filter.Length == 0)
-            return false;
+            return (false, "named_tests is empty");
         var test = RunProcess("dotnet", ["test", target, "-c", "Release", "--no-build", "--filter", filter], treeRoot);
-        return test.ExitCode == 0;
+        if (IsNoTestMatched(test.Output))
+            return (false, "no test matched the filter" + Environment.NewLine + test.Output);
+        if (test.ExitCode != 0)
+            return (false, "test failed" + Environment.NewLine + test.Output);
+        return (true, null);
+    }
+
+    private static bool IsNoTestMatched(string output) =>
+        output.Contains("No test matches the given testcase filter", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("No tests matched", StringComparison.OrdinalIgnoreCase);
+
+    private static string? CheckInterfaceEdit(EvalTask task, string treeRoot)
+    {
+        if (task.ReferenceFix is null || task.ReferenceFix.Edits.Count == 0)
+            return "reference_fix is missing";
+        var edit = task.ReferenceFix.Edits[0];
+        var parameterNames = AddedParameterNames(edit);
+        if (parameterNames.Count == 0)
+            return "reference_fix does not add a named parameter";
+        var targetPath = Path.Combine(treeRoot, edit.Path);
+        if (!File.Exists(targetPath))
+            return $"edited target not found: {edit.Path}";
+        var text = File.ReadAllText(targetPath);
+        if (edit.Find is not null && text.Contains(edit.Find, StringComparison.Ordinal))
+            return $"interface declaration was not changed in {edit.Path}";
+        foreach (var name in parameterNames)
+        {
+            if (!Regex.IsMatch(text, $@"\b{Regex.Escape(name)}\s*(?:=|,|\))"))
+                return $"parameter {name} was not added in {edit.Path}";
+        }
+        return null;
+    }
+
+    private static List<string> AddedParameterNames(EvalEdit edit)
+    {
+        var names = new List<string>();
+        if (edit.Find is null || edit.Replace is null)
+            return names;
+        var prefix = 0;
+        while (prefix < edit.Find.Length && prefix < edit.Replace.Length &&
+               edit.Find[prefix] == edit.Replace[prefix])
+            prefix++;
+        var suffix = 0;
+        while (suffix < edit.Find.Length - prefix && suffix < edit.Replace.Length - prefix &&
+               edit.Find[edit.Find.Length - 1 - suffix] == edit.Replace[edit.Replace.Length - 1 - suffix])
+            suffix++;
+        var inserted = edit.Replace.Substring(prefix, edit.Replace.Length - prefix - suffix);
+        foreach (Match match in Regex.Matches(inserted, @"\b([A-Za-z_]\w*)\s*="))
+            names.Add(match.Groups[1].Value);
+        if (names.Count == 0)
+            foreach (Match match in Regex.Matches(inserted, @"\b([A-Za-z_]\w*)\b(?=\s*(?:,|\)|$))"))
+                names.Add(match.Groups[1].Value);
+        return names.Distinct(StringComparer.Ordinal).ToList();
     }
 
     private static (int ExitCode, string Output) RunProcess(string fileName, string[] args, string workingDirectory)
@@ -324,6 +393,7 @@ internal static partial class EvalScorer
         }
         if (tasksPath is null || runDirectory is null)
             throw new EvalException("usage: eval score --tasks <file> --run <dir>");
+        runDirectory = Path.GetFullPath(runDirectory);
         var taskFile = EvalTaskFile.Load(tasksPath);
         var metadata = EvalRunMetadata.Read(runDirectory);
         var task = taskFile.Task(metadata.TaskId);

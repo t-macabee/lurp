@@ -15,7 +15,8 @@ internal static class TestProcess
         string[] args,
         TimeSpan timeout,
         IReadOnlyDictionary<string, string>? environment = null,
-        IReadOnlyCollection<string>? removeEnvironment = null)
+        IReadOnlyCollection<string>? removeEnvironment = null,
+        string? workingDirectory = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -30,6 +31,8 @@ internal static class TestProcess
         // ReadToEnd below until the node idles out (~15 minutes). Disable node
         // reuse for every child process so the streams close with the process.
         psi.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        if (workingDirectory is not null)
+            psi.WorkingDirectory = workingDirectory;
         if (removeEnvironment != null)
         {
             foreach (var name in removeEnvironment)

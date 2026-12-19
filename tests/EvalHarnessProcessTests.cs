@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Lurp.Eval;
 using Lurp.Parity.Shared;
 
 namespace Lurp.Tests;
@@ -139,5 +140,240 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         var loggedBytes = logEntries.Select(entry => entry.GetProperty("raw_bytes").GetInt64()).OrderBy(value => value).ToList();
         expectedBytes.Sort();
         Assert.Equal(expectedBytes, loggedBytes);
+    }
+
+    [Fact]
+    public async Task ServeExitsOnStdinEofWithOpenSubscription()
+    {
+        await IndexFullAsync("ServeSubscriptions", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace ServeSubscriptions; public static class Anchor { public static void Go() { } }\n"
+        });
+        var lurpDll = typeof(Lurp.Program).Assembly.Location;
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[] { lurpDll, "--mode=serve", $"--output-dir={TestDir}" })
+            psi.ArgumentList.Add(arg);
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start lurp serve");
+        var stderr = process.StandardError.ReadToEndAsync();
+        var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stdout = Task.Run(async () =>
+        {
+            while (await process.StandardOutput.ReadLineAsync() is { } line)
+                if (line.Contains("subscriptions/acknowledged", StringComparison.Ordinal))
+                    acknowledged.TrySetResult();
+        });
+        try
+        {
+            var clientInfo = new Dictionary<string, object?>
+            {
+                ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                ["io.modelcontextprotocol/clientInfo"] = new { name = "claude-code", version = "2.1.353" },
+                ["io.modelcontextprotocol/clientCapabilities"] = new { }
+            };
+            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = "discover:0",
+                method = "server/discover",
+                @params = new { _meta = clientInfo }
+            }));
+            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = "listen:0",
+                method = "subscriptions/listen",
+                @params = new { _meta = clientInfo, notifications = new { toolsListChanged = true } }
+            }));
+            await process.StandardInput.FlushAsync();
+            await acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            process.StandardInput.Close();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, process.ExitCode);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+            try { await stdout.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+        }
+        _ = stderr;
+    }
+
+    [Fact]
+    public async Task ProxyKillsHungChildAfterStdinEof()
+    {
+        var pidFile = Path.Combine(TestDir, "proxy-eof-child.pid");
+        using var proxy = StartProxyWithSleepingChild(pidFile);
+        await WaitForFileAsync(pidFile, TimeSpan.FromSeconds(10));
+        var sleepPid = ReadPid(pidFile);
+        try
+        {
+            proxy.StandardInput.Close();
+            await proxy.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await WaitForDeadAsync(sleepPid, TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            KillIfAlive(sleepPid);
+            if (!proxy.HasExited)
+            {
+                try { proxy.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ProxySigtermKillsChildTree()
+    {
+        var pidFile = Path.Combine(TestDir, "proxy-term-child.pid");
+        using var proxy = StartProxyWithSleepingChild(pidFile);
+        await WaitForFileAsync(pidFile, TimeSpan.FromSeconds(10));
+        var sleepPid = ReadPid(pidFile);
+        try
+        {
+            var kill = TestProcess.Run("kill", ["-TERM", proxy.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(10));
+            Assert.True(kill.ExitCode == 0, $"kill failed: {kill.Stdout}\n{kill.Stderr}");
+            await proxy.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitForDeadAsync(sleepPid, TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            KillIfAlive(sleepPid);
+            if (!proxy.HasExited)
+            {
+                try { proxy.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AgentRunnerReapsDescendantsOnNormalExit()
+    {
+        var script = Path.Combine(TestDir, "spawn-sleep.sh");
+        File.WriteAllText(script, "sleep 300 &\necho $! > \"$1\"\nexit 0\n");
+        var pidFile = Path.Combine(TestDir, "agent-child.pid");
+        var root = TestRepoRoot.Find();
+        var outDirectory = Path.Combine(TestDir, "agent-out");
+        Directory.CreateDirectory(outDirectory);
+        var sleepPid = 0;
+        try
+        {
+            await EvalAgentRunner.RunAsync(new EvalRunRequest
+            {
+                TasksPath = Path.Combine(root, "tests", "Fixtures", "Eval", "task.json"),
+                TaskId = "T-SCORE",
+                Arm = EvalArm.A,
+                Agent = "claude",
+                Model = "fake",
+                Repeat = 1,
+                OutPath = outDirectory
+            }, new EvalAgentLaunch
+            {
+                FileName = "/bin/bash",
+                Arguments = [script, pidFile],
+                WorkingDirectory = TestDir
+            }).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(File.Exists(pidFile), "fake agent did not write the child pid");
+            sleepPid = ReadPid(pidFile);
+            await WaitForDeadAsync(sleepPid, TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            if (sleepPid == 0 && File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var recordedPid))
+                sleepPid = recordedPid;
+            KillIfAlive(sleepPid);
+        }
+    }
+
+    private Process StartProxyWithSleepingChild(string pidFile)
+    {
+        var script = Path.Combine(TestDir, "proxy-sleep.sh");
+        File.WriteAllText(script, "sleep 300 &\necho $! > \"$1\"\nwait\n");
+        var evalDll = typeof(EvalScorer).Assembly.Location;
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[]
+                 {
+                     evalDll, "proxy", "--log", Path.Combine(TestDir, "proxy-sleep.jsonl"), "--arm", "C",
+                     "--", "/bin/bash", script, pidFile
+                 })
+            psi.ArgumentList.Add(arg);
+        return Process.Start(psi) ?? throw new InvalidOperationException("failed to start proxy");
+    }
+
+    private static async Task WaitForFileAsync(string path, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(path) && new FileInfo(path).Length > 0)
+                return;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException($"file was not written: {path}");
+    }
+
+    private static int ReadPid(string path)
+    {
+        var text = File.ReadAllText(path).Trim();
+        return int.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static async Task WaitForDeadAsync(int pid, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!IsAlive(pid))
+                return;
+            await Task.Delay(50);
+        }
+        Assert.False(IsAlive(pid), $"process {pid} is still alive");
+    }
+
+    private static bool IsAlive(int pid)
+    {
+        if (pid <= 0)
+            return false;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static void KillIfAlive(int pid)
+    {
+        if (!IsAlive(pid))
+            return;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+        }
     }
 }

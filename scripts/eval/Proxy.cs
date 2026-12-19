@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -90,6 +91,18 @@ internal static class EvalProxy
         foreach (var arg in commandArgs)
             psi.ArgumentList.Add(arg);
         using var child = Process.Start(psi) ?? throw new EvalException($"failed to start {command}");
+        var signal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registrations = new List<PosixSignalRegistration>();
+        if (!OperatingSystem.IsWindows())
+        {
+            void OnSignal(PosixSignalContext context)
+            {
+                context.Cancel = true;
+                signal.TrySetResult((int)context.Signal);
+            }
+            registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal));
+            registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal));
+        }
 
         var pending = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var childStdout = Task.Run(async () =>
@@ -212,8 +225,77 @@ internal static class EvalProxy
             child.StandardInput.Close();
         });
 
-        await Task.WhenAll(stdinTask, childStdout, childStderr);
-        await child.WaitForExitAsync();
-        return child.ExitCode;
+        try
+        {
+            await Task.WhenAny(stdinTask, signal.Task);
+            if (signal.Task.IsCompleted)
+            {
+                var signalNumber = await signal.Task;
+                KillChild(child);
+                await WaitForChildOutputAsync(child, childStdout, childStderr);
+                return 128 + signalNumber;
+            }
+            await stdinTask;
+            var exitTask = child.WaitForExitAsync();
+            var finished = await Task.WhenAny(exitTask, signal.Task, Task.Delay(ChildExitGrace));
+            if (finished != exitTask)
+            {
+                var signalNumber = signal.Task.IsCompleted ? await signal.Task : 0;
+                KillChild(child);
+                try { await exitTask.WaitAsync(ChildExitGrace); } catch (TimeoutException) { }
+                await WaitForChildOutputAsync(child, childStdout, childStderr);
+                return signalNumber != 0 ? 128 + signalNumber : child.ExitCode;
+            }
+            await childStdout;
+            await childStderr;
+            return child.ExitCode;
+        }
+        finally
+        {
+            foreach (var registration in registrations)
+                registration.Dispose();
+            KillChild(child);
+        }
+    }
+
+    private static readonly TimeSpan ChildExitGrace = TimeSpan.FromSeconds(3);
+
+    private static void KillChild(Process child)
+    {
+        try
+        {
+            if (!child.HasExited)
+            {
+                child.Kill(entireProcessTree: true);
+                child.WaitForExit(5000);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+    }
+
+    private static async Task WaitForChildOutputAsync(Process child, Task stdout, Task stderr)
+    {
+        try
+        {
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (TimeoutException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        try
+        {
+            await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (TimeoutException)
+        {
+        }
     }
 }

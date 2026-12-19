@@ -45,6 +45,119 @@ public sealed class EvalHarnessTests : IntegrationTestBase
     }
 
     [Fact]
+    public void RelativeRunPathChecksEdits()
+    {
+        var task = SyntheticEditTask("failing_test", "Sample.Tests.SampleTests.Passes");
+        var baseDirectory = Path.Combine(TestDir, "relative-base");
+        var runDirectory = Path.Combine(baseDirectory, "runs", "relative-run");
+        WriteEditTree(Path.Combine(runDirectory, "tree", "eNote"), "eNote.Tests/Lib.cs",
+            "namespace Sample;\npublic class Lib { public int Value() => 1; }\n");
+        File.WriteAllText(Path.Combine(runDirectory, "run.json"),
+            JsonSerializer.Serialize(new EvalRunMetadata { TaskId = task.Id, StopReason = "completed" }, EvalJson.SnakeCase()));
+        var taskFile = Path.Combine(TestDir, "relative-task.json");
+        File.WriteAllText(taskFile, JsonSerializer.Serialize(new EvalTaskFile { Tasks = [task] }, EvalJson.SnakeCase()));
+        var evalDll = typeof(EvalScorer).Assembly.Location;
+        var result = TestProcess.Run("dotnet", [evalDll, "score", "--tasks", taskFile, "--run", "runs/relative-run"],
+            TimeSpan.FromMinutes(5), workingDirectory: baseDirectory);
+        Assert.True(result.ExitCode == 0, $"score failed: {result.Stdout}\n{result.Stderr}");
+        var score = JsonSerializer.Deserialize<EvalScore>(result.Stdout, EvalJson.SnakeCase())!;
+        Assert.True(score.PassingEdits, $"expected passing edits for relative run path; detail: {score.PassingEditsDetail}");
+    }
+
+    [Fact]
+    public void FailingBuildRecordsPassingEditsDetail()
+    {
+        var task = SyntheticEditTask("failing_test", "Sample.Tests.SampleTests.Passes");
+        var runDirectory = Path.Combine(TestDir, "broken-run");
+        WriteEditTree(Path.Combine(runDirectory, "tree", "eNote"), "eNote.Tests/Lib.cs",
+            "namespace Sample;\npublic class Lib { public int Value() => MissingSymbol; }\n");
+        var score = EvalScorer.Score(task, runDirectory, runEditChecks: true);
+        Assert.False(score.PassingEdits);
+        Assert.NotNull(score.PassingEditsDetail);
+        Assert.Contains("build failed", score.PassingEditsDetail);
+    }
+
+    [Fact]
+    public void ZeroMatchedTestsFailEditCheck()
+    {
+        var task = SyntheticEditTask("failing_test", "Sample.Tests.SampleTests.DoesNotExist");
+        var runDirectory = Path.Combine(TestDir, "zero-match-run");
+        WriteEditTree(Path.Combine(runDirectory, "tree", "eNote"), "eNote.Tests/Lib.cs",
+            "namespace Sample;\npublic class Lib { public int Value() => 1; }\n");
+        var score = EvalScorer.Score(task, runDirectory, runEditChecks: true);
+        Assert.False(score.PassingEdits);
+        Assert.NotNull(score.PassingEditsDetail);
+        Assert.Contains("no test matched", score.PassingEditsDetail);
+    }
+
+    [Fact]
+    public void InterfaceEditRequiresAddedParameter()
+    {
+        var task = SyntheticEditTask("interface_edit", "Sample.Tests.SampleTests.Passes",
+            new EvalEdit { Path = "IThing.cs", Find = "int Get();", Replace = "int Get(bool required = true);" });
+        var runDirectory = Path.Combine(TestDir, "interface-run");
+        var treeRoot = Path.Combine(runDirectory, "tree", "eNote");
+        var file = WriteEditTree(treeRoot, "IThing.cs",
+            "namespace Sample;\npublic interface IThing\n{\n    int Get();\n}\n");
+        var unchanged = EvalScorer.Score(task, runDirectory, runEditChecks: true);
+        Assert.False(unchanged.PassingEdits);
+        Assert.Contains("interface declaration was not changed", unchanged.PassingEditsDetail);
+        File.WriteAllText(file, "namespace Sample;\npublic interface IThing\n{\n    int Get(bool required = true);\n}\n");
+        var changed = EvalScorer.Score(task, runDirectory, runEditChecks: true);
+        Assert.True(changed.PassingEdits, $"detail: {changed.PassingEditsDetail}");
+        Assert.Null(changed.PassingEditsDetail);
+    }
+
+    private static EvalTask SyntheticEditTask(string kind, string namedTest, EvalEdit? referenceEdit = null) => new()
+    {
+        Id = "T-EDIT",
+        Kind = kind,
+        Prompt = "p",
+        Truth = ["A"],
+        AnchorSqlResult = JsonSerializer.SerializeToElement(Array.Empty<object>()),
+        NamedTests = [namedTest],
+        Solution = "eNote.slnx",
+        TestProject = "eNote.Tests/eNote.Tests.csproj",
+        ReferenceFix = new EvalSetup
+        {
+            Kind = kind == "interface_edit" ? "signature_change" : "fix",
+            Edits = referenceEdit is null ? [] : [referenceEdit]
+        }
+    };
+
+    private static string WriteEditTree(string treeRoot, string sourceFile, string sourceText)
+    {
+        Directory.CreateDirectory(treeRoot);
+        File.WriteAllText(Path.Combine(treeRoot, "eNote.slnx"),
+            "<Solution>\n  <Folder Name=\"/eNote.Tests/\">\n    <Project Path=\"eNote.Tests/eNote.Tests.csproj\" />\n  </Folder>\n</Solution>\n");
+        var testRoot = Path.Combine(treeRoot, "eNote.Tests");
+        Directory.CreateDirectory(testRoot);
+        File.WriteAllText(Path.Combine(testRoot, "eNote.Tests.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n" +
+            "  <PropertyGroup>\n" +
+            "    <TargetFramework>net10.0</TargetFramework>\n" +
+            "    <ImplicitUsings>enable</ImplicitUsings>\n" +
+            "    <Nullable>enable</Nullable>\n" +
+            "    <IsPackable>false</IsPackable>\n" +
+            "    <IsTestProject>true</IsTestProject>\n" +
+            "  </PropertyGroup>\n" +
+            "  <ItemGroup>\n" +
+            "    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.8.1\" />\n" +
+            "    <PackageReference Include=\"xunit\" Version=\"2.9.3\" />\n" +
+            "    <PackageReference Include=\"xunit.runner.visualstudio\" Version=\"3.1.5\" />\n" +
+            "  </ItemGroup>\n" +
+            "</Project>\n");
+        File.WriteAllText(Path.Combine(testRoot, "SampleTests.cs"),
+            "using Xunit;\nnamespace Sample.Tests;\npublic class SampleTests\n{\n    [Fact]\n    public void Passes() { Assert.Equal(1, 1); }\n}\n");
+        var sourcePath = Path.Combine(treeRoot, sourceFile);
+        var sourceParent = Path.GetDirectoryName(sourcePath);
+        if (!string.IsNullOrEmpty(sourceParent))
+            Directory.CreateDirectory(sourceParent);
+        File.WriteAllText(sourcePath, sourceText);
+        return sourcePath;
+    }
+
+    [Fact]
     public void TaskFileSchema()
     {
         var root = TestRepoRoot.Find();

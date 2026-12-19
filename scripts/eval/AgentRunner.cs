@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -140,12 +141,20 @@ internal static class EvalAgentRunner
             RedirectStandardInput = true,
             CreateNoWindow = true
         };
+        var setsidPath = FindSetsid();
+        if (setsidPath is not null)
+        {
+            psi.FileName = setsidPath;
+            psi.ArgumentList.Add(launch.FileName);
+        }
         foreach (var arg in launch.Arguments)
             psi.ArgumentList.Add(arg);
         foreach (var pair in launch.Environment)
             psi.Environment[pair.Key] = pair.Value;
 
         using var process = Process.Start(psi) ?? throw new EvalException($"failed to start {launch.FileName}");
+        var processGroupId = setsidPath is not null ? process.Id : 0;
+        using var processGroupCleanup = new ProcessGroupCleanup(processGroupId);
         process.StandardInput.Close();
 
         var turns = 0;
@@ -185,7 +194,7 @@ internal static class EvalAgentRunner
                     {
                         stopReason = "isolation_error";
                         error = problem;
-                        Kill(process);
+                        Kill(process, processGroupId);
                         break;
                     }
                 }
@@ -193,7 +202,7 @@ internal static class EvalAgentRunner
                 {
                     stopReason = "isolation_error";
                     error = piProblem;
-                    Kill(process);
+                    Kill(process, processGroupId);
                     break;
                 }
                 if (EvalEventParser.IsUsageLimit(request.Agent, line))
@@ -207,24 +216,36 @@ internal static class EvalAgentRunner
                 if (turns > MaxTurns)
                 {
                     stopReason = "budget_turns";
-                    Kill(process);
+                    Kill(process, processGroupId);
                     break;
                 }
                 if (usage.InputTotal >= MaxInputTokens)
                 {
                     stopReason = "budget_tokens";
-                    Kill(process);
+                    Kill(process, processGroupId);
                     break;
                 }
             }
         });
 
-        await Task.WhenAll(stdoutTask, stderrTask);
+        var outputTask = Task.WhenAll(stdoutTask, stderrTask);
+        var exitTask = process.WaitForExitAsync();
+        var first = await Task.WhenAny(exitTask, outputTask);
+        if (first == outputTask)
+            await outputTask;
         try
         {
-            await process.WaitForExitAsync();
+            await exitTask;
         }
         catch (InvalidOperationException)
+        {
+        }
+        TerminateProcessGroup(processGroupId);
+        try
+        {
+            await outputTask.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (TimeoutException)
         {
         }
 
@@ -346,7 +367,7 @@ internal static class EvalAgentRunner
         return false;
     }
 
-    private static void Kill(Process process)
+    private static void Kill(Process process, int processGroupId)
     {
         try
         {
@@ -356,6 +377,48 @@ internal static class EvalAgentRunner
         catch (InvalidOperationException)
         {
         }
+        TerminateProcessGroup(processGroupId);
+    }
+
+    private static string? FindSetsid()
+    {
+        if (!OperatingSystem.IsLinux())
+            return null;
+        foreach (var path in new[] { "/usr/bin/setsid", "/bin/setsid" })
+            if (File.Exists(path))
+                return path;
+        return null;
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int PosixKill(int pid, int signal);
+
+    private static void TerminateProcessGroup(int processGroupId)
+    {
+        if (processGroupId <= 0 || OperatingSystem.IsWindows())
+            return;
+        try
+        {
+            if (PosixKill(-processGroupId, 15) != 0)
+                return;
+            Thread.Sleep(200);
+            _ = PosixKill(-processGroupId, 9);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+        }
+    }
+
+    private sealed class ProcessGroupCleanup : IDisposable
+    {
+        private readonly int _processGroupId;
+
+        internal ProcessGroupCleanup(int processGroupId)
+        {
+            _processGroupId = processGroupId;
+        }
+
+        public void Dispose() => TerminateProcessGroup(_processGroupId);
     }
 
     private static EvalAgentLaunch BuildLaunch(EvalRunRequest request, EvalTask task, string runDirectory,

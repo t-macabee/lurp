@@ -57,8 +57,10 @@ internal static class McpServeHandler
 
         builder.Services.AddSingleton(session);
         builder.Services.AddSingleton<McpIndexSessionState>();
+        var endOfInput = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var input = new EofObservingStream(Console.OpenStandardInput(), () => endOfInput.TrySetResult());
         var mcp = builder.Services.AddMcpServer()
-            .WithStdioServerTransport()
+            .WithStreamServerTransport(input, Console.OpenStandardOutput())
             .WithRequestFilters(filters => filters
                 .AddCallToolFilter(McpArgumentGuard.Filter)
                 .AddListToolsFilter(McpToolSchema.ListToolsFilter))
@@ -79,6 +81,12 @@ internal static class McpServeHandler
         // Resolve before RunAsync: RunAsync disposes the host, so the service
         // provider is unusable once it returns.
         var indexState = host.Services.GetRequiredService<McpIndexSessionState>();
+        var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+        _ = endOfInput.Task.ContinueWith(
+            _ => lifetime.StopApplication(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
         await host.RunAsync();
 
@@ -98,6 +106,79 @@ internal static class McpServeHandler
             catch (TimeoutException)
             {
             }
+        }
+    }
+
+    private sealed class EofObservingStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly Action _onEnd;
+        private int _signaled;
+
+        internal EofObservingStream(Stream inner, Action onEnd)
+        {
+            _inner = inner;
+            _onEnd = onEnd;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => _inner.CanSeek;
+        public override bool CanWrite => _inner.CanWrite;
+        public override long Length => _inner.Length;
+        public override long Position { get => _inner.Position; set => _inner.Position = value; }
+
+        public override void Flush() => _inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = _inner.Read(buffer, offset, count);
+            if (read == 0)
+                Signal();
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = _inner.Read(buffer);
+            if (read == 0)
+                Signal();
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+                Signal();
+            return read;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int ReadByte()
+        {
+            var value = _inner.ReadByte();
+            if (value == -1)
+                Signal();
+            return value;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+        public override void SetLength(long value) => _inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => _inner.Write(buffer, offset, count);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _inner.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private void Signal()
+        {
+            if (Interlocked.Exchange(ref _signaled, 1) == 0)
+                _onEnd();
         }
     }
 }
