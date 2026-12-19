@@ -211,7 +211,12 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         File.WriteAllText(taskFile, JsonSerializer.Serialize(new { pin = "test", tasks, probes }, EvalJson.Indented));
         var result = TestProcess.Run("dotnet", [evalDll, "validate", "--tasks", taskFile, "--index", TestDir, "--input", TestDir], TimeSpan.FromMinutes(2));
         Assert.True(result.ExitCode != 0, "validator accepted bad evidence");
-        Assert.Contains("task-0: evidence does not match source", result.Stderr);
+        var evidenceFailures = result.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(static line => line.StartsWith("FAIL", StringComparison.Ordinal) && line.Contains("evidence", StringComparison.Ordinal)).ToList();
+        var failure = Assert.Single(evidenceFailures);
+        Assert.StartsWith("FAIL task-0: evidence does not match source", failure, StringComparison.Ordinal);
+        for (var index = 0; index < kinds.Length; index++)
+            Assert.Contains($"PASS task-{index}: anchors present (1)", result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -624,6 +629,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             Assert.DoesNotContain(PathNormalizer.ToForwardSlash(input), workspaceId, StringComparison.Ordinal);
             Assert.False(reader.Read());
         }
+        Assert.Equal(WorkspaceId.Create(Path.Combine(runDirectory, "tree"), Path.Combine(runDirectory, "tree", "Test.slnx")).Value, workspaceId);
         using (var snapshotCommand = connection.CreateCommand())
         {
             snapshotCommand.CommandText = "SELECT DISTINCT workspace_id FROM snapshots;";
@@ -818,31 +824,38 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         using var probeDocument = JsonDocument.Parse(File.ReadAllText(probePath));
         var arms = probeDocument.RootElement.GetProperty("arms").EnumerateArray().ToDictionary(a => a.GetProperty("arm").GetString()!);
         Assert.Equal(3, arms.Count);
-        foreach (var (arm, args, smallArgs) in new[]
-                 {
-                     ("A", new Dictionary<string, object?> { ["symbol"] = anchorId }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["content_budget"] = 1 }),
-                     ("B", new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "upstream", ["max_depth"] = 1 }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "upstream", ["max_depth"] = 1, ["max_bytes"] = 1 }),
-                     ("C", new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "incoming", ["group_by"] = new[] { "project" } }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "incoming", ["group_by"] = new[] { "project" }, ["max_bytes"] = 1 })
-                 })
+        foreach (var arm in new[] { "A", "B", "C" })
         {
-            var defaultText = await CallToolTextAsync(lurpDll, TestDir, arm == "A" ? "lurp_context" : arm == "B" ? "lurp_impact" : "lurp_query", args);
-            var smallText = await CallToolTextAsync(lurpDll, TestDir, arm == "A" ? "lurp_context" : arm == "B" ? "lurp_impact" : "lurp_query", smallArgs);
-            var expectedDefaultBase = BytesWithoutTimestamp(defaultText);
-            var expectedActualBase = ErrorReportedBytes(smallText);
-            Assert.True(expectedDefaultBase > 100, $"default reply for arm {arm} is too small: {expectedDefaultBase}");
+            using var defaultResponse = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDirectory, $"{arm}-default.json")));
+            using var smallResponse = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDirectory, $"{arm}-small.json")));
+            var defaultText = defaultResponse.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+            var smallMessage = SmallErrorText(smallResponse.RootElement);
+            var (reportedActual, reportedAllowed) = ErrorReportedBytes(smallMessage);
             var entry = arms[arm];
             Assert.True(entry.GetProperty("coverage_fields_present").GetBoolean(), $"coverage fields missing for arm {arm}");
             var defaultBytes = entry.GetProperty("compact_bytes").GetInt32();
-            Assert.True(defaultBytes - expectedDefaultBase is >= 20 and <= 28, $"arm {arm}: default bytes {defaultBytes} outside timestamp range around {expectedDefaultBase}");
+            Assert.True(defaultBytes > 100, $"default reply for arm {arm} is too small: {defaultBytes}");
+            Assert.Equal(Encoding.UTF8.GetByteCount(defaultText), defaultBytes);
             Assert.True(entry.GetProperty("tokens").GetInt64() > 0, $"arm {arm}: token count was not computed");
             Assert.True(entry.GetProperty("small_is_error").GetBoolean(), $"small budget did not error for arm {arm}");
             var message = entry.GetProperty("small_error_message").GetString() ?? "";
+            Assert.Equal(smallMessage, message);
             Assert.Contains("UTF-8 bytes", message);
             Assert.Contains("ceiling", message);
-            var actualBytes = entry.GetProperty("actual_bytes").GetInt32();
-            Assert.InRange(actualBytes, expectedActualBase - 7, expectedActualBase + 7);
-            Assert.Equal(1, entry.GetProperty("allowed_bytes").GetInt32());
+            Assert.Equal(1, reportedAllowed);
+            Assert.True(reportedActual > 1, $"arm {arm}: reported payload size {reportedActual} is not over the ceiling");
+            Assert.Equal(reportedActual, entry.GetProperty("actual_bytes").GetInt32());
+            Assert.Equal(reportedAllowed, entry.GetProperty("allowed_bytes").GetInt32());
         }
+    }
+
+    private static string SmallErrorText(JsonElement response)
+    {
+        if (response.TryGetProperty("error", out var error))
+            return error.GetProperty("message").GetString()!;
+        var result = response.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean(), response.GetRawText());
+        return result.GetProperty("content")[0].GetProperty("text").GetString()!;
     }
 
     [Fact]
@@ -987,51 +1000,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.All(rows, row => Assert.DoesNotContain(PathNormalizer.ToForwardSlash(input), row.Id, StringComparison.Ordinal));
     }
 
-    private static int ErrorReportedBytes(string text)
+    private static (int Actual, int Allowed) ErrorReportedBytes(string text)
     {
         var match = System.Text.RegularExpressions.Regex.Match(text, @"is (\d+) UTF-8 bytes, over the (\d+)-byte ceiling");
         Assert.True(match.Success, text);
-        return int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-    }
-
-    private static int BytesWithoutTimestamp(string text)
-    {
-        using var document = JsonDocument.Parse(text);
-        var timestamp = document.RootElement.GetProperty("freshness").GetProperty("checked_at_utc").GetString() ?? "";
-        return Encoding.UTF8.GetByteCount(text) - Encoding.UTF8.GetByteCount(timestamp);
-    }
-
-    private static async Task<string> CallToolTextAsync(string lurpDll, string indexDirectory, string tool, Dictionary<string, object?> arguments)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "dotnet",
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        psi.ArgumentList.Add(lurpDll);
-        psi.ArgumentList.Add("--mode=serve");
-        psi.ArgumentList.Add($"--output-dir={indexDirectory}");
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start lurp serve");
-        var stderr = process.StandardError.ReadToEndAsync();
-        var client = new McpStdioClient(process);
-        await client.InitializeAsync("eval-test");
-        var response = await client.SendAsync("tools/call", new { name = tool, arguments }, TimeSpan.FromMinutes(2));
-        try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
-        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
-        catch (TimeoutException)
-        {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-        }
-        _ = stderr;
-        if (response.TryGetProperty("error", out var error))
-            throw new InvalidOperationException("tool error: " + error);
-        var result = response.GetProperty("result");
-        var text = result.GetProperty("content")[0].GetProperty("text").GetString() ?? "";
-        Assert.False(string.IsNullOrEmpty(text));
-        return text;
+        return (int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
     }
 }

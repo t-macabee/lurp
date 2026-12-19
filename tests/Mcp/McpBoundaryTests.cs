@@ -143,6 +143,49 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null)
         };
 
+    private static readonly string[] ContextSections =
+        ["contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source"];
+
+    private static int SourceLines(string? source) =>
+        string.IsNullOrEmpty(source) ? 0 : source.TrimEnd('\n').Split('\n').Length;
+
+    private static int CutUnits(string tool, string reply)
+    {
+        using var document = JsonDocument.Parse(reply);
+        var root = document.RootElement;
+        return tool switch
+        {
+            "navigate" or "timings" => 0,
+            "get_source" => SourceLines(root.GetProperty("source").GetString()),
+            "get_symbol" => SourceLines(root.GetProperty("items")[0].TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null),
+            "context" => ContextSections.Sum(section => root.GetProperty("capsule").GetProperty(section).GetProperty("returned").GetInt32()),
+            _ => root.GetProperty("page").GetProperty("returned").GetInt32()
+        };
+    }
+
+    private static void AssertCutMarked(string tool, string reply)
+    {
+        using var document = JsonDocument.Parse(reply);
+        var root = document.RootElement;
+        switch (tool)
+        {
+            case "get_source":
+                Assert.True(root.GetProperty("truncated").GetBoolean(), $"{tool}: the cut reply is not marked truncated.");
+                break;
+            case "get_symbol":
+                Assert.True(root.GetProperty("items")[0].GetProperty("source_truncated").GetBoolean(), $"{tool}: the cut source is not marked.");
+                break;
+            case "context":
+                break;
+            default:
+                var pageEnd = root.GetProperty("page").GetProperty("page_end").GetString();
+                Assert.True(pageEnd is "size" or "truncated", $"{tool}: the cut page has page_end {pageEnd}.");
+                if (pageEnd == "size")
+                    Assert.False(string.IsNullOrEmpty(root.GetProperty("page").GetProperty("next_cursor").GetString()), $"{tool}: a size-ended page has no cursor.");
+                break;
+        }
+    }
+
     private static readonly string[] CeilingTools =
         ["annotations", "context", "dead_candidates", "diagnostics", "diff", "get_source", "get_symbol", "grep", "impact", "query", "navigate", "outline", "search", "timings"];
 
@@ -151,6 +194,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     {
         var (snapshotId, symbolId, documentPath) = await IndexAsync();
         await using var session = CreateFrozenSession();
+        var tested = new List<(string Tool, int Units, bool Trimmed)>();
 
         foreach (var tool in CeilingTools)
         {
@@ -160,20 +204,50 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             Assert.Equal(unbounded, CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes));
             Assert.Equal(unbounded, CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes + 1000));
 
+            var units = CutUnits(tool, unbounded);
+            string? trimmed = null;
+            McpProtocolException? rejected = null;
             try
             {
-                var trimmed = CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes - 1);
+                trimmed = CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes - 1);
+            }
+            catch (McpProtocolException ex)
+            {
+                rejected = ex;
+            }
+
+            if (units < 2)
+            {
+                Assert.True(rejected is not null, $"{tool}: a reply with {units} cut units was not rejected under max_bytes={bytes - 1}.");
+                Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
+                Assert.Equal($"max_bytes: the payload is {bytes} UTF-8 bytes, over the {bytes - 1}-byte ceiling. Narrow the scope or raise max_bytes.",
+                    rejected.Message);
+            }
+            else if (trimmed is not null)
+            {
                 Assert.True(Encoding.UTF8.GetByteCount(trimmed) <= bytes - 1,
                     $"{tool}: a reply trimmed under max_bytes={bytes - 1} still has {Encoding.UTF8.GetByteCount(trimmed)} bytes");
-                Assert.NotEqual(unbounded, trimmed);
+                var kept = CutUnits(tool, trimmed);
+                Assert.True(kept >= (tool == "context" ? 0 : 1) && kept < units, $"{tool}: kept {kept} of {units} units after the cut.");
+                AssertCutMarked(tool, trimmed);
             }
-            catch (McpProtocolException rejected)
+            else
             {
-                Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
-                Assert.Contains("payload is", rejected.Message, StringComparison.Ordinal);
-                Assert.Contains($"over the {bytes - 1}-byte ceiling", rejected.Message, StringComparison.Ordinal);
+                Assert.Equal(McpErrorCode.InvalidParams, rejected!.ErrorCode);
+                var match = System.Text.RegularExpressions.Regex.Match(rejected.Message,
+                    @"^max_bytes: the payload is (\d+) UTF-8 bytes, over the (\d+)-byte ceiling\. Narrow the scope or raise max_bytes\.$");
+                Assert.True(match.Success, $"{tool}: {rejected.Message}");
+                Assert.True(int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= bytes,
+                    $"{tool}: rejected a cut page smaller than the whole reply: {rejected.Message}");
+                Assert.Equal(bytes - 1, int.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
             }
+            tested.Add((tool, units, trimmed is not null));
         }
+
+        Assert.Contains(("navigate", 0, false), tested);
+        Assert.Contains(("timings", 0, false), tested);
+        Assert.Contains(tested, static entry => entry.Trimmed);
+        Assert.Contains(tested, static entry => entry.Units < 2 && entry.Tool is not ("navigate" or "timings"));
 
         var refresh = McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 400_000));
         Assert.Contains(snapshotId, refresh, StringComparison.Ordinal);

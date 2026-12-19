@@ -296,8 +296,7 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         var groups = capsule.GetProperty("uncertainties").EnumerateArray().ToList();
         Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.GetProperty("kind").GetString()));
         Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.GetProperty("count").GetInt32()));
-        Assert.Contains(groups, static group => group.GetProperty("items").GetArrayLength() < group.GetProperty("count").GetInt32());
-        Assert.All(groups, static group => Assert.True(group.GetProperty("items").GetArrayLength() <= group.GetProperty("count").GetInt32()));
+        Assert.All(groups, static group => Assert.Equal(0, group.GetProperty("items").GetArrayLength()));
         Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
             entry => entry.GetProperty("category").GetString() == "uncertainties"
                      && entry.GetProperty("reason").GetString() == "budget_exhausted");

@@ -102,9 +102,19 @@ public sealed class ImpactGroupStructureTests
         invocation.Ancestors().OfType<IfStatementSyntax>().Any(statement =>
             ConditionIsOffsetZero(statement) && statement.Else?.Statement.Span.Contains(invocation.Span) == true);
 
+    private static bool RequiresIncludeGroups(ExpressionSyntax condition) =>
+        condition switch
+        {
+            ParenthesizedExpressionSyntax parenthesized => RequiresIncludeGroups(parenthesized.Expression),
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText == "includeGroups",
+            BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.LogicalAndExpression) =>
+                RequiresIncludeGroups(binary.Left) || RequiresIncludeGroups(binary.Right),
+            _ => false
+        };
+
     private static bool IsUnderIncludeGroupsCondition(InvocationExpressionSyntax invocation) =>
         invocation.Ancestors().OfType<IfStatementSyntax>().Any(statement =>
-            Regex.IsMatch(statement.Condition.ToString(), @"\bincludeGroups\b") && statement.Statement.Span.Contains(invocation.Span));
+            RequiresIncludeGroups(statement.Condition) && statement.Statement.Span.Contains(invocation.Span));
 
     private static bool IsInsideCompose(InvocationExpressionSyntax invocation) =>
         invocation.Ancestors().OfType<LocalFunctionStatementSyntax>()
@@ -291,6 +301,29 @@ public sealed class ImpactGroupStructureTests
         Assert.False(IsInElseBranch(badCount));
         Assert.False(IsUnderIncludeGroupsCondition(badBuild));
         Assert.False(IsUnderIncludeGroupsCondition(badCount));
+
+        var negated = CSharpSyntaxTree.ParseText("""
+            class Negated
+            {
+                void Run(bool includeGroups, bool other, List<ImpactReachedSymbol> symbols, ImpactReachabilityResult reachability, ImpactDirection direction)
+                {
+                    if (!includeGroups)
+                    {
+                        var all = BuildFirstHopGroups(symbols, reachability, direction);
+                    }
+                    if (includeGroups || other)
+                    {
+                        var total = CountFirstHopGroups(symbols, reachability);
+                    }
+                }
+                List<ImpactSymbolGroup> BuildFirstHopGroups(List<ImpactReachedSymbol> s, ImpactReachabilityResult r, ImpactDirection d) => [];
+                int CountFirstHopGroups(List<ImpactReachedSymbol> s, ImpactReachabilityResult r) => 0;
+            }
+            """, path: "Negated.cs");
+        Assert.False(IsUnderIncludeGroupsCondition(negated.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(invocation => IsNamed(invocation, "BuildFirstHopGroups"))));
+        Assert.False(IsUnderIncludeGroupsCondition(negated.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(invocation => IsNamed(invocation, "CountFirstHopGroups"))));
 
         var swapped = CSharpSyntaxTree.ParseText("""
             class Swapped

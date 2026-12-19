@@ -84,26 +84,31 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
             () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", max_hops: 0)));
     }
 
-    [Fact]
-    public async Task Context_RetiredTierArguments_GiveTheSameErrorOnBothSurfaces()
+    private const string RetiredTierMessage =
+        "lurp_context tier continuation was removed in contract 12; use a section's continue_with lurp_query request instead.";
+
+    [Theory]
+    [InlineData("--tier=direct_callers", "tier", "direct_callers")]
+    [InlineData("--tier-limit=5", "tier_limit", 5)]
+    [InlineData("--cursor=abc", "cursor", "abc")]
+    public async Task Context_RetiredTierArguments_GiveTheSameErrorOnBothSurfaces(string flag, string property, object value)
     {
         await IndexFixtureAsync();
         var outputDir = Path.GetDirectoryName(DbPath)!;
-        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={outputDir}"]);
-        var contextTool = new ContextTool(session);
-        var sink = new CapturingOutputSink();
-        var argv = LurpTool.Argv(["--mode=context", "--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", $"--output-dir={outputDir}"]);
+        var argv = LurpTool.Argv(["--mode=context", "--symbol=ReqProj.Foo.Bar", flag, $"--output-dir={outputDir}"]);
         var cli = TestProcess.Run(argv[0], argv[1..], TimeSpan.FromMinutes(2));
         Assert.Equal(1, cli.ExitCode);
-        Assert.Contains("continue_with", cli.Stderr, StringComparison.Ordinal);
-        _ = sink;
+        Assert.Equal(string.Empty, cli.Stdout);
+        Assert.Equal(RetiredTierMessage, cli.Stderr.Trim());
+
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--solution={SolutionPath}", $"--output-dir={outputDir}"));
         await server.Client.InitializeAsync("retired-tier", TimeSpan.FromSeconds(30));
+        var arguments = new Dictionary<string, object?> { ["symbol"] = "ReqProj.Foo.Bar", [property] = value };
         var response = await server.Client.SendAsync("tools/call",
-            new { name = "lurp_context", arguments = new { symbol = "ReqProj.Foo.Bar", tier = "direct_callers" } }, TimeSpan.FromSeconds(30));
+            new { name = "lurp_context", arguments }, TimeSpan.FromSeconds(30));
         var result = response.GetProperty("result");
         Assert.True(result.GetProperty("isError").GetBoolean());
-        Assert.Contains("continue_with", Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal(RetiredTierMessage, Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString());
     }
 
     [Fact]
@@ -111,9 +116,15 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
     {
         await IndexFixtureAsync();
         var outputDir = Path.GetDirectoryName(DbPath)!;
-        var sink = new CapturingOutputSink();
 
-        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", $"--output-dir={outputDir}"], sink);
-        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--content-budget=", "--affected-project=", $"--output-dir={outputDir}"], sink);
+        var absent = CapturingOutputSink.Capture(sink =>
+            ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--output=json", $"--output-dir={outputDir}"], sink));
+        var empty = CapturingOutputSink.Capture(sink =>
+            ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--content-budget=", "--affected-project=", "--output=json", $"--output-dir={outputDir}"], sink));
+
+        Assert.Null(absent.Failure);
+        Assert.Null(empty.Failure);
+        Assert.False(string.IsNullOrWhiteSpace(absent.Stdout));
+        Assert.Equal(absent.Stdout, empty.Stdout);
     }
 }

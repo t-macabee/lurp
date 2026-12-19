@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
@@ -188,7 +189,11 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         for (var i = 0; i < 260; i++)
             sb.AppendLine(CultureInfo.InvariantCulture, $"internal static class Dead{i:D3} {{ internal static void Unused{i:D3}() {{ }} }}");
 
-        CreateProject("CapProj", new Dictionary<string, string> { ["Big.cs"] = sb.ToString() });
+        CreateProject("CapProj", new Dictionary<string, string>
+        {
+            ["Big.cs"] = sb.ToString(),
+            ["OneLine.cs"] = "// " + new string('y', 50_000) + "\n"
+        });
         var snapshotOne = await RunFullIndexAsync(DbPath);
         using (var store = OpenStore(DbPath))
         {
@@ -222,6 +227,17 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             Assert.Equal(JsonValueKind.Object, page.ValueKind);
             Assert.True(page.TryGetProperty("total", out _), $"{tool}: missing page.total");
             Assert.True(page.TryGetProperty("returned", out _), $"{tool}: missing page.returned");
+            Assert.Equal("size", page.GetProperty("page_end").GetString());
+            Assert.False(string.IsNullOrEmpty(page.GetProperty("next_cursor").GetString()), $"{tool}: a size-ended page has no cursor");
+        }
+
+        void AssertSizeError(string message, int ceiling)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(message,
+                @"^max_bytes: the payload is (\d+) UTF-8 bytes, over the (\d+)-byte ceiling\. Narrow the scope or raise max_bytes\.$");
+            Assert.True(match.Success, message);
+            Assert.True(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) > ceiling, message);
+            Assert.Equal(ceiling, int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
         }
 
         var (getSourceText, getSource) = await CallOkAsync(server, "lurp_get_source", new { document });
@@ -243,6 +259,17 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.True(Utf8(searchText) <= DefaultCap);
         AssertPageFields(search, "search");
         Assert.True(search.GetProperty("results").GetArrayLength() > 0);
+
+        foreach (var type in new[] { "all", "source" })
+        {
+            var (typedText, typed) = await CallOkAsync(server, "lurp_search", new { query = "Caller", type, limit = 500 });
+            Assert.True(Utf8(typedText) <= DefaultCap, $"search type={type}: {Utf8(typedText)} bytes");
+            var typedPage = typed.GetProperty("page");
+            Assert.Equal(JsonValueKind.Null, typedPage.GetProperty("next_cursor").ValueKind);
+            Assert.True(typed.GetProperty("results").GetArrayLength() > 0, $"search type={type} returned nothing");
+            if (type == "all")
+                Assert.Equal("truncated", typedPage.GetProperty("page_end").GetString());
+        }
 
         var (diagnosticsText, diagnostics) = await CallOkAsync(server, "lurp_diagnostics", new { limit = 500 });
         Assert.True(Utf8(diagnosticsText) <= DefaultCap);
@@ -268,6 +295,8 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.True(Utf8(queryText) <= DefaultCap);
         AssertPageFields(query, "query");
         Assert.True(query.TryGetProperty("counts", out var counts) && counts.ValueKind == JsonValueKind.Object);
+        Assert.Equal(260, query.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.True(query.GetProperty("rows").GetArrayLength() < 260);
 
         var (diffText, diff) = await CallOkAsync(server, "lurp_diff", new { from_snapshot = snapshotOne, to_snapshot = snapshotTwo, limit = 500 });
         Assert.True(Utf8(diffText) <= DefaultCap);
@@ -291,12 +320,18 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.Contains("50000", contextTooBig, StringComparison.Ordinal);
         Assert.Contains("40000", contextTooBig, StringComparison.Ordinal);
 
+        var oneLine = await CallErrorAsync(server, "lurp_get_source", new { document = "src/CapProj/OneLine.cs" });
+        AssertSizeError(oneLine, DefaultCap);
+
         var (navigateText, _) = await CallOkAsync(server, "lurp_navigate", new { file = document, line = 3 });
         Assert.True(Utf8(navigateText) <= DefaultCap);
         var (timingsText, _) = await CallOkAsync(server, "lurp_timings", new { });
         Assert.True(Utf8(timingsText) <= DefaultCap);
         var (refreshText, _) = await CallOkAsync(server, "lurp_refresh", new { });
         Assert.True(Utf8(refreshText) <= DefaultCap);
+        AssertSizeError(await CallErrorAsync(server, "lurp_navigate", new { file = document, line = 3, max_bytes = 10 }), 10);
+        AssertSizeError(await CallErrorAsync(server, "lurp_timings", new { max_bytes = 10 }), 10);
+        AssertSizeError(await CallErrorAsync(server, "lurp_refresh", new { max_bytes = 10 }), 10);
 
         Assert.Equal(0, server.Close(5000));
     }
@@ -332,24 +367,56 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             ("lurp_refresh", new { })
         };
 
+        var before = JsonNode.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "SmallRepliesBefore.json")))!.AsObject();
+        var differing = new List<string>();
         foreach (var (name, arguments) in calls)
         {
-            var byDefault = await CallOkAsync(server, name, arguments);
-            var withExplicit = await CallOkAsync(server, name,
-                Merge(arguments, new Dictionary<string, object?> { ["max_bytes"] = DefaultCap }));
-            Assert.Equal(WithoutFreshness(byDefault.Text), WithoutFreshness(withExplicit.Text));
+            var reply = await CallOkAsync(server, name, arguments);
+            var actual = JsonNode.Parse(WithoutFreshness(reply.Text).Replace(snapshot, "<snapshot>", StringComparison.Ordinal).Replace(TestDir, "<root>", StringComparison.Ordinal))!;
+            var expected = before[name]!.DeepClone();
+            if (name == "lurp_timings")
+            {
+                actual = MaskNumbers(actual);
+                expected = MaskNumbers(expected);
+            }
+            if (name == "lurp_context")
+            {
+                actual = CapsuleOnly(actual);
+                expected = CapsuleOnly(expected);
+            }
+            if (!JsonNode.DeepEquals(expected, actual))
+                differing.Add($"{name}:\n  before {expected.ToJsonString()}\n  now    {actual.ToJsonString()}");
         }
+        Assert.True(differing.Count == 0, string.Join("\n", differing));
         Assert.Equal(0, server.Close(5000));
     }
 
-    private static Dictionary<string, object?> Merge(object arguments, Dictionary<string, object?> extra)
+    private static JsonObject CapsuleOnly(JsonNode reply)
     {
-        var dict = new Dictionary<string, object?>();
-        foreach (var p in arguments.GetType().GetProperties())
-            dict[p.Name] = p.GetValue(arguments);
-        foreach (var pair in extra)
-            dict[pair.Key] = pair.Value;
-        return dict;
+        var capsule = reply["capsule"]!.AsObject();
+        var kept = new JsonObject();
+        foreach (var part in ContextPresetTests.CapsuleOnlyParts)
+            kept[part] = capsule[part]?.DeepClone();
+        return kept;
+    }
+
+    private static JsonNode MaskNumbers(JsonNode node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var key in obj.Select(static pair => pair.Key).ToList())
+                    obj[key] = obj[key] is { } child ? MaskNumbers(child.DeepClone()) : null;
+                return obj;
+            case JsonArray array:
+                for (var index = 0; index < array.Count; index++)
+                    array[index] = array[index] is { } child ? MaskNumbers(child.DeepClone()) : null;
+                return array;
+            case JsonValue value when value.GetValueKind() == JsonValueKind.Number:
+                return JsonValue.Create(0);
+            default:
+                return node;
+        }
     }
 
     private static StatementTerms.Terms QueryStatementTerms(int callers)

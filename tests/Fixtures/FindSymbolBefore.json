@@ -1,0 +1,132 @@
+{
+  "RetiredProj.Caller.TargetMethod": {
+    "symbol_id": "M:RetiredProj.Caller.TargetMethod|RetiredProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:RetiredProj.Caller.TargetMethod",
+    "assembly_identity": "RetiredProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::RetiredProj.Caller.TargetMethod",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void TargetMethod()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "snapshot_id": "<snapshot>",
+    "freshness": {
+      "state": "fresh",
+      "method": "stat",
+      "changed_document_count": 0,
+      "changed_documents_sample": [],
+      "changed_documents_sample_truncated": false,
+      "snapshot_id": "<snapshot>",
+      "scope": "documents_only"
+    },
+    "locations": [
+      {
+        "document_path": "src/RetiredProj/Models.cs",
+        "start_line": 4,
+        "start_column": 4,
+        "end_line": 4,
+        "end_column": 33,
+        "is_generated": false
+      }
+    ]
+  },
+  "RetiredProj.PartialType": {
+    "symbol_id": "T:RetiredProj.PartialType|RetiredProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "T:RetiredProj.PartialType",
+    "assembly_identity": "RetiredProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Type",
+    "fully_qualified_name": "global::RetiredProj.PartialType",
+    "metadata": {
+      "type_kind": "Class",
+      "is_abstract": false,
+      "is_static": false,
+      "is_record": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "base_type": "object",
+      "interfaces": []
+    },
+    "declaration_count": 2,
+    "is_partial": true,
+    "snapshot_id": "<snapshot>",
+    "freshness": {
+      "state": "fresh",
+      "method": "stat",
+      "changed_document_count": 0,
+      "changed_documents_sample": [],
+      "changed_documents_sample_truncated": false,
+      "snapshot_id": "<snapshot>",
+      "scope": "documents_only"
+    },
+    "locations": [
+      {
+        "document_path": "src/RetiredProj/PartialA.cs",
+        "start_line": 2,
+        "start_column": 0,
+        "end_line": 5,
+        "end_column": 1,
+        "is_generated": false
+      },
+      {
+        "document_path": "src/RetiredProj/PartialB.cs",
+        "start_line": 2,
+        "start_column": 0,
+        "end_line": 5,
+        "end_column": 1,
+        "is_generated": false
+      }
+    ]
+  },
+  "RetiredProj.GeneratedClass": {
+    "symbol_id": "T:RetiredProj.GeneratedClass|RetiredProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "T:RetiredProj.GeneratedClass",
+    "assembly_identity": "RetiredProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Type",
+    "fully_qualified_name": "global::RetiredProj.GeneratedClass",
+    "metadata": {
+      "type_kind": "Class",
+      "is_abstract": false,
+      "is_static": false,
+      "is_record": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "base_type": "object",
+      "interfaces": []
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "snapshot_id": "<snapshot>",
+    "freshness": {
+      "state": "fresh",
+      "method": "stat",
+      "changed_document_count": 0,
+      "changed_documents_sample": [],
+      "changed_documents_sample_truncated": false,
+      "snapshot_id": "<snapshot>",
+      "scope": "documents_only"
+    },
+    "locations": [
+      {
+        "document_path": "src/RetiredProj/Generated.g.cs",
+        "start_line": 3,
+        "start_column": 0,
+        "end_line": 6,
+        "end_column": 1,
+        "is_generated": true
+      }
+    ]
+  }
+}

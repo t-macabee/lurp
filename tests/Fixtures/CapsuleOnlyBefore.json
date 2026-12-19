@@ -1,0 +1,699 @@
+{
+  "anchor": {
+    "symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "fully_qualified_name": "global::Core.Impl.Run",
+    "kind": "Method",
+    "source": "public void Run() { }",
+    "scope": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "intent": "inspect",
+    "max_hops": 3,
+    "snapshot_id": "<snapshot>",
+    "affected_projects": [],
+    "provenance": "compiler_proved",
+    "extractor_identity": "1.17.0",
+    "locations": [
+      {
+        "document_path": "src/Core/Core.cs",
+        "start_line": 3,
+        "start_column": 31,
+        "end_line": 3,
+        "end_column": 52,
+        "is_generated": false
+      }
+    ]
+  },
+  "topology": {
+    "current": {
+      "incoming_reference": "see incoming_paths",
+      "outgoing_reference": "see outgoing_paths",
+      "incoming_symbol_count": 14,
+      "outgoing_symbol_count": 0,
+      "incoming_witness_path_count": 13,
+      "outgoing_witness_path_count": 0,
+      "total_hop_count": 14
+    }
+  },
+  "incoming_paths": [
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:App.AppCallers.A01(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/App/Callers.cs",
+          "source_line": 5,
+          "source_column": 38,
+          "source_end_line": 5,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/App/Callers.cs",
+              "line": 5,
+              "column": 38,
+              "end_line": 5,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:App.AppCallers.A02(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/App/Callers.cs",
+          "source_line": 6,
+          "source_column": 38,
+          "source_end_line": 6,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/App/Callers.cs",
+              "line": 6,
+              "column": 38,
+              "end_line": 6,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:App.AppCallers.A03(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/App/Callers.cs",
+          "source_line": 7,
+          "source_column": 38,
+          "source_end_line": 7,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/App/Callers.cs",
+              "line": 7,
+              "column": 38,
+              "end_line": 7,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:App.AppCallers.A04(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/App/Callers.cs",
+          "source_line": 8,
+          "source_column": 38,
+          "source_end_line": 8,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/App/Callers.cs",
+              "line": 8,
+              "column": 38,
+              "end_line": 8,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:App.AppCallers.A05(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/App/Callers.cs",
+          "source_line": 9,
+          "source_column": 38,
+          "source_end_line": 9,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/App/Callers.cs",
+              "line": 9,
+              "column": 38,
+              "end_line": 9,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:App.AppCallers.A06(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/App/Callers.cs",
+          "source_line": 10,
+          "source_column": 38,
+          "source_end_line": 10,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/App/Callers.cs",
+              "line": 10,
+              "column": 38,
+              "end_line": 10,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.Callers.C01(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 6,
+          "source_column": 38,
+          "source_end_line": 6,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 6,
+              "column": 38,
+              "end_line": 6,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.Callers.C02(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 7,
+          "source_column": 38,
+          "source_end_line": 7,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 7,
+              "column": 38,
+              "end_line": 7,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.Callers.C03(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 8,
+          "source_column": 38,
+          "source_end_line": 8,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 8,
+              "column": 38,
+              "end_line": 8,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.Callers.C04(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 9,
+          "source_column": 38,
+          "source_end_line": 9,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 9,
+              "column": 38,
+              "end_line": 9,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.Callers.C05(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 10,
+          "source_column": 38,
+          "source_end_line": 10,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 10,
+              "column": 38,
+              "end_line": 10,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.Callers.C06(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 11,
+          "source_column": 38,
+          "source_end_line": 11,
+          "source_end_column": 45,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 11,
+              "column": 38,
+              "end_line": 11,
+              "end_column": 45
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 1
+    },
+    {
+      "hops": [
+        {
+          "source_symbol_id": "M:Core.IService.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "MayDispatchTo",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 3,
+          "source_column": 31,
+          "source_end_line": 3,
+          "source_end_column": 52,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 3,
+              "column": 31,
+              "end_line": 3,
+              "end_column": 52
+            }
+          ]
+        },
+        {
+          "source_symbol_id": "M:Core.Callers.InterfaceCall(Core.IService)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "target_symbol_id": "M:Core.IService.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "edge_kind": "Calls",
+          "provenance": "compiler_proved",
+          "source_document": "src/Core/Core.cs",
+          "source_line": 12,
+          "source_column": 52,
+          "source_end_line": 12,
+          "source_end_column": 59,
+          "site_count": 1,
+          "sites": [
+            {
+              "document": "src/Core/Core.cs",
+              "line": 12,
+              "column": 52,
+              "end_line": 12,
+              "end_column": 59
+            }
+          ]
+        }
+      ],
+      "truncated": false,
+      "total_steps": 2
+    }
+  ],
+  "outgoing_paths": [],
+  "semantic_causes": [],
+  "constraints": [],
+  "likely_change_sites": [
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 0,
+      "role": "anchor",
+      "symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/App/Callers.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:App.AppCallers.A01(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/App/Callers.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:App.AppCallers.A02(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/App/Callers.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:App.AppCallers.A03(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/App/Callers.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:App.AppCallers.A04(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/App/Callers.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:App.AppCallers.A05(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/App/Callers.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:App.AppCallers.A06(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:Core.Callers.C01(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:Core.Callers.C02(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:Core.Callers.C03(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:Core.Callers.C04(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:Core.Callers.C05(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    },
+    {
+      "path": "src/Core/Core.cs",
+      "rank": 1,
+      "role": "direct caller",
+      "symbol_id": "M:Core.Callers.C06(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    }
+  ],
+  "affected_public_surfaces": [
+    {
+      "symbol_id": "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Impl.Run",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 3,
+      "start_column": 31,
+      "end_line": 3,
+      "end_column": 52,
+      "from_tier": "anchor"
+    },
+    {
+      "symbol_id": "M:Core.IService.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.IService.Run",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 2,
+      "start_column": 28,
+      "end_line": 2,
+      "end_column": 39,
+      "from_tier": "contracts"
+    },
+    {
+      "symbol_id": "M:App.AppCallers.A01(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::App.AppCallers.A01",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/App/Callers.cs",
+      "start_line": 5,
+      "start_column": 4,
+      "end_line": 5,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:App.AppCallers.A02(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::App.AppCallers.A02",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/App/Callers.cs",
+      "start_line": 6,
+      "start_column": 4,
+      "end_line": 6,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:App.AppCallers.A03(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::App.AppCallers.A03",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/App/Callers.cs",
+      "start_line": 7,
+      "start_column": 4,
+      "end_line": 7,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:App.AppCallers.A04(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::App.AppCallers.A04",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/App/Callers.cs",
+      "start_line": 8,
+      "start_column": 4,
+      "end_line": 8,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:App.AppCallers.A05(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::App.AppCallers.A05",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/App/Callers.cs",
+      "start_line": 9,
+      "start_column": 4,
+      "end_line": 9,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:App.AppCallers.A06(Core.Impl)|App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::App.AppCallers.A06",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/App/Callers.cs",
+      "start_line": 10,
+      "start_column": 4,
+      "end_line": 10,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:Core.Callers.C01(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Callers.C01",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 6,
+      "start_column": 4,
+      "end_line": 6,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:Core.Callers.C02(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Callers.C02",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 7,
+      "start_column": 4,
+      "end_line": 7,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:Core.Callers.C03(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Callers.C03",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 8,
+      "start_column": 4,
+      "end_line": 8,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:Core.Callers.C04(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Callers.C04",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 9,
+      "start_column": 4,
+      "end_line": 9,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:Core.Callers.C05(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Callers.C05",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 10,
+      "start_column": 4,
+      "end_line": 10,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    },
+    {
+      "symbol_id": "M:Core.Callers.C06(Core.Impl)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fully_qualified_name": "global::Core.Callers.C06",
+      "kind": "Method",
+      "provenance": "compiler_proved",
+      "document_path": "src/Core/Core.cs",
+      "start_line": 11,
+      "start_column": 4,
+      "end_line": 11,
+      "end_column": 46,
+      "from_tier": "direct_callers"
+    }
+  ],
+  "completeness": {
+    "generated_trees_included": true,
+    "skipped_adapters": [],
+    "analyzers_skipped": false,
+    "active_tfms": {
+      "App": "net10.0",
+      "Core": "net10.0"
+    },
+    "extractor_version": "1.17.0",
+    "binding_incompleteness": [],
+    "binding_incompleteness_summary": [
+      {
+        "project_name": "App",
+        "reason": "filtered_external",
+        "count": 12
+      }
+    ],
+    "binding_incompleteness_total": 12
+  },
+  "uncertainties": [
+    {
+      "kind": "binding_incompleteness",
+      "count": 1,
+      "items": [
+        {
+          "symbol_ids": [
+            "M:Core.Impl.Run|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+          ],
+          "relationship_kind": "binding_incompleteness",
+          "description": "12 binding(s) in App resolved to symbols in assemblies outside the compilation. Edges to those external targets are intentionally filtered from the persisted graph; their absence is a declared boundary, not an extraction failure."
+        }
+      ]
+    }
+  ],
+  "suggested_verification": [],
+  "relevant_tests": []
+}

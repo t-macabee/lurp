@@ -57,16 +57,20 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            var jsonPipe = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar"));
-            var jsonDocId = McpToolText.Of(tool.LurpContext(symbol: "M:CtxProj.Foo.Bar"));
-            var jsonFqn = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar"));
-            using var docPipe = JsonDocument.Parse(jsonPipe);
-            using var docDocId = JsonDocument.Parse(jsonDocId);
-            using var docFqn = JsonDocument.Parse(jsonFqn);
-            Assert.Equal(snapshotId, docPipe.RootElement.GetProperty("snapshot_id").GetString());
-            Assert.Equal(snapshotId, docDocId.RootElement.GetProperty("snapshot_id").GetString());
-            Assert.Equal(snapshotId, docFqn.RootElement.GetProperty("snapshot_id").GetString());
-            Assert.True(docPipe.RootElement.GetProperty("capsule").TryGetProperty("budget", out _));
+            var symbolId = ResolveSymbolId(snapshotId, "global::CtxProj.Foo.Bar");
+            Assert.Contains('|', symbolId);
+            var forms = new[] { symbolId, "M:CtxProj.Foo.Bar", "CtxProj.Foo.Bar" };
+            var capsules = new List<string>();
+            foreach (var form in forms)
+            {
+                using var document = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: form)));
+                Assert.Equal(snapshotId, document.RootElement.GetProperty("snapshot_id").GetString());
+                var capsule = document.RootElement.GetProperty("capsule");
+                Assert.Equal(symbolId, capsule.GetProperty("anchor").GetProperty("symbol_id").GetString());
+                capsules.Add(capsule.GetRawText());
+            }
+            Assert.Equal(capsules[0], capsules[1]);
+            Assert.Equal(capsules[0], capsules[2]);
         }
     }
 

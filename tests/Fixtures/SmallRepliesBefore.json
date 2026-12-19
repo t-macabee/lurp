@@ -1,0 +1,736 @@
+{
+  "lurp_get_source": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "source": "namespace CapSmall {\n    public class Foo {\n        public void Bar() { }\n        public void Caller() { Bar(); }\n    }\n}\n",
+    "document": "src/CapSmall/Small.cs",
+    "start_line": 1,
+    "end_line": 7,
+    "total_lines": 7,
+    "truncated": false,
+    "outline": null,
+    "outline_page": null
+  },
+  "lurp_get_symbol": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "items": [
+      {
+        "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "doc_comment_id": "M:CapSmall.Foo.Bar",
+        "assembly_identity": "CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "kind": "Method",
+        "fully_qualified_name": "global::CapSmall.Foo.Bar",
+        "metadata": {
+          "return_type": "void",
+          "is_abstract": false,
+          "is_virtual": false,
+          "is_override": false,
+          "is_static": false,
+          "is_async": false,
+          "accessibility": "Public",
+          "effective_accessibility": "Public",
+          "arity": 0,
+          "is_extension_method": false,
+          "signature": "void Bar()"
+        },
+        "declaration_count": 1,
+        "is_partial": false,
+        "locations": [
+          {
+            "document_path": "src/CapSmall/Small.cs",
+            "start_line": 3,
+            "start_column": 8,
+            "end_line": 3,
+            "end_column": 29,
+            "is_generated": false
+          }
+        ],
+        "source": "public void Bar() { }",
+        "annotations": [],
+        "requested": [
+          "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        ]
+      }
+    ],
+    "page": {
+      "returned": 1,
+      "total": 1,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_outline": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "document": "src/CapSmall/Small.cs",
+    "declarations": [
+      {
+        "symbol_id": "T:CapSmall.Foo|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "kind": "Type",
+        "fully_qualified_name": "global::CapSmall.Foo",
+        "start_line": 2,
+        "end_line": 5,
+        "signature_start_line": 2,
+        "name_start_line": 2,
+        "is_partial": false,
+        "is_generated": false
+      },
+      {
+        "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "kind": "Method",
+        "fully_qualified_name": "global::CapSmall.Foo.Bar",
+        "start_line": 3,
+        "end_line": 3,
+        "signature_start_line": 3,
+        "name_start_line": 3,
+        "is_partial": false,
+        "is_generated": false
+      },
+      {
+        "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "kind": "Method",
+        "fully_qualified_name": "global::CapSmall.Foo.Caller",
+        "start_line": 4,
+        "end_line": 4,
+        "signature_start_line": 4,
+        "name_start_line": 4,
+        "is_partial": false,
+        "is_generated": false
+      }
+    ],
+    "page": {
+      "returned": 3,
+      "total": 3,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_grep": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "query": "Bar",
+    "ignore_case": false,
+    "results": [
+      {
+        "document_path": "src/CapSmall/Small.cs",
+        "start_line": 3,
+        "start_column": 20,
+        "end_line": 3,
+        "end_column": 23,
+        "line_text": "        public void Bar() { }"
+      },
+      {
+        "document_path": "src/CapSmall/Small.cs",
+        "start_line": 4,
+        "start_column": 31,
+        "end_line": 4,
+        "end_column": 34,
+        "line_text": "        public void Caller() { Bar(); }"
+      }
+    ],
+    "page": {
+      "returned": 2,
+      "total": 2,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_search": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "query": "Foo",
+    "type": "all",
+    "results": [
+      {
+        "type": "source",
+        "document_path": "src/CapSmall/Small.cs",
+        "snippet": "namespace CapSmall {\n    public class <mark>Foo</mark> {\n        public void Bar() { }\n        public void Caller() { Bar"
+      },
+      {
+        "type": "symbol",
+        "symbol_id": "T:CapSmall.Foo|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "fully_qualified_name": "global::CapSmall.Foo",
+        "kind": "Type",
+        "doc_comment_id": "T:CapSmall.Foo"
+      },
+      {
+        "type": "symbol",
+        "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "fully_qualified_name": "global::CapSmall.Foo.Bar",
+        "kind": "Method",
+        "doc_comment_id": "M:CapSmall.Foo.Bar"
+      },
+      {
+        "type": "symbol",
+        "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "fully_qualified_name": "global::CapSmall.Foo.Caller",
+        "kind": "Method",
+        "doc_comment_id": "M:CapSmall.Foo.Caller"
+      }
+    ],
+    "page": {
+      "returned": 4,
+      "total": null,
+      "remaining": null,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_diagnostics": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "document": null,
+    "project": null,
+    "severity": null,
+    "id": null,
+    "include_generated": false,
+    "analyzers_skipped": false,
+    "diagnostics": [
+      {
+        "project_name": "CapSmall",
+        "document_path": "src/CapSmall/Small.cs",
+        "in_snapshot": true,
+        "severity": "Info",
+        "id": "CA1822",
+        "message": "Member 'Bar' does not access instance data and can be marked as static",
+        "start_line": 3,
+        "start_column": 20,
+        "end_line": 3,
+        "end_column": 23
+      }
+    ],
+    "page": {
+      "returned": 1,
+      "total": 1,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_get_annotations": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "symbol_id": null,
+    "document": null,
+    "kind": null,
+    "annotations": [],
+    "page": {
+      "returned": 0,
+      "total": 0,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_dead_candidates": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "filters": {
+      "project": null,
+      "document": null,
+      "kind": null,
+      "include_public": false,
+      "include_generated": false,
+      "include_tests": false
+    },
+    "incoming_edge_kinds_checked": [
+      "Calls",
+      "MethodGroupRef",
+      "Constructs",
+      "Reads",
+      "Writes",
+      "Handles",
+      "RoutesTo",
+      "Registers",
+      "MapsTo",
+      "MayDispatchTo",
+      "StaticallyCalls",
+      "TestedBy",
+      "ReflectionTypeRef",
+      "ReflectionMemberRef",
+      "ReflectionNameCandidate"
+    ],
+    "type_use_edge_kinds_checked": [
+      "References",
+      "Returns",
+      "Inherits",
+      "Implements",
+      "Throws"
+    ],
+    "live_provenance_rank": [
+      "compiler_proved",
+      "framework_derived"
+    ],
+    "uncertain_provenance": [
+      "possible",
+      "convention",
+      "name_candidate",
+      "runtime_unknown"
+    ],
+    "dead_count": 0,
+    "uncertain_count": 0,
+    "unresolved_count": 0,
+    "candidates": [],
+    "page": {
+      "returned": 0,
+      "total": 0,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_impact": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "direction": "upstream",
+    "max_depth": 3,
+    "limit": 50,
+    "frontier_count": 0,
+    "group_count_total": null,
+    "groups_truncated": null,
+    "groups": null,
+    "semantic_causes": [],
+    "semantic_causes_truncated": false,
+    "page": {
+      "returned": 1,
+      "total": 1,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    },
+    "hops": [
+      {
+        "source_symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "target_symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "edge_kind": "Calls",
+        "provenance": "compiler_proved",
+        "source_document": "src/CapSmall/Small.cs",
+        "source_line": 4,
+        "source_end_line": 4,
+        "site_count": 1,
+        "sites": [
+          {
+            "document": "src/CapSmall/Small.cs",
+            "line": 4,
+            "column": 31,
+            "end_line": 4,
+            "end_column": 36
+          }
+        ]
+      }
+    ],
+    "symbols": [
+      {
+        "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "depth": 1,
+        "shortest_path_count": 1,
+        "frontier": false,
+        "witness_path": {
+          "total_steps": 1,
+          "hop_indexes": [
+            0
+          ]
+        }
+      }
+    ]
+  },
+  "lurp_query": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "anchor": {
+      "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "fqn": "global::CapSmall.Foo.Bar",
+      "kind": "Method",
+      "project": "CapSmall",
+      "signature": "void Bar()",
+      "spans": [
+        {
+          "document": "src/CapSmall/Small.cs",
+          "start_line": 3,
+          "end_line": 3
+        }
+      ],
+      "line_count": 1
+    },
+    "facets": null,
+    "unresolved": {
+      "sites": 0,
+      "relationships": 0,
+      "unlocated": 0,
+      "exact": true,
+      "by": []
+    },
+    "unmodeled": [],
+    "scan": {
+      "stop_reason": null,
+      "examined_edges": 1,
+      "pending_edges": 0,
+      "nodes": 2
+    },
+    "counts": {
+      "symbols": {
+        "matched": 1,
+        "excluded": 0,
+        "shown": 1,
+        "shortened": 0,
+        "remaining": 0,
+        "exact": true
+      },
+      "relationships": {
+        "matched": 1,
+        "excluded": 0,
+        "shown": 1,
+        "shortened": 0,
+        "remaining": 0,
+        "exact": true
+      },
+      "sites": {
+        "matched": 1,
+        "excluded": 0,
+        "shown": 1,
+        "shortened": 0,
+        "remaining": 0,
+        "exact": true
+      }
+    },
+    "groups": null,
+    "rows": [
+      {
+        "direction": "incoming",
+        "dispatch_route": "direct",
+        "relation": "Calls",
+        "provenance": "compiler_proved",
+        "symbol": {
+          "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "fqn": "global::CapSmall.Foo.Caller",
+          "kind": "Method",
+          "project": "CapSmall",
+          "signature": "void Caller()"
+        },
+        "relationship_source_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "relationship_target_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "site_count": 1,
+        "unlocated": false,
+        "sites": [
+          {
+            "document": "src/CapSmall/Small.cs",
+            "line": 4,
+            "column": 31,
+            "end_line": 4,
+            "end_column": 36
+          }
+        ],
+        "evidence": []
+      }
+    ],
+    "sources": null,
+    "page": {
+      "returned": 1,
+      "total": 1,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_diff": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "from_snapshot": "<snapshot>",
+    "to_snapshot": "<snapshot>",
+    "skipped_comparisons": 0,
+    "changes": [],
+    "page": {
+      "returned": 0,
+      "total": 0,
+      "remaining": 0,
+      "next_cursor": null,
+      "page_end": null
+    }
+  },
+  "lurp_context": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "capsule": {
+      "snapshot_id": "<snapshot>",
+      "tool_version": "4.4.1",
+      "output_schema_version": 10,
+      "anchor": {
+        "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "fully_qualified_name": "global::CapSmall.Foo.Bar",
+        "kind": "Method",
+        "source": "public void Bar() { }",
+        "scope": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "intent": "inspect",
+        "max_hops": 3,
+        "snapshot_id": "<snapshot>",
+        "affected_projects": [],
+        "provenance": "compiler_proved",
+        "extractor_identity": "1.17.0",
+        "locations": [
+          {
+            "document_path": "src/CapSmall/Small.cs",
+            "start_line": 3,
+            "start_column": 8,
+            "end_line": 3,
+            "end_column": 29,
+            "is_generated": false
+          }
+        ]
+      },
+      "contracts": [],
+      "direct_callees": [],
+      "direct_callers": [
+        {
+          "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "kind": "Method",
+          "fully_qualified_name": "global::CapSmall.Foo.Caller",
+          "provenance": "compiler_proved",
+          "edge_kind": "Calls",
+          "source": "public void Caller() { Bar(); }",
+          "document_path": "src/CapSmall/Small.cs",
+          "start_line": 4,
+          "start_column": 8,
+          "end_line": 4,
+          "end_column": 39,
+          "inclusion_reason": "Direct upstream dependency through a Calls edge.",
+          "relationship": "direct_caller",
+          "direct": true
+        }
+      ],
+      "registered_implementations": [],
+      "relevant_tests": [],
+      "second_degree_context": [],
+      "surrounding_source": [
+        {
+          "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "kind": "Method",
+          "fully_qualified_name": "global::CapSmall.Foo.Caller",
+          "provenance": "compiler_proved",
+          "edge_kind": "Declares",
+          "source": "public void Caller() { Bar(); }",
+          "document_path": "src/CapSmall/Small.cs",
+          "start_line": 4,
+          "start_column": 8,
+          "end_line": 4,
+          "end_column": 39,
+          "inclusion_reason": "Sibling declaration sharing the anchor's containing declaration."
+        }
+      ],
+      "incoming_paths": [
+        {
+          "hops": [
+            {
+              "source_symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+              "target_symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+              "edge_kind": "Calls",
+              "provenance": "compiler_proved",
+              "source_document": "src/CapSmall/Small.cs",
+              "source_line": 4,
+              "source_column": 31,
+              "source_end_line": 4,
+              "source_end_column": 36,
+              "site_count": 1,
+              "sites": [
+                {
+                  "document": "src/CapSmall/Small.cs",
+                  "line": 4,
+                  "column": 31,
+                  "end_line": 4,
+                  "end_column": 36
+                }
+              ]
+            }
+          ],
+          "truncated": false,
+          "total_steps": 1
+        }
+      ],
+      "outgoing_paths": [],
+      "semantic_causes": [],
+      "constraints": [],
+      "inclusion_reasons": {
+        "contracts": "Compiler-resolved contracts implemented or overridden by the anchor.",
+        "direct_callees": "Direct compiler-resolved calls, constructions, or accesses that can execute accessor code.",
+        "direct_callers": "Direct callers and framework entry points that can reach the anchor.",
+        "registered_implementations": "Persisted dispatch, registration, or handler targets relevant at runtime.",
+        "relevant_tests": "Persisted TestedBy evidence connected to the anchor or its upstream callers.",
+        "second_degree_context": "Bounded upstream paths within the requested hop limit.",
+        "surrounding_source": "Sibling declarations sharing the anchor's containing declaration."
+      },
+      "likely_change_sites": [
+        {
+          "path": "src/CapSmall/Small.cs",
+          "rank": 0,
+          "role": "anchor",
+          "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        },
+        {
+          "path": "src/CapSmall/Small.cs",
+          "rank": 1,
+          "role": "direct caller",
+          "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        }
+      ],
+      "affected_public_surfaces": [
+        {
+          "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "fully_qualified_name": "global::CapSmall.Foo.Bar",
+          "kind": "Method",
+          "provenance": "compiler_proved",
+          "document_path": "src/CapSmall/Small.cs",
+          "start_line": 3,
+          "start_column": 8,
+          "end_line": 3,
+          "end_column": 29,
+          "from_tier": "anchor"
+        },
+        {
+          "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "fully_qualified_name": "global::CapSmall.Foo.Caller",
+          "kind": "Method",
+          "provenance": "compiler_proved",
+          "document_path": "src/CapSmall/Small.cs",
+          "start_line": 4,
+          "start_column": 8,
+          "end_line": 4,
+          "end_column": 39,
+          "from_tier": "direct_callers"
+        }
+      ],
+      "topology": {
+        "current": {
+          "incoming_reference": "see incoming_paths",
+          "outgoing_reference": "see outgoing_paths",
+          "incoming_symbol_count": 1,
+          "outgoing_symbol_count": 0,
+          "incoming_witness_path_count": 1,
+          "outgoing_witness_path_count": 0,
+          "total_hop_count": 1
+        }
+      },
+      "completeness": {
+        "generated_trees_included": true,
+        "skipped_adapters": [],
+        "analyzers_skipped": false,
+        "active_tfms": {
+          "CapSmall": "net10.0"
+        },
+        "extractor_version": "1.17.0",
+        "binding_incompleteness": [],
+        "binding_incompleteness_summary": [],
+        "binding_incompleteness_total": 0
+      },
+      "budget": 24000,
+      "truncated": false,
+      "truncated_categories": [],
+      "omitted_tiers": [
+        {
+          "category": "contracts",
+          "reason": "empty"
+        },
+        {
+          "category": "direct_callees",
+          "reason": "empty"
+        },
+        {
+          "category": "registered_implementations",
+          "reason": "empty"
+        },
+        {
+          "category": "relevant_tests",
+          "reason": "empty"
+        },
+        {
+          "category": "second_degree_context",
+          "reason": "empty"
+        }
+      ],
+      "uncertainties": [],
+      "suggested_verification": []
+    },
+    "tier_page": null
+  },
+  "lurp_navigate": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "target": {
+      "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "document_path": "src/CapSmall/Small.cs",
+      "document_version_id": "src/CapSmall/Small.cs:e50b3a4e3e008ecfcb0e0c9c138e639b22e5032fa459bf409cbbd1083ac83077",
+      "full_start": 52,
+      "full_end": 73,
+      "name_start": 64,
+      "name_end": 67,
+      "start_line": 3,
+      "end_line": 3
+    }
+  },
+  "lurp_timings": {
+    "snapshot_id": "<snapshot>",
+    "pinned": true,
+    "total_ms": 2764,
+    "steps": [
+      {
+        "step": "solution_load",
+        "elapsed_ms": 1235,
+        "percent": 44.7
+      },
+      {
+        "step": "workspace_info",
+        "elapsed_ms": 53,
+        "percent": 1.9
+      },
+      {
+        "step": "restore_gate",
+        "elapsed_ms": 180,
+        "percent": 6.5
+      },
+      {
+        "step": "manifest_save",
+        "elapsed_ms": 9,
+        "percent": 0.3
+      },
+      {
+        "step": "extraction_loop",
+        "elapsed_ms": 1273,
+        "percent": 46.1
+      },
+      {
+        "step": "orphan_edge_cleanup",
+        "elapsed_ms": 10,
+        "percent": 0.4
+      },
+      {
+        "step": "fts_build",
+        "elapsed_ms": 3,
+        "percent": 0.1
+      },
+      {
+        "step": "planner_statistics",
+        "elapsed_ms": 0,
+        "percent": 0
+      },
+      {
+        "step": "prune_snapshots",
+        "elapsed_ms": 1,
+        "percent": 0
+      }
+    ],
+    "metrics": {
+      "peak_working_set_bytes": 279642112,
+      "peak_working_set_mb": 267
+    }
+  },
+  "lurp_refresh": {
+    "old_snapshot_id": "<snapshot>",
+    "new_snapshot_id": "<snapshot>",
+    "changed": false,
+    "requires_ack": false,
+    "pinned": false
+  }
+}

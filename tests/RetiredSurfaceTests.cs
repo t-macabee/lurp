@@ -149,6 +149,8 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         var timeout = TimeSpan.FromSeconds(30);
         await server.Client.InitializeAsync("replacement", timeout);
+        var findSymbolBefore = JsonNode.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "FindSymbolBefore.json")))!.AsObject();
+        Assert.Equal(3, findSymbolBefore.Count);
 
         var cases = new[]
         {
@@ -226,23 +228,9 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
                 Assert.Equal(item.Locations[index].Generated, locations[index].GetProperty("is_generated").GetBoolean());
             }
 
-            if (Program.FindMode("find-symbol") is not null)
-            {
-                var oldArgs = new List<string>
-                {
-                    "--mode=find-symbol",
-                    $"--symbol={item.Name}",
-                    "--output=json",
-                    $"--output-dir={TestDir}"
-                };
-                if (item.IncludeGenerated)
-                    oldArgs.Add("--include-generated");
-                var old = RunCli([.. oldArgs]);
-                Assert.True(old.ExitCode == 0, old.Stdout + old.Stderr);
-                using var oldDocument = JsonDocument.Parse(old.Stdout);
-                Assert.True(JsonNode.DeepEquals(Normalize(oldDocument.RootElement), cliNormalized),
-                    $"get-symbol --view=metadata differs from the recorded find-symbol JSON for {item.Name}.");
-            }
+            var cliPlaceheld = Normalize(JsonNode.Parse(cli.Stdout.Replace(snapshotId, "<snapshot>", StringComparison.Ordinal))!);
+            Assert.True(JsonNode.DeepEquals(findSymbolBefore[item.Name], cliPlaceheld),
+                $"get-symbol --view=metadata differs from the recorded find-symbol JSON for {item.Name}:\n  before {findSymbolBefore[item.Name]?.ToJsonString()}\n  now    {cliPlaceheld.ToJsonString()}");
         }
 
         Assert.Equal(0, server.Close(5000));

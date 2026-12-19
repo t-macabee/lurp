@@ -186,31 +186,36 @@ internal sealed class ContextAssembler
         foreach (var plan in plans)
             plan.Requests.ForEach(static request => request.ShownCount = 0);
         ApplySections(capsule, plans, context, cancellationToken);
+        RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+            observation, annotations, detector, cancellationToken);
+        RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
         FitCapsuleOnly(capsule, cancellationToken);
 
-        var ordered = OrderedSections(Intent, SymbolId.IsType, plans);
-        FillSections(capsule, plans, ordered, context, cancellationToken);
-        ApplySections(capsule, plans, context, cancellationToken);
-        var anyCut = plans.Any(plan => plan.Requests.Any(request => request.ShownCount < request.Rows.Count));
-        if (anyCut)
+        var baseOmittedTiers = capsule.OmittedTiers
+            .Where(static entry => entry.Category is not ("affected_public_surfaces" or "uncertainties" or "suggested_verification" or "relevant_tests")
+                && !SectionNames.Contains(entry.Category))
+            .ToList();
+        var baseTruncatedCategories = capsule.TruncatedCategories
+            .Where(static category => category is not ("affected_public_surfaces" or "uncertainties" or "suggested_verification" or "relevant_tests")
+                && !SectionNames.Contains(category))
+            .ToList();
+
+        void ApplyCapsuleState()
         {
+            capsule.OmittedTiers.Clear();
+            capsule.OmittedTiers.AddRange(baseOmittedTiers);
+            capsule.TruncatedCategories.Clear();
+            capsule.TruncatedCategories.AddRange(baseTruncatedCategories);
+            capsule.Truncated = capsule.TruncatedCategories.Count > 0;
+            ApplySections(capsule, plans, context, cancellationToken);
             RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
                 observation, annotations, detector, cancellationToken);
-            if (plans.Any(plan => plan.Requests.Any(request => request.ShownCount < request.Rows.Count)))
-            {
-                FillSections(capsule, plans, ordered, context, cancellationToken);
-                ApplySections(capsule, plans, context, cancellationToken);
-                anyCut = plans.Any(plan => plan.Requests.Any(request => request.ShownCount < request.Rows.Count));
-                if (anyCut)
-                    RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
-                        observation, annotations, detector, cancellationToken);
-            }
+            RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
         }
-        capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
-        capsule.TruncatedCategories.RemoveAll(static category => category == "affected_public_surfaces");
-        PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
-            observation, annotations, cancellationToken);
-        RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+
+        var ordered = OrderedSections(Intent, SymbolId.IsType, plans);
+        FillSections(capsule, plans, ordered, ApplyCapsuleState);
+        ApplyCapsuleState();
         while (ContextCapsuleJson.Measure(capsule) > Budget)
         {
             var removed = false;
@@ -230,10 +235,7 @@ internal sealed class ContextAssembler
             }
             if (!removed)
                 break;
-            ApplySections(capsule, plans, context, cancellationToken);
-            RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
-                observation, annotations, detector, cancellationToken);
-            RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+            ApplyCapsuleState();
         }
         capsule.RelevantTests.AddRange(pendingRelevantTests);
         capsule.OmittedTiers.RemoveAll(static entry =>
@@ -374,7 +376,7 @@ internal sealed class ContextAssembler
     }
 
     private void FillSections(ContextCapsule capsule, List<SectionState> plans, List<SectionState> ordered,
-        ContextTierContext context, CancellationToken cancellationToken)
+        Action applyState)
     {
         foreach (var plan in ordered)
         {
@@ -384,9 +386,12 @@ internal sealed class ContextAssembler
                     continue;
                 var trial = request.ShownCount + 1;
                 request.ShownCount = trial;
-                ApplySections(capsule, plans, context, cancellationToken);
+                applyState();
                 if (ContextCapsuleJson.Measure(capsule) > Budget)
+                {
                     request.ShownCount--;
+                    return;
+                }
             }
         }
 
@@ -401,12 +406,12 @@ internal sealed class ContextAssembler
                 var fitting = QueryPaging.LargestFittingCount(current, ceiling, count =>
                 {
                     request.ShownCount = count;
-                    ApplySections(capsule, plans, context, cancellationToken);
+                    applyState();
                     return ContextCapsuleJson.Measure(capsule);
                 }, Budget);
                 request.ShownCount = fitting ?? current;
                 if (fitting == null)
-                    ApplySections(capsule, plans, context, cancellationToken);
+                    applyState();
             }
         }
     }
@@ -596,6 +601,14 @@ internal sealed class ContextAssembler
         capsule.AffectedPublicSurfaces.Clear();
         var projects = snapshotMetadata != null ? ProjectFacts.FromRows(snapshotMetadata.Projects) : null;
         var candidates = new List<CapsuleSurfaceReference> { CapsuleSurfaceReference.FromAnchor(capsule.Anchor) };
+        var surfaceIdsToPrefetch = capsule.Contracts.Rows
+            .Concat(capsule.DirectCallers.Rows)
+            .Concat(capsule.RegisteredImplementations.Rows)
+            .Select(static row => row.symbol.symbol_id)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (surfaceIdsToPrefetch.Count > 0)
+            context.PrefetchDeclarationFacts(surfaceIdsToPrefetch);
         foreach (var row in capsule.Contracts.Rows)
             AddSurfaceCandidate(candidates, context, row, "contracts");
         foreach (var row in capsule.DirectCallers.Rows)
@@ -668,7 +681,7 @@ internal sealed class ContextAssembler
     private static void AddSurfaceCandidate(List<CapsuleSurfaceReference> candidates, ContextTierContext context,
         QueryRow row, string tier)
     {
-        var location = RowLocation(context, row);
+        var location = context.Cache.GetLocations(row.symbol.symbol_id, context.CancellationToken).FirstOrDefault();
         candidates.Add(new CapsuleSurfaceReference(row.symbol.symbol_id, row.symbol.fqn ?? row.symbol.symbol_id,
             row.symbol.kind ?? string.Empty, row.provenance, location?.DocumentPath, location?.StartLine,
             location?.StartColumn, location?.EndLine, location?.EndColumn, tier));

@@ -29,8 +29,9 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         """;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
     private static readonly string[] PageFields = ["next_cursor", "page_end", "remaining", "returned", "total"];
-    private static readonly string[] SearchOracle = ["T:EnvProj.CallerA", "M:EnvProj.CallerA.RunA"];
-    private static readonly string[] ImpactOracle = ["M:EnvProj.CallerA.RunA", "M:EnvProj.CallerB.RunB"];
+    private static readonly string[] SearchOracle = ["global::EnvProj.CallerA", "global::EnvProj.CallerA.RunA"];
+    private static readonly string[] DeadOracle =
+        ["global::EnvProj.DeadOne", "global::EnvProj.DeadOne.Unused", "global::EnvProj.DeadTwo", "global::EnvProj.DeadTwo.Unused"];
     private static readonly string[] AnnotationOracle = ["v1", "v2", "v3"];
     private static readonly string[] CallsRelations = ["Calls"];
     private static readonly string[] ReadsRelations = ["Reads"];
@@ -85,14 +86,11 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
     private static string ErrorText(JsonElement response)
     {
         if (response.TryGetProperty("error", out var error))
-            return error.GetProperty("message").GetString() ?? error.ToString();
-        if (response.TryGetProperty("result", out var result))
-        {
-            if (result.TryGetProperty("isError", out var isError) && isError.GetBoolean())
-                return result.GetProperty("content")[0].GetProperty("text").GetString() ?? result.ToString();
-            return result.GetProperty("content")[0].GetProperty("text").GetString() ?? result.ToString();
-        }
-        return response.ToString();
+            return error.GetProperty("message").GetString()!;
+        var result = response.GetProperty("result");
+        Assert.True(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(),
+            $"Expected an error, got a successful result: {response.GetRawText()}");
+        return Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
     }
 
     private static void AssertPageShape(JsonElement page)
@@ -113,7 +111,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         Func<JsonElement, int> ItemCount,
         Func<JsonElement, IEnumerable<string>> ItemKeys,
         int? ExpectedTotal,
-        Action<JsonElement, int>? PageCheck = null);
+        IReadOnlyList<string> Oracle);
 
     private static async Task<List<JsonElement>> WalkAsync(McpServeProcess server, WalkCase walkCase)
     {
@@ -145,7 +143,6 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                     Assert.Equal(expectedTotal, total);
                 Assert.Equal(Math.Max(0, total - running), page.GetProperty("remaining").GetInt32());
             }
-            walkCase.PageCheck?.Invoke(root, pages.Count);
             keys.AddRange(walkCase.ItemKeys(root));
             cursor = page.GetProperty("next_cursor").GetString();
             pages.Add(root);
@@ -164,7 +161,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         return pages;
     }
 
-    private static int RawCount(string dbPath, string sql, params (string Name, object Value)[] parameters)
+    private static List<string> RawRows(string dbPath, string sql, params (string Name, object Value)[] parameters)
     {
         using var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
         connection.Open();
@@ -172,7 +169,25 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         command.CommandText = sql;
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
-        return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        var rows = new List<string>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            rows.Add(reader.GetString(0));
+        return rows;
+    }
+
+    private static IEnumerable<string> Occurrences(string path, string text, string query)
+    {
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        for (var line = 0; line < lines.Length; line++)
+        {
+            var column = 0;
+            while ((column = lines[line].IndexOf(query, column, StringComparison.Ordinal)) >= 0)
+            {
+                yield return $"{path}:{line + 1}:{column}";
+                column += query.Length;
+            }
+        }
     }
 
     [Fact]
@@ -241,25 +256,32 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         var documentPath = "src/EnvProj/Models.cs";
         using var server = StartServer();
 
-        var diagnosticsOracle = RawCount(DbPath,
-            "SELECT COUNT(*) FROM diagnostics WHERE snapshot_id = @snapshot AND severity <> 'Hidden'",
+        var diagnosticsOracle = RawRows(DbPath,
+            "SELECT document_path || '|' || id || '|' || message FROM diagnostics WHERE snapshot_id = @snapshot AND severity <> 'Hidden'",
             ("@snapshot", fixture.SnapshotTwo));
-        Assert.True(diagnosticsOracle >= 2, $"Fixture produced {diagnosticsOracle} diagnostics.");
-        var outlineOracle = RawCount(DbPath, """
-            SELECT COUNT(DISTINCT d.symbol_id)
+        Assert.True(diagnosticsOracle.Count >= 2, $"Fixture produced {diagnosticsOracle.Count} diagnostics.");
+        var outlineOracle = RawRows(DbPath, """
+            SELECT DISTINCT d.symbol_id
             FROM declarations d
             JOIN snapshot_declarations sdecl ON sdecl.declaration_id = d.declaration_id
             JOIN document_versions dv ON dv.document_version_id = d.document_version_id
             JOIN documents doc ON doc.document_id = dv.document_id
             WHERE sdecl.snapshot_id = @snapshot AND doc.relative_path = @path AND COALESCE(d.is_generated, 0) = 0
             """, ("@snapshot", fixture.SnapshotTwo), ("@path", documentPath));
-        Assert.True(outlineOracle >= 2, $"Fixture outline has {outlineOracle} declarations.");
-        var diffOracle = RawCount(DbPath,
-            "SELECT COUNT(*) FROM semantic_changes WHERE from_snapshot_id = @from AND to_snapshot_id = @to",
+        Assert.True(outlineOracle.Count >= 2, $"Fixture outline has {outlineOracle.Count} declarations.");
+        var diffOracle = RawRows(DbPath,
+            "SELECT change_id FROM semantic_changes WHERE from_snapshot_id = @from AND to_snapshot_id = @to",
             ("@from", fixture.SnapshotOne), ("@to", fixture.SnapshotTwo));
-        Assert.True(diffOracle >= 2, $"Fixture diff has {diffOracle} changes.");
-        var grepOracle = CountOccurrences(ModelsSource, "Hit") + CountOccurrences(MoreSource, "Hit");
-        Assert.Equal(3, grepOracle);
+        Assert.True(diffOracle.Count >= 2, $"Fixture diff has {diffOracle.Count} changes.");
+        var queryOracle = new[] { fixture.CallerAId, fixture.CallerBId }
+            .Select(source => $"incoming:Calls:{source}:{fixture.TargetId}").ToList();
+        var grepOracle = Occurrences("src/EnvProj/Models.cs", ModelsSource, "Hit")
+            .Concat(Occurrences("src/EnvProj/More.cs", MoreSource, "Hit")).ToList();
+        Assert.Equal(3, grepOracle.Count);
+        var searchIds = SearchOracle.Select(fqn => ResolveSymbolId(fixture.SnapshotTwo, fqn)).ToList();
+        var impactIds = new[] { fixture.CallerAId, fixture.CallerBId };
+        var annotationValues = AnnotationOracle;
+        var deadOracle = DeadOracle.Select(fqn => ResolveSymbolId(fixture.SnapshotTwo, fqn)).ToList();
 
         var walkCases = new[]
         {
@@ -268,60 +290,55 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                 static root => root.GetProperty("results").GetArrayLength(),
                 static root => root.GetProperty("results").EnumerateArray().Select(static row =>
                     $"{row.GetProperty("document_path").GetString()}:{row.GetProperty("start_line").GetInt32()}:{row.GetProperty("start_column").GetInt32()}"),
-                grepOracle),
+                grepOracle.Count, grepOracle),
             new WalkCase("diagnostics", "lurp_diagnostics", new() { ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("diagnostics").GetArrayLength(),
-                static root => root.GetProperty("diagnostics").EnumerateArray().Select(static row => row.GetRawText()),
-                diagnosticsOracle),
+                static root => root.GetProperty("diagnostics").EnumerateArray().Select(static row =>
+                    $"{row.GetProperty("document_path").GetString()}|{row.GetProperty("id").GetString()}|{row.GetProperty("message").GetString()}"),
+                diagnosticsOracle.Count, diagnosticsOracle),
             new WalkCase("annotations", "lurp_get_annotations", new() { ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("annotations").GetArrayLength(),
                 static root => root.GetProperty("annotations").EnumerateArray().Select(static row =>
-                    $"{row.GetProperty("annotation_id").GetInt64()}:{row.GetProperty("value").GetString()}"),
-                3),
+                    row.GetProperty("value").GetString()!),
+                3, annotationValues),
             new WalkCase("outline", "lurp_outline", new() { ["document"] = documentPath, ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("declarations").GetArrayLength(),
                 static root => root.GetProperty("declarations").EnumerateArray().Select(static row =>
                     row.GetProperty("symbol_id").GetString()!),
-                outlineOracle),
+                outlineOracle.Count, outlineOracle),
             new WalkCase("diff", "lurp_diff", new() { ["from_snapshot"] = fixture.SnapshotOne, ["to_snapshot"] = fixture.SnapshotTwo, ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("changes").GetArrayLength(),
                 static root => root.GetProperty("changes").EnumerateArray().Select(static row =>
                     row.GetProperty("change_id").GetString()!),
-                diffOracle),
+                diffOracle.Count, diffOracle),
             new WalkCase("dead_candidates", "lurp_dead_candidates", new() { ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("candidates").GetArrayLength(),
                 static root => root.GetProperty("candidates").EnumerateArray().Select(static row =>
                     row.GetProperty("symbol_id").GetString()!),
-                4),
+                deadOracle.Count, deadOracle),
             new WalkCase("search", "lurp_search", new() { ["query"] = "CallerA", ["type"] = "symbol", ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("results").GetArrayLength(),
                 static root => root.GetProperty("results").EnumerateArray().Select(static row =>
                     row.GetProperty("symbol_id").GetString()!),
-                null),
+                null, searchIds),
             new WalkCase("impact", "lurp_impact", new() { ["symbol"] = fixture.TargetId, ["direction"] = "upstream", ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("symbols").GetArrayLength(),
                 static root => root.GetProperty("symbols").EnumerateArray().Select(static row =>
                     row.GetProperty("symbol_id").GetString()!),
-                2),
+                2, impactIds),
             new WalkCase("query", "lurp_query", new() { ["symbol"] = fixture.TargetId, ["direction"] = "incoming", ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("rows").GetArrayLength(),
                 static root => root.GetProperty("rows").EnumerateArray().Select(static row =>
                     $"{row.GetProperty("direction").GetString()}:{row.GetProperty("relation").GetString()}:{row.GetProperty("relationship_source_id").GetString()}:{row.GetProperty("relationship_target_id").GetString()}"),
-                2),
-            new WalkCase("search", "lurp_search", new() { ["query"] = "CallerA", ["type"] = "symbol", ["limit"] = 1 },
-                static root => root.GetProperty("page"),
-                static root => root.GetProperty("results").GetArrayLength(),
-                static root => root.GetProperty("results").EnumerateArray().Select(static row =>
-                    row.GetProperty("symbol_id").GetString()!),
-                null)
+                queryOracle.Count, queryOracle)
         };
 
         foreach (var walkCase in walkCases)
@@ -329,16 +346,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             var pages = await WalkAsync(server, walkCase);
             Assert.True(pages.Count >= 2, $"{walkCase.Name}: expected multiple pages.");
             var keys = pages.SelectMany(walkCase.ItemKeys).ToList();
-            if (walkCase.Name == "search")
-                Assert.Equal(
-                    SearchOracle.Order(StringComparer.Ordinal),
-                    keys.Select(SymbolId.DocCommentIdOf).Order(StringComparer.Ordinal));
-            if (walkCase.Name == "impact")
-                Assert.Equal(
-                    ImpactOracle.Order(StringComparer.Ordinal),
-                    keys.Select(SymbolId.DocCommentIdOf).Order(StringComparer.Ordinal));
-            if (walkCase.Name == "annotations")
-                Assert.Equal(AnnotationOracle, keys.Select(static key => key.Split(':')[1]).OrderBy(static value => value, StringComparer.Ordinal));
+            Assert.Equal(walkCase.Oracle.Order(StringComparer.Ordinal), keys.Order(StringComparer.Ordinal));
             if (walkCase.Name == "dead_candidates")
             {
                 var deadTotal = pages[0].GetProperty("dead_count").GetInt32()
@@ -352,7 +360,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         var outlineEnvelope = outlinePage.GetProperty("outline_page");
         AssertPageShape(outlineEnvelope);
         Assert.Equal(outlinePage.GetProperty("outline").GetArrayLength(), outlineEnvelope.GetProperty("returned").GetInt32());
-        Assert.Equal(outlineOracle, outlineEnvelope.GetProperty("total").GetInt32());
+        Assert.Equal(outlineOracle.Count, outlineEnvelope.GetProperty("total").GetInt32());
         Assert.Equal(0, outlineEnvelope.GetProperty("remaining").GetInt32());
         Assert.Equal(JsonValueKind.Null, outlineEnvelope.GetProperty("next_cursor").ValueKind);
         Assert.Equal(JsonValueKind.Null, outlineEnvelope.GetProperty("page_end").ValueKind);
@@ -449,6 +457,23 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         return Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(node));
     }
 
+    private static string Reissue(string cursor, string fromSnapshot, string toSnapshot)
+    {
+        var json = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+        var node = JsonNode.Parse(json)!.AsObject();
+        var replaced = 0;
+        foreach (var name in node.Select(static property => property.Key).ToList())
+        {
+            if (node[name] is JsonValue value && value.TryGetValue<string>(out var text) && text == fromSnapshot)
+            {
+                node[name] = toSnapshot;
+                replaced++;
+            }
+        }
+        Assert.True(replaced > 0, $"cursor does not name snapshot {fromSnapshot}: {json}");
+        return Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(node));
+    }
+
     [Fact]
     public async Task StaleCursor()
     {
@@ -475,8 +500,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             ("query", "lurp_query", new() { ["symbol"] = fixture.TargetId, ["direction"] = "incoming", ["relations"] = CallsRelations, ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
                 new() { ["symbol"] = fixture.TargetId, ["direction"] = "incoming", ["relations"] = ReadsRelations, ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
             ("diff", "lurp_diff", new() { ["from_snapshot"] = fixture.SnapshotOne, ["to_snapshot"] = fixture.SnapshotTwo, ["limit"] = 1 },
-                new() { ["from_snapshot"] = fixture.SnapshotTwo, ["to_snapshot"] = fixture.SnapshotOne, ["limit"] = 1 }, static root => root.GetProperty("page")),
-
+                new() { ["from_snapshot"] = fixture.SnapshotTwo, ["to_snapshot"] = fixture.SnapshotOne, ["limit"] = 1 }, static root => root.GetProperty("page"))
         };
 
         foreach (var item in cases)
@@ -487,20 +511,40 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             var wrong = new Dictionary<string, object?>(item.Wrong) { ["cursor"] = cursor };
             var response = await server.Client.SendAsync("tools/call", new { name = item.Tool, arguments = wrong }, Timeout);
             var message = ErrorText(response);
-            Assert.True(
-                message.Contains("Cursor", StringComparison.Ordinal) || message.Contains("cursor", StringComparison.Ordinal),
-                $"{item.Name}: stale filter/order cursor was accepted: {message}");
+            Assert.True(message.StartsWith("Cursor ", StringComparison.Ordinal),
+                $"{item.Name}: stale filter/order cursor was not rejected as a cursor mismatch: {message}");
 
-            if (item.Base.TryGetValue("snapshot_id", out var snapshot) && snapshot is string snapshotId && snapshotId == fixture.SnapshotTwo)
-            {
-                var wrongSnapshot = new Dictionary<string, object?>(item.Base) { ["snapshot_id"] = fixture.SnapshotOne, ["cursor"] = cursor };
-                var snapshotResponse = await server.Client.SendAsync("tools/call", new { name = item.Tool, arguments = wrongSnapshot }, Timeout);
-                var snapshotMessage = ErrorText(snapshotResponse);
-                Assert.True(
-                    snapshotMessage.Contains("snapshot", StringComparison.OrdinalIgnoreCase) || snapshotMessage.Contains("Cursor", StringComparison.Ordinal),
-                    $"{item.Name}: cursor from another snapshot was accepted: {snapshotMessage}");
-            }
+            var wrongSnapshot = new Dictionary<string, object?>(item.Base) { ["cursor"] = Reissue(cursor!, fixture.SnapshotTwo, fixture.SnapshotOne) };
+            var snapshotResponse = await server.Client.SendAsync("tools/call", new { name = item.Tool, arguments = wrongSnapshot }, Timeout);
+            var snapshotMessage = ErrorText(snapshotResponse);
+            Assert.True(snapshotMessage.StartsWith("Cursor ", StringComparison.Ordinal),
+                $"{item.Name}: cursor from another snapshot was not rejected as a cursor mismatch: {snapshotMessage}");
         }
+    }
+
+    private static async Task<List<JsonElement>> WalkSizedAsync(McpServeProcess server, string tool, Dictionary<string, object?> arguments)
+    {
+        var pages = new List<JsonElement>();
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        var current = new Dictionary<string, object?>(arguments);
+        for (var guard = 0; guard < 100; guard++)
+        {
+            var root = await CallToolAsync(server, tool, current);
+            var page = root.GetProperty("page");
+            AssertPageShape(page);
+            Assert.True(page.GetProperty("returned").GetInt32() >= 1, $"{tool}: page {pages.Count} made no progress.");
+            pages.Add(root);
+            var next = page.GetProperty("next_cursor").GetString();
+            if (next is null)
+            {
+                Assert.Equal(JsonValueKind.Null, page.GetProperty("page_end").ValueKind);
+                return pages;
+            }
+            Assert.True(cursors.Add(next), $"{tool}: page {pages.Count} repeated a cursor.");
+            current["cursor"] = next;
+        }
+        Assert.Fail($"{tool}: the cursor did not end within 100 pages.");
+        return pages;
     }
 
     [Theory]
@@ -512,27 +556,29 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         if (tool == "query")
         {
             var literal = new string('x', 50_000);
+            var bodyLines = new List<string> { "    public void RunBig()", "    {" };
+            bodyLines.AddRange(Enumerable.Range(0, 8).Select(i => $"        var text{i} = \"{literal[..6_000]}\";"));
+            bodyLines.Add("        Target.Hit();");
+            bodyLines.Add("    }");
             var snapshot = await IndexFullAsync("SizeQuery", new Dictionary<string, string>
             {
-                ["Source.cs"] = "namespace SizeQuery;\npublic static class Target { public static void Hit() { } }\npublic class Caller { public void RunBig() { var text = \"" + literal + "\"; Target.Hit(); } }\n"
+                ["Source.cs"] = "namespace SizeQuery;\npublic static class Target { public static void Hit() { } }\npublic class Caller\n{\n" + string.Join("\n", bodyLines) + "\n}\n"
             });
             var target = ResolveSymbolId(snapshot, "global::SizeQuery.Target.Hit");
             using var server = StartServer();
-            var first = await CallToolAsync(server, "lurp_query", new
+            var pages = await WalkSizedAsync(server, "lurp_query", new Dictionary<string, object?>
             {
-                symbol = target, direction = "incoming", relations = CallsRelations, evidence = "member_body", limit = 1
+                ["symbol"] = target, ["direction"] = "incoming", ["relations"] = CallsRelations, ["evidence"] = "member_body", ["limit"] = 1
             });
-            var page = first.GetProperty("page");
-            Assert.Equal("size", page.GetProperty("page_end").GetString());
-            var cursor = page.GetProperty("next_cursor").GetString();
-            Assert.False(string.IsNullOrEmpty(cursor));
-            var second = await CallToolAsync(server, "lurp_query", new
-            {
-                symbol = target, direction = "incoming", relations = CallsRelations, evidence = "member_body", limit = 1, cursor
-            });
-            var querySecondPage = second.GetProperty("page");
-            if (querySecondPage.GetProperty("page_end").ValueKind == JsonValueKind.String)
-                Assert.NotEqual(cursor, querySecondPage.GetProperty("next_cursor").GetString());
+            Assert.True(pages.Count >= 2, $"query: expected a size-ended first page, got {pages.Count} page(s).");
+            Assert.All(pages.SkipLast(1), root => Assert.Equal("size", root.GetProperty("page").GetProperty("page_end").GetString()));
+            var ranges = pages.SelectMany(static root => root.GetProperty("sources").EnumerateArray())
+                .Select(static source => (Start: source.GetProperty("start_line").GetInt32(), End: source.GetProperty("end_line").GetInt32()))
+                .ToList();
+            Assert.True(ranges.Count >= 2, $"query: expected the body in several parts, got {ranges.Count}.");
+            for (var index = 1; index < ranges.Count; index++)
+                Assert.Equal(ranges[index - 1].End + 1, ranges[index].Start);
+            Assert.Equal(16, ranges[^1].End);
             return;
         }
 
@@ -552,17 +598,19 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             ? new Dictionary<string, object?> { ["symbol"] = target2, ["direction"] = "upstream", ["kinds"] = CallsRelations, ["limit"] = 50 }
             : new Dictionary<string, object?> { ["limit"] = 200 };
         var toolName = tool == "impact" ? "lurp_impact" : "lurp_dead_candidates";
-        var firstRoot = await CallToolAsync(server2, toolName, arguments);
-        var firstPage = firstRoot.GetProperty("page");
-        Assert.Equal("size", firstPage.GetProperty("page_end").GetString());
-        var firstCursor = firstPage.GetProperty("next_cursor").GetString();
-        Assert.False(string.IsNullOrEmpty(firstCursor));
-        Assert.True(firstPage.GetProperty("returned").GetInt32() >= 1);
-        arguments["cursor"] = firstCursor;
-        var secondRoot = await CallToolAsync(server2, toolName, arguments);
-        var secondPage = secondRoot.GetProperty("page");
-        Assert.True(secondPage.GetProperty("returned").GetInt32() >= 1);
-        if (secondPage.GetProperty("next_cursor").ValueKind == JsonValueKind.String)
-            Assert.NotEqual(firstCursor, secondPage.GetProperty("next_cursor").GetString());
+        var walked = await WalkSizedAsync(server2, toolName, arguments);
+        Assert.True(walked.Count >= 2, $"{tool}: expected a size-ended first page.");
+        Assert.Equal("size", walked[0].GetProperty("page").GetProperty("page_end").GetString());
+        var itemsProperty = tool == "impact" ? "symbols" : "candidates";
+        var ids = walked.SelectMany(root => root.GetProperty(itemsProperty).EnumerateArray())
+            .Select(static item => item.GetProperty("symbol_id").GetString()!).ToList();
+        var expected = tool == "impact"
+            ? Enumerable.Range(0, 30).Select(i => ResolveSymbolId(snapshot2, $"global::SizeProj.Caller{i:D2}{longPad}.Run{i:D2}{longPad}"))
+            : Enumerable.Range(0, 60).SelectMany(i => new[]
+            {
+                ResolveSymbolId(snapshot2, $"global::SizeProj.Dead{i:D2}{pad}"),
+                ResolveSymbolId(snapshot2, $"global::SizeProj.Dead{i:D2}{pad}.Unused{i:D2}{pad}")
+            });
+        Assert.Equal(expected.Order(StringComparer.Ordinal), ids.Order(StringComparer.Ordinal));
     }
 }

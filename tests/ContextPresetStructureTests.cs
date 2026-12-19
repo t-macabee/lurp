@@ -8,6 +8,8 @@ namespace Lurp.Tests;
 
 public sealed class ContextPresetStructureTests
 {
+    private static readonly string[] ProbeOffenders = ["CapsuleProbe"];
+
     private static List<(string Path, SyntaxTree Tree)> SourceTrees()
     {
         var root = TestRepoRoot.Find();
@@ -55,6 +57,27 @@ public sealed class ContextPresetStructureTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
     }
 
+    private static (int Bound, List<string> Offenders) DirectFillCallers(CSharpCompilation compilation, IEnumerable<SyntaxTree> trees)
+    {
+        var bound = 0;
+        var offenders = new List<string>();
+        foreach (var tree in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method ||
+                    method.Name != nameof(PageByteCap.LargestFitting) || method.ContainingType?.Name != nameof(PageByteCap))
+                    continue;
+                bound++;
+                var caller = model.GetDeclaredSymbol(invocation.Ancestors().OfType<TypeDeclarationSyntax>().First())!;
+                if (caller.ContainingNamespace.ToDisplayString() == "Lurp.Workspace" && caller.Name is not ("QueryPaging" or "ImpactPaging"))
+                    offenders.Add(caller.Name);
+            }
+        }
+        return (bound, offenders);
+    }
+
     [Fact]
     public void OneEngine()
     {
@@ -77,20 +100,22 @@ public sealed class ContextPresetStructureTests
         Assert.Contains(calls, method => method!.ContainingType?.Name == "QueryPaging");
         Assert.DoesNotContain(calls, method => method!.Name == "LargestFitting" && method.ContainingType?.Name == "PageByteCap");
 
-        foreach (var (_, tree) in trees)
-        {
-            var treeModel = compilation.GetSemanticModel(tree);
-            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+        var (bound, offenders) = DirectFillCallers(compilation, trees.Select(static tree => tree.Tree));
+        var written = trees.Sum(static tree => tree.Tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Count(static access => access.Expression.ToString() == "PageByteCap" && access.Name.Identifier.ValueText == "LargestFitting"));
+        Assert.True(written > 0);
+        Assert.Equal(written, bound);
+        Assert.Empty(offenders);
+
+        var probe = CSharpSyntaxTree.ParseText("""
+            namespace Lurp.Workspace;
+            internal static class CapsuleProbe
             {
-                var method = treeModel.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
-                if (method?.Name != nameof(PageByteCap.LargestFitting))
-                    continue;
-                var enclosing = invocation.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText;
-                if (enclosing == "QueryPaging")
-                    continue;
-                Assert.NotEqual("Lurp.Workspace", method.ContainingType?.ContainingNamespace?.ToDisplayString());
+                internal static int? Fill() => Lurp.Shared.PageByteCap.LargestFitting(0, 1, static _ => true);
             }
-        }
+            """, path: "CapsuleProbe.cs");
+        var probed = compilation.AddSyntaxTrees(probe);
+        Assert.Equal(ProbeOffenders, DirectFillCallers(probed, [probe]).Offenders);
 
         var contextSource = string.Join('\n', trees
             .Where(tree => tree.Path.Contains($"{Path.DirectorySeparatorChar}Workspace{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
