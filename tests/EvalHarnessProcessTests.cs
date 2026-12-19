@@ -210,6 +210,68 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task ServeCompletesPipelinedRequestsBeforeStdinEof()
+    {
+        await IndexFullAsync("ServePipelined", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace ServePipelined; public static class Anchor { public static void Go() { } }\n"
+        });
+        var lurpDll = typeof(Lurp.Program).Assembly.Location;
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[] { lurpDll, "--mode=serve", $"--output-dir={TestDir}" })
+            psi.ArgumentList.Add(arg);
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start lurp serve");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        try
+        {
+            foreach (var line in new[]
+                     {
+                         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"p\",\"version\":\"1\"}}}",
+                         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}",
+                         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}",
+                         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"lurp_status\",\"arguments\":{}}}"
+                     })
+                await process.StandardInput.WriteLineAsync(line);
+            await process.StandardInput.FlushAsync();
+            process.StandardInput.Close();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            Assert.True(process.ExitCode == 0, $"exit {process.ExitCode}; stderr: {stderr}");
+            Assert.DoesNotContain("ERROR:", stderr, StringComparison.Ordinal);
+            var ids = new HashSet<int>();
+            foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                using var document = JsonDocument.Parse(line);
+                var root = document.RootElement;
+                if (!root.TryGetProperty("id", out var idElement) || !idElement.TryGetInt32(out var id))
+                    continue;
+                ids.Add(id);
+                if (id == 3)
+                    Assert.True(root.TryGetProperty("result", out _), line);
+            }
+            Assert.Equal([1, 2, 3], ids.Order().ToArray());
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+            try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+        }
+    }
+
+    [Fact]
     public async Task ProxyKillsHungChildAfterStdinEof()
     {
         var pidFile = Path.Combine(TestDir, "proxy-eof-child.pid");
@@ -244,6 +306,7 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
             var kill = TestProcess.Run("kill", ["-TERM", proxy.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(10));
             Assert.True(kill.ExitCode == 0, $"kill failed: {kill.Stdout}\n{kill.Stderr}");
             await proxy.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(143, proxy.ExitCode);
             await WaitForDeadAsync(sleepPid, TimeSpan.FromSeconds(5));
         }
         finally
@@ -292,6 +355,70 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
             if (sleepPid == 0 && File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var recordedPid))
                 sleepPid = recordedPid;
             KillIfAlive(sleepPid);
+        }
+    }
+
+    [Theory]
+    [InlineData("TERM")]
+    [InlineData("INT")]
+    public async Task AgentRunnerSignalReapsDescendants(string signal)
+    {
+        var bin = Path.Combine(TestDir, "bin");
+        Directory.CreateDirectory(bin);
+        var pidFile = Path.Combine(TestDir, "agent-signal-child.pid");
+        var shim = Path.Combine(bin, "claude");
+        File.WriteAllText(shim, "#!/bin/sh\nsleep 300 &\necho $! > \"$EVAL_CHILD_PID_FILE\"\nwait\n");
+        Assert.Equal(0, TestProcess.Run("chmod", ["755", shim], TimeSpan.FromSeconds(10)).ExitCode);
+        var input = Path.Combine(TestDir, "input");
+        Directory.CreateDirectory(input);
+        var index = Path.Combine(TestDir, "index");
+        Directory.CreateDirectory(index);
+        var outDirectory = Path.Combine(TestDir, "agent-signal-out");
+        Directory.CreateDirectory(outDirectory);
+        var root = TestRepoRoot.Find();
+        var evalDll = typeof(EvalAgentRunner).Assembly.Location;
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[]
+                 {
+                     evalDll, "run", "--tasks", Path.Combine(root, "tests", "Fixtures", "Eval", "task.json"),
+                     "--task", "T-SCORE", "--arm", "A", "--agent", "claude", "--model", "fake", "--repeat", "1",
+                     "--lurp", typeof(Lurp.Program).Assembly.Location, "--input", input, "--index", index, "--out", outDirectory
+                 })
+            psi.ArgumentList.Add(arg);
+        psi.Environment["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        psi.Environment["EVAL_CHILD_PID_FILE"] = pidFile;
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start eval run");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        var sleepPid = 0;
+        try
+        {
+            await WaitForFileAsync(pidFile, TimeSpan.FromSeconds(15));
+            sleepPid = ReadPid(pidFile);
+            var kill = TestProcess.Run("kill", [$"-{signal}", process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(10));
+            Assert.True(kill.ExitCode == 0, $"kill failed: {kill.Stdout}\n{kill.Stderr}");
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitForDeadAsync(sleepPid, TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            if (sleepPid == 0 && File.Exists(pidFile) &&
+                int.TryParse(File.ReadAllText(pidFile).Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var recordedPid))
+                sleepPid = recordedPid;
+            KillIfAlive(sleepPid);
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+            try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
         }
     }
 

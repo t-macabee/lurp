@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
+using ModelContextProtocol.Protocol;
 
 namespace Lurp.Mcp;
 
@@ -57,10 +58,43 @@ internal static class McpServeHandler
 
         builder.Services.AddSingleton(session);
         builder.Services.AddSingleton<McpIndexSessionState>();
-        var endOfInput = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var input = new EofObservingStream(Console.OpenStandardInput(), () => endOfInput.TrySetResult());
+        using var inputGate = new InputDrainGate();
+        var input = new EofObservingStream(Console.OpenStandardInput(), inputGate);
         var mcp = builder.Services.AddMcpServer()
             .WithStreamServerTransport(input, Console.OpenStandardOutput())
+            .WithMessageFilters(filters => filters
+                .AddIncomingFilter(next =>
+                    async (context, cancellationToken) =>
+                    {
+                        inputGate.BeginMessage(context.JsonRpcMessage);
+                        try
+                        {
+                            if (context.JsonRpcMessage is JsonRpcRequest { Method: "subscriptions/listen" })
+                            {
+                                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, inputGate.InputClosed);
+                                await next(context, linked.Token);
+                                return;
+                            }
+                            await next(context, cancellationToken);
+                        }
+                        finally
+                        {
+                            inputGate.EndMessage();
+                        }
+                    })
+                .AddOutgoingFilter(next =>
+                    async (context, cancellationToken) =>
+                    {
+                        try
+                        {
+                            await next(context, cancellationToken);
+                        }
+                        finally
+                        {
+                            if (context.JsonRpcMessage is JsonRpcMessageWithId)
+                                inputGate.EndResponse();
+                        }
+                    }))
             .WithRequestFilters(filters => filters
                 .AddCallToolFilter(McpArgumentGuard.Filter)
                 .AddListToolsFilter(McpToolSchema.ListToolsFilter))
@@ -81,12 +115,6 @@ internal static class McpServeHandler
         // Resolve before RunAsync: RunAsync disposes the host, so the service
         // provider is unusable once it returns.
         var indexState = host.Services.GetRequiredService<McpIndexSessionState>();
-        var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
-        _ = endOfInput.Task.ContinueWith(
-            _ => lifetime.StopApplication(),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 
         await host.RunAsync();
 
@@ -112,13 +140,12 @@ internal static class McpServeHandler
     private sealed class EofObservingStream : Stream
     {
         private readonly Stream _inner;
-        private readonly Action _onEnd;
-        private int _signaled;
+        private readonly InputDrainGate _gate;
 
-        internal EofObservingStream(Stream inner, Action onEnd)
+        internal EofObservingStream(Stream inner, InputDrainGate gate)
         {
             _inner = inner;
-            _onEnd = onEnd;
+            _gate = gate;
         }
 
         public override bool CanRead => _inner.CanRead;
@@ -132,24 +159,57 @@ internal static class McpServeHandler
         public override int Read(byte[] buffer, int offset, int count)
         {
             var read = _inner.Read(buffer, offset, count);
+            if (read > 0)
+            {
+                _gate.Observe(buffer.AsSpan(offset, read));
+                return read;
+            }
+            if (read == 0 && count > 0 && _gate.HasUnterminatedLine)
+            {
+                buffer[offset] = (byte)'\n';
+                _gate.Observe(buffer.AsSpan(offset, 1));
+                return 1;
+            }
             if (read == 0)
-                Signal();
+                _gate.EndOfInputAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
             return read;
         }
 
         public override int Read(Span<byte> buffer)
         {
             var read = _inner.Read(buffer);
+            if (read > 0)
+            {
+                _gate.Observe(buffer[..read]);
+                return read;
+            }
+            if (read == 0 && !buffer.IsEmpty && _gate.HasUnterminatedLine)
+            {
+                buffer[0] = (byte)'\n';
+                _gate.Observe(buffer[..1]);
+                return 1;
+            }
             if (read == 0)
-                Signal();
+                _gate.EndOfInputAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
             return read;
         }
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             var read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read > 0)
+            {
+                _gate.Observe(buffer.Span[..read]);
+                return read;
+            }
+            if (read == 0 && !buffer.IsEmpty && _gate.HasUnterminatedLine)
+            {
+                buffer.Span[0] = (byte)'\n';
+                _gate.Observe(buffer.Span[..1]);
+                return 1;
+            }
             if (read == 0)
-                Signal();
+                await _gate.EndOfInputAsync(cancellationToken).ConfigureAwait(false);
             return read;
         }
 
@@ -159,8 +219,17 @@ internal static class McpServeHandler
         public override int ReadByte()
         {
             var value = _inner.ReadByte();
-            if (value == -1)
-                Signal();
+            if (value >= 0)
+            {
+                _gate.Observe([(byte)value]);
+                return value;
+            }
+            if (_gate.HasUnterminatedLine)
+            {
+                _gate.Observe([(byte)'\n']);
+                return (byte)'\n';
+            }
+            _gate.EndOfInputAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
             return value;
         }
 
@@ -174,11 +243,113 @@ internal static class McpServeHandler
                 _inner.Dispose();
             base.Dispose(disposing);
         }
+    }
 
-        private void Signal()
+    private sealed class InputDrainGate : IDisposable
+    {
+        private readonly Lock _lock = new();
+        private readonly CancellationTokenSource _inputClosed = new();
+        private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _expectedMessages;
+        private int _handledMessages;
+        private int _expectedResponses;
+        private int _sentResponses;
+        private bool _hasNonWhitespace;
+        private bool _endOfInput;
+        private bool _completed;
+
+        internal CancellationToken InputClosed => _inputClosed.Token;
+
+        internal bool HasUnterminatedLine
         {
-            if (Interlocked.Exchange(ref _signaled, 1) == 0)
-                _onEnd();
+            get
+            {
+                lock (_lock)
+                    return _hasNonWhitespace;
+            }
         }
+
+        internal void Observe(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.IsEmpty)
+                return;
+            lock (_lock)
+            {
+                foreach (var value in bytes)
+                {
+                    if (value == (byte)'\n')
+                    {
+                        if (_hasNonWhitespace)
+                            _expectedMessages++;
+                        _hasNonWhitespace = false;
+                    }
+                    else if (value is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\v' or (byte)'\f'))
+                    {
+                        _hasNonWhitespace = true;
+                    }
+                }
+            }
+        }
+
+        internal void BeginMessage(JsonRpcMessage message)
+        {
+            lock (_lock)
+            {
+                if (message is JsonRpcRequest { Method: not "subscriptions/listen" })
+                    _expectedResponses++;
+            }
+        }
+
+        internal void EndMessage()
+        {
+            lock (_lock)
+            {
+                _handledMessages++;
+                TryComplete();
+            }
+        }
+
+        internal void EndResponse()
+        {
+            lock (_lock)
+            {
+                _sentResponses++;
+                TryComplete();
+            }
+        }
+
+        internal async ValueTask EndOfInputAsync(CancellationToken cancellationToken)
+        {
+            var cancel = false;
+            lock (_lock)
+            {
+                if (!_endOfInput)
+                {
+                    _endOfInput = true;
+                    if (_hasNonWhitespace)
+                    {
+                        _expectedMessages++;
+                        _hasNonWhitespace = false;
+                    }
+                    cancel = true;
+                    TryComplete();
+                }
+            }
+            if (cancel)
+                _ = _inputClosed.CancelAsync();
+            await _drained.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private void TryComplete()
+        {
+            if (_completed || !_endOfInput)
+                return;
+            if (_handledMessages < _expectedMessages || _sentResponses < _expectedResponses)
+                return;
+            _completed = true;
+            _drained.TrySetResult();
+        }
+
+        public void Dispose() => _inputClosed.Dispose();
     }
 }

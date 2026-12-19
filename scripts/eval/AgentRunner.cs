@@ -416,13 +416,40 @@ internal static class EvalAgentRunner
     private sealed class ProcessGroupCleanup : IDisposable
     {
         private readonly int _processGroupId;
+        private readonly PosixSignalRegistration[] _registrations;
+        private int _cleaned;
 
         internal ProcessGroupCleanup(int processGroupId)
         {
             _processGroupId = processGroupId;
+            if (processGroupId > 0 && !OperatingSystem.IsWindows())
+            {
+                _registrations =
+                [
+                    PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal),
+                    PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal),
+                ];
+            }
+            else
+            {
+                _registrations = [];
+            }
         }
 
-        public void Dispose() => TerminateProcessGroup(_processGroupId);
+        public void Dispose()
+        {
+            Terminate();
+            foreach (var registration in _registrations)
+                registration.Dispose();
+        }
+
+        private void OnSignal(PosixSignalContext context) => Terminate();
+
+        private void Terminate()
+        {
+            if (Interlocked.Exchange(ref _cleaned, 1) == 0)
+                TerminateProcessGroup(_processGroupId);
+        }
     }
 
     private static EvalAgentLaunch BuildLaunch(EvalRunRequest request, EvalTask task, string runDirectory,

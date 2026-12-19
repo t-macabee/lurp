@@ -98,7 +98,7 @@ internal static class EvalProxy
             void OnSignal(PosixSignalContext context)
             {
                 context.Cancel = true;
-                signal.TrySetResult((int)context.Signal);
+                signal.TrySetResult(SignalNumber(context.Signal));
             }
             registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal));
             registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal));
@@ -259,6 +259,13 @@ internal static class EvalProxy
     }
 
     private static readonly TimeSpan ChildExitGrace = TimeSpan.FromSeconds(3);
+
+    private static int SignalNumber(PosixSignal signal) => signal switch
+    {
+        PosixSignal.SIGTERM => 15,
+        PosixSignal.SIGINT => 2,
+        _ => throw new ArgumentOutOfRangeException(nameof(signal))
+    };
 
     private static void KillChild(Process child)
     {
