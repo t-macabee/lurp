@@ -113,7 +113,10 @@ internal sealed record QueryRow(
     bool unlocated,
     IReadOnlyList<QueryRowSite> sites,
     IReadOnlyList<QueryEvidenceEntry> evidence,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? shortened = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? shortened = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? relationship = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? direct = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? inclusion_reason = null);
 
 internal sealed record QueryGroup(
     string direction,
@@ -783,7 +786,9 @@ internal static class QueryPaging
     private static string[] KeyOf(QueryRow row, IReadOnlyList<string> groupBy) =>
         QueryGroupKeys.Key(row.direction, row.symbol.project, row.relation, row.dispatch_route, groupBy);
 
-    private static string[] KeyOf(QueryRow row) =>
+    private static string[] KeyOf(QueryRow row) => RowKey(row);
+
+    internal static string[] RowKey(QueryRow row) =>
     [
         row.direction,
         row.dispatch_route,
@@ -792,6 +797,9 @@ internal static class QueryPaging
         row.relationship_source_id,
         row.relationship_target_id
     ];
+
+    internal static int? LargestFittingCount(int low, int high, Func<int, int> measure, int budget) =>
+        PageByteCap.LargestFitting(low, high, count => measure(count) <= budget);
 
     private static string[] CombinedKey(string[] groupKey, string[] rowKey)
     {

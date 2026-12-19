@@ -128,7 +128,6 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         {
             "annotations" => McpToolText.Of(new AnnotationsTool(session).LurpGetAnnotations(max_bytes: maxBytes)),
             "context" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, max_bytes: maxBytes)),
-            "context_tier" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, tier: "direct_callers", max_bytes: maxBytes)),
             "dead_candidates" => McpToolText.Of(new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: maxBytes)),
             "diagnostics" => McpToolText.Of(new DiagnosticsTool(session).LurpDiagnostics(max_bytes: maxBytes)),
             "diff" => McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snapshotId, to_snapshot: snapshotId, max_bytes: maxBytes)),
@@ -153,7 +152,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var (snapshotId, symbolId, documentPath) = await IndexAsync();
         await using var session = CreateFrozenSession();
 
-        foreach (var tool in CeilingTools.Append("context_tier"))
+        foreach (var tool in CeilingTools)
         {
             var unbounded = CallReadTool(session, tool, symbolId, documentPath, snapshotId, null);
             var bytes = Encoding.UTF8.GetByteCount(unbounded);

@@ -110,12 +110,12 @@ public static class Program
                 FlagCatalog.File with { Description = "Source file path (use with `--line`).", Requirement = FlagRequirement.Conditional },
                 FlagCatalog.Line with { Description = "Line number in the source file.", Requirement = FlagRequirement.Conditional },
                 FlagCatalog.Intent, FlagCatalog.ContentBudget, FlagCatalog.MaxHops, FlagCatalog.Scope,
-                FlagCatalog.AffectedProject, FlagCatalog.Tier, FlagCatalog.TierLimit,
-                FlagCatalog.Cursor with { Description = "Continue a tier from its `page.next_cursor` (`--tier` only)." },
+                FlagCatalog.AffectedProject,
                 FlagCatalog.CompletenessDetail,
                 FlagCatalog.IncludeGenerated,
                 FlagCatalog.Snapshot,
-                FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
+                FlagCatalog.Output with { AllowedValues = ["summary", "json"], Description = "Payload rendering (default: `json`). `summary` is a digest; `jsonl` is rejected — the payload is a single document." },
+                FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],
             Sync(ContextHandler.Run)),
         new("status", "Show the current database status.",
@@ -278,6 +278,14 @@ public static class Program
         {
             try
             {
+                foreach (var arg in args)
+                {
+                    if (RetiredSurfaces.CliFlagMessage(mode, arg) is { } retiredFlag)
+                    {
+                        output.WriteErrorLine(retiredFlag);
+                        Environment.Exit(1);
+                    }
+                }
                 CliFlagValidation.Validate(entry, args);
                 await entry.Handler(args, output);
             }

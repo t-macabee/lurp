@@ -369,7 +369,7 @@ public sealed class ReadModeFreshnessTests : IntegrationTestBase
             ["grep"] = (["--query=Widget"], true),
             ["impact"] = ([$"--symbol={symbolId}"], true),
             ["query"] = ([$"--symbol={symbolId}"], true),
-            ["context"] = ([$"--symbol={symbolId}", "--tier=direct_callees"], true),
+            ["context"] = ([$"--symbol={symbolId}"], false),
             ["get-source"] = ([$"--document={Document}"], false),
             ["get-symbol"] = ([$"--symbol={symbolId}", "--view=metadata"], true),
             ["navigate"] = ([$"--file={Document}", "--line=3"], true),

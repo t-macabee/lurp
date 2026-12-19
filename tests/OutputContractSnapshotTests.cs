@@ -258,21 +258,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("context", $"--file={fixture.NavDocPath}", "--line=9999", "--output=json"),
             "capsule");
 
-        // T7: find a real continuation cursor; no cursor is invented. The tier page is
-        // run first-page and cursor-page in both output modes. --output=jsonl is accepted
-        // only when --tier= is present (ParseOutputMode allowJsonl gate), which it is.
-        var (cursorSymbol, cursorTier, cursor) = await FindContextCursor();
-        ExtractJsonShape("cli:context:json",
-            await RunMode("context", $"--symbol={cursorSymbol}", $"--tier={cursorTier}", "--tier-limit=1", "--output=json"),
-            "tier");
-        ExtractJsonShape("cli:context:json",
-            await RunMode("context", $"--symbol={cursorSymbol}", $"--tier={cursorTier}", "--tier-limit=1", $"--cursor={cursor}", "--output=json"),
-            "tier");
-        ExtractJsonlShape("context",
-            await RunMode("context", $"--symbol={cursorSymbol}", $"--tier={cursorTier}", "--tier-limit=1", "--output=jsonl"));
-        ExtractJsonlShape("context",
-            await RunMode("context", $"--symbol={cursorSymbol}", $"--tier={cursorTier}", "--tier-limit=1", $"--cursor={cursor}", "--output=jsonl"));
-
         ExtractJsonShape("cli:diagnostics:json",
             await RunMode("diagnostics", $"--document={fixture.DocPath}", "--output=json"));
 
@@ -383,10 +368,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.CallerSymbolId, max_hops: 1));
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.TypeSymbolId, content_budget: 6000));
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(file: fixture.NavDocPath, line: 9999));
-
-        var (mcpCursorSymbol, mcpCursorTier, mcpCursor) = FindMcpContextCursor(session);
-        ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: mcpCursorSymbol, tier: mcpCursorTier, tier_limit: 1));
-        ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: mcpCursorSymbol, tier: mcpCursorTier, tier_limit: 1, cursor: mcpCursor));
 
         // lurp_get_source: without and with the outline payload.
         var getSourceTool = new GetSourceTool(session);
@@ -618,88 +599,10 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         return ($"{mode} {string.Join(" ", fullArgs)}", stdout);
     }
 
-    // T7: pick a real continuation cursor instead of inventing one. Each anchor is
-    // probed across every tier; the first one-item page that reports next_cursor
-    // wins. Failing here means no tier has a second page, so the --cursor path would
-    // otherwise be silently uncovered.
-    private async Task<(string Symbol, string Tier, string Cursor)> FindContextCursor()
-    {
-        foreach (var symbol in fixture.AnchorSymbolIds)
-            foreach (var tier in ContextAssembler.TierNames)
-            {
-                var first = await RunMode("context", $"--symbol={symbol}", $"--tier={tier}", "--tier-limit=1", "--output=json");
-                var cursor = ReadNestedStringProperty(first.Stdout, "page", "next_cursor");
-                if (cursor is null || !CliTierItemHasRelationship(first.Stdout))
-                    continue;
-
-                // Require a further page so the cursor shape stays `next_cursor: string`
-                // on both pages instead of widening an existing line to `null|string`.
-                var second = await RunMode("context", $"--symbol={symbol}", $"--tier={tier}", "--tier-limit=1", $"--cursor={cursor}", "--output=json");
-                if (ReadNestedStringProperty(second.Stdout, "page", "next_cursor") is not null)
-                    return (symbol, tier, cursor);
-            }
-
-        throw new InvalidOperationException(
-            "No context tier produced a next_cursor with a direct/relationship item. " +
-            "T7/T12 need a direct_callees tier with a second page to cover that path.");
-    }
-
-    private (string Symbol, string Tier, string Cursor) FindMcpContextCursor(McpSessionContext session)
-    {
-        var contextTool = new ContextTool(session);
-        foreach (var symbol in fixture.AnchorSymbolIds)
-            foreach (var tier in ContextAssembler.TierNames)
-            {
-                var first = contextTool.LurpContext(symbol: symbol, tier: tier, tier_limit: 1);
-                var cursor = ReadTierPageStringProperty(McpToolText.Of(first), "next_cursor");
-                if (cursor is null || !McpTierItemHasRelationship(McpToolText.Of(first)))
-                    continue;
-
-                var second = contextTool.LurpContext(symbol: symbol, tier: tier, tier_limit: 1, cursor: cursor);
-                if (ReadTierPageStringProperty(McpToolText.Of(second), "next_cursor") is not null)
-                    return (symbol, tier, cursor);
-            }
-
-        throw new InvalidOperationException(
-            "No MCP context tier produced a next_cursor with a direct/relationship item.");
-    }
-
-    private static bool CliTierItemHasRelationship(string json)
-    {
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty("items", out var items)
-               && items.ValueKind == JsonValueKind.Array
-               && items.GetArrayLength() > 0
-               && items[0].TryGetProperty("relationship", out var relationship)
-               && relationship.ValueKind == JsonValueKind.String;
-    }
-
-    private static bool McpTierItemHasRelationship(string json)
-    {
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty("tier_page", out var page)
-               && page.TryGetProperty("items", out var items)
-               && items.ValueKind == JsonValueKind.Array
-               && items.GetArrayLength() > 0
-               && items[0].TryGetProperty("relationship", out var relationship)
-               && relationship.ValueKind == JsonValueKind.String;
-    }
-
     private static string? ReadStringProperty(string json, string property)
     {
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-    }
-
-    private static string? ReadTierPageStringProperty(string json, string property)
-    {
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty("tier_page", out var tierPage)
-               && tierPage.TryGetProperty("page", out var page)
-               && page.TryGetProperty(property, out var value)
-               && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
     }

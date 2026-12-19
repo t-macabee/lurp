@@ -21,6 +21,10 @@ internal sealed class DeclarationRequestCache
     private readonly HashSet<string> _loadedSourceSpans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _sources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DeclarationLocation>> _locations = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string SymbolId, ViewKind View, bool IncludeContent), List<DeclarationPart>> _viewedParts = new();
+    private readonly HashSet<(string SymbolId, ViewKind View, bool IncludeContent)> _loadedViewedParts = new();
+    private readonly Dictionary<string, SnapshotDocumentInfo> _documentInfos = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _loadedDocumentInfos = new(StringComparer.Ordinal);
 
     internal DeclarationRequestCache(IDeclarationStore? store, string snapshotId, bool includeGenerated)
     {
@@ -188,6 +192,60 @@ internal sealed class DeclarationRequestCache
         }
         _locations[symbolId] = locations;
         return locations;
+    }
+
+
+    internal void PrepareViewedParts(IEnumerable<string> symbolIds, ViewKind view, bool includeContent, CancellationToken cancellationToken)
+    {
+        var missing = new List<string>();
+        foreach (var id in symbolIds)
+            if (!_loadedViewedParts.Contains((id, view, includeContent)) && !missing.Contains(id, StringComparer.Ordinal))
+                missing.Add(id);
+        if (missing.Count == 0)
+            return;
+        cancellationToken.ThrowIfCancellationRequested();
+        var loaded = _store?.GetDeclarationParts(_snapshotId, missing, _includeGenerated, view, includeContent, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var id in missing)
+        {
+            _viewedParts[(id, view, includeContent)] = loaded != null && loaded.TryGetValue(id, out var parts) ? parts : [];
+            _loadedViewedParts.Add((id, view, includeContent));
+        }
+    }
+
+    internal Dictionary<string, List<DeclarationPart>> GetViewedParts(IEnumerable<string> symbolIds, ViewKind view, bool includeContent, CancellationToken cancellationToken)
+    {
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        PrepareViewedParts(ids, view, includeContent, cancellationToken);
+        return ids.ToDictionary(id => id, id => _viewedParts.GetValueOrDefault((id, view, includeContent), []), StringComparer.Ordinal);
+    }
+
+    internal Dictionary<string, DeclarationDocument> GetDocuments(IEnumerable<string> documentVersionIds, CancellationToken cancellationToken)
+    {
+        var ids = documentVersionIds.Distinct(StringComparer.Ordinal).ToList();
+        PrepareDocuments(ids, cancellationToken);
+        var result = new Dictionary<string, DeclarationDocument>(StringComparer.Ordinal);
+        foreach (var id in ids)
+            if (_documents.GetValueOrDefault(id) is { } document)
+                result[id] = document;
+        return result;
+    }
+
+    internal Dictionary<string, SnapshotDocumentInfo> LookupSnapshotDocuments(IEnumerable<string> paths)
+    {
+        var requested = paths.Distinct(StringComparer.Ordinal).ToList();
+        var missing = Missing(requested, _loadedDocumentInfos);
+        if (missing.Count > 0 && _store != null)
+        {
+            var loaded = _store.LookupSnapshotDocuments(_snapshotId, missing);
+            foreach (var path in missing)
+            {
+                if (loaded.TryGetValue(path, out var info))
+                    _documentInfos[path] = info;
+                _loadedDocumentInfos.Add(path);
+            }
+        }
+        return requested.Where(_documentInfos.ContainsKey).ToDictionary(path => path, path => _documentInfos[path], StringComparer.Ordinal);
     }
 
     internal Dictionary<string, List<DeclarationSourceSpan>> GetSourceSpans(IEnumerable<string> symbolIds, CancellationToken cancellationToken)

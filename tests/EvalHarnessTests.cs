@@ -752,14 +752,14 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         foreach (var (arm, args, smallArgs) in new[]
                  {
                      ("A", new Dictionary<string, object?> { ["symbol"] = anchorId }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["content_budget"] = 1 }),
-                     ("B", new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "upstream", ["max_depth"] = 1 }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "upstream", ["max_depth"] = 1 }),
-                     ("C", new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "incoming", ["group_by"] = new[] { "project" } }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "incoming", ["group_by"] = new[] { "project" } })
+                     ("B", new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "upstream", ["max_depth"] = 1 }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "upstream", ["max_depth"] = 1, ["max_bytes"] = 1 }),
+                     ("C", new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "incoming", ["group_by"] = new[] { "project" } }, new Dictionary<string, object?> { ["symbol"] = anchorId, ["direction"] = "incoming", ["group_by"] = new[] { "project" }, ["max_bytes"] = 1 })
                  })
         {
             var defaultText = await CallToolTextAsync(lurpDll, TestDir, arm == "A" ? "lurp_context" : arm == "B" ? "lurp_impact" : "lurp_query", args);
             var smallText = await CallToolTextAsync(lurpDll, TestDir, arm == "A" ? "lurp_context" : arm == "B" ? "lurp_impact" : "lurp_query", smallArgs);
             var expectedDefaultBase = BytesWithoutTimestamp(defaultText);
-            var expectedActualBase = arm == "A" ? ErrorReportedBytes(smallText) : BytesWithoutTimestamp(smallText);
+            var expectedActualBase = ErrorReportedBytes(smallText);
             Assert.True(expectedDefaultBase > 100, $"default reply for arm {arm} is too small: {expectedDefaultBase}");
             var entry = arms[arm];
             Assert.True(entry.GetProperty("coverage_fields_present").GetBoolean(), $"coverage fields missing for arm {arm}");
@@ -770,10 +770,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             Assert.Contains("UTF-8 bytes", message);
             Assert.Contains("ceiling", message);
             var actualBytes = entry.GetProperty("actual_bytes").GetInt32();
-            if (arm == "A")
-                Assert.Equal(expectedActualBase, actualBytes);
-            else
-                Assert.True(actualBytes - expectedActualBase is >= 20 and <= 28, $"arm {arm}: small actual {actualBytes} outside timestamp range around {expectedActualBase}");
+            Assert.Equal(expectedActualBase, actualBytes);
             Assert.Equal(1, entry.GetProperty("allowed_bytes").GetInt32());
         }
     }

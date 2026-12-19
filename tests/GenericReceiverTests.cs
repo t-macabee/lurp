@@ -68,8 +68,19 @@ public sealed class GenericReceiverTests : IntegrationTestBase
 
     private static List<CapsuleItem> BuildDirectCallees(ContextTierContext context)
     {
-        IContextTierBuilder builder = new DirectCalleesTierBuilder(context);
-        return context.MaterializeCandidates(context.ListEligibleCandidates(builder));
+        var engine = new GraphQueryEngine(context.EdgeStore, context.DeclarationStore, context.SnapshotId,
+            context.IncludeGenerated, null, null, context.TraversalGraph);
+        var relations = new HashSet<string>(StringComparer.Ordinal)
+        {
+            nameof(EdgeKind.Calls), nameof(EdgeKind.StaticallyCalls), nameof(EdgeKind.Constructs),
+            nameof(EdgeKind.MethodGroupRef), nameof(EdgeKind.Reads), nameof(EdgeKind.Writes),
+            nameof(EdgeKind.Throws), nameof(EdgeKind.Catches)
+        };
+        var selection = engine.Select(context.SymbolId.Value, [ImpactDirection.Downstream], relations,
+            true, true, new GraphQueryEngine.QueryNodeFilter(null, false, null), null, CancellationToken.None);
+        return [.. selection.Rows.Select(row => new CapsuleItem(row.symbol.symbol_id, row.symbol.kind ?? "Method",
+            row.symbol.fqn ?? row.symbol.symbol_id, row.provenance, row.relation, null, null,
+            row.inclusion_reason, row.relationship, row.direct))];
     }
 
     private static string SymbolWithDocComment(SqliteIndexStore store, string snapshot, string docCommentId)
@@ -191,11 +202,6 @@ public sealed class GenericReceiverTests : IntegrationTestBase
         var intBaseRun = SymbolWithDocComment(store, snapshotA, "M:App.IntBase.Run");
         var strBaseRun = SymbolWithDocComment(store, snapshotA, "M:App.StrBase.Run");
 
-        var controlItems = DirectCallees(store, store, controlCall, snapshotA);
-        var witness = Assert.Single(controlItems, item => item.SymbolId == controlBase);
-        Assert.Equal(CapsuleProvenance.ReceiverFilteredDispatchCandidate, witness.Provenance);
-        Assert.Contains("subtype", witness.InclusionReason, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("ControlImpl", witness.InclusionReason, StringComparison.Ordinal);
 
         var reach = new ImpactReachability(store, snapshotA);
         var downGo = reach.Trace(go, ImpactDirection.Downstream, 3, ImpactReachability.DefaultTraversalKinds);
@@ -583,7 +589,6 @@ public sealed class GenericReceiverTests : IntegrationTestBase
         }
         Assert.Single(assignabilityDefinitions);
         Assert.Equal("DispatchEligibility.cs", assignabilityDefinitions[0]);
-        Assert.Contains(("DirectCalleesTierBuilder", "DispatchEligibility", "EvaluateAccessKind"), calls);
         Assert.Contains(("ReachabilityWalk", "DispatchEligibility", "EvaluateAccessKind"), calls);
         var evaluateDefinitions = trees.SelectMany(item => item.Tree.GetRoot().DescendantNodes()
                 .OfType<MethodDeclarationSyntax>()

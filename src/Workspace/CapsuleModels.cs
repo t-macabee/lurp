@@ -332,21 +332,27 @@ internal sealed record TruncationEntry(
     string Category,
     [property: JsonPropertyName("reason")] string Reason);
 
-/// <summary>
-///     One capsule tier, fetched on its own and paged. Carries anchor identity only :
-///     no anchor source, no other tiers, no paths : because the caller already has the
-///     capsule this continues and is asking for the one section it could not fit.
-/// </summary>
-internal sealed record CapsuleTierPage(
-    string TierName,
-    string SymbolId,
-    string FullyQualifiedName,
-    string Kind,
-    int TotalItems,
-    int Offset,
-    List<CapsuleItem> Items,
-    bool HasMore,
-    string? PageEnd);
+internal sealed record CapsuleContinuation(
+    [property: JsonPropertyName("tool")] string Tool,
+    [property: JsonPropertyName("arguments")] IReadOnlyDictionary<string, object?> Arguments);
+
+internal sealed class CapsuleSection
+{
+    [JsonPropertyName("total")] public int? Total { get; set; }
+
+    [JsonPropertyName("exact")] public bool Exact { get; set; }
+
+    [JsonPropertyName("returned")] public int Returned { get; set; }
+
+    [JsonPropertyName("remaining")] public int? Remaining { get; set; }
+
+    [JsonPropertyName("rows")] public List<QueryRow> Rows { get; set; } = [];
+
+    [JsonPropertyName("sources")] public List<QuerySource> Sources { get; set; } = [];
+
+    [JsonPropertyName("continue_with")]
+    public List<CapsuleContinuation> ContinueWith { get; set; } = [];
+}
 
 internal sealed class ContextCapsule
 {
@@ -366,22 +372,19 @@ internal sealed class ContextCapsule
 
     [JsonPropertyName("anchor")] public CapsuleAnchor Anchor { get; init; }
 
-    [JsonPropertyName("contracts")] public List<CapsuleItem> Contracts { get; init; } = [];
+    [JsonPropertyName("contracts")] public CapsuleSection Contracts { get; init; } = new();
 
-    [JsonPropertyName("direct_callees")] public List<CapsuleItem> DirectCallees { get; init; } = [];
+    [JsonPropertyName("direct_callees")] public CapsuleSection DirectCallees { get; init; } = new();
 
-    [JsonPropertyName("direct_callers")] public List<CapsuleItem> DirectCallers { get; init; } = [];
+    [JsonPropertyName("direct_callers")] public CapsuleSection DirectCallers { get; init; } = new();
 
     [JsonPropertyName("registered_implementations")]
-    public List<CapsuleItem> RegisteredImplementations { get; init; } = [];
+    public CapsuleSection RegisteredImplementations { get; init; } = new();
 
     [JsonPropertyName("relevant_tests")] public List<CapsuleItem> RelevantTests { get; init; } = [];
 
-    [JsonPropertyName("second_degree_context")]
-    public List<CapsuleItem> SecondDegreeContext { get; init; } = [];
-
     [JsonPropertyName("surrounding_source")]
-    public List<CapsuleItem> SurroundingSource { get; init; } = [];
+    public CapsuleSection SurroundingSource { get; init; } = new();
 
     [JsonPropertyName("incoming_paths")] public List<ImpactPath> IncomingPaths { get; init; } = [];
 

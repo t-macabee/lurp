@@ -421,17 +421,6 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
         using (var capsuleDoc = JsonDocument.Parse(capsuleResult.Stdout))
             Assert.Equal(recordId, capsuleDoc.RootElement.GetProperty("anchor").GetProperty("symbol_id").GetString());
 
-        var tierResult = CapturingOutputSink.Capture(sink => ContextHandler.Run([
-            "--mode=context",
-            "--file=src/Core/Shapes.cs",
-            "--line=3",
-            "--tier=direct_callers",
-            "--output=json",
-            $"--output-dir={TestDir}"
-        ], sink));
-        Assert.Null(tierResult.Failure);
-        using (var tierDoc = JsonDocument.Parse(tierResult.Stdout))
-            Assert.Equal(recordId, tierDoc.RootElement.GetProperty("symbol_id").GetString());
     }
 
     [Fact]

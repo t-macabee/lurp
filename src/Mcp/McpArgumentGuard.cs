@@ -32,6 +32,11 @@ internal static class McpArgumentGuard
             if (arguments is { Count: > 0 })
             {
                 var protocolTool = tool.ProtocolTool;
+                foreach (var name in arguments.Keys)
+                {
+                    if (RetiredSurfaces.ParameterMessage(protocolTool.Name, name) is { } retiredParameter)
+                        return McpErrorMapper.ToToolResult(new McpProtocolException(retiredParameter, McpErrorCode.InvalidParams));
+                }
                 var properties = GetProperties(McpToolSchema.GetInputSchema(protocolTool));
                 var unknown = FindUnknownArgumentInProperties(properties, arguments.Keys);
                 if (unknown != null)

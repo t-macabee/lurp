@@ -210,9 +210,7 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         Assert.Contains(populateCalls, call => call.Type == nameof(UncertaintyDetector) && call.Method == nameof(UncertaintyDetector.ComputeUncertainties));
 
         var computeCalls = relevant.Where(call => call.TargetMethod == nameof(UncertaintyDetector.ComputeUncertainties) && call.Bound).ToList();
-        Assert.Contains(computeCalls, call => call.Type == nameof(CapsuleBudgetEnforcer));
-        Assert.DoesNotContain(relevant, call => call.TargetMethod == nameof(UncertaintyDetector.PopulateUncertainties) &&
-                                               call.Type == nameof(CapsuleBudgetEnforcer));
+        Assert.DoesNotContain(computeCalls, call => call.Type == nameof(UncertaintyDetector));
 
         var detectorType = trees.SelectMany(tree => tree.Tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
             .Single(type => type.Identifier.ValueText == nameof(UncertaintyDetector));
@@ -314,8 +312,9 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         var detector = new UncertaintyDetector(graph, declarationsProxy, snapshotId, SymbolId.Parse(anchorId), false, null, [],
             CancellationToken.None);
         var capsule = new ContextCapsule(new CapsuleAnchor(anchorId, "Detect.Entry.Run", "Method", "public static void Run() { }"));
-        capsule.Contracts.Add(new CapsuleItem(anchorId, "Method", "Detect.Entry.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls)));
+        capsule.Contracts.Rows.Add(new QueryRow(QueryDirections.Incoming, QueryRoutes.Direct, nameof(EdgeKind.Calls),
+            Provenance.CompilerProved, new QueryRowSymbol(anchorId, "Detect.Entry.Run", "Method", null, null),
+            anchorId, anchorId, 0, false, [], []));
 
         detector.PopulateUncertainties(capsule, []);
         Assert.Equal(1, edges.ScopedReads);

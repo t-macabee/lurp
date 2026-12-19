@@ -15,29 +15,25 @@ internal sealed class GraphQueryEngine
     private readonly IEdgeStore _edges;
     private readonly TraversalGraph _graph;
     private readonly string _snapshotId;
-    private readonly IReadOnlySet<string> _relations;
-    private readonly bool _includeDirect;
-    private readonly bool _includePolymorphic;
     private readonly IBindingIncompletenessStore? _bindingIncompleteness;
     private readonly SnapshotRow? _snapshot;
     private readonly ProjectFacts? _projectFacts;
 
+    internal sealed record SelectionOptions(IReadOnlySet<string> Relations, bool IncludeDirect, bool IncludePolymorphic);
+
     internal GraphQueryEngine(IEdgeStore edges, IDeclarationStore declarations, string snapshotId, bool includeGenerated,
         IBindingIncompletenessStore? bindingIncompleteness = null, SnapshotRow? snapshot = null,
-        IReadOnlySet<string>? relations = null, bool includeDirect = true, bool includePolymorphic = true)
+        TraversalGraph? graph = null)
     {
         ArgumentNullException.ThrowIfNull(edges);
         ArgumentNullException.ThrowIfNull(declarations);
         ArgumentNullException.ThrowIfNull(snapshotId);
         _edges = edges;
         _snapshotId = snapshotId;
-        _relations = relations ?? ImpactReachability.DefaultTraversalKinds;
-        _includeDirect = includeDirect;
-        _includePolymorphic = includePolymorphic;
         _bindingIncompleteness = bindingIncompleteness;
         _snapshot = snapshot;
         _projectFacts = snapshot == null ? null : ProjectFacts.FromRows(snapshot.Projects);
-        _graph = new TraversalGraph(edges, declarations, snapshotId, includeGenerated);
+        _graph = graph ?? new TraversalGraph(edges, declarations, snapshotId, includeGenerated);
     }
 
     internal sealed record Row(string Direction, string Route, string Relation, string FarSymbolId, EdgeRecord Relationship);
@@ -102,12 +98,13 @@ internal sealed class GraphQueryEngine
             spans.Sum(static span => span.end_line - span.start_line + 1));
     }
 
-    internal FacetResult ComputeFacets(string anchorId, CancellationToken token)
+    internal FacetResult ComputeFacets(string anchorId, IReadOnlySet<string> relations, bool includeDirect, bool includePolymorphic, CancellationToken token)
     {
+        var options = new SelectionOptions(relations, includeDirect, includePolymorphic);
         var scans = new[]
         {
-            Scan(anchorId, ImpactDirection.Upstream, token),
-            Scan(anchorId, ImpactDirection.Downstream, token)
+            Scan(anchorId, ImpactDirection.Upstream, options, token),
+            Scan(anchorId, ImpactDirection.Downstream, options, token)
         };
 
         var relationships = scans
@@ -330,19 +327,19 @@ internal sealed class GraphQueryEngine
                 callerLosses.Select(static record => record.Reason).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
     }
 
-    internal DirectionScan Scan(string anchorId, ImpactDirection direction, CancellationToken token)
+    internal DirectionScan Scan(string anchorId, ImpactDirection direction, SelectionOptions options, CancellationToken token)
     {
         var upstream = direction == ImpactDirection.Upstream;
         var seedIds = new HashSet<string>(StringComparer.Ordinal);
         var nodes = new HashSet<string>(StringComparer.Ordinal);
         var events = new List<(ReachabilityWalk.State Parent, EdgeRecord Edge, ReachabilityWalk.State Result)>();
         var nodeCapReached = false;
-        var seedKinds = new HashSet<string>(_relations, StringComparer.Ordinal);
-        if (_includePolymorphic)
+        var seedKinds = new HashSet<string>(options.Relations, StringComparer.Ordinal);
+        if (options.IncludePolymorphic)
             seedKinds.UnionWith(BridgeKinds);
 
         var hooks = new ReachabilityWalk.Hooks(
-            Continue: (parent, edge, _) => _includePolymorphic &&
+            Continue: (parent, edge, _) => options.IncludePolymorphic &&
                 (BridgeKinds.Contains(edge.Kind) ||
                  (!upstream && seedIds.Contains(parent.SymbolId))),
             Observe: (parent, edge, result) =>
@@ -386,7 +383,7 @@ internal sealed class GraphQueryEngine
             }
             var owners = walk.LastLevel.Select(static state => state.SymbolId).Distinct(StringComparer.Ordinal).ToList();
             var levelKinds = !upstream && walk.CompletedDepth > 0
-                ? (_includePolymorphic ? BridgeKinds : seedKinds)
+                ? (options.IncludePolymorphic ? BridgeKinds : seedKinds)
                 : seedKinds;
             var count = upstream
                 ? _edges.CountIncomingEdges(_snapshotId, owners, levelKinds, token)
@@ -409,7 +406,7 @@ internal sealed class GraphQueryEngine
             examined += count;
         }
 
-        var rows = upstream ? IncomingRows(events, seedIds, token) : OutgoingRows(events, seedIds, token);
+        var rows = upstream ? IncomingRows(events, seedIds, options, token) : OutgoingRows(events, seedIds, options, token);
         return new DirectionScan(
             upstream ? QueryDirections.Incoming : QueryDirections.Outgoing,
             rows, stopReason, examined, pending, nodes.Count);
@@ -474,7 +471,7 @@ internal sealed class GraphQueryEngine
 
     private List<Row> IncomingRows(
         List<(ReachabilityWalk.State Parent, EdgeRecord Edge, ReachabilityWalk.State Result)> events,
-        HashSet<string> seedIds, CancellationToken token)
+        HashSet<string> seedIds, SelectionOptions options, CancellationToken token)
     {
         var routeClasses = RouteClasses(events, token);
         var bridgeRoutesByState = new Dictionary<ReachabilityWalk.State, HashSet<string>>();
@@ -491,7 +488,7 @@ internal sealed class GraphQueryEngine
             (EdgeRecord Edge, HashSet<string> Routes)>();
         foreach (var (parent, edge, _) in events)
         {
-            if (!_relations.Contains(edge.Kind) ||
+            if (!options.Relations.Contains(edge.Kind) ||
                 !(seedIds.Contains(parent.SymbolId) || bridgeRoutesByState.ContainsKey(parent)) ||
                 seedIds.Contains(edge.SourceSymbolId))
                 continue;
@@ -516,7 +513,7 @@ internal sealed class GraphQueryEngine
 
     private List<Row> OutgoingRows(
         List<(ReachabilityWalk.State Parent, EdgeRecord Edge, ReachabilityWalk.State Result)> events,
-        HashSet<string> seedIds, CancellationToken token)
+        HashSet<string> seedIds, SelectionOptions options, CancellationToken token)
     {
         var routeClasses = RouteClasses(events, token);
         var rows = new Dictionary<(string Relation, string Far, string Source, string Target),
@@ -551,7 +548,7 @@ internal sealed class GraphQueryEngine
         {
             if (seedIds.Contains(parent.SymbolId))
             {
-                if (_relations.Contains(edge.Kind))
+                if (options.Relations.Contains(edge.Kind))
                 {
                     var initialRoute = RouteOf(edge, routeClasses);
                     Emit(edge, edge.TargetSymbolId, initialRoute);
@@ -568,7 +565,7 @@ internal sealed class GraphQueryEngine
 
         if (seedIds.Count > 1 && bridgeEvents.Count > 0)
         {
-            foreach (var edge in _graph.ReadOutgoing(seedIds, _relations, token).Values.SelectMany(static edges => edges))
+            foreach (var edge in _graph.ReadOutgoing(seedIds, options.Relations, token).Values.SelectMany(static edges => edges))
             {
                 if (edge.TargetSymbolId == edge.SourceSymbolId || !seedIds.Contains(edge.TargetSymbolId))
                     continue;
@@ -607,9 +604,11 @@ internal sealed class GraphQueryEngine
         .ToList();
 
     internal SelectionResult Select(string anchorId, IReadOnlyList<ImpactDirection> directions,
+        IReadOnlySet<string> relations, bool includeDirect, bool includePolymorphic,
         QueryNodeFilter filter, IReadOnlyList<string>? groupBy, CancellationToken token)
     {
-        var scans = directions.Select(direction => Scan(anchorId, direction, token)).ToList();
+        var options = new SelectionOptions(relations, includeDirect, includePolymorphic);
+        var scans = directions.Select(direction => Scan(anchorId, direction, options, token)).ToList();
         var observed = scans.SelectMany(static scan => scan.Rows).ToList();
         var farIds = observed.Select(static row => row.FarSymbolId).Distinct(StringComparer.Ordinal).ToList();
         _graph.PrefetchSymbols(farIds, token);
@@ -622,7 +621,7 @@ internal sealed class GraphQueryEngine
             .ToList();
         var sitesByTriple = EdgeSiteSelection.Read(_edges, _snapshotId, _graph.IncludeGenerated, relationships);
 
-        bool DispatchPasses(Row row) => row.Route == QueryRoutes.Direct ? _includeDirect : _includePolymorphic;
+        bool DispatchPasses(Row row) => row.Route == QueryRoutes.Direct ? options.IncludeDirect : options.IncludePolymorphic;
 
         bool NodePasses(Row row)
         {

@@ -5,6 +5,7 @@ using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol;
+using Lurp.Parity.Shared;
 
 namespace Lurp.Tests.Mcp;
 
@@ -71,12 +72,6 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
             () => McpToolText.Of(impactTool.LurpImpact(symbol: "ReqProj.Foo.Bar", direction: "x")));
 
         AssertSame(
-            "--tier", "tier",
-            $"unknown {{0}} 'nope'. Valid tiers: {string.Join(", ", ContextAssembler.TierNames)}.",
-            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=nope", $"--output-dir={outputDir}"], sink),
-            () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "nope")));
-
-        AssertSame(
             "--intent", "intent",
             "{0} must be one of: inspect, modify, diagnose.",
             () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--intent=x", $"--output-dir={outputDir}"], sink),
@@ -90,47 +85,25 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task Context_IgnoredCombinations_GiveTheSameErrorOnBothSurfaces()
+    public async Task Context_RetiredTierArguments_GiveTheSameErrorOnBothSurfaces()
     {
         await IndexFixtureAsync();
         var outputDir = Path.GetDirectoryName(DbPath)!;
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={outputDir}"]);
         var contextTool = new ContextTool(session);
         var sink = new CapturingOutputSink();
-
-        void AssertSamePair(string flagName, string propertyName, string secondaryFlagName, string secondaryPropertyName, string template, Action cliCall, Action mcpCall)
-        {
-            var cliEx = Assert.Throws<CliExitException>(cliCall);
-            Assert.Equal("ERROR: " + string.Format(CultureInfo.InvariantCulture, template, flagName, secondaryFlagName), cliEx.Message);
-
-            var mcpEx = Assert.Throws<McpProtocolException>(mcpCall);
-            Assert.Equal(McpErrorCode.InvalidParams, mcpEx.ErrorCode);
-            Assert.Equal(string.Format(CultureInfo.InvariantCulture, template, propertyName, secondaryPropertyName), mcpEx.Message);
-        }
-
-        AssertSamePair(
-            "--cursor", "cursor", "--tier", "tier",
-            "{0} requires {1}.",
-            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--cursor=bad", $"--output-dir={outputDir}"], sink),
-            () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", cursor: "bad")));
-
-        AssertSamePair(
-            "--tier", "tier", "--intent", "intent",
-            "{0} cannot be combined with {1}.",
-            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--intent=inspect", $"--output-dir={outputDir}"], sink),
-            () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "direct_callers", intent: "inspect")));
-
-        AssertSamePair(
-            "--tier", "tier", "--content-budget", "content_budget",
-            "{0} cannot be combined with {1}.",
-            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--content-budget=100", $"--output-dir={outputDir}"], sink),
-            () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "direct_callers", content_budget: 100)));
-
-        AssertSamePair(
-            "--tier", "tier", "--affected-project", "affected_project",
-            "{0} cannot be combined with {1}.",
-            () => ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--affected-project=ReqProj", "--affected-project=OtherProj", $"--output-dir={outputDir}"], sink),
-            () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", tier: "direct_callers", affected_project: ["ReqProj", "OtherProj"])));
+        var argv = LurpTool.Argv(["--mode=context", "--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", $"--output-dir={outputDir}"]);
+        var cli = TestProcess.Run(argv[0], argv[1..], TimeSpan.FromMinutes(2));
+        Assert.Equal(1, cli.ExitCode);
+        Assert.Contains("continue_with", cli.Stderr, StringComparison.Ordinal);
+        _ = sink;
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--solution={SolutionPath}", $"--output-dir={outputDir}"));
+        await server.Client.InitializeAsync("retired-tier", TimeSpan.FromSeconds(30));
+        var response = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_context", arguments = new { symbol = "ReqProj.Foo.Bar", tier = "direct_callers" } }, TimeSpan.FromSeconds(30));
+        var result = response.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.Contains("continue_with", Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -140,7 +113,7 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
         var outputDir = Path.GetDirectoryName(DbPath)!;
         var sink = new CapturingOutputSink();
 
-        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--cursor=", $"--output-dir={outputDir}"], sink);
-        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--tier=direct_callers", "--content-budget=", "--affected-project=", "--cursor=", $"--output-dir={outputDir}"], sink);
+        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", $"--output-dir={outputDir}"], sink);
+        ContextHandler.Run(["--symbol=ReqProj.Foo.Bar", "--content-budget=", "--affected-project=", $"--output-dir={outputDir}"], sink);
     }
 }

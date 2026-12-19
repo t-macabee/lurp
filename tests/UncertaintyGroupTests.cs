@@ -41,6 +41,8 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
             ["content_budget"] = contentBudget,
             ["max_hops"] = maxHops ?? 2
         };
+        if (contentBudget > 40000)
+            arguments["max_bytes"] = contentBudget;
         if (includeGenerated.HasValue)
             arguments["include_generated"] = includeGenerated.Value;
         var result = await server.Client.CallToolAsync("lurp_context", arguments, TimeSpan.FromSeconds(60));

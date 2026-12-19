@@ -83,19 +83,18 @@ capsule global::eNote.Application.Features.Academic.Courses.Services.CourseServi
   direct_callers               1
   registered_implementations   0
   relevant_tests               5
-  second_degree_context        2
   surrounding_source           7
   incoming_witness_paths: 3  outgoing_witness_paths: 3  uncertainties: 1
   omitted: registered_implementations (unmodeled_construct)
   omitted: outgoing_paths (summarized)
-  omitted: surrounding_source (summarized) : fetch with --tier=surrounding_source
+  omitted: surrounding_source (summarized) : continue with the section's continue_with lurp_query request
   written: /path/to/out/capsule-<id>-<hash>.json
 ```
 
-When a tier is `budget_exhausted`, fetch it on its own with no budget applied:
+When a mapped section is cut, continue it with the `lurp_query` request in its `continue_with` array:
 
 ```bash
-lurp --mode=context --file=src/Services/OrderService.cs --line=42 --output-dir=./out --tier=direct_callers
+lurp --mode=query --file=src/Services/OrderService.cs --line=42 --direction=incoming --output-dir=./out
 ```
 
 ## Install
@@ -155,7 +154,7 @@ Task-first lookup for things you already know Lurp can do but not which mode doe
 | Pull just the code relevant to a change | `lurp --mode=context --file=<path> --line=<n> --output-dir=./out` |
 | Find what depends on a symbol | `lurp --mode=impact --symbol=<id> --direction=upstream --output-dir=./out` |
 | Count a symbol's neighborhood without fetching its neighbors | `lurp --mode=query --symbol=<id> --output-dir=./out` |
-| Find direct callers of a symbol | `lurp --mode=context --symbol=<id> --tier=direct_callers --output-dir=./out` |
+| Find direct callers of a symbol | `lurp --mode=context --symbol=<id> --output-dir=./out` |
 
 ## Framework adapters
 

@@ -34,7 +34,7 @@ internal sealed class UncertaintyDetector
 
     internal void PopulateUncertainties(ContextCapsule capsule, IEnumerable<AnnotationRecord> mediatRPatterns)
     {
-        var roots = ContextAssembler.EnumerateTierItems(capsule)
+        var roots = ContextAssembler.EnumerateEmittedItems(capsule)
             .Select(static item => item.SymbolId)
             .Where(static id => !string.IsNullOrEmpty(id))
             .Distinct(StringComparer.Ordinal)
@@ -99,9 +99,12 @@ internal sealed class UncertaintyDetector
             IncomingPaths = capsule.IncomingPaths,
             OutgoingPaths = capsule.OutgoingPaths
         };
-        foreach (var name in ContextAssembler.TierNames)
-            if (ContextAssembler.GetTierItems(capsule, name) is { } items)
-                ContextAssembler.AddTierToCapsule(view, name, items);
+        view.Contracts.Rows = capsule.Contracts.Rows;
+        view.DirectCallees.Rows = capsule.DirectCallees.Rows;
+        view.DirectCallers.Rows = capsule.DirectCallers.Rows;
+        view.RegisteredImplementations.Rows = capsule.RegisteredImplementations.Rows;
+        view.SurroundingSource.Rows = capsule.SurroundingSource.Rows;
+        view.RelevantTests.AddRange(capsule.RelevantTests);
         return view;
     }
 
@@ -304,9 +307,13 @@ internal sealed class UncertaintyDetector
         var paths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var location in _graph.RequestCache.GetLocations(_symbolId.Value, _cancellationToken))
             paths.Add(location.DocumentPath);
-        foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
+        foreach (var item in ContextAssembler.EnumerateEmittedItems(capsule))
+        {
+            foreach (var location in _graph.RequestCache.GetLocations(item.SymbolId, _cancellationToken))
+                paths.Add(location.DocumentPath);
             if (item.DocumentPath != null)
                 paths.Add(item.DocumentPath);
+        }
         foreach (var hop in capsule.IncomingPaths.Concat(capsule.OutgoingPaths).SelectMany(static path => path.Hops))
             if (hop.SourceDocument != null)
                 paths.Add(hop.SourceDocument);
@@ -449,7 +456,8 @@ internal sealed class UncertaintyDetector
             return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Id, right.Id);
         });
 
-        var matchedProjects = ContextAssembler.EnumerateTierItems(capsule)
+        var matchedProjects = ContextAssembler.EnumerateEmittedItems(capsule)
+            .Select(static item => item.SymbolId)
             .Select(MatchProjectKey)
             .Where(static key => key != null)
             .Distinct(ProjectFacts.AssemblyNameComparer)
@@ -539,9 +547,9 @@ internal sealed class UncertaintyDetector
             : classId;
     }
 
-    private string? MatchProjectKey(CapsuleItem item)
+    private string? MatchProjectKey(string symbolId)
     {
-        if (_snapshotMetadata == null || !SymbolId.TryParse(item.SymbolId, out var parsed))
+        if (_snapshotMetadata == null || !SymbolId.TryParse(symbolId, out var parsed))
             return null;
 
         var assemblyName = MetadataReferenceIdentity.SimpleName(parsed.AssemblyIdentity);

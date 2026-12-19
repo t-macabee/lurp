@@ -345,6 +345,33 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         Assert.Equal(0, server.Close(5000));
     }
 
+    [Fact]
+    public async Task ContextTierIsRetired()
+    {
+        await SeedAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("retired-context-tier", timeout);
+        foreach (var arguments in new object[]
+                 {
+                     new { symbol = "RetiredProj.Caller.TargetMethod", tier = "direct_callers" },
+                     new { symbol = "RetiredProj.Caller.TargetMethod", tier_limit = 1 },
+                     new { symbol = "RetiredProj.Caller.TargetMethod", cursor = "x" }
+                 })
+        {
+            var response = await server.Client.SendAsync("tools/call",
+                new { name = "lurp_context", arguments }, timeout);
+            Assert.Contains("continue_with", ToolErrorText(response), StringComparison.Ordinal);
+        }
+
+        var argv = LurpTool.Argv(["--mode=context", "--symbol=RetiredProj.Caller.TargetMethod",
+            "--tier=direct_callers", $"--output-dir={TestDir}"]);
+        var cli = TestProcess.Run(argv[0], argv[1..], TimeSpan.FromMinutes(2));
+        Assert.Equal(1, cli.ExitCode);
+        Assert.Contains("continue_with", cli.Stderr, StringComparison.Ordinal);
+        Assert.Equal(0, server.Close(5000));
+    }
+
     private string[] AssertRows(string sql, params (string Name, string Value)[] parameters)
     {
         using var connection = OpenDbConnection();

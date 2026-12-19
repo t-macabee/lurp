@@ -190,7 +190,7 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
             Assert.Equal(JsonValueKind.Null, pastTopology.ValueKind);
 
             var tierResponse = await SendContextAsync(server, new { file = DocumentPath, line = GapLine, tier = "direct_callers" });
-            Assert.Equal($"no symbol found at {DocumentPath}:{GapLine}; tier needs an anchor symbol.", ToolErrorText(tierResponse));
+            Assert.Contains("continue_with", ToolErrorText(tierResponse), StringComparison.Ordinal);
 
             var missingResponse = await SendContextAsync(server, new { symbol = "TopoFixture.Nope" });
             Assert.StartsWith($"Symbol 'TopoFixture.Nope' not found in snapshot '{snapshotId}'.", ToolErrorText(missingResponse));

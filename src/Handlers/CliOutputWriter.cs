@@ -17,7 +17,6 @@ internal static class CliOutputWriter
             ["diagnostics"] = "diagnostic",
             ["get-annotations"] = "annotation",
             ["dead-candidates"] = "candidate",
-            ["context"] = "item",
             ["query"] = "item"
         });
 

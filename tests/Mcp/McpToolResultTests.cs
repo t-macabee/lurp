@@ -98,15 +98,8 @@ public sealed class McpToolResultTests : IntegrationTestBase
 
         var context = AssertBothFields(new ContextTool(session).LurpContext(symbol: "ResultProj.Foo.Bar"));
         Assert.Equal(JsonValueKind.Object, context.GetProperty("capsule").ValueKind);
-        Assert.Equal(JsonValueKind.Null, context.GetProperty("tier_page").ValueKind);
         Assert.False(context.GetProperty("capsule").TryGetProperty("completeness", out var completeness)
             && completeness.ValueKind == JsonValueKind.Null);
-        Assert.Contains("\"tier_page\":null", McpToolText.Of(new ContextTool(session).LurpContext(symbol: "ResultProj.Foo.Bar")));
-
-        var tierPage = AssertBothFields(new ContextTool(session).LurpContext(symbol: "ResultProj.Foo.Bar", tier: "direct_callers"));
-        Assert.Equal(JsonValueKind.Null, tierPage.GetProperty("capsule").ValueKind);
-        Assert.Equal(JsonValueKind.Object, tierPage.GetProperty("tier_page").ValueKind);
-        Assert.False(tierPage.GetProperty("tier_page").GetProperty("budget_applied").GetBoolean());
 
         var status = AssertBothFields(await new StatusTool(session).LurpStatus(sections: "manifest"));
         Assert.Equal(JsonValueKind.Object, status.GetProperty("detail").GetProperty("manifest").ValueKind);

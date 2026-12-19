@@ -47,40 +47,6 @@ public sealed class ContextCancellationTests : IntegrationTestBase
             $"The cancelled assembly made {cancelledProbe.Reads} edge reads; the uncancelled one made {fullReads}. The cancelled run must stop early.");
     }
 
-    [Fact]
-    public async Task Tier_CancelledInsideTier_StopsEarly()
-    {
-        var snapshotId = await IndexChainAsync();
-        var typeId = SymbolId.Parse(ResolveSymbolId(snapshotId, "global::TestProject.Chain"));
-
-        using var store = OpenStore(DbPath);
-        var failures = new List<string>();
-
-        foreach (var tier in ContextAssembler.TierNames)
-        {
-            var (fullEdges, fullProbe) = NewProbe(store, null);
-            ContextAssembler.BuildTierPage(fullEdges, store, store, snapshotId, typeId, tier, 5, false, 0, 100, CancellationToken.None);
-            var fullReads = fullProbe.Reads;
-
-            using var cts = new CancellationTokenSource();
-            var (cancelledEdges, cancelledProbe) = NewProbe(store, cts);
-            var threw = false;
-            try
-            {
-                ContextAssembler.BuildTierPage(cancelledEdges, store, store, snapshotId, typeId, tier, 5, false, 0, 100, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                threw = true;
-            }
-
-            if (!threw || cancelledProbe.Reads >= fullReads)
-                failures.Add($"{tier} (full reads {fullReads}, cancelled reads {cancelledProbe.Reads}, threw {threw})");
-        }
-
-        Assert.True(failures.Count == 0,
-            "Tiers that did not stop early when cancelled: " + string.Join("; ", failures));
-    }
 
     [Fact]
     public async Task Capsule_CancelledInsideContractSections_Throws()

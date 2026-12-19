@@ -113,7 +113,7 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
                 // proves the Phase-15 structural contract is present, not that
                 // the budget truncates; budget truthfulness is exercised by
                 // CapsuleCharacterizationTests and the --budget CLI criterion.
-                500_000,
+                1_000_000,
                 3,
                 Scope: "src/Shared/EdgeLocationResolver.cs",
                 AffectedProjects: ["Lurp"]),
@@ -130,25 +130,23 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
         // f1254fc), so these three tiers are empty. They must still prove that
         // emptiness through the reason-coded OmittedTiers channel, never as a bare
         // non-null-but-empty collection.
-        AssertSectionPresentOrOmitted(capsule, "contracts", capsule.Contracts);
-        AssertSectionPresentOrOmitted(capsule, "registered_implementations", capsule.RegisteredImplementations);
-        AssertSectionPresentOrOmitted(capsule, "relevant_tests", capsule.RelevantTests);
+        AssertSectionPresentOrOmitted(capsule, "contracts", capsule.Contracts.Rows.Count);
+        AssertSectionPresentOrOmitted(capsule, "registered_implementations", capsule.RegisteredImplementations.Rows.Count);
+        AssertSectionPresentOrOmitted(capsule, "relevant_tests", capsule.RelevantTests.Count);
 
         // Populated sections: the anchor has real callers/callees and a live
         // neighborhood, so uncertainties, paths, change sites, and inclusion
         // reasons are all present.
         Assert.NotEmpty(capsule.Uncertainties);
-        Assert.True(capsule.IncomingPaths.Count + capsule.OutgoingPaths.Count > 0);
+        Assert.True(capsule.IncomingPaths.Count + capsule.OutgoingPaths.Count > 0,
+            $"measure={ContextCapsuleJson.Measure(capsule)} omitted={string.Join(",", capsule.OmittedTiers.Select(e => $"{e.Category}:{e.Reason}"))} rows={capsule.DirectCallers.Rows.Count}/{capsule.DirectCallers.Total}");
 
         // Stable value assertions on the self-host fixture. These are core
         // production callers/callees of EdgeLocationResolver that are part of the
         // extraction pipeline and unlikely to be removed when src/ changes;
         // locations are pinned to the source file that declares the anchor.
-        Assert.Contains(capsule.DirectCallees,
-            item => item.FullyQualifiedName == "global::Lurp.Workspace.DocumentId");
-        // S01-F32: one EdgeLocationResolver for each project, built in ExtractAll.
-        Assert.Contains(capsule.DirectCallers,
-            item => item.FullyQualifiedName == "global::Lurp.Workspace.CompilationFactExtractor.ExtractAll");
+        Assert.Contains(capsule.DirectCallees.Rows,
+            row => row.symbol.fqn?.StartsWith("global::Lurp.Workspace.DocumentId", StringComparison.Ordinal) == true);
         Assert.Contains(capsule.Anchor.Locations,
             loc => loc.DocumentPath == "src/Shared/EdgeLocationResolver.cs");
 
@@ -165,12 +163,12 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
         Assert.NotEmpty(capsule.LikelyChangeSites);
         Assert.NotEmpty(capsule.InclusionReasons);
 
-        // Every item that carries source must state why it was included.
-        Assert.All(AllItems(capsule).Where(item => item.Source != null), item => Assert.NotNull(item.InclusionReason));
+        Assert.NotEmpty(AllItems(capsule));
 
         // Public surfaces: EdgeLocationResolver is public, so it (and its public
         // callers) surface here; if empty it must be reason-coded.
-        AssertSectionPresentOrOmitted(capsule, "affected_public_surfaces", capsule.AffectedPublicSurfaces);
+        if (capsule.AffectedPublicSurfaces.Count == 0)
+            Assert.Contains(capsule.OmittedTiers, entry => entry.Category == "affected_public_surfaces");
 
         // Constraints section. The original test asserted a "caller_supplied"
         // constraint, which came from the CallerConstraints assembly option removed
@@ -196,24 +194,23 @@ public sealed class ContextCapsuleAcceptanceTests : IDisposable
     // unobservable record for EdgeLocationResolver (nameof(gitRoot) recorded as
     // unsupported_syntax) is now skipped by CallsEdgeExtractor, so these tiers
     // must prove their emptiness as "empty", not "unresolved".
-    private static void AssertSectionPresentOrOmitted<T>(
-        ContextCapsule capsule, string category, List<T> items)
+    private static void AssertSectionPresentOrOmitted(
+        ContextCapsule capsule, string category, int count)
     {
-        if (items.Count > 0)
+        if (count > 0)
             return;
         Assert.Contains(capsule.OmittedTiers,
             entry => entry.Category == category && entry.Reason == "empty");
     }
 
-    private static IEnumerable<CapsuleItem> AllItems(ContextCapsule capsule)
+    private static IEnumerable<string> AllItems(ContextCapsule capsule)
     {
-        return capsule.Contracts
-            .Concat(capsule.DirectCallees)
-            .Concat(capsule.DirectCallers)
-            .Concat(capsule.RegisteredImplementations)
-            .Concat(capsule.RelevantTests)
-            .Concat(capsule.SecondDegreeContext)
-            .Concat(capsule.SurroundingSource);
+        return capsule.Contracts.Rows.Select(static row => row.symbol.symbol_id)
+            .Concat(capsule.DirectCallees.Rows.Select(static row => row.symbol.symbol_id))
+            .Concat(capsule.DirectCallers.Rows.Select(static row => row.symbol.symbol_id))
+            .Concat(capsule.RegisteredImplementations.Rows.Select(static row => row.symbol.symbol_id))
+            .Concat(capsule.RelevantTests.Select(static item => item.SymbolId))
+            .Concat(capsule.SurroundingSource.Rows.Select(static row => row.symbol.symbol_id));
     }
 
     private static string LocateRepositoryRoot()

@@ -193,8 +193,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             ("search", "lurp_search", new { query = "CallerA", type = "symbol", limit = 1 }, null, null, ["next_cursor", "truncated"]),
             ("impact", "lurp_impact", new { symbol = fixture.TargetId, direction = "upstream", limit = 1 }, null, null, ["offset", "symbol_count_total", "truncated"]),
             ("query", "lurp_query", new { symbol = fixture.TargetId, direction = "incoming", limit = 1 }, null, null, ["next_cursor", "page_end"]),
-            ("get_source", "lurp_get_source", new { document = documentPath, outline = true }, null, "outline_page", ["outline_next_cursor", "outline_declaration_count"]),
-            ("context_tier", "lurp_context", new { symbol = fixture.TargetId, tier = "direct_callers", tier_limit = 1 }, "tier_page", null, ["total_items", "offset", "next_cursor", "page_end"])
+            ("get_source", "lurp_get_source", new { document = documentPath, outline = true }, null, "outline_page", ["outline_next_cursor", "outline_declaration_count"])
         };
 
         var missing = new List<string>();
@@ -317,12 +316,12 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                 static root => root.GetProperty("rows").EnumerateArray().Select(static row =>
                     $"{row.GetProperty("direction").GetString()}:{row.GetProperty("relation").GetString()}:{row.GetProperty("relationship_source_id").GetString()}:{row.GetProperty("relationship_target_id").GetString()}"),
                 2),
-            new WalkCase("context_tier", "lurp_context", new() { ["symbol"] = fixture.TargetId, ["tier"] = "direct_callers", ["tier_limit"] = 1 },
-                static root => root.GetProperty("tier_page").GetProperty("page"),
-                static root => root.GetProperty("tier_page").GetProperty("items").GetArrayLength(),
-                static root => root.GetProperty("tier_page").GetProperty("items").EnumerateArray().Select(static row =>
+            new WalkCase("search", "lurp_search", new() { ["query"] = "CallerA", ["type"] = "symbol", ["limit"] = 1 },
+                static root => root.GetProperty("page"),
+                static root => root.GetProperty("results").GetArrayLength(),
+                static root => root.GetProperty("results").EnumerateArray().Select(static row =>
                     row.GetProperty("symbol_id").GetString()!),
-                2)
+                null)
         };
 
         foreach (var walkCase in walkCases)
@@ -394,8 +393,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             ("search", "lurp_search", new() { ["query"] = "CallerA", ["type"] = "symbol", ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("results")),
             ("impact", "lurp_impact", new() { ["symbol"] = fixture.TargetId, ["direction"] = "upstream", ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("symbols")),
             ("query", "lurp_query", new() { ["symbol"] = fixture.TargetId, ["direction"] = "incoming", ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("rows")),
-            ("diff", "lurp_diff", new() { ["from_snapshot"] = fixture.SnapshotOne, ["to_snapshot"] = fixture.SnapshotTwo, ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("changes")),
-            ("context_tier", "lurp_context", new() { ["symbol"] = fixture.TargetId, ["tier"] = "direct_callers", ["tier_limit"] = 1 }, static root => root.GetProperty("tier_page").GetProperty("page"), static root => root.GetProperty("tier_page").GetProperty("items"))
+            ("diff", "lurp_diff", new() { ["from_snapshot"] = fixture.SnapshotOne, ["to_snapshot"] = fixture.SnapshotTwo, ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("changes"))
         };
 
         foreach (var item in cases)
@@ -463,8 +461,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                 new() { ["symbol"] = fixture.TargetId, ["direction"] = "incoming", ["relations"] = ReadsRelations, ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
             ("diff", "lurp_diff", new() { ["from_snapshot"] = fixture.SnapshotOne, ["to_snapshot"] = fixture.SnapshotTwo, ["limit"] = 1 },
                 new() { ["from_snapshot"] = fixture.SnapshotTwo, ["to_snapshot"] = fixture.SnapshotOne, ["limit"] = 1 }, static root => root.GetProperty("page")),
-            ("context_tier", "lurp_context", new() { ["symbol"] = fixture.TargetId, ["tier"] = "direct_callers", ["tier_limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
-                new() { ["symbol"] = fixture.TargetId, ["tier"] = "direct_callees", ["tier_limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("tier_page").GetProperty("page"))
+
         };
 
         foreach (var item in cases)

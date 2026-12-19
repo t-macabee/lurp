@@ -115,75 +115,12 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         return Cache.GetLocations(id, CancellationToken);
     }
 
-    internal List<ContextTierCandidate> ListEligibleCandidates(IContextTierBuilder builder) =>
-        ListEligibleCandidates(builder.EnumerateCandidates());
-
     internal List<ContextTierCandidate> ListEligibleCandidates(IEnumerable<ContextTierCandidate> candidates)
     {
         ThrowIfCancellationRequested();
         var raw = candidates.ToList();
         ThrowIfCancellationRequested();
         return FilterEligible(raw);
-    }
-
-    internal IEnumerable<ContextTierCandidate> EnumerateEligibleCandidates(IContextTierBuilder builder, int chunkSize)
-    {
-        using var enumerator = builder.EnumerateCandidates().GetEnumerator();
-        var buffer = new List<ContextTierCandidate>(chunkSize);
-        var exhausted = false;
-        while (!exhausted)
-        {
-            ThrowIfCancellationRequested();
-            buffer.Clear();
-            while (buffer.Count < chunkSize)
-            {
-                ThrowIfCancellationRequested();
-                if (!enumerator.MoveNext())
-                {
-                    exhausted = true;
-                    break;
-                }
-                buffer.Add(enumerator.Current);
-            }
-            if (buffer.Count == 0)
-                yield break;
-            var eligible = FilterEligible(buffer);
-            foreach (var candidate in eligible)
-            {
-                ThrowIfCancellationRequested();
-                yield return candidate;
-            }
-        }
-    }
-
-    internal bool HasEligibleCandidate(IContextTierBuilder builder)
-    {
-        ThrowIfCancellationRequested();
-        using var enumerator = builder.EnumerateCandidates().GetEnumerator();
-        var chunkSize = 1;
-        while (true)
-        {
-            ThrowIfCancellationRequested();
-            var buffer = new List<ContextTierCandidate>(chunkSize);
-            var exhausted = false;
-            while (buffer.Count < chunkSize)
-            {
-                ThrowIfCancellationRequested();
-                if (!enumerator.MoveNext())
-                {
-                    exhausted = true;
-                    break;
-                }
-                buffer.Add(enumerator.Current);
-            }
-            if (buffer.Count == 0)
-                return false;
-            if (FilterEligible(buffer).Count > 0)
-                return true;
-            if (exhausted)
-                return false;
-            chunkSize = Math.Min(chunkSize * 2, 64);
-        }
     }
 
     internal List<CapsuleItem> MaterializeCandidates(IReadOnlyList<ContextTierCandidate> candidates)

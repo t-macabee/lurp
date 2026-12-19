@@ -1,14 +1,10 @@
-using System.Globalization;
 using Lurp.Mcp;
-using Lurp.Storage;
 using Lurp.Workspace;
 
 namespace Lurp.Handlers;
 
 internal sealed record ContextBinding(
-    string? ResolvedSymbolId,
-    string? Fingerprint,
-    int Offset);
+    string? ResolvedSymbolId);
 
 internal sealed record ContextRequest(
     string? Symbol,
@@ -20,16 +16,8 @@ internal sealed record ContextRequest(
     string? Scope,
     IReadOnlyList<string> AffectedProjects,
     bool IncludeGenerated,
-    bool CompletenessDetail,
-    string? Tier,
-    int TierLimit,
-    string? Cursor)
+    bool CompletenessDetail)
 {
-    internal const string CursorKind = "capsule-tier";
-    // Part of the fingerprint so a cursor from a sequence layout this build does not
-    // reproduce fails validation instead of resuming at a misaligned offset.
-    private const string FingerprintMarker = "capsule-tier-v2";
-    internal const int DefaultTierLimit = 25;
     internal const int DefaultMaxHops = 3;
     internal const int DefaultBudget = 24_000;
 
@@ -49,10 +37,7 @@ internal sealed record ContextRequest(
         string? scope,
         string[]? affectedProjects,
         bool includeGenerated,
-        bool completenessDetail,
-        string? tier,
-        string? tierLimit,
-        string? cursor)
+        bool completenessDetail)
     {
         var normalizedFile = HandlerBootstrap.NormalizeDocumentPath(file);
         var hasSymbol = !string.IsNullOrEmpty(symbol);
@@ -109,44 +94,9 @@ internal sealed record ContextRequest(
             parsedLine = ln;
         }
 
-        if (!string.IsNullOrEmpty(tier) && Array.IndexOf(ContextAssembler.TierNames, tier) < 0)
-            return (null, new RequestError(
-                RequestErrorKind.NotOneOf,
-                FlagCatalog.Tier,
-                Value: tier,
-                Allowed: ContextAssembler.TierNames));
-
-        if (!RequestError.TryParsePositiveInt(tierLimit, DefaultTierLimit, FlagCatalog.TierLimit, out var parsedTierLimit, out var tierLimitError))
-            return (null, tierLimitError);
-
         var projects = affectedProjects is { Length: > 0 }
             ? affectedProjects.Where(static v => !string.IsNullOrWhiteSpace(v)).ToArray()
             : [];
-
-        var hasTier = !string.IsNullOrEmpty(tier);
-        if (!hasTier && !string.IsNullOrEmpty(cursor))
-            return (null, new RequestError(
-                RequestErrorKind.Requires,
-                FlagCatalog.Cursor,
-                SecondaryParameter: FlagCatalog.Tier));
-
-        if (hasTier && !string.IsNullOrEmpty(intent))
-            return (null, new RequestError(
-                RequestErrorKind.ConflictsWith,
-                FlagCatalog.Tier,
-                SecondaryParameter: FlagCatalog.Intent));
-
-        if (hasTier && parsedBudget is not null)
-            return (null, new RequestError(
-                RequestErrorKind.ConflictsWith,
-                FlagCatalog.Tier,
-                SecondaryParameter: FlagCatalog.ContentBudget));
-
-        if (hasTier && projects.Length > 0)
-            return (null, new RequestError(
-                RequestErrorKind.ConflictsWith,
-                FlagCatalog.Tier,
-                SecondaryParameter: FlagCatalog.AffectedProject));
 
         return (new ContextRequest(
             symbol,
@@ -158,10 +108,7 @@ internal sealed record ContextRequest(
             scope,
             projects,
             includeGenerated,
-            completenessDetail,
-            string.IsNullOrEmpty(tier) ? null : tier,
-            parsedTierLimit,
-            cursor), null);
+            completenessDetail), null);
     }
 
     internal (ContextBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId)
@@ -170,35 +117,6 @@ internal sealed record ContextRequest(
         if (!string.IsNullOrEmpty(Symbol))
             resolvedSymbol = HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, IncludeGenerated);
 
-        if (Tier is null)
-            return (new ContextBinding(resolvedSymbol, null, 0), null);
-
-        if (resolvedSymbol is null)
-        {
-            resolvedSymbol = store.NavigateToLocation(File!, Line!.Value, snapshotId, IncludeGenerated)?.SymbolId;
-            if (string.IsNullOrEmpty(resolvedSymbol))
-                return (null, new RequestError(
-                    RequestErrorKind.NoSymbolAtLocation,
-                    FlagCatalog.Tier,
-                    File: File,
-                    Line: Line));
-        }
-
-        var fingerprint = ComputeFingerprint(resolvedSymbol, Tier, MaxHops, IncludeGenerated);
-
-        if (!RequestError.TryDecodeAndValidateCursor(Cursor, snapshotId, fingerprint, CursorKind, out var offset, out var cursorError))
-            return (null, cursorError);
-
-        return (new ContextBinding(resolvedSymbol, fingerprint, offset), null);
-    }
-
-    internal static string ComputeFingerprint(string resolvedSymbol, string tier, int maxHops, bool includeGenerated)
-    {
-        return SequenceCursor.ComputeFingerprint(
-            FingerprintMarker,
-            resolvedSymbol,
-            tier,
-            maxHops.ToString(CultureInfo.InvariantCulture),
-            includeGenerated.ToString());
+        return (new ContextBinding(resolvedSymbol), null);
     }
 }

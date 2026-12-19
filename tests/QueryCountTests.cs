@@ -301,19 +301,20 @@ public sealed class QueryCountTests : QueryFixture
         {
             using var document = await QueryJsonAsync($"--symbol={anchorId}");
             var relationships = document.RootElement.GetProperty("unresolved").GetProperty("relationships").GetInt32();
+            var capsule = ContextAssembler.ResolveAndAssemble(store, store,
+                new ContextLookup(snapshotId, anchorId, null, null),
+                new ContextAssemblyOptions(ContextIntent.Inspect, 50_000, 2), store, store);
             var context = new ContextTierContext(store, store, snapshotId, SymbolId.Parse(anchorId), 2, false);
-            IContextTierBuilder tier = new RegisteredImplementationsTierBuilder(context);
-            var candidates = tier.EnumerateCandidates().ToList();
-            var reason = tier.EmptyReason;
             Assert.Equal(relationships > 0, context.HasUnmodeledRegistrations());
-            if (candidates.Count == 0)
+            if (capsule.RegisteredImplementations.Rows.Count == 0)
             {
                 emptyTiers++;
+                var reason = capsule.OmittedTiers.FirstOrDefault(entry => entry.Category == "registered_implementations")?.Reason;
                 Assert.Equal(relationships > 0, reason == "unmodeled_construct");
             }
         }
 
-        Assert.Equal(3, emptyTiers);
+        Assert.Equal(5, emptyTiers);
         Assert.True(Sql<long>(
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Registers' AND source_symbol_id = target_symbol_id AND provenance = 'runtime_unknown';",
             ("@s", snapshotId)) > 0);

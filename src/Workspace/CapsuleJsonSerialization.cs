@@ -27,6 +27,9 @@ internal static class ContextCapsuleJson
     internal static JsonElement SerializeToElement(ContextCapsule capsule, CapsuleDeliveryFormat format) =>
         JsonSerializer.SerializeToElement(capsule, Options(format));
 
+    internal static int Measure(ContextCapsule capsule) =>
+        PageByteCap.Utf8Bytes(Serialize(capsule, CapsuleDeliveryFormat.Compact));
+
     private static JsonSerializerOptions Options(CapsuleDeliveryFormat format) =>
         format == CapsuleDeliveryFormat.Compact
             ? LurpJsonOptions.CompactIgnoreNull

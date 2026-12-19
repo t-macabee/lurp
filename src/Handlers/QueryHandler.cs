@@ -87,15 +87,14 @@ internal static class QueryHandler
         bool pinned,
         CancellationToken token)
     {
-        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, store, snapshot,
-            new HashSet<string>(request.Relations, StringComparer.Ordinal),
-            request.IncludeDirect, request.IncludePolymorphic);
+        var engine = new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, store, snapshot);
+        var relations = new HashSet<string>(request.Relations, StringComparer.Ordinal);
         var anchor = engine.DescribeAnchor(binding.ResolvedSymbolId, token);
 
         QueryResponse response;
         if (request.Direction == null)
         {
-            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, token);
+            var facets = engine.ComputeFacets(binding.ResolvedSymbolId, relations, request.IncludeDirect, request.IncludePolymorphic, token);
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);
             response = new QueryResponse(snapshotId, freshness,
                 pinned ? true : null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
@@ -110,6 +109,7 @@ internal static class QueryHandler
                 _ => new[] { ImpactDirection.Upstream }
             };
             var selection = engine.Select(binding.ResolvedSymbolId, directions,
+                relations, request.IncludeDirect, request.IncludePolymorphic,
                 new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
                 request.GroupBy, token);
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);

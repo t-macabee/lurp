@@ -71,12 +71,16 @@ public sealed class RegistrationFactTestsReaders : IntegrationTestBase
         var rows = store.GetEdgesByKind(snapshot, "Registers");
         Assert.Contains(rows, e => e.SourceSymbolId == call.SourceSymbolId && e.Provenance == "runtime_unknown");
         Assert.DoesNotContain(rows, e => e.TargetSymbolId == call.TargetSymbolId);
-        IContextTierBuilder Tier(string id) => new RegisteredImplementationsTierBuilder(
-            new ContextTierContext(store, store, snapshot, SymbolId.Parse(id), 2, false));
-        var tier = Tier(call.TargetSymbolId);
-        Assert.Empty(tier.EnumerateCandidates());
-        Assert.Null(tier.EmptyReason);
-        Assert.Equal("unmodeled_construct", Tier(call.SourceSymbolId).EmptyReason);
+        ContextCapsule Capsule(string id) => ContextAssembler.ResolveAndAssemble(store, store,
+            new ContextLookup(snapshot, id, null, null),
+            new ContextAssemblyOptions(ContextIntent.Inspect, 50_000, 2), store, store);
+        var targetCapsule = Capsule(call.TargetSymbolId);
+        Assert.Empty(targetCapsule.RegisteredImplementations.Rows);
+        Assert.DoesNotContain(targetCapsule.OmittedTiers,
+            entry => entry.Category == "registered_implementations" && entry.Reason == "unmodeled_construct");
+        var sourceCapsule = Capsule(call.SourceSymbolId);
+        Assert.Contains(sourceCapsule.OmittedTiers,
+            entry => entry.Category == "registered_implementations" && entry.Reason == "unmodeled_construct");
     }
 
     [Fact]

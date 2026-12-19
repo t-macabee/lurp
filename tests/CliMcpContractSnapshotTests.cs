@@ -114,7 +114,7 @@ public sealed class CliMcpContractSnapshotTests
         var expected = new[]
         {
             "annotate:--symbol=,--annotation-kind=,--value=,--snapshot=",
-            "context:--symbol=,--file=,--line=,--intent=,--content-budget=,--max-hops=,--scope=,--affected-project=,--tier=,--tier-limit=,--cursor=,--completeness-detail,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
+            "context:--symbol=,--file=,--line=,--intent=,--content-budget=,--max-hops=,--scope=,--affected-project=,--completeness-detail,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "dead-candidates:--project=,--document=,--kind=,--limit=,--cursor=,--snapshot=,--output=,--freshness=,--require-fresh,--quiet,--include-public,--include-generated,--include-tests",
             "diagnostics:--document=,--project=,--severity=,--id=,--limit=,--cursor=,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "diff:--from-snapshot=,--to-snapshot=",
@@ -149,7 +149,7 @@ public sealed class CliMcpContractSnapshotTests
         // dest= appears for write tools only. The SDK defaults Destructive to true, so the value says nothing on a read-only tool.
         var expected = new[]
         {
-            "lurp_context[ro=true,open=false](symbol:string,file:string,line:int,intent:string,content_budget:int,max_hops:int,scope:string,affected_project:string[],include_generated:bool,completeness_detail:bool,tier:string,tier_limit:int,cursor:string,snapshot_id:string,max_bytes:int)",
+            "lurp_context[ro=true,open=false](symbol:string,file:string,line:int,intent:string,content_budget:int,max_hops:int,scope:string,affected_project:string[],include_generated:bool,completeness_detail:bool,snapshot_id:string,max_bytes:int)",
             "lurp_dead_candidates[ro=true,open=false](limit:int,cursor:string,snapshot_id:string,project:string,document:string,kind:string,include_public:bool,include_generated:bool,include_tests:bool,max_bytes:int)",
             "lurp_diagnostics[ro=true,open=false](document:string,project:string,severity:string,id:string,limit:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_diff[ro=true,open=false](from_snapshot:string!,to_snapshot:string!,limit:int,cursor:string,max_bytes:int)",

@@ -51,18 +51,18 @@ bytes or one JSON document — so they accept `--freshness=`, `--require-fresh`,
 `--quiet` but reject `--output=`.
 
 **Pagination.** Every paged response carries one `page` object (the get_source
-outline uses `outline_page`, and a context tier page uses `tier_page.page`):
+and outline uses `outline_page`):
 `returned` (units on this page), `total` (or `null` when not computed exactly),
 `remaining` (or `null` when `total` is `null`), `next_cursor` and `page_end`.
 Pass `page.next_cursor` to `--cursor=` to get the next page. A `null`
 `next_cursor` marks the last page.
 
-**Page size cap.** A page of `impact`, `context --tier=` and `dead-candidates`
+**Page size cap.** A page of `impact`, `query` and `dead-candidates`
 ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes
 first. The CLI counts the bytes it writes: for `--output=json` the indented
 document and its line ending, for `--output=jsonl` every record and line ending.
-`--output=summary` has no byte cap. The MCP tools `lurp_impact`, `lurp_context`
-(tier pages) and `lurp_dead_candidates` count the bytes of `content[0].text`.
+`--output=summary` has no byte cap. The MCP tools `lurp_impact`, `lurp_query`
+and `lurp_dead_candidates` count the bytes of `content[0].text`.
 `page.page_end` says which bound ended the page: `limit`, `size` or `source_cap`.
 On the last page, `next_cursor` and `page_end` are `null`. Each page is one complete JSON document
 (or one complete JSONL stream). When one item alone does not fit, the page still
@@ -72,16 +72,13 @@ carries that item, cut so that it fits:
   when `--include-groups` is given (`groups_truncated` is `true`), semantic
   causes (`semantic_causes_truncated` is `true`) and hop sites (`site_count`
   keeps the full count).
-- A tier page cuts the item's `source` and ends it with
-  `// … source truncated to fit the page; read the whole declaration with get-source (CLI) or lurp_get_source (MCP) …`.
 - A dead-candidate page cuts the candidate's `locations[]`. `declaration_count`
   and `declaration_span` keep their full values.
 
 ### JSONL record types
 
 Each stream starts with `{"type":"meta","meta":{...}}`. Each item follows on its
-own line as `{"type":"<t>","<t>":{...}}`, with the type listed below. For
-`context`, JSONL applies to tier continuation (`--tier=`).
+own line as `{"type":"<t>","<t>":{...}}`, with the type listed below.
 
 | Mode | First record | Item record |
 |---|---|---|
@@ -93,14 +90,13 @@ own line as `{"type":"<t>","<t>":{...}}`, with the type listed below. For
 | `diagnostics` | `meta` | `diagnostic` |
 | `get-annotations` | `meta` | `annotation` |
 | `dead-candidates` | `meta` | `candidate` |
-| `context` | `meta` | `item` |
 
 ### Freshness
 
 Freshness is delivered in two tiers, because two payload shapes exist:
 
 - **Every read mode emits a freshness signal**: a stderr line reporting `state` (`fresh`, `stale`, `unknown`) and the `method` used to determine it, plus an exit code. `--require-fresh` exits `2` when the snapshot is not fresh, so a stale read is never presented as a current one.
-- **Modes whose payload is JSON additionally embed a `freshness` block** in the payload: `search`, `grep`, `impact`, `query`, `context` with `--tier=`, `navigate`, `get-symbol --view=metadata`, `outline`, `diagnostics`, `get-annotations`, and `dead-candidates`.
+- **Modes whose payload is JSON additionally embed a `freshness` block** in the payload: `search`, `grep`, `impact`, `query`, `navigate`, `get-symbol --view=metadata`, `outline`, `diagnostics`, `get-annotations`, and `dead-candidates`.
 - **Raw-source modes cannot carry a block**: `get-source`, and the `signature`/`body`/`declaration`/`containing-type`/`surrounding` views of `get-symbol`, write source bytes to stdout verbatim by contract (consumers pipe them to files or compilers). Their signal is the stderr line plus the exit code; `--quiet` suppresses the line, never the exit code.
 
 The context capsule has no `freshness` block, because the capsule is also written to a file and must be the same bytes for the same snapshot. Its freshness is the stderr line and the `--require-fresh` exit code. `lurp_context` returns the capsule inside an envelope that carries `freshness`.
@@ -512,23 +508,21 @@ Assemble a context capsule for a symbol or source location.
 | `--file=<path>` | Yes* | Source file path (use with `--line`). |
 | `--line=<n>` | Yes* | Line number in the source file. |
 | `--intent=<inspect\|modify\|diagnose>` | No | Intent hint for assembly (default: `inspect`). |
-| `--content-budget=<n>` | No | Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: 24000, or 40000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted; at most 400000). An explicit `--content-budget=` is always honored as-is unless the mandatory capsule metadata is larger, which is a size error naming the measured bytes and the budget. Over-budget capsules stop at the first cut that fits: incoming paths are bounded to the first three whole paths, then outgoing paths, then semantic causes to ten (each `summarized`), checking the fit after each bound; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first; the lowest-priority non-tier sections are then cleared greedily (`budget_exhausted`), with `suggested_verification` trimming from its end and discretionary uncertainty items dropping from the largest group first; remaining tier items drop one tail item at a time from the lowest-priority tier up, and the anchor source is bounded last. `suggested_verification` and `uncertainties` share a reserve of at most min(budget/4, 1500) bytes, split half and half with unused space going to warnings first and then to verification; `uncertainties` is grouped by kind with every group header and full count kept while items drop from the largest group first, and each cut list leaves one `budget_exhausted` record in `omitted_tiers`. When a cut removes the items or paths behind a warning or suggestion, the two lists are recomputed for the surviving scope. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
+| `--content-budget=<n>` | No | Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: 24000, or 40000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted; at most 400000). An explicit `--content-budget=` is always honored as-is unless the mandatory capsule metadata is larger, which is a size error naming the measured bytes and the budget. Mapped sections fill to the budget in intent order; a cut section keeps its header, counts and a `continue_with` `lurp_query` request with a real cursor. The anchor is never dropped. |
 | `--max-hops=<n>` | No | Maximum graph hops to expand (default: 3). |
 | `--scope=<label>` | No | Logical scope label recorded on the anchor (default: the symbol ID). |
 | `--affected-project=<name>` | No | Repeatable. A project affected by the change. May be repeated. |
-| `--tier=<contracts\|direct_callees\|direct_callers\|registered_implementations\|relevant_tests\|second_degree_context\|surrounding_source>` | No | Fetch ONE tier on its own instead of a capsule, with no capsule byte budget applied: this is how a capsule's `omitted_tiers` `budget_exhausted` entry is acted on. `--tier=` cannot be combined with `--intent=`, `--content-budget=` or `--affected-project=`; `--cursor=` requires `--tier=`. |
-| `--tier-limit=<n>` | No | Most items per tier page (default: 25). A JSON or JSONL page also ends before it passes 40000 bytes; `page.page_end` says which bound ended it. |
-| `--cursor=<token>` | No | Continue a tier from its `page.next_cursor` (`--tier` only). |
 | `--completeness-detail` | No | Emit per-document `binding_incompleteness` rows. Without it, completeness carries a deterministic reason/project rollup (`binding_incompleteness_summary`) plus the total. |
 | `--include-generated` | No | Include source-generated symbols. |
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
+| `--output=<summary\|json>` | No | Payload rendering (default: `json`). `summary` is a digest; `jsonl` is rejected — the payload is a single document. |
 <!-- /generated:flags:context -->
 
 \* Either `--symbol` or both `--file` and `--line` must be provided.
 
 Also accepts the shared [read-command options](#read-command-options).
 
-A tier fetch and a capsule take different inputs. `--cursor=` requires `--tier=`: a nonempty cursor with no tier is an error. `--tier=` cannot be combined with an explicit `--intent=` (including `inspect`, the capsule default), a supplied `--content-budget=`, or a nonempty `--affected-project=` selection. Each combination is an error naming both inputs. Over MCP the names are `cursor` and `tier`, and `tier` with `intent`, `content_budget` or `affected_project`. Omitted and empty values count as absent: `--cursor=` with no tier assembles a capsule, and `--content-budget=` or `--affected-project=` with `--tier=` fetches the first tier page. On MCP, `null` and an empty `affected_project` array count as absent too. `--max-hops=`, `--tier-limit=`, `--scope=`, `--include-generated` and `--completeness-detail` are not rejected with `--tier=`.
+The former tier continuation flags (the tier and tier-limit options and the context cursor, on CLI and MCP) are removed. An old request returns an error naming `continue_with` and `lurp_query`. Each mapped section in a capsule names its own continuation in `continue_with`; pass that ready `lurp_query` request, including its cursor, to fetch the remaining rows.
 
 Lurp writes the capsule to `<output-dir>/capsule-<sanitized-id>-<hash>.json` and prints it to stdout. Lurp shortens long symbol IDs in the file name. The `--quiet` and `--output=summary` flags change what Lurp prints to stdout.
 
@@ -538,236 +532,53 @@ The top-level JSON records `snapshot_id`, `tool_version`, and `output_schema_ver
 
 #### Paths, topology and tier order
 
-`incoming_paths` and `outgoing_paths` hold **witness paths**, not every simple path. Lurp keeps a deterministic witness for each symbol reached within `--max-hops`. A property or event can be expanded through different accessors when the traversal reaches it through different access modes. A capsule emits the witness path of each reached symbol that no other emitted path passes through, so no emitted path is a prefix of another. A path that ends at `--max-hops` with followable edges beyond it carries `truncated: true` and `truncation_reason: "max depth reached"`. For each hop, `site_count` gives the total number of sites at the edge's highest provenance. `sites` lists up to the first 20 of those sites in source order. Over the budget, incoming paths are bounded to the first three whole paths first, then outgoing paths likewise, checking the fit after each bound and stopping at the first fit; a bound that fits leaves the other direction's paths untouched. A bounded direction drops the rest (`summarized`). It never cuts a path.
+`incoming_paths` and `outgoing_paths` hold witness paths, not every simple path. A capsule emits the witness path of each reached symbol that no other emitted path passes through. A path that ends at `--max-hops` with followable edges beyond it carries `truncated: true` and `truncation_reason: "max depth reached"`. For each hop, `site_count` gives the total number of sites at the edge's highest provenance and `sites` lists up to the first 20 in source order. Over the budget, incoming paths are bounded to the first three whole paths, then outgoing paths likewise, then `semantic_causes` to ten, each recorded as `summarized`. Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. With generated evidence excluded, path traversal uses only visible evidence.
 
-Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. Outgoing paths start from the anchor and, for a type, property or event, its depth-zero members or accessors. Incoming paths start from the same depth-zero points, so a type anchor's incoming paths include its members' callers. With `--include-generated` off, which is the capsule default, path traversal uses only visible evidence: a symbol whose declarations are all generated is not admitted at any depth, as a seed, through an accessor bridge, as a dispatch marker or witness, or as test evidence, so a generated caller cannot lead a path to a handwritten caller. A mixed declaration stays. For a relation with both generated and handwritten sites, the hop shows the first site of its highest visible provenance and lists the visible sites at that provenance, up to 20 with `site_count` giving the visible total; a relation with only generated sites disappears. Type arguments and receiver-type constraints are stored per site, so excluding generated evidence uses the union of visible sites and a handwritten winner does not keep bounds from a hidden generated site. Snapshots below fact generation 61 fall back to the relation's stored union.
+`topology` is `null` on a gap capsule, where no symbol resolved and no topology walk ran; the field stays present. `topology.current` reports the reach before the budget trim: `incoming_symbol_count` and `outgoing_symbol_count`, `incoming_witness_path_count` and `outgoing_witness_path_count`, and `total_hop_count`.
 
-`topology` is `null` on a gap capsule, where no symbol resolved and no topology walk ran; the field stays present. `topology.current` reports the reach before the budget trim: `incoming_symbol_count` and `outgoing_symbol_count` (reached symbols), `incoming_witness_path_count` and `outgoing_witness_path_count` (witness paths), and `total_hop_count` (hops over those witness paths). `--output=summary` prints the trimmed counts as `incoming_witness_paths` / `outgoing_witness_paths`.
+`semantic_causes` lists the anchor's persisted semantic changes in the capsule's snapshot (`from_snapshot_id`, `to_snapshot_id`, `change_type`, `symbol_id`, `detail`) once, at the top level; paths carry none.
 
-`semantic_causes` lists the anchor's persisted semantic changes in the capsule's snapshot (`from_snapshot_id`, `to_snapshot_id`, `change_type`, `symbol_id`, `detail`) once, at the top level; paths carry none. Over the budget, after the path bounds, the list is cut to the first 10 and `omitted_tiers` names `semantic_causes` as `summarized`; if a path bound already fits, the list is untouched.
+The mapped sections are `contracts`, `direct_callees`, `direct_callers`, `registered_implementations` and `surrounding_source`. Each is filled from `GraphQueryEngine` requests:
 
-`direct_callers` contains callers and framework entry points (`RoutesTo`, `Handles`) at depth one.
-`second_degree_context` contains callers from depth two through `--max-hops`.
-Calls, constructions, method-group references, reads and writes count at each hop. Framework
-entry points are hops like any other: traversal continues past a `Handles` or `RoutesTo`
-source, so the code that constructs the handled request and the route that reaches the
-action appear at their own depths, and dispatch evidence stays on the route through
-those later hops.
-A `RoutesTo` source is a Route item: it has no source text or declaration location, and its
-`route://` id is not a stored symbol, so `--symbol=` rejects it. A route ID can contain `?` for a part that Lurp cannot read.
-Access through an interface or virtual method, property or event adds a dispatch
-hop only when the access supports that implementation. A call needs the dispatch
-marker for the same source and static member and usable persisted receiver-type
-constraints that the implementation's declaring type satisfies (a subtype witness
-counts only when every mapping in the chain is `possible`). A read or write needs
-the marker and the matching accessor role; with no persisted bounds a marked
-access counts as global evidence, and with bounds they must accept the
-implementation. A dispatchable access on a constructed invariant interface also
-stores that interface's ordered type-argument tuple at its site. For an access
-and a mapping on the same original interface member, one visible site must pass
-both checks: comparable closed tuples need equal arity and ordinal equality at
-every position, receiver bounds and tuple never come from different sites, and
-missing, open, malformed, unknown or inconclusive tuples keep the receiver-only
-decision. Tuples from unrelated interfaces in a chain are never compared. A base
-call, an unmarked call and a call with no usable receiver constraints still
-reach the static member, but they add no dispatch hop and no `direct_callees`
-candidate; a lone marker likewise reaches only its own target.
-The same decision gates the impact frontier, so a rejected dispatch relation
-alone does not mark a symbol as a frontier. A method-group reference travels as
-a reference in impact, `direct_callers` and `second_degree_context` in both
-directions, but it adds no dispatch candidate in `direct_callees`. A lookup that
-starts at the dispatch member itself, with no access claim, still lists its
-implementations. `relevant_tests` uses the shortest distance
-to a covered symbol. A type capsule omits callers inside the type and its
-nested types. `direct_callers`, `second_degree_context` and `relevant_tests` sort by
-depth, then by symbol ID.
+| Section | Engine request | Evidence |
+|---|---|---|
+| `contracts` | outgoing `Implements`, `Inherits`, `Overrides`; incoming `MayDispatchTo` | `signature` |
+| `direct_callers` | incoming `Calls`, `Constructs`, `MethodGroupRef`, `Reads`, `Writes`, `Handles`, `RoutesTo`; dispatch `direct,polymorphic` | `member_body` |
+| `direct_callees` | outgoing `Calls`, `StaticallyCalls`, `Constructs`, `MethodGroupRef`, `Reads`, `Writes`, `Throws`, `Catches`; dispatch `direct,polymorphic`; polymorphic rows carry `relationship: "indirect_dispatch_candidate"` | `signature` |
+| `registered_implementations` | incoming `Registers`, `Handles` | `site_line` |
+| `surrounding_source` | the containing type as anchor, outgoing `Declares` | `signature` |
 
-The other four tiers sort before a symbol is deduplicated, so their order does not
-depend on the stored edge order (`edge_id` order) or on insertion order. All ID and
-path comparisons are ordinal. Their anchor scope is the anchor first, then the
-distinct members that a type anchor declares, or the distinct accessors of a
-property or event anchor, in symbol-ID order. A symbol appears once, at its first
-position in this order, so the edge kind and provenance it carries come from the
-first edge to it in this order. Within each group below, edges sort by neighbor ID
-(the target for an outgoing edge, the source for an incoming edge), then edge kind,
-then provenance, then site. A site sorts by document path, then numeric start line,
-start column, end line and end column. An edge with no site sorts after an edge
-with a site. Remaining ties sort ordinally by source and target ID.
+Each section is an object with `total`, `exact`, `returned`, `remaining`, `rows`, `sources` and `continue_with`. `total` is the exact row count or `null` when the scan stopped early; `remaining` is `total - returned` or `null`. `rows` are `lurp_query` rows with evidence, and `sources` holds the source spans their evidence references. `continue_with` is a list of ready `lurp_query` requests `{tool, arguments}`; when a section is cut, its arguments carry the anchor, direction, relations, dispatch, evidence and a real `QueryCursor` that continues after the last shown row and validates in `lurp_query`. A cursor is bound to the snapshot, anchor, filters and order, so a re-index rejects it.
 
-- `contracts`: the anchor scope in order. For each symbol, the targets of outgoing
-  `Inherits`, `Implements` and `Overrides` edges come first. The sources of incoming
-  proved interface `MayDispatchTo` edges come next.
-- `direct_callees`: the direct targets across the anchor scope come first. They sort
-  by call site (document path, then numeric start and end), with a missing site
-  last, then by target ID, edge kind, provenance and source ID. The `MayDispatchTo` candidates
-  come next. They sort by dispatch call site in that same site order, then by
-  the actual dispatch source ID (the accessor for a property or event access,
-  not the member the access names), then by mapped candidate ID. Remaining
-  ties sort ordinally, so the first candidate for a shared target — and the
-  grade it carries — does not depend on stored edge order.
-- `registered_implementations`: each symbol of the anchor scope, followed by its
-  declaring types in symbol-ID order. For each symbol, the sources of incoming
-  `MayDispatchTo` and `Registers` edges come first. The targets of outgoing
-  `MayDispatchTo`, `Handles` and `Registers` edges come next.
-- `surrounding_source`: the `Declares` and `Contains` edges of the containing
-  declaration. For a nested type anchor, its own members and nested types come
-  first. The nested types that its containing type contains come next.
+The capsule-only parts come from the persisted facts and the same request-scoped traversal graph: `anchor`, `topology`, `incoming_paths`, `outgoing_paths`, `semantic_causes`, `constraints`, `likely_change_sites`, `affected_public_surfaces`, `completeness`, `uncertainties`, `suggested_verification` and `relevant_tests`. The former second-degree section is removed; its symbols are the incoming paths of `topology`. `relevant_tests` uses `TestedBy` over the upstream walk to `--max-hops`.
 
-`likely_change_sites` sorts by rank, then path, then role, then symbol ID.
-`suggested_verification` groups the distinct covering tests by the indexed
-project of the test. One test in a project keeps its exact
-`FullyQualifiedName=<Test>` entry, with the distinct test count in its
-description. Tests in one class keep one class-filter
-(`FullyQualifiedName~<Class>`) entry, with the class's distinct test count in
-its description. Tests in several classes of one project keep one project
-entry: its `test_id` is `project/<normalized path>`, its description names the
-project path and the distinct test count, and its command is
-`dotnet test "<project path>"` with no filter. When the project path is
-unknown or conflicting for an assembly, tests group by assembly and class
-instead, with the indexed solution as the command target when one is stored.
-Entries sort by the normalized project path of the test, class or project,
-then by that full ID. A full-suite entry, when present, comes first.
-`uncertainties` is a list of kind groups `{kind, count, items}` in the
-detector's collector order, with entries grouped by their relationship kind.
-Within one group, entries sort by their symbol ID list in order, then by
-description. The source and target order inside an entry does not change.
-Every group with at least one uncertainty keeps its header and full `count`;
-a budget cut removes items from the end of the groups, largest group first
-with ties in group order, and never removes a group header.
-
-#### Source appears once
-
-A capsule delivers each piece of source once.
-
-- `affected_public_surfaces` lists references, not source. Each entry has
-  `symbol_id`, `fully_qualified_name`, `kind`, `provenance`, the location
-  fields (`document_path`, `start_line`, `start_column`, `end_line`,
-  `end_column`) and `from_tier`. `from_tier` names the section that holds the
-  source: `anchor`, `contracts`, `direct_callers` or
-  `registered_implementations`. Every reference points into a section the
-  capsule retains. If a budget cut removes the section a reference named, the
-  reference is rebuilt from another retained section that holds the same
-  symbol, or dropped when none does. If `contracts`, `direct_callers` or
-  `registered_implementations` loses items to the budget, the
-  `affected_public_surfaces` record is `budget_exhausted` even when references
-  remain, and it is also `budget_exhausted` when the budget drops the section
-  itself. Bounding retained item source (`summarized`) does not change the
-  record, because every retained ID is still present. With no budget cut, an
-  empty section is `unresolved` when friend or binding facts are missing and
-  `empty` otherwise.
-- `surrounding_source` leaves out a sibling when the anchor source already
-  holds all of its source: every source span of the sibling lies inside a
-  span of the anchor in the same document version. Examples are the members
-  of a type anchor (in every declaration part) and the accessors of a
-  property or event anchor. A sibling outside the anchor stays, for example
-  a nested type that the containing type of a nested type anchor also contains.
-- If the budget then cuts the anchor source, the anchor no longer delivers
-  the siblings that were left out. The `surrounding_source` record (`empty` or
-  `unresolved`) then becomes `budget_exhausted`, and
-  `inclusion_reasons["omitted_tiers_budget_exhausted"]` states that an omitted
-  tier can be fetched for this anchor, following `page.next_cursor`. The CLI
-  summary adds the `--tier=` form.
-  `inclusion_reasons["omitted_tiers_unresolved"]` stays only while another
-  record is `unresolved`.
-- `--tier=surrounding_source` (CLI) and `tier=surrounding_source` (MCP) carry
-  no anchor source, so their pages list every sibling.
+Intent orders the fill of mapped sections. `inspect` uses `contracts`, `direct_callees`, `direct_callers`, `registered_implementations`, `relevant_tests`, `surrounding_source`; `modify` uses `contracts`, `direct_callers`, `registered_implementations`, `relevant_tests`, `direct_callees`, `surrounding_source`; `diagnose` uses `direct_callers`, `registered_implementations`, `contracts`, `direct_callees`, `relevant_tests`, `surrounding_source`. For a type anchor, `relevant_tests` and `surrounding_source` swap positions. An explicit `scope` path prefix filters mapped rows to symbols whose sites or declarations are under that path; `max_hops`, `include_generated`, `content_budget` and `max_bytes` apply before intent ordering. Round one gives each non-empty section in intent order its first row; round two fills rows in intent order to `content_budget` using the shared `QueryPaging` size fill and `PageByteCap`. Evidence spans for both rounds go through one request-scoped `DeclarationRequestCache`.
 
 #### Capsule byte budget
 
-`content_budget` (CLI `--content-budget=`) is a byte budget: the UTF-8 bytes of
-the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact
-options), framing included. The capsule reports the configured value in
-`budget`. Defaults are 24000 bytes for a member anchor and 40000 bytes for a
-type anchor; the value may not exceed 400000 or an explicit `max_bytes`, and a
-budget smaller than the mandatory capsule metadata is a size error naming the
-measured bytes and the budget. The estimator fields `estimated_tokens`,
-`estimated_artifact_tokens` and `token_estimate` are removed.
+`content_budget` (CLI `--content-budget=`) is a byte budget: the UTF-8 bytes of the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact options), framing included. The capsule reports the configured value in `budget`. Defaults are 24000 bytes for a member anchor and 40000 bytes for a type anchor; the value may not exceed 400000 or an explicit `max_bytes`, and a budget smaller than the mandatory capsule metadata is a size error naming the measured bytes and the budget.
 
-The byte unit replaces the former character-based token estimate. To migrate
-an old `content_budget` value, multiply it by three. The divisor 3 came from
-measurements on eNoteV2 capsules (whole file, characters per token): OpenAI
-`o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek
-V4.1-Flash 3.17–3.51. Claude was not measured; 3 sits below every measured
-value, so the old estimate erred large for sizing a context window.
+The byte unit replaces the former character-based token estimate. To migrate an old `content_budget` value, multiply it by three. The divisor 3 came from measurements on eNoteV2 capsules (whole file, characters per token): OpenAI `o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash 3.17–3.51. Claude was not measured; 3 sits below every measured value, so the old estimate erred large for sizing a context window.
 
-Population order decides what the budget sees. `suggested_verification` and
-`uncertainties` are both assembled before the final budget pass and both can be
-dropped to fit (`omitted_tiers`, category `suggested_verification` or
-`uncertainties`, reason `budget_exhausted`). In the final pass the verification
-list trims from its end, and uncertainty items drop from the largest group
-first (ties in group order; a leading `location_gap` item is never trimmed).
-When a cut removes the items or paths behind a warning or a suggestion, both
-lists are rebuilt from the warnings and suggestions eligible for the surviving
-scope, capped at the item counts shown before the cut and re-bounded inside
-the same shared reserve, so a warning whose count, project list or symbol
-group changed is shown in its updated form and items already removed for the
-budget are not restored. Enforcement stops at the first cut that fits, so a
-capsule that fits after an early bound keeps its later sections untouched. When
-only mandatory framing, the recovery reason, an unresolved explanation and
-required gap evidence remain, the capsule reports that floor and the surface
-returns a size error naming the measured bytes. The two lists share one hard
-ceiling inside the non-tier reserve: at most R additional serialized bytes in
-total, where R is `min(budget/4, 1500)` bytes. Each list starts with half the
-allowance (the odd byte goes to `uncertainties`); unused space then goes to
-`uncertainty` items first and to `suggested_verification` after it.
-`suggested_verification` keeps a whole ordered prefix only, at its entries'
-serialized costs including escaping; `uncertainties` keeps every group header
-and trims items largest group first; a cut list leaves exactly one
-`budget_exhausted` record. Every group keeps its full `count` even when its
-`items` list is cut or empty. The one exception is a gap capsule: its single
-`location_gap` warning item is retained even when the reserve is zero, because
-it explains the missing anchor.
-`suggested_verification` groups its entries by indexed project, as described
-under tier order above: a class filter runs every test in its class, a project
-command runs the whole project, and without a stored project path (a snapshot
-from before 4.0.0) the command names the indexed solution instead.
+The envelope is reserved first: the anchor, the capsule-only parts at their cut rules, and every section header with its counts and `continue_with`. When the mandatory metadata alone exceeds the budget, the surface returns the size error naming the measured bytes. To fit, the capsule bounds paths and causes, clears optional sections in this order: `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` detail then whole section, `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` from its end, `uncertainties` items from the largest group first (headers and counts stay), `relevant_tests` from its end, and the anchor source last. Every cut is recorded in `omitted_tiers`. A section cut ends with `continue_with` and records `budget_exhausted` (or `summarized` when only the row cap ended it). `suggested_verification` groups entries by test project as before.
 
 #### Reading `omitted_tiers`
 
-`omitted_tiers` carries **exactly one terminal record per category**, describing
-the emitted capsule rather than the history of how it settled. Reasons:
+`omitted_tiers` carries one terminal record per category, describing the emitted capsule. Reasons:
 
 | Reason | Meaning |
 |---|---|
-| `empty` | Proved absence. The relation was observable and there is none. Safe to act on. For `surrounding_source`, the absence is of siblings outside the anchor source (see "Source appears once"). |
-| `unresolved` | Lurp could not observe the relation. A gap capsule marks every tier this way. |
-| `depth_bounded` | Not examined. `second_degree_context` holds callers from depth two, so it needs `--max-hops` of two or more. At `--max-hops=1` the tier is not examined. It is not a proved absence and not a binding loss. |
-| `unmodeled_construct` | The tier is empty because an unmodeled registration form exists (see Declared boundaries). It is not proof that no relation exists. |
-| `summarized` | Present but bounded: only the first paths kept, causes cut to ten, item source truncated at the per-item cap, or anchor source truncated. |
-| `budget_exhausted` | Bounded by budget. **With items still present in the section**, the included items are a complete greedy prefix of the tier in its relevance order. The source of a kept item can also be truncated at the per-item cap; the record stays `budget_exhausted` because items are still missing. **With no items**, the tier was fully omitted. |
+| `empty` | Proved absence. For `surrounding_source`, the absence is of siblings outside the anchor source. |
+| `unresolved` | Lurp could not observe the relation. A gap capsule marks every section this way. |
+| `unmodeled_construct` | `registered_implementations` is empty because an unmodeled registration form exists. It is not proof that no relation exists. |
+| `summarized` | Present but bounded: bounded paths, causes cut to ten, an uncertainty list cut, or a truncated anchor source. |
+| `budget_exhausted` | Bounded by budget. With rows present, they are the prefix that fit; with none, the section was fully omitted. |
 
-For contracts, direct callees and surrounding source, Lurp checks for binding
-loss in the anchor documents. For callers, relevant tests, registered
-implementations and affected public surfaces, it checks the anchor project and
-all projects that reference it directly or transitively. If the binding reader
-is unavailable, Lurp cannot confirm absence in either scope. A binding loss
-with no document path covers its whole project. If Lurp cannot recover that
-project's documents, the loss also makes the anchor documents unobservable.
-Assembly names match without regard to case.
+For contracts, direct callees and surrounding source, Lurp checks binding loss in the anchor documents. For callers, relevant tests, registered implementations and affected public surfaces, it checks the anchor project and all projects that reference it directly or transitively. If the binding reader is unavailable, absence is `unresolved` in either scope.
 
-Both `budget_exhausted` shapes are recovered the same way: fetch that one tier
-on its own, unbudgeted (CLI `--tier=<category>`, MCP `tier=<category>`), and
-follow `page.next_cursor` for further pages. The capsule's
-`inclusion_reasons["omitted_tiers_budget_exhausted"]` states this in
-surface-neutral terms — an omitted tier, this anchor, `next_cursor` — with no
-CLI flags, and it is retained even when budget pressure clears every other
-inclusion reason. The omitted tier itself is the `omitted_tiers` record for
-the category. Sections that no tier fetch serves state a larger content
-budget as their recovery there too (CLI `--content-budget`, MCP
-`content_budget`). A section only shortened to fit — bounded paths, causes
-cut to ten, or a cut anchor — states the same larger-budget recovery in words
-that say it was shortened rather than dropped, and the recovery reason is
-charged against the byte budget, including when the anchor cut is the last cut.
+A cut mapped section is recovered with its `continue_with` `lurp_query` request, following `page.next_cursor`. `inclusion_reasons["omitted_tiers_budget_exhausted"]` states this in surface-neutral terms. Sections that no continuation serves name a larger content budget. A section only shortened to fit states that it was shortened rather than dropped.
 
-`depth_bounded` is recovered differently. Re-run with `--max-hops` of two or
-more. Fetching `second_degree_context` at the same hop limit returns the same
-empty page, and a larger `--content-budget` does not examine the tier either.
-
-A missing section is not the same as an empty one. When the enforcer drops
-`topology` or `completeness` they are omitted from the JSON entirely rather than
-serialized with zeroed counts, because zeroed counts read as a positive claim
-("no incoming references") that the capsule has not established. The
-corresponding `omitted_tiers` record is the authority.
+A missing section is not the same as an empty one. When the budget drops `topology` or `completeness`, they are omitted from the JSON entirely rather than serialized with zeroed counts. The corresponding `omitted_tiers` record is the authority.
 
 #### Regeneration is bounded by snapshot retention
 
@@ -1070,7 +881,7 @@ The `required` array in `inputSchema` lists the parameters each tool always need
 <!-- generated:mcp-tools:table -->
 | Tool | Access | Parameters | Description |
 |---|---|---|---|
-| `lurp_context` | read | `symbol` (string), `file` (string), `line` (int), `intent` (string), `content_budget` (int), `max_hops` (int), `scope` (string), `affected_project` (string[]), `include_generated` (bool), `completeness_detail` (bool), `tier` (string), `tier_limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Assemble a context capsule for a symbol or file location. Exactly one of symbol or file+line is required. Intent: inspect \| modify \| diagnose (default: inspect). Supports tier continuation via tier/cursor; a tier page ends at tier_limit items or at 40,000 bytes of text, whichever comes first, and tier_page.page.page_end says which bound ended it. Passing file without line, or line without file, is an error, also when symbol is given. Combining tier with intent, content_budget or a nonempty affected_project is an error, as is a nonempty cursor without tier. |
+| `lurp_context` | read | `symbol` (string), `file` (string), `line` (int), `intent` (string), `content_budget` (int), `max_hops` (int), `scope` (string), `affected_project` (string[]), `include_generated` (bool), `completeness_detail` (bool), `snapshot_id` (string), `max_bytes` (int) | Assemble a capsule for a symbol or file+line. Intent defaults to inspect; cut sections carry continue_with. |
 | `lurp_get_source` | read | `document` (string, required), `start_line` (int), `end_line` (int), `context_lines` (int), `snapshot_id` (string), `outline` (bool), `max_bytes` (int) | Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically and is at most 475. When no window is given the whole file is returned; a reply over max_bytes is cut at the last whole line within the budget with truncated=true and end_line naming the last line returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed. |
 | `lurp_outline` | read | `document` (string, required), `include_generated` (bool), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | List declarations in a document with 1-based line spans. Ordered by full_start. Linked-file copies of the same span collapse to one row per span, preferring the owning project. Supports pagination via limit/cursor and filtering generated declarations. page carries the pagination envelope, with page.total as the total match count. Compiler-generated members (record Equals, ToString and similar) are not listed. |
 | `lurp_navigate` | read | `file` (string, required), `line` (int, required), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Navigate to the declaration containing a file+line in the pinned snapshot. A null target is success when no declaration contains the line; an unknown document is an error. |

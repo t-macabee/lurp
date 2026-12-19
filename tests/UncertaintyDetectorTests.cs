@@ -277,13 +277,17 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
         var records = new[] { Loss("P", null, 2), Loss("R", null, 4), Loss("Q", null, 9) };
 
         var excluded = BindingCapsule(store, snapshotId, callerId, records);
-        Assert.DoesNotContain(excluded.DirectCallees, item => item.SymbolId == generatedCalleeId);
+        Assert.DoesNotContain(excluded.DirectCallees.Rows, row => row.symbol.symbol_id == generatedCalleeId);
         Assert.Equal(BindingDescription(excluded, 2, "P"), Assert.Single(BindingEntries(excluded)).Description);
 
         var included = BindingCapsule(store, snapshotId, callerId, records, includeGenerated: true);
-        Assert.Contains(included.DirectCallees, item => item.SymbolId == generatedCalleeId);
+        Assert.Contains(included.DirectCallees.Rows, row => row.symbol.symbol_id == generatedCalleeId);
         Assert.Equal(BindingDescription(included, 6, "P, R"), Assert.Single(BindingEntries(included)).Description);
     }
+
+    private static QueryRow TestRow(string id, string fqn, string kind, string relation) =>
+        new(QueryDirections.Incoming, QueryRoutes.Direct, relation, Provenance.CompilerProved,
+            new QueryRowSymbol(id, fqn, kind, null, null), id, id, 0, false, [], []);
 
     private static string UId(string docCommentId, string assembly = "Asm") =>
         SymbolId.Compose(docCommentId, assembly);
@@ -422,9 +426,9 @@ public sealed class UncertaintyDetectorTests : IntegrationTestBase
             var detector = new UncertaintyDetector(new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", false), declarations, "snap",
                 SymbolId.Parse(anchor), false, snapshot);
             var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "NsProd.Anchor.Run", "Method", ""));
-            capsule.Contracts.Add(new CapsuleItem(UId("T:NsProd.Anchor", "ProdAsm"), "Type", "NsProd.Anchor", Provenance.CompilerProved, nameof(EdgeKind.Declares)));
-            capsule.Contracts.Add(new CapsuleItem(UId("M:NsTests2.ACase.ATest", "TestsAAsm"), "Method", "NsTests2.ACase.ATest", Provenance.CompilerProved, nameof(EdgeKind.TestedBy)));
-            capsule.Contracts.Add(new CapsuleItem(UId("M:NsTests.ZTests.ZTest", "TestsZAsm"), "Method", "NsTests.ZTests.ZTest", Provenance.CompilerProved, nameof(EdgeKind.TestedBy)));
+            capsule.Contracts.Rows.Add(TestRow(UId("T:NsProd.Anchor", "ProdAsm"), "NsProd.Anchor", "Type", nameof(EdgeKind.Declares)));
+            capsule.Contracts.Rows.Add(TestRow(UId("M:NsTests2.ACase.ATest", "TestsAAsm"), "NsTests2.ACase.ATest", "Method", nameof(EdgeKind.TestedBy)));
+            capsule.Contracts.Rows.Add(TestRow(UId("M:NsTests.ZTests.ZTest", "TestsZAsm"), "NsTests.ZTests.ZTest", "Method", nameof(EdgeKind.TestedBy)));
 
             detector.PopulateSuggestedVerification(capsule);
 

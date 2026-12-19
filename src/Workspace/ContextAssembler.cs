@@ -1,4 +1,5 @@
 using Lurp.Handlers;
+using Lurp.Storage;
 
 namespace Lurp.Workspace;
 
@@ -22,36 +23,32 @@ internal sealed record ContextAssemblyOptions(
 
 internal sealed class ContextAssembler
 {
-    /// <summary>
-    ///     Single registry of every tier a capsule can carry : the canonical name,
-    ///     the factory that builds its builder, and the capsule collection the
-    ///     builder's items are added to. <c>ResolveTierBuilder</c>, <c>TierNames</c>,
-    ///     <c>AddTierToCapsule</c>, and the capsule inclusion-reason set all derive
-    ///     from this registry (inclusion-reason text lives on each
-    ///     <see cref="IContextTierBuilder" />). Adding a tier means: append an entry
-    ///     here, add its builder (with its <c>InclusionReason</c>), and extend the
-    ///     per-intent index orderings in <c>GetTierBuilders</c>.
-    /// </summary>
-    private static readonly (string Name, Func<ContextTierContext, IContextTierBuilder> Factory, Func<ContextCapsule, List<CapsuleItem>> Collection)[] TierBuilders =
+    internal static readonly string[] SectionNames =
     [
-        ("contracts", static context => new ContractsTierBuilder(context), static capsule => capsule.Contracts),
-        ("direct_callees", static context => new DirectCalleesTierBuilder(context), static capsule => capsule.DirectCallees),
-        ("direct_callers", static context => new DirectCallersTierBuilder(context), static capsule => capsule.DirectCallers),
-        ("registered_implementations", static context => new RegisteredImplementationsTierBuilder(context), static capsule => capsule.RegisteredImplementations),
-        ("relevant_tests", static context => new RelevantTestsTierBuilder(context), static capsule => capsule.RelevantTests),
-        ("second_degree_context", static context => new SecondDegreeContextTierBuilder(context), static capsule => capsule.SecondDegreeContext),
-        ("surrounding_source", static context => new SurroundingSiblingsTierBuilder(context), static capsule => capsule.SurroundingSource)
+        "contracts",
+        "direct_callees",
+        "direct_callers",
+        "registered_implementations",
+        "relevant_tests",
+        "surrounding_source"
     ];
 
-    private static readonly Dictionary<string, (Func<ContextTierContext, IContextTierBuilder> Factory, Func<ContextCapsule, List<CapsuleItem>> Collection)> TierBuilderLookup =
-        TierBuilders.ToDictionary(entry => entry.Name, entry => (entry.Factory, entry.Collection), StringComparer.Ordinal);
+    private static readonly Dictionary<string, string> InclusionReasons = new(StringComparer.Ordinal)
+    {
+        ["contracts"] = "Compiler-resolved contracts implemented or overridden by the anchor.",
+        ["direct_callees"] = "Direct compiler-resolved calls, constructions, or accesses that can execute accessor code.",
+        ["direct_callers"] = "Direct callers and framework entry points that can reach the anchor.",
+        ["registered_implementations"] = "Persisted dispatch, registration, or handler targets relevant at runtime.",
+        ["relevant_tests"] = "Persisted TestedBy evidence connected to the anchor or its upstream callers.",
+        ["surrounding_source"] = "Sibling declarations sharing the anchor's containing declaration."
+    };
 
-    /// <summary>
-    ///     Every tier name a capsule can carry. Ordering here is presentation only :
-    ///     the assembly priority is intent-dependent and lives in <c>GetTierBuilders</c>.
-    /// </summary>
-    internal static readonly string[] TierNames =
-        [.. TierBuilders.Select(static entry => entry.Name)];
+    private static readonly HashSet<string> PublicSurfaceFeederTiers = new(StringComparer.Ordinal)
+    {
+        "contracts", "direct_callers", "registered_implementations"
+    };
+
+    private const string SourceTruncationMarker = "\n// … source truncated by byte budget …";
 
     private readonly HashSet<string> _changeSiteKeys = new(StringComparer.Ordinal);
 
@@ -90,6 +87,29 @@ internal sealed class ContextAssembler
     public bool IncludeCompletenessDetail { get; init; }
     public CapsuleDeliveryFormat DeliveryFormat { get; init; }
 
+    private sealed class SectionRequestState
+    {
+        public required string Section { get; init; }
+        public required string AnchorId { get; init; }
+        public required string Direction { get; init; }
+        public required List<string> Relations { get; init; }
+        public required bool IncludeDirect { get; init; }
+        public required bool IncludePolymorphic { get; init; }
+        public required string Evidence { get; init; }
+        public required List<QueryRow> Rows { get; init; }
+        public required bool Exact { get; init; }
+        public required QueryEvidence EvidenceSource { get; init; }
+        public required string Fingerprint { get; init; }
+        public int ShownCount { get; set; }
+        public int MaxRows { get; init; } = QueryRequest.DefaultLimit;
+    }
+
+    private sealed class SectionState
+    {
+        public required string Name { get; init; }
+        public required List<SectionRequestState> Requests { get; init; }
+    }
+
     public ContextCapsule Assemble(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -112,61 +132,6 @@ internal sealed class ContextAssembler
         var observation = BindingObservation.Create(anchor, SymbolId, BindingIncompletenessStore == null,
             bindingIncompleteness, snapshotMetadata?.Projects, cancellationToken);
 
-        // Non-tier sections (paths, topology, constraints, completeness
-        // summary, inclusion reasons) are populated after the tier budgeter
-        // runs. Reserve a fraction of the budget so the tier-level
-        // greedy-prefix decisions do not exhaust the budget before those
-        // sections are added : the CapsuleBudgetEnforcer re-measures the
-        // whole artifact afterward, but the tier *selection* quality improves
-        // when the budgeter knows its effective headroom.
-        var nonTierReserve = CapsuleBudgetEnforcer.ReserveFor(Budget);
-        var tiers = GetTierBuilders(context);
-        ContextBudgeter.Apply(capsule, context, tiers, Budget - nonTierReserve, observation);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        PopulateContractSections(capsule, context, tiers, bindingIncompleteness, snapshotMetadata, observation, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var annotations = CapsuleAnnotationScope.Read(context);
-        annotations.AddConstraints(capsule);
-
-        var uncertaintyDetector = new UncertaintyDetector(context.TraversalGraph, DeclarationStore, SnapshotId, SymbolId, IncludeGenerated, snapshotMetadata, bindingIncompleteness, cancellationToken);
-        uncertaintyDetector.PopulateSuggestedVerification(capsule);
-        cancellationToken.ThrowIfCancellationRequested();
-        uncertaintyDetector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
-        cancellationToken.ThrowIfCancellationRequested();
-        CapsuleBudgetEnforcer.BoundReserveLists(capsule, nonTierReserve, cancellationToken);
-
-        var anchorCoversSiblings = tiers.OfType<SurroundingSiblingsTierBuilder>().Any(static tier => tier.AnchorCoveredCount > 0);
-        CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings, uncertaintyDetector, cancellationToken);
-
-        return capsule;
-    }
-
-    private void PopulateContractSections(ContextCapsule capsule, ContextTierContext context, IReadOnlyList<IContextTierBuilder> tiers, IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
-        BindingObservation observation, CancellationToken cancellationToken)
-    {
-        // Each tier owns its inclusion-reason text; emit them in the canonical
-        // registry order (TierNames) so the reason set is stable regardless of
-        // the intent-dependent assembly order.
-        var reasonByName = tiers.ToDictionary(static tier => tier.Name, static tier => tier.InclusionReason, StringComparer.Ordinal);
-        foreach (var name in TierNames)
-            if (reasonByName.TryGetValue(name, out var reason))
-                capsule.InclusionReasons[name] = reason;
-
-        // A budget_exhausted omission is only honest if it is also actionable, so the
-        // capsule states the continuation in-band: a consumer holding just this capsule
-        // can recover the omitted section without widening the budget and re-reading
-        // everything it already has.
-        //
-        // The instruction is composed by CapsuleBudgetEnforcer from the omissions the
-        // tier budgeter and this trim pass actually recorded, stamped before every
-        // measured estimate so its own cost is always counted. It names fetchable
-        // tiers, the anchor and next_cursor in surface-neutral terms; CLI flags stay
-        // in CLI output only. Sections that are budget-governed but not fetchable
-        // (likely_change_sites, affected_public_surfaces) state a larger content
-        // budget as the recovery.
-
         var reachability = new ImpactReachability(context.TraversalGraph, EdgeStore, SnapshotId);
         var incoming = reachability.Trace(SymbolId.Value, ImpactDirection.Upstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
         var outgoing = reachability.Trace(SymbolId.Value, ImpactDirection.Downstream, MaxHops, ImpactReachability.DefaultTraversalKinds, cancellationToken: cancellationToken);
@@ -174,6 +139,7 @@ internal sealed class ContextAssembler
         capsule.OutgoingPaths.AddRange(outgoing.WitnessLeafPaths());
         reachability.PopulateSites(
             capsule.IncomingPaths.Concat(capsule.OutgoingPaths).SelectMany(static path => path.Hops));
+
         // Read the anchor's causes once per capsule rather than per trace.
         var semanticCauses = SemanticDiffStore?.GetSemanticChangesForSymbol(SnapshotId, SymbolId.Value) ?? [];
         capsule.SemanticCauses.AddRange(semanticCauses.Select(SemanticCauseJson.From));
@@ -194,9 +160,444 @@ internal sealed class ContextAssembler
                 capsule.OutgoingPaths.Count,
                 totalHops));
 
+        var plans = BuildSectionPlans(context, snapshotMetadata, cancellationToken);
+        var annotations = CapsuleAnnotationScope.Read(context);
+        var detector = new UncertaintyDetector(context.TraversalGraph, DeclarationStore, SnapshotId, SymbolId, IncludeGenerated,
+            snapshotMetadata, bindingIncompleteness, cancellationToken);
+
+        var relevant = MaterializeItems(context, context.Upstream.BuildTests());
+        capsule.RelevantTests.AddRange(relevant);
+
+        ApplyPreviewSections(capsule, plans);
+        annotations.AddConstraints(capsule);
+        detector.PopulateSuggestedVerification(capsule);
+        detector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
+        PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+            observation, annotations, cancellationToken);
+
+        capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
+        capsule.TruncatedCategories.RemoveAll(static category => category == "affected_public_surfaces");
+        capsule.Truncated = capsule.TruncatedCategories.Count > 0;
+        foreach (var plan in plans)
+            plan.Requests.ForEach(static request => request.ShownCount = 0);
+        ApplySections(capsule, plans, context, cancellationToken, includeEmptyContinuations: false);
+        FitCapsuleOnly(capsule, cancellationToken);
+
+        var ordered = OrderedSections(Intent, SymbolId.IsType, plans);
+        FillSections(capsule, plans, ordered, context, cancellationToken);
+        ApplySections(capsule, plans, context, cancellationToken);
+        var anyCut = plans.Any(plan => plan.Requests.Any(request => request.ShownCount < request.Rows.Count));
+        if (anyCut)
+        {
+            RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+                observation, annotations, detector, cancellationToken);
+            if (plans.Any(plan => plan.Requests.Any(request => request.ShownCount < Math.Min(request.Rows.Count, request.MaxRows))))
+            {
+                FillSections(capsule, plans, ordered, context, cancellationToken);
+                ApplySections(capsule, plans, context, cancellationToken);
+                anyCut = plans.Any(plan => plan.Requests.Any(request => request.ShownCount < request.Rows.Count));
+                if (anyCut)
+                    RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+                        observation, annotations, detector, cancellationToken);
+            }
+        }
+        capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
+        capsule.TruncatedCategories.RemoveAll(static category => category == "affected_public_surfaces");
+        PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+            observation, annotations, cancellationToken);
+        RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+        while (ContextCapsuleJson.Measure(capsule) > Budget)
+        {
+            var removed = false;
+            foreach (var plan in ordered.AsEnumerable().Reverse())
+            {
+                for (var index = plan.Requests.Count - 1; index >= 0; index--)
+                {
+                    var request = plan.Requests[index];
+                    if (request.ShownCount <= 0)
+                        continue;
+                    request.ShownCount--;
+                    removed = true;
+                    break;
+                }
+                if (removed)
+                    break;
+            }
+            if (!removed)
+                break;
+            ApplySections(capsule, plans, context, cancellationToken);
+            RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+        }
+        FitCapsuleOnly(capsule, cancellationToken);
+        RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+
+        return capsule;
+    }
+
+    private List<SectionState> BuildSectionPlans(ContextTierContext context, SnapshotRow? snapshotMetadata,
+        CancellationToken cancellationToken)
+    {
+        var engine = new GraphQueryEngine(EdgeStore, DeclarationStore, SnapshotId, IncludeGenerated,
+            BindingIncompletenessStore, snapshotMetadata, context.TraversalGraph);
+        var plans = new List<SectionState>();
+        foreach (var name in SectionNames)
+        {
+            if (name == "relevant_tests")
+                continue;
+            var requests = new List<SectionRequestState>();
+            switch (name)
+            {
+                case "contracts":
+                    AddRequest(requests, name, SymbolId.Value, QueryDirections.Outgoing,
+                        [nameof(EdgeKind.Implements), nameof(EdgeKind.Inherits), nameof(EdgeKind.Overrides)],
+                        true, false, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
+                    AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
+                        [nameof(EdgeKind.MayDispatchTo)],
+                        true, true, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
+                    break;
+                case "direct_callers":
+                    AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
+                        [nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs), nameof(EdgeKind.MethodGroupRef),
+                            nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.Handles),
+                            nameof(EdgeKind.RoutesTo)],
+                        true, true, QueryEvidenceLevels.MemberBody, context, engine, NormalizeCallerRow, cancellationToken);
+                    break;
+                case "direct_callees":
+                    AddRequest(requests, name, SymbolId.Value, QueryDirections.Outgoing,
+                        [nameof(EdgeKind.Calls), nameof(EdgeKind.StaticallyCalls), nameof(EdgeKind.Constructs),
+                            nameof(EdgeKind.MethodGroupRef), nameof(EdgeKind.Reads), nameof(EdgeKind.Writes),
+                            nameof(EdgeKind.Throws), nameof(EdgeKind.Catches)],
+                        true, true, QueryEvidenceLevels.Signature, context, engine, MarkDirectCallee, cancellationToken);
+                    break;
+                case "registered_implementations":
+                    AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
+                        [nameof(EdgeKind.Registers), nameof(EdgeKind.Handles)],
+                        true, true, QueryEvidenceLevels.SiteLine, context, engine, null, cancellationToken);
+                    break;
+                case "surrounding_source":
+                    var containingType = ContainingType(context, cancellationToken);
+                    if (containingType != null)
+                        AddRequest(requests, name, containingType, QueryDirections.Outgoing,
+                            [nameof(EdgeKind.Declares)],
+                            true, false, QueryEvidenceLevels.Signature, context, engine,
+                            row => row.symbol.symbol_id == SymbolId.Value ? null : row, cancellationToken);
+                    break;
+            }
+            plans.Add(new SectionState { Name = name, Requests = requests });
+        }
+
+        return plans;
+    }
+
+    private static QueryRow? NormalizeCallerRow(QueryRow row)
+    {
+        if (row.symbol.symbol_id.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal) && row.symbol.kind == null)
+            return row with { symbol = row.symbol with { kind = "Route" } };
+        return row;
+    }
+
+    private static QueryRow? MarkDirectCallee(QueryRow row)
+    {
+        if (row.dispatch_route == QueryRoutes.Direct)
+            return row with { relationship = CapsuleRelationship.DirectCallee, direct = true };
+        return row with { relationship = CapsuleRelationship.IndirectDispatchCandidate, direct = false };
+    }
+
+    private void AddRequest(List<SectionRequestState> requests, string section, string anchorId, string direction,
+        IReadOnlyList<string> relations, bool includeDirect, bool includePolymorphic, string evidence,
+        ContextTierContext context, GraphQueryEngine engine, Func<QueryRow, QueryRow?>? transform,
+        CancellationToken cancellationToken)
+    {
+        var canonicalRelations = relations.Order(StringComparer.Ordinal).ToList();
+        var relationSet = new HashSet<string>(canonicalRelations, StringComparer.Ordinal);
+        var directions = direction == QueryDirections.Incoming
+            ? new[] { ImpactDirection.Upstream }
+            : new[] { ImpactDirection.Downstream };
+        var selection = engine.Select(anchorId, directions, relationSet, includeDirect, includePolymorphic,
+            new GraphQueryEngine.QueryNodeFilter(null, false, null), null, cancellationToken);
+        var rows = new List<QueryRow>();
+        var excludeTestTargets = section == "direct_callees" && context.ProjectFacts is { } facts &&
+            !facts.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity));
+        foreach (var row in selection.Rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!MatchesScope(row, context))
+                continue;
+            if (excludeTestTargets && SymbolId.TryParse(row.symbol.symbol_id, out var parsed) &&
+                context.ProjectFacts!.IsTestProject(MetadataReferenceIdentity.SimpleName(parsed.AssemblyIdentity)))
+                continue;
+            var transformed = transform == null ? row : transform(row);
+            if (transformed != null)
+                rows.Add(transformed);
+        }
+
+        var fingerprint = QueryRequest.ComputeFingerprint(anchorId, direction, canonicalRelations,
+            includeDirect, includePolymorphic, null, false, null, null, [], IncludeGenerated);
+        requests.Add(new SectionRequestState
+        {
+            Section = section,
+            AnchorId = anchorId,
+            Direction = direction,
+            Relations = canonicalRelations,
+            IncludeDirect = includeDirect,
+            IncludePolymorphic = includePolymorphic,
+            Evidence = evidence,
+            Rows = rows,
+            Exact = selection.Exact,
+            EvidenceSource = new QueryEvidence(context.Cache, evidence),
+            Fingerprint = fingerprint
+        });
+    }
+
+    private bool MatchesScope(QueryRow row, ContextTierContext context)
+    {
+        if (string.IsNullOrWhiteSpace(Scope))
+            return true;
+        var scope = Scope.Replace('\\', '/').TrimEnd('/');
+        foreach (var site in row.sites)
+            if (PathMatches(site.document, scope))
+                return true;
+        foreach (var location in context.Cache.GetLocations(row.symbol.symbol_id, context.CancellationToken))
+            if (PathMatches(location.DocumentPath, scope))
+                return true;
+        return false;
+    }
+
+    private static bool PathMatches(string path, string scope)
+    {
+        var normalized = path.Replace('\\', '/');
+        return normalized.Equals(scope, StringComparison.Ordinal) ||
+               normalized.StartsWith(scope + "/", StringComparison.Ordinal);
+    }
+
+    private string? ContainingType(ContextTierContext context, CancellationToken cancellationToken)
+    {
+        if (SymbolId.IsType)
+            return SymbolId.Value;
+        var incoming = context.TraversalGraph.ReadIncoming(SymbolId.Value, [nameof(EdgeKind.Declares)], cancellationToken);
+        return incoming
+            .Where(static edge => SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..])
+            .Select(static edge => edge.SourceSymbolId)
+            .Order(StringComparer.Ordinal)
+            .FirstOrDefault();
+    }
+
+    private static List<CapsuleItem> MaterializeItems(ContextTierContext context, IEnumerable<ContextTierCandidate> candidates)
+    {
+        var eligible = context.ListEligibleCandidates(candidates);
+        return context.MaterializeCandidates(eligible);
+    }
+
+    private void FillSections(ContextCapsule capsule, List<SectionState> plans, List<SectionState> ordered,
+        ContextTierContext context, CancellationToken cancellationToken)
+    {
+        var roundOneStopped = false;
+        foreach (var plan in ordered)
+        {
+            foreach (var request in plan.Requests)
+            {
+                if (request.Rows.Count == 0 || request.ShownCount >= Math.Min(request.Rows.Count, request.MaxRows))
+                    continue;
+                var trial = request.ShownCount + 1;
+                request.ShownCount = trial;
+                ApplySections(capsule, plans, context, cancellationToken);
+                if (ContextCapsuleJson.Measure(capsule) > Budget)
+                {
+                    request.ShownCount--;
+                    roundOneStopped = true;
+                    break;
+                }
+            }
+            if (roundOneStopped)
+                break;
+        }
+
+        foreach (var plan in ordered)
+        {
+            foreach (var request in plan.Requests)
+            {
+                var ceiling = Math.Min(request.Rows.Count, request.MaxRows);
+                if (request.ShownCount >= ceiling)
+                    continue;
+                var current = request.ShownCount;
+                var fitting = QueryPaging.LargestFittingCount(current, ceiling, count =>
+                {
+                    request.ShownCount = count;
+                    ApplySections(capsule, plans, context, cancellationToken);
+                    return ContextCapsuleJson.Measure(capsule);
+                }, Budget);
+                request.ShownCount = fitting ?? current;
+                if (fitting == null)
+                    ApplySections(capsule, plans, context, cancellationToken);
+            }
+        }
+    }
+
+    private void RecomputeCapsuleOnly(ContextCapsule capsule, ContextTierContext context, List<SectionState> plans,
+        IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
+        BindingObservation observation, CapsuleAnnotationScope annotations, UncertaintyDetector detector,
+        CancellationToken cancellationToken)
+    {
+        capsule.Constraints.Clear();
+        annotations.AddConstraints(capsule);
+        capsule.Uncertainties.Clear();
+        capsule.SuggestedVerification.Clear();
+        detector.PopulateSuggestedVerification(capsule);
+        detector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
+        capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
+        PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+            observation, annotations, cancellationToken);
+    }
+
+    private static void ApplyPreviewSections(ContextCapsule capsule, List<SectionState> plans)
+    {
+        foreach (var plan in plans)
+        {
+            var section = SectionFor(capsule, plan.Name);
+            var rows = plan.Requests.SelectMany(static request => request.Rows).ToList();
+            var exact = plan.Requests.All(static request => request.Exact);
+            var total = plan.Requests.Sum(static request => request.Rows.Count);
+            section.Total = exact ? total : null;
+            section.Exact = exact;
+            section.Returned = rows.Count;
+            section.Remaining = exact ? 0 : null;
+            section.Rows = rows;
+            section.Sources = [];
+            section.ContinueWith = [];
+        }
+    }
+
+    private void ApplySections(ContextCapsule capsule, List<SectionState> plans, ContextTierContext context,
+        CancellationToken cancellationToken, bool includeEmptyContinuations = true)
+    {
+        foreach (var plan in plans)
+        {
+            var section = SectionFor(capsule, plan.Name);
+            var rows = new List<QueryRow>();
+            var sources = new List<QuerySource>();
+            var continuations = new List<CapsuleContinuation>();
+            var totalExact = true;
+            var total = 0;
+            var shown = 0;
+            foreach (var request in plan.Requests)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var limit = Math.Min(request.ShownCount, Math.Min(request.Rows.Count, request.MaxRows));
+                total += request.Rows.Count;
+                totalExact &= request.Exact;
+                if (limit > 0)
+                {
+                    var toRender = request.Rows.Take(limit).ToList();
+                    var table = new QuerySourceTable();
+                    var prepared = request.EvidenceSource.Prepare(toRender, cancellationToken);
+                    var shownRows = prepared.AllowedRowCount < toRender.Count
+                        ? toRender.Take(prepared.AllowedRowCount).ToList()
+                        : toRender;
+                    var offset = sources.Count;
+                    foreach (var row in shownRows)
+                    {
+                        var rendered = prepared.Render(row, table, null, null, null);
+                        var entries = offset == 0
+                            ? rendered.Entries
+                            : rendered.Entries.Select(entry => entry with
+                            {
+                                source_ids = entry.source_ids?.Select(id => $"s{offset + ParseSourceIndex(id)}").ToList()
+                            }).ToList();
+                        rows.Add(row with
+                        {
+                            evidence = entries,
+                            shortened = rendered.Shortened ? true : row.shortened
+                        });
+                    }
+                    for (var index = 0; index < table.Sources.Count; index++)
+                        sources.Add(table.Sources[index] with { id = $"s{offset + index + 1}" });
+                    shown += shownRows.Count;
+                }
+
+                var shownForCursor = Math.Min(limit, request.Rows.Count);
+                if (shownForCursor < request.Rows.Count && (includeEmptyContinuations || limit > 0))
+                {
+                    var key = shownForCursor == 0 ? Array.Empty<string>() : QueryPaging.RowKey(request.Rows[shownForCursor - 1]);
+                    var cursor = new QueryCursor(SnapshotId, request.Fingerprint, key, null, null).Encode();
+                    var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["symbol"] = request.AnchorId,
+                        ["direction"] = request.Direction,
+                        ["relations"] = request.Relations,
+                        ["dispatch"] = DispatchList(request.IncludeDirect, request.IncludePolymorphic),
+                        ["evidence"] = request.Evidence,
+                        ["cursor"] = cursor
+                    };
+                    if (IncludeGenerated)
+                        arguments["include_generated"] = true;
+                    continuations.Add(new CapsuleContinuation("lurp_query", arguments));
+                }
+            }
+
+            section.Total = totalExact ? total : null;
+            section.Exact = totalExact;
+            section.Returned = rows.Count;
+            section.Remaining = totalExact ? Math.Max(0, total - rows.Count) : null;
+            section.Rows = rows;
+            section.Sources = sources;
+            section.ContinueWith = continuations;
+        }
+    }
+
+    private static int ParseSourceIndex(string id) =>
+        id.Length > 1 && id[0] == 's' && int.TryParse(id[1..], out var index) ? index : 0;
+
+    private static List<string> DispatchList(bool includeDirect, bool includePolymorphic)
+    {
+        var result = new List<string>();
+        if (includeDirect) result.Add("direct");
+        if (includePolymorphic) result.Add("polymorphic");
+        return result;
+    }
+
+    internal static int GetSectionRowCount(ContextCapsule capsule, string name) =>
+        SectionFor(capsule, name).Rows.Count;
+
+    private static CapsuleSection SectionFor(ContextCapsule capsule, string name) => name switch
+    {
+        "contracts" => capsule.Contracts,
+        "direct_callees" => capsule.DirectCallees,
+        "direct_callers" => capsule.DirectCallers,
+        "registered_implementations" => capsule.RegisteredImplementations,
+        "surrounding_source" => capsule.SurroundingSource,
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, null)
+    };
+
+    private static List<SectionState> OrderedSections(ContextIntent intent, bool isType, List<SectionState> plans)
+    {
+        var order = intent switch
+        {
+            ContextIntent.Modify => new[] { "contracts", "direct_callers", "registered_implementations", "relevant_tests", "direct_callees", "surrounding_source" },
+            ContextIntent.Diagnose => new[] { "direct_callers", "registered_implementations", "contracts", "direct_callees", "relevant_tests", "surrounding_source" },
+            _ => new[] { "contracts", "direct_callees", "direct_callers", "registered_implementations", "relevant_tests", "surrounding_source" }
+        };
+        if (isType)
+        {
+            var rt = Array.IndexOf(order, "relevant_tests");
+            var ss = Array.IndexOf(order, "surrounding_source");
+            (order[rt], order[ss]) = (order[ss], order[rt]);
+        }
+        var byName = plans.ToDictionary(static plan => plan.Name, StringComparer.Ordinal);
+        return [.. order.Where(byName.ContainsKey).Select(name => byName[name])];
+    }
+
+    private void PopulateDerivedSections(ContextCapsule capsule, ContextTierContext context, List<SectionState> plans,
+        IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
+        BindingObservation observation, CapsuleAnnotationScope annotations, CancellationToken cancellationToken)
+    {
+        foreach (var name in SectionNames)
+            capsule.InclusionReasons[name] = InclusionReasons[name];
+
+        capsule.LikelyChangeSites.Clear();
+        _changeSiteKeys.Clear();
         AddChangeSites(capsule, [capsule.Anchor.Locations], "anchor", 0, capsule.Anchor.SymbolId);
-        AddItemChangeSites(capsule, capsule.DirectCallers, "direct caller", 1);
-        AddItemChangeSites(capsule, capsule.RegisteredImplementations, "composition point", 2);
+        AddRowChangeSites(capsule, context, capsule.DirectCallers.Rows, "direct caller", 1);
+        AddRowChangeSites(capsule, context, capsule.RegisteredImplementations.Rows, "composition point", 2);
         capsule.LikelyChangeSites.Sort(static (left, right) =>
         {
             var comparison = left.Rank.CompareTo(right.Rank);
@@ -208,21 +609,19 @@ internal sealed class ContextAssembler
             return string.Compare(left.SymbolId, right.SymbolId, StringComparison.Ordinal);
         });
 
-        // A surface is a reference to the anchor or to an item of another tier. Its source is
-        // already in the capsule there, so the reference carries none.
-        IEnumerable<CapsuleSurfaceReference> candidates =
-        [
-            CapsuleSurfaceReference.FromAnchor(capsule.Anchor),
-            .. capsule.Contracts.Select(static item => CapsuleSurfaceReference.FromItem(item, "contracts")),
-            .. capsule.DirectCallers.Select(static item => CapsuleSurfaceReference.FromItem(item, "direct_callers")),
-            .. capsule.RegisteredImplementations.Select(static item => CapsuleSurfaceReference.FromItem(item, "registered_implementations"))
-        ];
+        capsule.AffectedPublicSurfaces.Clear();
         var projects = snapshotMetadata != null ? ProjectFacts.FromRows(snapshotMetadata.Projects) : null;
-        var candidateList = candidates.ToList();
-        context.PrefetchSymbols(candidateList.Select(static candidate => candidate.SymbolId));
+        var candidates = new List<CapsuleSurfaceReference> { CapsuleSurfaceReference.FromAnchor(capsule.Anchor) };
+        foreach (var row in capsule.Contracts.Rows)
+            AddSurfaceCandidate(candidates, context, row, "contracts");
+        foreach (var row in capsule.DirectCallers.Rows)
+            AddSurfaceCandidate(candidates, context, row, "direct_callers");
+        foreach (var row in capsule.RegisteredImplementations.Rows)
+            AddSurfaceCandidate(candidates, context, row, "registered_implementations");
+        context.PrefetchSymbols(candidates.Select(static candidate => candidate.SymbolId));
         var surfaceIds = new HashSet<string>(StringComparer.Ordinal);
         var missingFriendFacts = false;
-        foreach (var candidate in candidateList)
+        foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!surfaceIds.Add(candidate.SymbolId) || context.GetSymbolInfo(candidate.SymbolId) is not { } info)
@@ -238,21 +637,21 @@ internal sealed class ContextAssembler
                 missingFriendFacts = true;
         }
 
-        var feederCut = CapsuleBudgetEnforcer.PublicSurfaceFeederCut(capsule);
         if (capsule.AffectedPublicSurfaces.Count == 0)
         {
+            var feederCut = PublicSurfaceFeederTiers.Any(tier => IsSectionCut(capsule, tier));
             var reason = feederCut ? "budget_exhausted"
                 : observation.IsUnobservable(TierBindingScope.CallerProjects) || missingFriendFacts ? "unresolved" : "empty";
-            var entry = new TruncationEntry("affected_public_surfaces", reason);
             if (reason == "budget_exhausted")
-                CapsuleBudgetEnforcer.RecordTruncation(capsule, entry);
+                RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", reason));
             else
-                CapsuleBudgetEnforcer.RecordOmission(capsule, entry);
+                RecordOmission(capsule, new TruncationEntry("affected_public_surfaces", reason));
         }
-        else if (feederCut)
+        else
         {
-            CapsuleBudgetEnforcer.RecordTruncation(capsule,
-                new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
+            var feederCut = PublicSurfaceFeederTiers.Any(tier => IsSectionCut(capsule, tier));
+            if (feederCut)
+                RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
         }
 
         if (capsule.OmittedTiers.Any(entry => entry.Reason == "unresolved"))
@@ -276,11 +675,37 @@ internal sealed class ContextAssembler
         }
     }
 
-    private void AddItemChangeSites(ContextCapsule capsule, IEnumerable<CapsuleItem> items, string role, int rank)
+    private static bool IsSectionCut(ContextCapsule capsule, string name)
     {
-        foreach (var item in items)
-            if (item.DocumentPath != null)
-                AddChangeSite(capsule, item.DocumentPath, rank, role, item.SymbolId);
+        var section = SectionFor(capsule, name);
+        return section.ContinueWith.Count > 0;
+    }
+
+    private static void AddSurfaceCandidate(List<CapsuleSurfaceReference> candidates, ContextTierContext context,
+        QueryRow row, string tier)
+    {
+        var location = RowLocation(context, row);
+        candidates.Add(new CapsuleSurfaceReference(row.symbol.symbol_id, row.symbol.fqn ?? row.symbol.symbol_id,
+            row.symbol.kind ?? string.Empty, row.provenance, location?.DocumentPath, location?.StartLine,
+            location?.StartColumn, location?.EndLine, location?.EndColumn, tier));
+    }
+
+    private void AddRowChangeSites(ContextCapsule capsule, ContextTierContext context, IEnumerable<QueryRow> rows,
+        string role, int rank)
+    {
+        foreach (var row in rows)
+            if (RowLocation(context, row) is { } location)
+                AddChangeSite(capsule, location.DocumentPath, rank, role, row.symbol.symbol_id);
+    }
+
+    private static DeclarationLocation? RowLocation(ContextTierContext context, QueryRow row)
+    {
+        if (row.sites.Count > 0)
+        {
+            var site = row.sites[0];
+            return new DeclarationLocation(site.document, site.line, site.column, site.end_line, site.end_column, false);
+        }
+        return context.Cache.GetLocations(row.symbol.symbol_id, context.CancellationToken).FirstOrDefault();
     }
 
     private void AddChangeSites(ContextCapsule capsule, IEnumerable<List<DeclarationLocation>> locationGroups, string role, int rank, string symbolId)
@@ -296,149 +721,253 @@ internal sealed class ContextAssembler
         capsule.LikelyChangeSites.Add(new LikelyChangeSite(path, rank, role, symbolId));
     }
 
-    private List<IContextTierBuilder> GetTierBuilders(ContextTierContext context)
+    private static void RecordSectionOutcomes(ContextCapsule capsule, List<SectionState> plans, ContextTierContext context,
+        BindingObservation observation, CancellationToken cancellationToken)
     {
-        // Per-intent assembly priority is expressed as an ordering of indices
-        // into TierBuilders, so tier names themselves live in exactly one place
-        // (the TierBuilders registry). The base order (Inspect / default) is the
-        // registry order; other intents only permute those references.
-        // TierBuilders index reference:
-        //   0 contracts            3 registered_implementations   6 surrounding_source
-        //   1 direct_callees       4 relevant_tests
-        //   2 direct_callers       5 second_degree_context
-        var order = Intent switch
+        foreach (var plan in plans)
         {
-            ContextIntent.Modify => new[] { 0, 2, 3, 4, 1, 5, 6 },
-            ContextIntent.Diagnose => new[] { 2, 3, 0, 1, 4, 5, 6 },
-            _ => new[] { 0, 1, 2, 3, 4, 5, 6 }
-        };
-
-        var tiers = order.Select(index => TierBuilders[index].Name).ToArray();
-
-        if (!SymbolId.IsType)
-            return ResolveInOrder(context, tiers);
-
-        // Types favour their surrounding declarations over tests: swap the
-        // two tiers' positions wherever the intent placed them.
-        var rt = Array.IndexOf(tiers, "relevant_tests");
-        var ss = Array.IndexOf(tiers, "surrounding_source");
-        if (rt >= 0 && ss >= 0)
-        {
-            tiers[rt] = "surrounding_source";
-            tiers[ss] = "relevant_tests";
+            cancellationToken.ThrowIfCancellationRequested();
+            var section = SectionFor(capsule, plan.Name);
+            var totalRows = plan.Requests.Sum(static request => request.Rows.Count);
+            if (totalRows == 0)
+            {
+                var scope = plan.Name is "contracts" or "direct_callees" or "surrounding_source"
+                    ? TierBindingScope.AnchorDocuments
+                    : TierBindingScope.CallerProjects;
+                var reason = plan.Name == "registered_implementations" && context.HasUnmodeledRegistrations()
+                    ? "unmodeled_construct"
+                    : observation.IsUnobservable(scope) ? "unresolved" : "empty";
+                RecordOmission(capsule, new TruncationEntry(plan.Name, reason));
+                continue;
+            }
+            var cut = section.ContinueWith.Count > 0;
+            if (cut)
+            {
+                var capped = plan.Requests.All(request =>
+                    request.Rows.Count > request.MaxRows && request.ShownCount >= request.MaxRows);
+                var reason = capped ? "summarized" : "budget_exhausted";
+                RecordTruncation(capsule, new TruncationEntry(plan.Name, reason));
+            }
         }
 
-        return ResolveInOrder(context, tiers);
-    }
-
-    private static List<IContextTierBuilder> ResolveInOrder(ContextTierContext context, params string[] tierNames)
-    {
-        return [.. tierNames.Select(name => ResolveTierBuilder(context, name)!)];
-    }
-
-    internal static IContextTierBuilder? ResolveTierBuilder(ContextTierContext context, string tierName)
-    {
-        return TierBuilderLookup.TryGetValue(tierName, out var entry) ? entry.Factory(context) : null;
-    }
-
-    /// <summary>
-    ///     Builds one tier on its own, outside the capsule budget, and returns a page of it.
-    ///     This exists because a capsule that reports a tier as <c>budget_exhausted</c>
-    ///     previously left the consumer no way to act on that admission except to widen the
-    ///     whole budget and re-read the entire capsule to recover one section. The tier is
-    ///     rebuilt from the same immutable snapshot by the same builder, so a page fetched
-    ///     this way is the same evidence the capsule would have carried : it is bounded by
-    ///     <paramref name="limit" /> rather than by the capsule's byte budget, because the
-    ///     caller asked for exactly this one section.
-    /// </summary>
-    internal static CapsuleTierPage BuildTierPage(
-        IEdgeStore edgeStore,
-        IDeclarationStore declarationStore,
-        SqliteIndexStore snapshotStore,
-        string snapshotId,
-        SymbolId symbolId,
-        string tierName,
-        int maxHops,
-        bool includeGenerated,
-        int offset,
-        int limit,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var snapshotMetadata = snapshotStore.LoadSnapshotMetadata(snapshotId);
-        var context = new ContextTierContext(edgeStore, declarationStore, snapshotId, symbolId, maxHops, includeGenerated,
-            snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken);
-        context.PrefetchSymbols([symbolId.Value]);
-        var info = context.GetSymbolInfo(symbolId.Value)
-                   ?? throw new InvalidOperationException($"Symbol '{symbolId.Value}' not found in snapshot '{snapshotId}'.");
-        var builder = ResolveTierBuilder(context, tierName)
-                      ?? throw new ArgumentException($"Unknown tier '{tierName}'. Valid tiers: {string.Join(", ", TierNames)}.");
-
-        var eligible = context.ListEligibleCandidates(builder);
-        var page = context.MaterializeCandidates(eligible.Skip(offset).Take(limit).ToList());
-
-        return new CapsuleTierPage(
-            tierName,
-            symbolId.Value,
-            info.FullyQualifiedName ?? symbolId.Value,
-            info.Kind.ToString(),
-            eligible.Count,
-            offset,
-            page,
-            offset + page.Count < eligible.Count,
-            offset + page.Count < eligible.Count ? PageEnds.Limit : null);
-    }
-
-    /// <summary>Ends the source of a tier item that alone does not fit in a page.</summary>
-    internal const string PageSourceTruncationMarker =
-        "\n// … source truncated to fit the page; read the whole declaration with get-source (CLI) or lurp_get_source (MCP) …";
-
-    /// <summary>
-    ///     Cuts a tier page to the items that fit in <see cref="PageByteCap.MaxBytes" />, as
-    ///     <paramref name="measureBytes" /> measures the caller's surface, and sets
-    ///     <see cref="CapsuleTierPage.PageEnd" /> to <c>size</c> when the cap ended the page.
-    ///     When the first item alone does not fit, the page carries that one item with its
-    ///     source cut and <see cref="PageSourceTruncationMarker" /> appended, so the cursor
-    ///     still moves on.
-    /// </summary>
-    internal static CapsuleTierPage FitTierPage(CapsuleTierPage page, Func<CapsuleTierPage, int> measureBytes, int budget = PageByteCap.MaxBytes)
-    {
-        bool Fits(CapsuleTierPage candidate) => measureBytes(candidate) <= budget;
-
-        CapsuleTierPage Cut(int count) => count == page.Items.Count
-            ? page
-            : page with { Items = page.Items.Take(count).ToList(), HasMore = true, PageEnd = PageEnds.Size };
-
-        if (page.Items.Count == 0)
-            return page;
-
-        var count = PageByteCap.LargestFitting(1, page.Items.Count, n => Fits(Cut(n)));
-        if (count is { } fitting)
-            return Cut(fitting);
-
-        var single = Cut(1);
-        var first = page.Items[0];
-        if (string.IsNullOrEmpty(first.Source))
-            return single;
-
-        var source = first.Source;
-        CapsuleTierPage Bounded(int length) => single with
+        if (capsule.RelevantTests.Count == 0)
         {
-            Items = [first.WithSource(PageByteCap.Prefix(source, length) + PageSourceTruncationMarker)]
-        };
+            var reason = observation.IsUnobservable(TierBindingScope.CallerProjects) ? "unresolved" : "empty";
+            RecordOmission(capsule, new TruncationEntry("relevant_tests", reason));
+        }
 
-        return Bounded(PageByteCap.LargestFitting(0, source.Length - 1, length => Fits(Bounded(length))) ?? 0);
+        var anyCut = plans.Any(plan => SectionFor(capsule, plan.Name).ContinueWith.Count > 0);
+        if (anyCut)
+            capsule.InclusionReasons["omitted_tiers_budget_exhausted"] =
+                "Continue a cut section with its continue_with lurp_query request and follow page.next_cursor; request a larger content budget to show more in the capsule.";
+        else
+            capsule.InclusionReasons.Remove("omitted_tiers_budget_exhausted");
+
+        if (capsule.OmittedTiers.Any(static entry => entry.Reason == "unresolved"))
+            capsule.InclusionReasons["omitted_tiers_unresolved"] =
+                observation.Explain(capsule.OmittedTiers.Any(
+                    static entry => entry is { Category: "affected_public_surfaces", Reason: "unresolved" }));
+        else
+            capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
 
-    internal static IEnumerable<CapsuleItem> EnumerateTierItems(ContextCapsule capsule) =>
-        TierBuilders.SelectMany(entry => entry.Collection(capsule));
-
-    internal static List<CapsuleItem>? GetTierItems(ContextCapsule capsule, string tierName) =>
-        TierBuilderLookup.TryGetValue(tierName, out var entry) ? entry.Collection(capsule) : null;
-
-    internal static void AddTierToCapsule(ContextCapsule capsule, string tierName, List<CapsuleItem> items)
+    private void FitCapsuleOnly(ContextCapsule capsule, CancellationToken cancellationToken)
     {
-        GetTierItems(capsule, tierName)?.AddRange(items);
+        bool Over() => ContextCapsuleJson.Measure(capsule) > Budget;
+        if (!Over())
+            return;
+
+        while (capsule.RelevantTests.Count > 0 && Over())
+        {
+            capsule.RelevantTests.RemoveAt(capsule.RelevantTests.Count - 1);
+            RecordTruncation(capsule, new TruncationEntry("relevant_tests", "budget_exhausted"));
+        }
+        if (!Over()) return;
+
+        while (capsule.SuggestedVerification.Count > 0 && Over())
+        {
+            capsule.SuggestedVerification.RemoveAt(capsule.SuggestedVerification.Count - 1);
+            RecordTruncation(capsule, new TruncationEntry("suggested_verification", "budget_exhausted"));
+        }
+        if (!Over()) return;
+
+        while (Over())
+        {
+            var index = -1;
+            var largest = 0;
+            for (var candidate = 0; candidate < capsule.Uncertainties.Count; candidate++)
+            {
+                var group = capsule.Uncertainties[candidate];
+                if (string.Equals(group.Kind, "location_gap", StringComparison.Ordinal))
+                    continue;
+                if (group.Items.Count <= largest)
+                    continue;
+                largest = group.Items.Count;
+                index = candidate;
+            }
+            if (index < 0)
+                break;
+            capsule.Uncertainties[index].Items.RemoveAt(capsule.Uncertainties[index].Items.Count - 1);
+            RecordTruncation(capsule, new TruncationEntry("uncertainties", "budget_exhausted"));
+        }
+        if (!Over()) return;
+
+        var removedIncoming = false;
+        for (var index = capsule.IncomingPaths.Count - 1; index >= 3; index--)
+        {
+            capsule.IncomingPaths.RemoveAt(index);
+            removedIncoming = true;
+        }
+        if (removedIncoming)
+        {
+            RecordTruncation(capsule, new TruncationEntry("incoming_paths", "summarized"));
+            if (!Over()) return;
+        }
+
+        var removedOutgoing = false;
+        for (var index = capsule.OutgoingPaths.Count - 1; index >= 3; index--)
+        {
+            capsule.OutgoingPaths.RemoveAt(index);
+            removedOutgoing = true;
+        }
+        if (removedOutgoing)
+        {
+            RecordTruncation(capsule, new TruncationEntry("outgoing_paths", "summarized"));
+            if (!Over()) return;
+        }
+
+        if (capsule.SemanticCauses.Count > 10)
+        {
+            capsule.SemanticCauses.RemoveRange(10, capsule.SemanticCauses.Count - 10);
+            RecordTruncation(capsule, new TruncationEntry("semantic_causes", "summarized"));
+            if (!Over()) return;
+        }
+
+        if (capsule.InclusionReasons.Keys.Any(static key => !key.StartsWith("omitted_tiers_", StringComparison.Ordinal)))
+        {
+            foreach (var key in capsule.InclusionReasons.Keys.Where(static key => !key.StartsWith("omitted_tiers_", StringComparison.Ordinal)).ToList())
+                capsule.InclusionReasons.Remove(key);
+            RecordTruncation(capsule, new TruncationEntry("inclusion_reasons", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.AffectedPublicSurfaces.Count > 0)
+        {
+            capsule.AffectedPublicSurfaces.Clear();
+            RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.LikelyChangeSites.Count > 0)
+        {
+            capsule.LikelyChangeSites.Clear();
+            RecordTruncation(capsule, new TruncationEntry("likely_change_sites", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.Completeness is { BindingIncompleteness.Count: > 0 })
+        {
+            capsule.Completeness.BindingIncompleteness.Clear();
+            RecordTruncation(capsule, new TruncationEntry("completeness", "summarized"));
+            if (!Over()) return;
+        }
+
+        if (capsule.Completeness != null)
+        {
+            capsule.Completeness = null;
+            RecordTruncation(capsule, new TruncationEntry("completeness", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.Constraints.Count > 0)
+        {
+            capsule.Constraints.Clear();
+            RecordTruncation(capsule, new TruncationEntry("constraints", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.Topology != null)
+        {
+            capsule.Topology = null;
+            RecordTruncation(capsule, new TruncationEntry("topology", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.SemanticCauses.Count > 0)
+        {
+            capsule.SemanticCauses.Clear();
+            RecordTruncation(capsule, new TruncationEntry("semantic_causes", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.OutgoingPaths.Count > 0)
+        {
+            capsule.OutgoingPaths.Clear();
+            RecordTruncation(capsule, new TruncationEntry("outgoing_paths", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.IncomingPaths.Count > 0)
+        {
+            capsule.IncomingPaths.Clear();
+            RecordTruncation(capsule, new TruncationEntry("incoming_paths", "budget_exhausted"));
+            if (!Over()) return;
+        }
+
+        if (capsule.Anchor.Source.Length > 0)
+        {
+            var source = capsule.Anchor.Source;
+            RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
+            var fitting = QueryPaging.LargestFittingCount(0, source.Length - 1, count =>
+            {
+                capsule.Anchor.Source = PageByteCap.Prefix(source, count) + SourceTruncationMarker;
+                return ContextCapsuleJson.Measure(capsule);
+            }, Budget);
+            if (fitting is { } markerCount)
+            {
+                capsule.Anchor.Source = PageByteCap.Prefix(source, markerCount) + SourceTruncationMarker;
+                return;
+            }
+            var plain = QueryPaging.LargestFittingCount(0, source.Length - 1, count =>
+            {
+                capsule.Anchor.Source = PageByteCap.Prefix(source, count);
+                return ContextCapsuleJson.Measure(capsule);
+            }, Budget);
+            capsule.Anchor.Source = plain is { } plainCount ? PageByteCap.Prefix(source, plainCount) : string.Empty;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Over())
+            RecordTruncation(capsule, new TruncationEntry("anchor", "budget_exhausted"));
+    }
+
+    internal static void RecordOmission(ContextCapsule capsule, TruncationEntry entry) => RecordTerminal(capsule, entry);
+
+    internal static void RecordTruncation(ContextCapsule capsule, TruncationEntry entry)
+    {
+        capsule.Truncated = true;
+        if (!capsule.TruncatedCategories.Contains(entry.Category))
+            capsule.TruncatedCategories.Add(entry.Category);
+        RecordTerminal(capsule, entry);
+    }
+
+    private static void RecordTerminal(ContextCapsule capsule, TruncationEntry entry)
+    {
+        var existing = capsule.OmittedTiers.FindIndex(record => string.Equals(record.Category, entry.Category, StringComparison.Ordinal));
+        if (existing < 0)
+            capsule.OmittedTiers.Add(entry);
+        else if (!(entry.Reason == "summarized" && capsule.OmittedTiers[existing].Reason == "budget_exhausted"))
+            capsule.OmittedTiers[existing] = entry;
+    }
+
+    internal static IEnumerable<(string SymbolId, string EdgeKind, string? DocumentPath)> EnumerateEmittedItems(ContextCapsule capsule)
+    {
+        foreach (var row in capsule.Contracts.Rows) yield return (row.symbol.symbol_id, row.relation, row.sites.Count > 0 ? row.sites[0].document : null);
+        foreach (var row in capsule.DirectCallees.Rows) yield return (row.symbol.symbol_id, row.relation, row.sites.Count > 0 ? row.sites[0].document : null);
+        foreach (var row in capsule.DirectCallers.Rows) yield return (row.symbol.symbol_id, row.relation, row.sites.Count > 0 ? row.sites[0].document : null);
+        foreach (var row in capsule.RegisteredImplementations.Rows) yield return (row.symbol.symbol_id, row.relation, row.sites.Count > 0 ? row.sites[0].document : null);
+        foreach (var row in capsule.SurroundingSource.Rows) yield return (row.symbol.symbol_id, row.relation, row.sites.Count > 0 ? row.sites[0].document : null);
+        foreach (var item in capsule.RelevantTests) yield return (item.SymbolId, item.EdgeKind, item.DocumentPath);
     }
 
     private CapsuleAnchor BuildAnchor(ContextTierContext context, string extractorIdentity)
@@ -503,7 +1032,7 @@ internal sealed class ContextAssembler
                     Budget = gapBudget
                 };
 
-                foreach (var tierName in TierNames)
+                foreach (var tierName in SectionNames)
                     gapCapsule.OmittedTiers.Add(new TruncationEntry(tierName, "unresolved"));
 
                 gapCapsule.InclusionReasons["omitted_tiers_unresolved"] =
@@ -518,9 +1047,7 @@ internal sealed class ContextAssembler
                         [gapAnchor.SymbolId],
                         "location_gap",
                         $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index.")]));
-                CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, CapsuleBudgetEnforcer.ReserveFor(gapBudget), cancellationToken);
-
-                CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames, cancellationToken: cancellationToken);
+                FitGap(gapCapsule, gapBudget, cancellationToken);
 
                 return gapCapsule;
             }
@@ -547,6 +1074,30 @@ internal sealed class ContextAssembler
             DeliveryFormat = options.DeliveryFormat
         };
         return assembler.Assemble(cancellationToken);
+    }
+
+    private static void FitGap(ContextCapsule gapCapsule, int gapBudget, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        while (ContextCapsuleJson.Measure(gapCapsule) > gapBudget)
+        {
+            var index = -1;
+            var largest = 0;
+            for (var candidate = 0; candidate < gapCapsule.Uncertainties.Count; candidate++)
+            {
+                var group = gapCapsule.Uncertainties[candidate];
+                if (string.Equals(group.Kind, "location_gap", StringComparison.Ordinal))
+                    continue;
+                if (group.Items.Count <= largest)
+                    continue;
+                largest = group.Items.Count;
+                index = candidate;
+            }
+            if (index < 0)
+                break;
+            gapCapsule.Uncertainties[index].Items.RemoveAt(gapCapsule.Uncertainties[index].Items.Count - 1);
+            RecordTruncation(gapCapsule, new TruncationEntry("uncertainties", "budget_exhausted"));
+        }
     }
 
     private static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>

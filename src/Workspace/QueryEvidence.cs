@@ -16,7 +16,8 @@ internal sealed class QueryEvidence
 {
     internal const long MaxSourceBytes = 4_000_000;
 
-    private readonly IDeclarationStore _store;
+    private readonly IDeclarationStore? _store;
+    private readonly DeclarationRequestCache? _cache;
     private readonly string _snapshotId;
     private readonly bool _includeGenerated;
     private readonly string _level;
@@ -26,6 +27,14 @@ internal sealed class QueryEvidence
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _snapshotId = snapshotId ?? throw new ArgumentNullException(nameof(snapshotId));
         _includeGenerated = includeGenerated;
+        _level = level;
+    }
+
+    internal QueryEvidence(DeclarationRequestCache cache, string level)
+    {
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _snapshotId = string.Empty;
+        _includeGenerated = cache.IncludeGenerated;
         _level = level;
     }
 
@@ -44,11 +53,20 @@ internal sealed class QueryEvidence
             var symbolIds = rows.Select(static row => row.symbol.symbol_id).Distinct(StringComparer.Ordinal).ToList();
             if (symbolIds.Count > 0)
             {
-                signatureParts = _store.GetDeclarationParts(_snapshotId, symbolIds, _includeGenerated,
-                    ViewKind.Signature, includeContent: false, token);
-                if (_level == QueryEvidenceLevels.MemberBody)
-                    bodyParts = _store.GetDeclarationParts(_snapshotId, symbolIds, _includeGenerated,
-                        ViewKind.Body, includeContent: false, token);
+                if (_cache != null)
+                {
+                    signatureParts = _cache.GetViewedParts(symbolIds, ViewKind.Signature, false, token);
+                    if (_level == QueryEvidenceLevels.MemberBody)
+                        bodyParts = _cache.GetViewedParts(symbolIds, ViewKind.Body, false, token);
+                }
+                else
+                {
+                    signatureParts = _store!.GetDeclarationParts(_snapshotId, symbolIds, _includeGenerated,
+                        ViewKind.Signature, includeContent: false, token);
+                    if (_level == QueryEvidenceLevels.MemberBody)
+                        bodyParts = _store.GetDeclarationParts(_snapshotId, symbolIds, _includeGenerated,
+                            ViewKind.Body, includeContent: false, token);
+                }
             }
 
             foreach (var row in rows)
@@ -74,7 +92,9 @@ internal sealed class QueryEvidence
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
             if (paths.Count > 0)
-                pathInfos = _store.LookupSnapshotDocuments(_snapshotId, paths);
+                pathInfos = _cache != null
+                    ? _cache.LookupSnapshotDocuments(paths)
+                    : _store!.LookupSnapshotDocuments(_snapshotId, paths);
 
             foreach (var row in rows)
             {
@@ -128,7 +148,9 @@ internal sealed class QueryEvidence
 
         var documents = seenDocs.Count == 0
             ? new Dictionary<string, DeclarationDocument>(StringComparer.Ordinal)
-            : _store.GetDeclarationDocuments(_snapshotId, seenDocs, token);
+            : _cache != null
+                ? _cache.GetDocuments(seenDocs, token)
+                : _store!.GetDeclarationDocuments(_snapshotId, seenDocs, token);
 
         return new QueryEvidencePrepared(_level, signatureParts, bodyParts, pathInfos, documents,
             allowed, sourceCapStop);

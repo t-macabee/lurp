@@ -56,8 +56,6 @@ internal sealed record RequestError(
             RequestErrorKind.NotPositiveInteger => $"{name} must be a positive integer.",
             RequestErrorKind.NotOneOf when Parameter == FlagCatalog.Direction =>
                 $"Invalid direction '{Value}'. Use 'upstream' or 'downstream'.",
-            RequestErrorKind.NotOneOf when Parameter == FlagCatalog.Tier =>
-                $"unknown {name} '{Value}'. Valid tiers: {string.Join(", ", Allowed!)}.",
             RequestErrorKind.NotOneOf =>
                 $"{name} must be one of: {string.Join(", ", Allowed!)}.",
             RequestErrorKind.EmptyItem =>

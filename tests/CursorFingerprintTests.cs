@@ -76,7 +76,5 @@ public sealed class CursorFingerprintTests
             ImpactRequest.ComputeFingerprint("M:App.Target.Hit", ImpactDirection.Upstream, 3, null, null, true));
         Assert.Equal("impact-v2\u0001M:App.Target.Hit\u0001Upstream\u00013\u0001\u0001\u0001symbols\u0001False",
             ImpactRequest.ComputeFingerprint("M:App.Target.Hit", ImpactDirection.Upstream, 3, null, null, false));
-        Assert.Equal("capsule-tier-v2\u0001M:App.Target.Hit\u0001direct_callers\u00013\u0001False",
-            ContextRequest.ComputeFingerprint("M:App.Target.Hit", "direct_callers", 3, false));
     }
 }

@@ -93,7 +93,7 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
 
         var accessorEdges = Read("src", "Storage", "AccessorEdges.cs");
         var graph = Read("src", "Workspace", "TraversalGraph.cs");
-        var callees = Read("src", "Workspace", "DirectCalleesTierBuilder.cs");
+        var callees = Read("src", "Workspace", "DispatchEligibility.cs");
         var store = Read("src", "Storage", "DeadCandidateStore.cs");
 
         Assert.Contains("AccessorEdges.Inherits(", graph, StringComparison.Ordinal);

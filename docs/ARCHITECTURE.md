@@ -335,140 +335,19 @@ symbol-ID order, so the witness paths and the output are the same on every run.
 
 ## 6. Context Capsules
 
-A context capsule is a bounded, evidence-backed package of relevant code
-assembled for an agent task. Built by `ContextAssembler` with tier builders
-and enforced by `CapsuleBudgetEnforcer`. With generated evidence excluded
-(the capsule default), generated-only symbols and generated sites are
-filtered before traversal, in both path directions and in the caller and
-test tiers: a generated caller cannot bridge to a handwritten one, and
-generated seeds, accessor bridges, dispatch markers and witness types do
-not count. A symbol with both generated and handwritten declarations stays,
-as do unknown external and route nodes. Structural ownership, the other
-tiers' own policies and the scoped uncertainty evidence keep their own
-visibility rules, and candidate materialization stays as the final guard for
-those tiers; `direct_callees` uses the same visible edges as the walk.
+A context capsule is a bounded, evidence-backed package assembled for an agent task. `ContextAssembler` builds it from persisted facts through one request-scoped `TraversalGraph` shared by `ImpactReachability`, `UncertaintyDetector` and `GraphQueryEngine`. The mapped sections (`contracts`, `direct_callees`, `direct_callers`, `registered_implementations`, `surrounding_source`) come from `GraphQueryEngine.Select` requests and reuse `QueryPaging`'s size fill and `QueryEvidence` with one request-scoped `DeclarationRequestCache`. Each mapped section carries `total`, `exact`, `returned`, `remaining`, `rows`, `sources` and `continue_with`; a cut section's `continue_with` carries ready `lurp_query` requests with real cursors. The capsule-only parts are `anchor`, `topology`, `incoming_paths`, `outgoing_paths`, `semantic_causes`, `constraints`, `likely_change_sites`, `affected_public_surfaces`, `completeness`, `uncertainties`, `suggested_verification` and `relevant_tests`. The former second-degree section is removed because the incoming paths carry those symbols.
 
-| Intent | Tier priority order (highest to lowest) |
-|---|---|
-| `inspect` (default) | `contracts`, `direct_callees`, `direct_callers`, `registered_implementations`, `relevant_tests`, `second_degree_context`, `surrounding_source` |
-| `modify` | `contracts`, `direct_callers`, `registered_implementations`, `relevant_tests`, `direct_callees`, `second_degree_context`, `surrounding_source` |
-| `diagnose` | `direct_callers`, `registered_implementations`, `contracts`, `direct_callees`, `relevant_tests`, `second_degree_context`, `surrounding_source` |
+With generated evidence excluded (the capsule default), generated-only symbols and generated sites are filtered before traversal in both directions and in the mapped sections. A generated caller cannot bridge to a handwritten one, and generated seeds, accessor bridges, dispatch markers and witness types do not count. A symbol with both generated and handwritten declarations stays, as do unknown external and route nodes.
 
-For a type anchor, `relevant_tests` and `surrounding_source` swap positions wherever the intent placed them.
+Intent orders the mapped section fill. `inspect` uses `contracts`, `direct_callees`, `direct_callers`, `registered_implementations`, `surrounding_source`; `modify` uses `contracts`, `direct_callers`, `registered_implementations`, `direct_callees`, `surrounding_source`; `diagnose` uses `direct_callers`, `registered_implementations`, `contracts`, `direct_callees`, `surrounding_source`. For a type anchor, `relevant_tests` and `surrounding_source` swap positions. An explicit `scope` prefix filters mapped rows before ordering.
 
-A capsule delivers each piece of source once: `affected_public_surfaces` holds references, and `surrounding_source` leaves out the siblings that the anchor source already holds. The rules are in [Source appears once](CLI_REFERENCE.md#source-appears-once).
+The envelope is reserved first: the anchor, capsule-only parts at their cut rules, and every section header with its counts and `continue_with`. Round one gives each non-empty section in intent order its first row; round two fills rows in intent order to `content_budget`, reusing `QueryPaging`'s size fill and `PageByteCap`. Row evidence goes through one `DeclarationRequestCache` so no span is read twice. When the envelope cannot fit, the optional capsule-only parts are trimmed in order and the anchor source is bounded last; a size error names the actual and allowed bytes when the mandatory metadata alone exceeds the budget.
 
-Trim order (first dropped to last dropped): incoming paths are bounded to their first three whole paths, then outgoing paths to their first three, then `semantic_causes` to ten, checking the fit after each bound and stopping at the first fit; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first, again checking the fit after each cap; then `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` (detail first as `summarized`, then whole section as `budget_exhausted`), `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` (tail entries first), and discretionary `uncertainties` items (largest group first, ties in group order; group headers and full counts are never trimmed, and a leading `location_gap` item is never trimmed); then tier items drop one tail item at a time from the lowest-priority tier up; then `anchor` (source bounded to fit, or `budget_exhausted` when residual content still exceeds the budget). Dependent content is finalized before every fit check: constraints, warnings and verification suggestions are recomputed for the surviving scope when a cut changes membership, public-surface references are rebuilt from surviving holders, and the recovery reason is restamped and counted. When only mandatory framing, the recovery reason, an unresolved explanation and required gap evidence remain, the estimate reports that irreducible floor honestly instead of claiming the budget.
+`uncertainties` is a list of kind groups `{kind, count, items}` in the detector's collector order: every group keeps its header and full `count`, while a cut drops items from the end of the largest group first (ties in group order). A gap capsule retains its one `location_gap` warning item and its `topology` is `null`, because no topology walk ran; the field stays present. `suggested_verification` groups covering tests by indexed project.
 
-Incoming and outgoing capsule paths use the default impact filter, which excludes
-`Declares`, `Contains` and `TestedBy`. The caller and test tiers share the same
-upstream walk from the anchor and its effective members. Framework entry points
-are ordinary hops in that walk: traversal continues past a `Handles` or
-`RoutesTo` source, and a dispatch source is coverage for test discovery, never
-a caller item itself. The walk advances only to the depth the tier being built
-asks for: `direct_callers` stops at depth one at any hop limit,
-`second_degree_context` stops at the hop limit, and `relevant_tests` uses the
-full limit. One walk is kept for the capsule or tier page and resumed in any
-build order without replaying completed levels, so each reached symbol is
-expanded once. The hop kinds, dispatch hops, route sources
-and tier ordering are in
-[Paths, topology and tier order](CLI_REFERENCE.md#paths-topology-and-tier-order).
-An empty tier is checked for binding loss in the anchor documents for contracts,
-direct callees and surrounding source, and in the anchor project and its transitive
-dependents for callers, tests, registrations and affected public surfaces; see
-[Reading omitted_tiers](CLI_REFERENCE.md#reading-omitted_tiers).
+Affected public surfaces and the dead-candidate ladder use the same access rules. Every symbol uses effective access, which intersects declared access with every containing type, and falls back to declared access only when effective access is unavailable. Internal and private protected symbols need a friend grant to an assembly outside the snapshot. Constraints apply to the anchor, its containing types, emitted items and the endpoints of emitted hops.
 
-The contracts tier shows proved interface members implemented by the anchor
-or its effective members. The registration tier uses the other runtime evidence.
-
-Affected public surfaces and the dead-candidate ladder use the same access
-rules. Every symbol uses effective access, which intersects declared access with
-every containing type, and falls back to declared access only when effective
-access is unavailable. Internal and private protected symbols need a friend grant
-to an assembly outside the snapshot. Capsule assembly builds the surfaces from
-the retained anchor, contracts, direct callers and registered implementations,
-and the budget pass rebuilds each reference from the surviving holders whenever
-a feeder tier loses items: a reference moves to another retained tier that
-holds the same symbol, or drops when none does. A feeder cut, or dropping the
-section itself, records `budget_exhausted` even when some references remain;
-bounding item source alone does not, because the IDs survive. An empty section
-with no cut is `unresolved` when friend or binding facts are missing and
-`empty` otherwise.
-
-Constraints apply to the anchor, its containing types, emitted items and
-the endpoints of emitted hops. The budget pass removes constraints when it
-removes their last in-scope occurrence. MediatR warnings use the final
-scope. A wrapper pattern also qualifies if a `Handles` edge touches the
-effective anchor scope or a surviving item carries that edge kind.
-
-Budgeting: `--content-budget` bounds UTF-8 bytes of the compact serialized
-capsule, including its framing, measured once per decision with
-`ContextCapsuleJson.Serialize` and `PageByteCap.Utf8Bytes`. Tier selection and
-the enforcer compare the same serialized capsule against the budget; the
-non-tier reserve is R = min(B/4, 1500) bytes. The reserve R is also a shared
-hard ceiling of R additional serialized bytes for `uncertainties` and
-`suggested_verification` together: half each to start (the odd byte to
-warnings), unused space to warnings first and then to verification. Each cut
-list records one `budget_exhausted` entry. The byte unit replaces the former
-character-based token estimate, which divided counted characters by three; the
-divisor 3 came from measurements on eNoteV2 capsules (whole file, characters
-per token): OpenAI `o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08,
-DeepSeek V4.1-Flash 3.17–3.51. Claude was not measured. 3 sits below every
-measured value, so the old estimate erred large for sizing a context window;
-multiply an old `content_budget` by three to migrate.`uncertainties` is a list of kind
-groups `{kind, count, items}` in the detector's collector order: every group
-with at least one uncertainty keeps its header and full `count`, while a cut
-drops items from the end of the largest group first (ties in group order) and
-never drops a group header. A gap capsule retains its one `location_gap`
-warning item even below that floor, and its `topology` is
-`null` because no topology walk ran; the field stays present. Over the budget, the capsule
-stops at the first cut that fits: it bounds incoming paths to their first three
-whole paths, then outgoing paths likewise, then semantic causes to ten
-(`summarized`), never cutting a path, and leaves later sections untouched once
-a bound fits; tiers are included in
-priority order (greedy-prefix) until the budget is exhausted; omitted tiers
-are reported with reason (`budget_exhausted`, `empty`, `unresolved`,
-`depth_bounded`, `summarized`, `unmodeled_construct`). A tier cut to a greedy
-prefix stays `budget_exhausted` when the source of a kept item is also
-truncated at the per-item cap. `unmodeled_construct` is used by the
-registered-implementations tier when an unmodeled registration form exists.
-`depth_bounded` is used by the second-degree tier when the hop limit is below
-two. The tier is not examined then, so the reason is neither a proved absence
-nor a binding loss.
-Individual tiers can be fetched on their own. The capsule's recovery reason
-states this in surface-neutral terms (an omitted tier, this anchor,
-`next_cursor`); CLI flags appear only in CLI output, and non-tier sections
-name a larger content budget as their recovery — dropped sections as dropped,
-and sections only shortened (bounded paths, causes cut to ten, a cut anchor)
-as shortened. The recovery reason is charged before each fit check, including
-the last anchor cut. Source cuts keep surrogate
-pairs whole, and the truncation marker counts inside the per-item cap and
-inside the anchor allowance.
-
-Every capsule records its origin at the top level (`snapshot_id`,
-`tool_version`, `output_schema_version`) and is written atomically, so a
-capsule found on disk can be checked against `status` and never shows a
-partial write. `UncertaintyDetector` fills `suggested_verification` and
-`uncertainties` before the final budget pass, so both are measured (empty
-containers included) and bounded inside the reserve; in the trim pass
-`suggested_verification` trims from its end and uncertainty items drop from
-the largest group first (never a group header, and never a leading
-`location_gap` item), and a cut that changes membership rebuilds both lists
-from the entries eligible for the surviving scope, capped at the item counts
-shown before the cut and re-bounded inside the same shared reserve, without
-restoring items already removed — so a warning whose count, projects or
-symbol group changed replaces its stale form instead of disappearing. `suggested_verification` groups distinct covering tests by unambiguous
-indexed project path: one test keeps its exact filter, one class keeps its
-class filter, and several classes keep one project command that names the
-project and the distinct test count; unknown or conflicting paths fall back
-to grouping by assembly and class with the indexed solution.
-Binding-incompleteness warnings cover document rows
-inside the retained capsule scope and project-wide rows (no document) for
-each project whose stored document list contains a retained document. A
-file linked into several projects warns for each owner. Names from matched
-document rows also carry a project's project-wide rows when no stored
-document list exists. A project with no retained document contributes no
-warning.
+Every capsule records its origin at the top level (`snapshot_id`, `tool_version`, `output_schema_version`) and is written atomically, so a capsule found on disk can be checked against `status` and never shows a partial write.
 
 ### 6.1 Declared boundaries
 

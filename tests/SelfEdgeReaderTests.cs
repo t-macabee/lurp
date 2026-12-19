@@ -32,13 +32,13 @@ public sealed class SelfEdgeReaderTests : IntegrationTestBase
         try
         {
             var lookup = new ContextLookup(snapshotId, anchorId, null, null);
-            var options = new ContextAssemblyOptions(ContextIntent.Inspect, 5000, 2);
+            var options = new ContextAssemblyOptions(ContextIntent.Inspect, 10000, 2);
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store);
 
-            Assert.Equal(["global::TestProject.Walker.Leaf"], capsule.DirectCallees.Select(item => item.FullyQualifiedName));
-            Assert.Equal(["global::TestProject.Walker.Start"], capsule.DirectCallers.Select(item => item.FullyQualifiedName));
-            foreach (var tier in new[] { capsule.DirectCallers, capsule.DirectCallees, capsule.SecondDegreeContext })
-                Assert.DoesNotContain(tier, item => item.SymbolId == anchorId);
+            Assert.Equal(["global::TestProject.Walker.Leaf"], capsule.DirectCallees.Rows.Select(row => row.symbol.fqn));
+            Assert.Equal(["global::TestProject.Walker.Start"], capsule.DirectCallers.Rows.Select(row => row.symbol.fqn));
+            foreach (var rows in new[] { capsule.DirectCallers.Rows, capsule.DirectCallees.Rows, capsule.SurroundingSource.Rows })
+                Assert.DoesNotContain(rows, row => row.symbol.symbol_id == anchorId);
         }
         finally
         {
@@ -76,10 +76,15 @@ public sealed class SelfEdgeReaderTests : IntegrationTestBase
         try
         {
             var lookup = new ContextLookup(snapshotId, anchorId, null, null);
-            var options = new ContextAssemblyOptions(ContextIntent.Inspect, 5000, 2);
+            var options = new ContextAssemblyOptions(ContextIntent.Inspect, 10000, 2);
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store);
 
-            Assert.Equal(["global::TestProject.Setup.Register"], capsule.RegisteredImplementations.Select(item => item.FullyQualifiedName));
+            Assert.Contains(store.GetEdges(snapshotId), edge => edge.Kind == "Registers" &&
+                edge.TargetSymbolId == anchorId);
+            Assert.Contains(capsule.RegisteredImplementations.Rows, row => row.symbol.fqn == "global::TestProject.Setup.Register");
+            Assert.DoesNotContain(capsule.RegisteredImplementations.Rows, row => row.symbol.symbol_id == anchorId);
+            Assert.Equal(["global::TestProject.Setup.Register"],
+                capsule.RegisteredImplementations.Rows.Select(row => row.symbol.fqn));
         }
         finally
         {

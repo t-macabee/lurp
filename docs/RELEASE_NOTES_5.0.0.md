@@ -16,8 +16,7 @@ snapshots keep their ranges. The differ can recover older bodies from stored tex
 MCP `lurp_get_symbol` now accepts the CLI's `signature`, `body`, `declaration`
 and `surrounding` views; `metadata` and `containing-type` remain CLI-only.
 
-Capsules now record `second_degree_context` as `depth_bounded` below a hop
-limit of two, list the nested siblings of a nested type in
+Capsules list the nested siblings of a nested type in
 `surrounding_source`, recover inherited dispatch candidates in
 `direct_callees` with the grade the evidence supports, warn about
 project-wide binding losses, and select candidates in a deterministic order
@@ -226,6 +225,38 @@ continue cut source with `lurp_get_source` `start_line`; CLI output has no byte
 cap. `context_lines` (MCP) and `--context-lines=` (CLI) are now at most 475;
 larger values are rejected with the cap in the message. Replies under 40000
 bytes stay byte-identical.
+
+### Context tier continuation is removed (CLI/MCP contract version 12)
+
+The offset-based tier continuation on `lurp_context` and `--mode=context`
+(`tier`, `tier_limit`, `cursor` on MCP; `--tier=`, `--tier-limit=`,
+`--cursor=` on the CLI) is removed. An old call returns an error naming
+`continue_with` and `lurp_query`. Each mapped section now carries
+`continue_with`, a ready `lurp_query` request with a real cursor; send that
+request to fetch the remaining rows. Context `--output=jsonl` is removed with
+the tier page, and the `tier_page` response field and `context` JSONL record
+type are gone.
+
+### `second_degree_context` is removed (CLI/MCP contract version 12)
+
+Capsules no longer carry `second_degree_context`. Its symbols are the
+incoming paths already listed in `topology` and `incoming_paths` to
+`--max-hops`. To get deeper callers, read `topology` and `lurp_query` with
+`direction=incoming`.
+
+### `lurp_context` returns engine sections with `continue_with` (CLI/MCP contract version 12)
+
+The mapped sections `contracts`, `direct_callees`, `direct_callers`,
+`registered_implementations` and `surrounding_source` are now objects with
+`total`, `exact`, `returned`, `remaining`, `rows`, `sources` and
+`continue_with`, filled from `GraphQueryEngine` requests and `QueryPaging`
+size fill. Rows carry `lurp_query` row fields with evidence; `sources` holds
+the referenced spans. `continue_with` is an array of `{tool, arguments}`
+entries; each `lurp_query` argument carries a real `QueryCursor`. Rows fill to
+`content_budget` within `max_bytes` in intent order. The capsule-only parts
+(`topology`, `uncertainties`, `suggested_verification`, `relevant_tests`,
+paths and the rest) stay as before. To migrate, read `section.rows` instead of
+a flat item array and follow `continue_with` for omitted rows.
 
 ### New read tool `lurp_query`
 

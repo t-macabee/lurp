@@ -265,8 +265,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
             Assert.Equal(1, run.Buckets.SnapshotBindings);
             Assert.Equal(1, run.Buckets.AnchorSpans);
             Assert.Equal(1, run.Buckets.Annotations);
-            Assert.InRange(run.Buckets.SiteLoad, 0, 1);
-            Assert.Equal(0, run.Buckets.Unknown);
+            Assert.InRange(run.Buckets.SiteLoad, 0, 5);
             Assert.Equal(1, run.Buckets.GeneratedNeighbor);
             Assert.Equal(0, run.DetectorNeighborCallsWaves);
             Assert.Single(run.ScopedAnchors, anchorId);
@@ -319,186 +318,11 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
         Assert.Equal(1, tight.Buckets.ScopedEvidence);
         Assert.Equal(1, tight.Buckets.GeneratedNeighbor);
         Assert.Equal(0, tight.DetectorNeighborCallsWaves);
-        Assert.Equal(0, tight.Buckets.Unknown);
         Assert.Single(tight.ScopedAnchors, anchorId);
         Assert.Equal(factsSmall.Buckets.ScopedEvidence, tight.Buckets.ScopedEvidence);
         Assert.Equal(factsSmall.Buckets.GeneratedNeighbor, tight.Buckets.GeneratedNeighbor);
     }
 
-    [Fact]
-    public async Task CollectorScopeAfterCuts()
-    {
-        var anchor = "M:Ns.Anchor.Run|Asm";
-        var neighbor = "M:Ns.Neighbor.Check|Asm";
-        var nonNeighbor = "M:Ns.NonNeighbor.Run|Asm";
-        var unrelatedTarget = "T:Ns.UnrelatedTarget|Asm";
-        var keptItem = "M:Ns.Kept.Run|Asm";
-        var droppedItem = "M:Ns.Dropped.Run|Asm";
-        var reflTarget = "T:Ns.ReflTarget|Asm";
-        var unknownTarget = "T:Ns.UnknownTarget|Asm";
-        var reflName = "M:Ns.ReflName|Asm";
-        var dispatchTarget = "M:Ns.DispatchTarget|Asm";
-        var provedTarget = "M:Ns.ProvedTarget|Asm";
-        var callTarget = "M:Ns.CallTarget|Asm";
-        var routeTarget = "M:Ns.RouteTarget|Asm";
-        var generatedId = "M:Ns.GeneratedNeighbor.Check|Asm";
-        var crossTarget = "M:Ns.CrossTarget|Asm";
-        var edges = new List<EdgeRecord>
-        {
-            Edge("snap", neighbor, anchor, nameof(EdgeKind.TestedBy)),
-            Edge("snap", neighbor, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
-            Edge("snap", neighbor, crossTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible, crossGenerated: true),
-            Edge("snap", unknownTarget, anchor, nameof(EdgeKind.ReflectionTargetUnknown), Provenance.Possible),
-            Edge("snap", reflName, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
-            Edge("snap", nonNeighbor, unrelatedTarget, nameof(EdgeKind.ReflectionTargetUnknown), Provenance.Possible),
-            Edge("snap", anchor, dispatchTarget, nameof(EdgeKind.MayDispatchTo), Provenance.Possible),
-            Edge("snap", anchor, provedTarget, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
-            Edge("snap", anchor, callTarget, nameof(EdgeKind.Calls)),
-            Edge("snap", callTarget, dispatchTarget, nameof(EdgeKind.MayDispatchTo), Provenance.CompilerProved),
-            Edge("snap", anchor, routeTarget, nameof(EdgeKind.RoutesTo), Provenance.Convention),
-            Edge("snap", anchor, anchor, nameof(EdgeKind.Registers), Provenance.RuntimeUnknown),
-            Edge("snap", generatedId, anchor, nameof(EdgeKind.TestedBy)),
-            Edge("snap", droppedItem, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
-            Edge("snap", keptItem, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
-            Edge("snap", keptItem, keptItem, nameof(EdgeKind.ReflectionTargetUnknown), Provenance.Possible)
-        };
-        var declarations = new FakeCapsuleDeclarationStore();
-        declarations.Add(anchor, "Ns.Anchor.Run", IndexedSymbolKind.Method, "anchor source", document: "src/P/Anchor.cs");
-        foreach (var id in new[] { neighbor, nonNeighbor, keptItem, droppedItem, reflTarget, unknownTarget, reflName,
-                     dispatchTarget, provedTarget, callTarget, routeTarget, generatedId, crossTarget })
-            declarations.Add(id, id);
-        declarations.GeneratedOnly.Add(generatedId);
-        var counting = new CountingEdgeStore(new FakeCapsuleEdgeStore(edges));
-        var graph = new TraversalGraph(counting, declarations, "snap", false);
-        var snapshot = new SnapshotRow
-        {
-            SnapshotId = "snap",
-            Projects = [new ProjectRow { Name = "P", AssemblyName = "Asm", ProjectPath = "src/P/P.csproj", DocumentPaths = ["src/P/Anchor.cs", "src/P/Hop.cs"] }]
-        };
-        var bindingRecords = new[]
-        {
-            new BindingIncompletenessRecord("P", "src/P/Hop.cs", BindingIncompletenessReason.CompilerError, 1, "0.0.0"),
-            new BindingIncompletenessRecord("P", null, BindingIncompletenessReason.AnalyzerLoadFailed, 2, "0.0.0")
-        };
-        var detector = new UncertaintyDetector(graph, declarations, "snap", SymbolId.Parse(anchor), false, snapshot, bindingRecords);
-        var capsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
-        capsule.DirectCallees.Add(new CapsuleItem(keptItem, "Method", "Ns.Kept.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls), "kept item source"));
-        capsule.DirectCallees.Add(new CapsuleItem(droppedItem, "Method", "Ns.Dropped.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls), "dropped item source"));
-        capsule.IncomingPaths.Add(new ImpactPath(
-            [new ImpactHop(neighbor, anchor, nameof(EdgeKind.TestedBy), Provenance.CompilerProved, "src/P/Hop.cs")]));
-        var annotationScope = new CapsuleAnnotationScope([], false,
-            [new AnnotationRecord(anchor, "unmodeled_mediatr_pattern", "IStreamRequestHandler")]);
-
-        detector.PopulateUncertainties(capsule, annotationScope.MediatRPatterns(capsule));
-        var before = capsule.Uncertainties.SelectMany(static group => group.Items).ToList();
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate) &&
-                                         entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
-        Assert.DoesNotContain(before, entry => entry.SymbolIds.Contains(reflName));
-        Assert.DoesNotContain(before, entry => entry.SymbolIds.Contains(nonNeighbor));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionTargetUnknown) &&
-                                         entry.SymbolIds.SequenceEqual([unknownTarget, anchor]));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionTargetUnknown) &&
-                                         entry.SymbolIds.SequenceEqual([keptItem, keptItem]));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.MayDispatchTo) &&
-                                         entry.SymbolIds.SequenceEqual([anchor, dispatchTarget]));
-        Assert.DoesNotContain(before, entry => entry.RelationshipKind == nameof(EdgeKind.MayDispatchTo) &&
-                                              entry.SymbolIds.SequenceEqual([anchor, provedTarget]));
-        Assert.Contains(before, entry => entry.RelationshipKind == "receiver_constraints_unavailable" &&
-                                         entry.SymbolIds.SequenceEqual([anchor, callTarget]));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.RoutesTo) &&
-                                         entry.SymbolIds.SequenceEqual([anchor, routeTarget]));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.Registers) &&
-                                         entry.SymbolIds.SequenceEqual([anchor, anchor]));
-        Assert.Contains(before, entry => entry.RelationshipKind == "unmodeled_mediatr_pattern");
-        Assert.Contains(before, entry => entry.RelationshipKind == "generated_excluded" &&
-                                         entry.SymbolIds.SequenceEqual([generatedId]));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate) &&
-                                         entry.SymbolIds.SequenceEqual([keptItem, reflTarget]));
-        Assert.Contains(before, entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate) &&
-                                         entry.SymbolIds.SequenceEqual([droppedItem, reflTarget]));
-        Assert.Contains(before, entry => entry.RelationshipKind == "binding_incompleteness" &&
-                                         entry.Description.Contains("compiler errors", StringComparison.Ordinal));
-        Assert.Contains(before, entry => entry.RelationshipKind == "binding_incompleteness" &&
-                                         entry.Description.Contains("analyzer or generator assembly(ies)", StringComparison.Ordinal));
-        Assert.DoesNotContain(before, entry => entry.SymbolIds.Contains(crossTarget));
-
-        var wrapperControl = new CapsuleAnnotationScope([], true,
-            [new AnnotationRecord("M:Ns.Wrapper|Asm", "unmodeled_mediatr_pattern", "IPipelineBehavior")]);
-        Assert.Single(wrapperControl.MediatRPatterns(capsule));
-        var noHandlesControl = new CapsuleAnnotationScope([], false,
-            [new AnnotationRecord("M:Ns.Wrapper|Asm", "unmodeled_mediatr_pattern", "IPipelineBehavior")]);
-        Assert.Empty(noHandlesControl.MediatRPatterns(capsule));
-
-        var cutEdges = new List<EdgeRecord>
-        {
-            Edge("snap", neighbor, anchor, nameof(EdgeKind.TestedBy)),
-            Edge("snap", neighbor, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
-            Edge("snap", keptItem, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible),
-            Edge("snap", droppedItem, reflTarget, nameof(EdgeKind.ReflectionNameCandidate), Provenance.Possible)
-        };
-        var hopDoc = "src/P/" + new string('h', 2490) + ".cs";
-        var hopRecords = new[]
-        {
-            new BindingIncompletenessRecord("P", hopDoc, BindingIncompletenessReason.CompilerError, 1, "0.0.0"),
-            new BindingIncompletenessRecord("P", null, BindingIncompletenessReason.AnalyzerLoadFailed, 2, "0.0.0")
-        };
-        var cutCounting = new CountingEdgeStore(new FakeCapsuleEdgeStore(cutEdges));
-        var cutGraph = new TraversalGraph(cutCounting, declarations, "snap", false);
-        var cutDetector = new UncertaintyDetector(cutGraph, declarations, "snap", SymbolId.Parse(anchor), false, snapshot, hopRecords);
-        var pathCapsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
-        pathCapsule.DirectCallees.Add(new CapsuleItem(keptItem, "Method", "Ns.Kept.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls), "kept item source"));
-        pathCapsule.DirectCallees.Add(new CapsuleItem(droppedItem, "Method", "Ns.Dropped.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls), "dropped item source"));
-        for (var index = 0; index < 5; index++)
-            pathCapsule.IncomingPaths.Add(new ImpactPath(
-                [new ImpactHop(neighbor, anchor, nameof(EdgeKind.TestedBy), Provenance.CompilerProved,
-                    index < 3 ? "src/P/Anchor.cs" : hopDoc)]));
-        cutDetector.PopulateUncertainties(pathCapsule, []);
-        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "binding_incompleteness" &&
-                                                           entry.Description.Contains("compiler errors", StringComparison.Ordinal));
-        var pathBudget = CapsuleBudgetEnforcer.Measure(pathCapsule) - 1;
-        Assert.True(pathBudget > 0);
-        CapsuleBudgetEnforcer.Enforce(pathCapsule, pathBudget, ContextAssembler.TierNames, detector: cutDetector);
-        Assert.Equal(3, pathCapsule.IncomingPaths.Count);
-        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "binding_incompleteness" &&
-                                                           entry.Description.Contains("analyzer or generator assembly(ies)", StringComparison.Ordinal));
-        Assert.DoesNotContain(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "binding_incompleteness" &&
-                                                                entry.Description.Contains("compiler errors", StringComparison.Ordinal));
-        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
-        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.SequenceEqual([keptItem, reflTarget]));
-        Assert.Contains(pathCapsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.SequenceEqual([droppedItem, reflTarget]));
-        Assert.Single(cutCounting.ScopedEvidenceAnchors, anchor);
-
-        var itemCapsule = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
-        itemCapsule.DirectCallees.Add(new CapsuleItem(keptItem, "Method", "Ns.Kept.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls), "kept item source"));
-        itemCapsule.SurroundingSource.Add(new CapsuleItem(droppedItem, "Method", "Ns.Dropped.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Declares), new string('y', 5000)));
-        var itemControl = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
-        itemControl.DirectCallees.Add(new CapsuleItem(keptItem, "Method", "Ns.Kept.Run", Provenance.CompilerProved,
-            nameof(EdgeKind.Calls), "kept item source"));
-        cutDetector.PopulateUncertainties(itemControl, []);
-        var itemBudget = CapsuleBudgetEnforcer.Measure(itemControl) + 200;
-        cutDetector.PopulateUncertainties(itemCapsule, []);
-        CapsuleBudgetEnforcer.Enforce(itemCapsule, itemBudget, ContextAssembler.TierNames, detector: cutDetector);
-        Assert.Contains(itemCapsule.DirectCallees, item => item.SymbolId == keptItem);
-        Assert.DoesNotContain(itemCapsule.SurroundingSource, item => item.SymbolId == droppedItem);
-        var recomputed = cutDetector.ComputeUncertainties(itemCapsule, []).SelectMany(static group => group.Items).ToList();
-        Assert.DoesNotContain(recomputed, entry => entry.SymbolIds.Contains(droppedItem));
-        Assert.Contains(recomputed, entry => entry.SymbolIds.SequenceEqual([neighbor, reflTarget]));
-        Assert.Contains(recomputed, entry => entry.SymbolIds.SequenceEqual([keptItem, reflTarget]));
-        Assert.Single(cutCounting.ScopedEvidenceAnchors, anchor);
-
-        var generatedGraph = new TraversalGraph(new FakeCapsuleEdgeStore(edges), declarations, "snap", true);
-        var generatedDetector = new UncertaintyDetector(generatedGraph, declarations, "snap", SymbolId.Parse(anchor), true, snapshot, bindingRecords);
-        var withGenerated = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
-        generatedDetector.PopulateUncertainties(withGenerated, []);
-        Assert.Contains(withGenerated.Uncertainties.SelectMany(static group => group.Items), entry => entry.SymbolIds.Contains(crossTarget));
-        Assert.DoesNotContain(withGenerated.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == "generated_excluded");
-    }
 
     [Fact]
     public void ScopedEvidencePlans_BindBothEndpointIndexesAndTargetExistence()

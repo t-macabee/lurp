@@ -15,8 +15,31 @@ internal static class RetiredSurfaces
             [("lurp_get_symbol", "view", "all")] = "view=\"all\" was removed in contract 12; use view=\"source\"."
         };
 
+    internal const string ContextContinuationMessage =
+        "lurp_context tier continuation was removed in contract 12; use a section's continue_with lurp_query request instead.";
+
+    internal static readonly IReadOnlySet<string> ContextRetiredParameters = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "tier", "tier_limit", "cursor"
+    };
+
+    internal static readonly IReadOnlySet<string> ContextRetiredFlags = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "--tier=", "--tier-limit=", "--cursor="
+    };
+
     internal static string? Message(string? name) =>
         name is not null && Messages.TryGetValue(name, out var message) ? message : null;
+
+    internal static string? ParameterMessage(string? tool, string parameter) =>
+        tool == "lurp_context" && ContextRetiredParameters.Contains(parameter)
+            ? ContextContinuationMessage
+            : tool is null ? null : ParameterMessage(tool, parameter, string.Empty);
+
+    internal static string? CliFlagMessage(string mode, string arg) =>
+        mode == "context" && ContextRetiredFlags.Any(prefix => arg.StartsWith(prefix, StringComparison.Ordinal))
+            ? ContextContinuationMessage
+            : null;
 
     internal static string? ParameterMessage(string tool, string parameter, string value) =>
         ParameterMessages.TryGetValue((tool, parameter, value), out var message) ? message : null;

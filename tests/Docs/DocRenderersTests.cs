@@ -84,8 +84,7 @@ public sealed class DocRenderersTests
         Assert.Equal(DeadCandidateLiveness.CandidateKinds, kind.AllowedValues);
 
         var context = Program.FindMode("context")!;
-        var tier = context.Specs.Single(spec => spec.Name == "--tier=");
-        Assert.Equal(ContextAssembler.TierNames, tier.AllowedValues);
+        Assert.DoesNotContain(context.Specs, spec => spec.Name is "--tier=" or "--tier-limit=" or "--cursor=");
 
         Assert.Equal(IndexRunner.Strategies, FlagCatalog.Strategy.AllowedValues);
         Assert.Equal(AdapterRegistry.Names, FlagCatalog.SkipAdapter.AllowedValues);

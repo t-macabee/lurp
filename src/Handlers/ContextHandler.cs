@@ -23,36 +23,27 @@ internal static class ContextHandler
             HandlerBootstrap.GetArgValue(args, "--scope="),
             affectedProjects.Count > 0 ? [.. affectedProjects] : null,
             args.Contains("--include-generated"),
-            args.Contains("--completeness-detail"),
-            HandlerBootstrap.GetArgValue(args, "--tier="),
-            HandlerBootstrap.GetArgValue(args, "--tier-limit="),
-            HandlerBootstrap.GetArgValue(args, "--cursor="));
+            args.Contains("--completeness-detail"));
         if (parseError != null)
             HandlerBootstrap.Fail(parseError.FormatCli());
 
         var snapshotArg = HandlerBootstrap.GetArgValue(args, "--snapshot=");
-        var outputMode = HandlerBootstrap.ParseOutputMode(args, request!.Tier is not null);
+        var outputMode = HandlerBootstrap.ParseOutputMode(args, allowJsonl: false);
         var quiet = HandlerBootstrap.IsQuiet(args);
         var outputDirArg = HandlerBootstrap.ResolveOutputDir(args, output, Environment.GetEnvironmentVariable);
 
         HandlerBootstrap.WithStore(args, snapshotArg, (store, snapshotId) =>
         {
-            var (binding, bindError) = request.Bind(store, snapshotId);
+            var (binding, bindError) = request!.Bind(store, snapshotId);
             if (bindError != null)
                 HandlerBootstrap.Fail(bindError.FormatCli());
-
-            if (request.Tier is not null)
-            {
-                RunTierContinuation(store, args, snapshotId, request, binding!, outputMode, output);
-                return;
-            }
 
             var lookup = new ContextLookup(snapshotId, binding!.ResolvedSymbolId, request.File, request.Line);
             var assemblyOptions = new ContextAssemblyOptions(
                 request.Intent, request.ContentBudget, request.MaxHops, request.IncludeGenerated,
                 request.Scope, request.AffectedProjects, request.CompletenessDetail, CapsuleDeliveryFormat.Indented);
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store);
-            var measuredBytes = CapsuleBudgetEnforcer.Measure(capsule);
+            var measuredBytes = ContextCapsuleJson.Measure(capsule);
             if (measuredBytes > capsule.Budget)
                 HandlerBootstrap.Fail($"ERROR: --content-budget: the mandatory capsule metadata is {measuredBytes} UTF-8 bytes, over the {capsule.Budget}-byte ceiling. Raise --content-budget.");
 
@@ -60,80 +51,6 @@ internal static class ContextHandler
 
             WriteCapsuleOutput(capsule, assemblyOptions, outputDirArg, outputMode, quiet, output);
         }, output);
-    }
-
-    /// <summary>
-    ///     Serves <c>--tier=&lt;name&gt;</c> (optionally with <c>--cursor=</c>, output): one capsule tier,
-    ///     rebuilt outside the capsule budget and paged. This is the action a capsule's
-    ///     <c>omitted_tiers: budget_exhausted</c> entry previously admitted to but offered no
-    ///     way to take.
-    /// </summary>
-    private static void RunTierContinuation(
-        SqliteIndexStore store, string[] args, string snapshotId, ContextRequest request, ContextBinding binding,
-        OutputMode outputMode, IOutputSink output)
-    {
-        var fullPage = ContextAssembler.BuildTierPage(
-            store, store, store, snapshotId, SymbolId.Parse(binding.ResolvedSymbolId!), request.Tier!,
-            request.MaxHops, request.IncludeGenerated, binding.Offset, request.TierLimit);
-
-        var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output));
-
-        string? NextCursor(CapsuleTierPage tierPage) => tierPage.HasMore
-            ? new SequenceCursor(snapshotId, binding.Fingerprint!, ContextRequest.CursorKind, binding.Offset + tierPage.Items.Count).Encode()
-            : null;
-
-        // The tier is rebuilt in isolation, so no capsule byte budget applies here.
-        // budget_applied says so and keeps the page from being mistaken for a budgeted
-        // capsule section.
-        PageEnvelope PageFor(CapsuleTierPage tierPage) => PageEnvelope.Offset(tierPage.Items.Count,
-            tierPage.TotalItems, tierPage.Offset, NextCursor(tierPage), tierPage.PageEnd);
-
-        object Meta(CapsuleTierPage tierPage) => new
-        {
-            snapshot_id = snapshotId,
-            freshness,
-            symbol_id = tierPage.SymbolId,
-            fully_qualified_name = tierPage.FullyQualifiedName,
-            kind = tierPage.Kind,
-            tier = tierPage.TierName,
-            page = PageFor(tierPage),
-            budget_applied = false
-        };
-
-        object Json(CapsuleTierPage tierPage) => new
-        {
-            snapshot_id = snapshotId,
-            freshness,
-            symbol_id = tierPage.SymbolId,
-            fully_qualified_name = tierPage.FullyQualifiedName,
-            kind = tierPage.Kind,
-            tier = tierPage.TierName,
-            page = PageFor(tierPage),
-            budget_applied = false,
-            items = tierPage.Items
-        };
-
-        var page = ContextAssembler.FitTierPage(fullPage, candidate => CliOutputWriter.MeasureBytes(
-            outputMode, () => Json(candidate), () => Meta(candidate), CliOutputWriter.JsonlItemTypes["context"], candidate.Items));
-        var nextCursor = NextCursor(page);
-
-        CliOutputWriter.Write(outputMode, output, () =>
-        {
-            output.WriteLine($"tier {page.TierName} of {page.FullyQualifiedName} ({page.Kind})");
-            output.WriteLine($"  items: {page.TotalItems} total, {page.Items.Count} in this page (offset {page.Offset})");
-            foreach (var item in page.Items)
-            {
-                // An item with no source location (a Route placeholder) has no path:line to print.
-                var location = item.DocumentPath is null ? "" : $"  {item.DocumentPath}:{item.StartLine}";
-                output.WriteLine($"  {item.FullyQualifiedName}  [{item.EdgeKind}/{item.Provenance}]{location}");
-            }
-            if (nextCursor != null)
-                output.WriteLine("  more available: re-run with --cursor=<page.next_cursor from --output=json>.");
-        },
-        () => Json(page),
-        () => Meta(page),
-        CliOutputWriter.JsonlItemTypes["context"],
-        page.Items);
     }
 
     internal static bool TryParseIntent(string value, out ContextIntent intent)
@@ -223,12 +140,14 @@ internal static class ContextHandler
     {
         output.WriteLine($"capsule {capsule.Anchor.FullyQualifiedName} ({capsule.Anchor.Kind})");
         output.WriteLine($"  snapshot: {capsule.Anchor.SnapshotId}  intent: {capsule.Anchor.Intent}  maxHops: {capsule.Anchor.MaxHops}");
-        output.WriteLine($"  content bytes:  {CapsuleBudgetEnforcer.Measure(capsule)}/{capsule.Budget}");
+        output.WriteLine($"  content bytes:  {ContextCapsuleJson.Measure(capsule)}/{capsule.Budget}");
         output.WriteLine($"  truncated: {capsule.Truncated}");
 
-        foreach (var name in ContextAssembler.TierNames)
+        foreach (var name in ContextAssembler.SectionNames)
         {
-            var count = ContextAssembler.GetTierItems(capsule, name)?.Count ?? 0;
+            var count = name == "relevant_tests"
+                ? capsule.RelevantTests.Count
+                : ContextAssembler.GetSectionRowCount(capsule, name);
             output.WriteLine($"  {name,-28} {count}");
         }
 
@@ -236,13 +155,9 @@ internal static class ContextHandler
 
         foreach (var omitted in capsule.OmittedTiers)
         {
-            // Only budget-bounded tiers have anything to recover. Offering the
-            // continuation for an "empty" or "unresolved" tier would suggest the
-            // content is behind a budget when it is either proved absent or
-            // unobservable : refetching returns the same nothing.
             var recoverable = omitted.Reason is "budget_exhausted" or "summarized"
-                              && ContextAssembler.TierNames.Contains(omitted.Category, StringComparer.Ordinal);
-            var continuation = recoverable ? $" : fetch with --tier={omitted.Category}" : string.Empty;
+                              && ContextAssembler.SectionNames.Contains(omitted.Category, StringComparer.Ordinal);
+            var continuation = recoverable ? " : continue with the section's continue_with lurp_query request" : string.Empty;
             output.WriteLine($"  omitted: {omitted.Category} ({omitted.Reason}){continuation}");
         }
 

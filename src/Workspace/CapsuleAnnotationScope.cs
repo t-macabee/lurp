@@ -79,7 +79,7 @@ internal sealed class CapsuleAnnotationScope
         hasHandles = false;
         // affected_public_surfaces adds no symbol: each entry refers to the anchor or to an item
         // of a tier, and the trim order clears the surfaces before any tier.
-        foreach (var item in ContextAssembler.EnumerateTierItems(capsule))
+        foreach (var item in ContextAssembler.EnumerateEmittedItems(capsule))
         {
             _cancellationToken.ThrowIfCancellationRequested();
             ids.Add(item.SymbolId);
