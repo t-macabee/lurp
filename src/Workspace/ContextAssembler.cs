@@ -119,12 +119,10 @@ internal sealed class ContextAssembler
         // sections are added : the CapsuleBudgetEnforcer re-measures the
         // whole artifact afterward, but the tier *selection* quality improves
         // when the budgeter knows its effective headroom.
-        var nonTierReserve = Math.Min(Budget / 4, 500);
+        var nonTierReserve = CapsuleBudgetEnforcer.ReserveFor(Budget);
         var tiers = GetTierBuilders(context);
-        var runningTotal = ContextBudgeter.Apply(capsule, context, tiers, Budget - nonTierReserve,
-            anchor.Source.Length, observation);
+        ContextBudgeter.Apply(capsule, context, tiers, Budget - nonTierReserve, observation);
         cancellationToken.ThrowIfCancellationRequested();
-        capsule.EstimatedTokens = runningTotal;
 
         PopulateContractSections(capsule, context, tiers, bindingIncompleteness, snapshotMetadata, observation, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -141,8 +139,6 @@ internal sealed class ContextAssembler
 
         var anchorCoversSiblings = tiers.OfType<SurroundingSiblingsTierBuilder>().Any(static tier => tier.AnchorCoveredCount > 0);
         CapsuleBudgetEnforcer.Enforce(capsule, Budget, [.. tiers.Select(static tier => tier.Name)], annotations, anchorCoversSiblings, uncertaintyDetector, cancellationToken);
-
-        CapsuleBudgetEnforcer.StampArtifactEstimate(capsule, DeliveryFormat, cancellationToken);
 
         return capsule;
     }
@@ -352,7 +348,7 @@ internal sealed class ContextAssembler
     ///     whole budget and re-read the entire capsule to recover one section. The tier is
     ///     rebuilt from the same immutable snapshot by the same builder, so a page fetched
     ///     this way is the same evidence the capsule would have carried : it is bounded by
-    ///     <paramref name="limit" /> rather than by the capsule's token budget, because the
+    ///     <paramref name="limit" /> rather than by the capsule's byte budget, because the
     ///     caller asked for exactly this one section.
     /// </summary>
     internal static CapsuleTierPage BuildTierPage(
@@ -466,30 +462,6 @@ internal sealed class ContextAssembler
         };
     }
 
-    /// <summary>
-    ///     Model-neutral size hint: characters per token. Lurp ships no tokenizer.
-    ///     Measured once on eNoteV2 capsules (whole file, 2026-10-02): OpenAI
-    ///     o200k_base 3.82-4.02, cl100k_base 3.86-4.08; DeepSeek V4.1-Flash and V3
-    ///     3.17-3.51. 3 sits below every measured value, so estimates err large,
-    ///     which is the safe side for a context window.
-    /// </summary>
-    internal const int CharsPerToken = 3;
-
-    internal static int EstimateTokens(string? text)
-    {
-        return (text ?? string.Empty).Length / CharsPerToken;
-    }
-
-    /// <summary>
-    ///     The one item character cost both budget passes charge: the source length,
-    ///     or 160 characters for an item with no source. Summed characters are
-    ///     divided by three once, never per item.
-    /// </summary>
-    internal const int SourceLessItemChars = 160;
-
-    internal static int ItemChars(CapsuleItem item) =>
-        string.IsNullOrEmpty(item.Source) ? SourceLessItemChars : item.Source.Length;
-
     public static ContextCapsule ResolveAndAssemble(IEdgeStore edgeStore, IDeclarationStore declarationStore, ContextLookup lookup, ContextAssemblyOptions options, IBindingIncompletenessStore? bindingIncompletenessStore = null,
         SqliteIndexStore? snapshotStore = null, ISemanticDiffStore? semanticDiffStore = null, CancellationToken cancellationToken = default)
     {
@@ -513,9 +485,7 @@ internal sealed class ContextAssembler
                 // itself could not be resolved. Every tier is therefore reason-coded
                 // "unresolved", the snapshot that was consulted is recorded, the
                 // anchor carries no evidence grade (it asserts the absence of a
-                // symbol, so "compiler_proved" would be a false claim), and the
-                // budget enforcer settles estimated_tokens the same way it does
-                // everywhere else.
+                // symbol, so "compiler_proved" would be a false claim).
                 var gapAnchor = new CapsuleAnchor(
                     $"file://{lookup.FileArg}:{lookup.LineNumber}",
                     $"<no symbol at {lookup.FileArg}:{lookup.LineNumber}>",
@@ -548,11 +518,9 @@ internal sealed class ContextAssembler
                         [gapAnchor.SymbolId],
                         "location_gap",
                         $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index.")]));
-                CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, Math.Min(gapBudget / 4, 500), cancellationToken);
+                CapsuleBudgetEnforcer.BoundReserveLists(gapCapsule, CapsuleBudgetEnforcer.ReserveFor(gapBudget), cancellationToken);
 
                 CapsuleBudgetEnforcer.Enforce(gapCapsule, gapBudget, TierNames, cancellationToken: cancellationToken);
-
-                CapsuleBudgetEnforcer.StampArtifactEstimate(gapCapsule, options.DeliveryFormat, cancellationToken);
 
                 return gapCapsule;
             }

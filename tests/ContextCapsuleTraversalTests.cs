@@ -961,7 +961,13 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         var budgetContext = TierContext(new FakeCapsuleEdgeStore(TiedDispatchEdges().AsEnumerable().Reverse().ToList()),
             declarations, Id("M:Ns.Anchor.Run"));
         var builder = new DirectCalleesTierBuilder(budgetContext);
-        ContextBudgeter.Apply(capsule, budgetContext, [builder], 12, 0, new BindingObservation(false, false, false, false));
+        var expectedItems = budgetContext.MaterializeCandidates(
+            budgetContext.ListEligibleCandidates(builder).Take(3).ToList());
+        var control = new ContextCapsule(new CapsuleAnchor(
+            Id("M:Ns.Anchor.Run"), "Ns.Anchor.Run", nameof(IndexedSymbolKind.Method), string.Empty));
+        ContextAssembler.AddTierToCapsule(control, "direct_callees", expectedItems);
+        ContextBudgeter.Apply(capsule, budgetContext, [builder],
+            CapsuleBudgetEnforcer.Measure(control), new BindingObservation(false, false, false, false));
         Assert.Equal(
             [Id("M:Ns.Z.Run"), Id("P:Ns.A.Value"), Id("P:Ns.AImpl.Value")],
             capsule.DirectCallees.Select(item => item.SymbolId).ToArray());
@@ -1175,8 +1181,13 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         var context = TierContext(new FakeCapsuleEdgeStore(edges), declarations, Id("T:Ns.Anchor"));
         var capsule = new ContextCapsule(new CapsuleAnchor(Id("T:Ns.Anchor"), "Ns.Anchor", "Type", ""));
 
-        ContextBudgeter.Apply(capsule, context, [new ContractsTierBuilder(context)], 100, 0,
+        var full = new ContextCapsule(new CapsuleAnchor(Id("T:Ns.Anchor"), "Ns.Anchor", "Type", ""));
+        ContextBudgeter.Apply(full, context, [new ContractsTierBuilder(context)], 1_000_000,
             new BindingObservation(true, false, false, false));
+        var control = new ContextCapsule(new CapsuleAnchor(Id("T:Ns.Anchor"), "Ns.Anchor", "Type", ""));
+        ContextAssembler.AddTierToCapsule(control, "contracts", [full.Contracts[0]]);
+        ContextBudgeter.Apply(capsule, context, [new ContractsTierBuilder(context)],
+            CapsuleBudgetEnforcer.Measure(control), new BindingObservation(true, false, false, false));
 
         var kept = Assert.Single(capsule.Contracts);
         Assert.Equal(Id("T:Ns.AFace"), kept.SymbolId);

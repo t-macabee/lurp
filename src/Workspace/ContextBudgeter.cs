@@ -1,4 +1,4 @@
-// Purpose: estimate per-tier token cost and produce the greedy-prefix tier order.
+// Purpose: estimate per-tier byte cost and produce the greedy-prefix tier order.
 // Owns: tier costing and ordering only.
 // Must not contain: capsule assembly logic or storage queries.
 
@@ -8,13 +8,11 @@ internal static class ContextBudgeter
 {
     private const int MaterializationBlockSize = 25;
 
-    internal static int Apply(ContextCapsule capsule, ContextTierContext context, IEnumerable<IContextTierBuilder> tiers, int budget, int anchorChars, BindingObservation observation)
+    internal static void Apply(ContextCapsule capsule, ContextTierContext context, IEnumerable<IContextTierBuilder> tiers, int budget, BindingObservation observation)
     {
         var truncatedCategories = new List<string>();
         var omittedTiers = new List<TruncationEntry>();
-        var admissionChars = 3L * budget + 2;
-        var runningChars = (long)anchorChars;
-        var budgetExhausted = runningChars > admissionChars;
+        var budgetExhausted = CapsuleBudgetEnforcer.Measure(capsule) > budget;
 
         foreach (var tier in tiers)
         {
@@ -51,22 +49,18 @@ internal static class ContextBudgeter
                     break;
                 sawAny = true;
                 var items = context.MaterializeCandidates(block);
-                // Deliberate greedy-prefix policy: preserve the builder's relevance
-                // order and never let a lower-priority item or tier leapfrog the
-                // first item that cannot fit.
                 foreach (var item in items)
                 {
                     context.ThrowIfCancellationRequested();
-                    var itemChars = (long)ContextAssembler.ItemChars(item);
-                    if (runningChars + itemChars > admissionChars)
+                    ContextAssembler.AddTierToCapsule(capsule, tier.Name, [item]);
+                    if (CapsuleBudgetEnforcer.Measure(capsule) > budget)
                     {
+                        var collection = ContextAssembler.GetTierItems(capsule, tier.Name)!;
+                        collection.RemoveAt(collection.Count - 1);
                         budgetExhausted = true;
                         cut = true;
                         break;
                     }
-
-                    ContextAssembler.AddTierToCapsule(capsule, tier.Name, [item]);
-                    runningChars += itemChars;
                 }
 
                 if (cut || block.Count < MaterializationBlockSize)
@@ -90,6 +84,5 @@ internal static class ContextBudgeter
         capsule.Truncated = truncatedCategories.Count > 0;
         capsule.TruncatedCategories = truncatedCategories;
         capsule.OmittedTiers = omittedTiers;
-        return (int)(runningChars / ContextAssembler.CharsPerToken);
     }
 }

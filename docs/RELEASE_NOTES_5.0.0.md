@@ -190,6 +190,28 @@ and is bound to the snapshot, the ordered request list, the view and
 `context_lines`. To migrate single-symbol callers, read `items[0]` and the
 top-level `snapshot_id`, `freshness` and `pinned`.
 
+### `content_budget` is bytes and the capsule estimates are removed (CLI/MCP contract version 12)
+
+`content_budget` (CLI `--content-budget=`) is now a UTF-8 byte budget on the
+compact serialized capsule, measured with `PageByteCap.Utf8Bytes` once per
+decision by both budget passes. The defaults are 24000 bytes for a member
+anchor and 40000 bytes for a type anchor; the value may not exceed 400000 or an
+explicit `max_bytes`, and a budget smaller than the mandatory metadata is a
+size error naming the measured bytes and the budget. The capsule `budget`
+field reports the byte budget. The estimate fields `estimated_tokens`,
+`estimated_artifact_tokens` and `token_estimate` are removed, along with the
+character-based estimator (`CharsPerToken`, `EstimateTokens`,
+`SourceLessItemChars`, `ItemChars`) and `McpLimits.MaxContentBudget`. The item
+truncation marker now says `byte budget`. To migrate an old `content_budget`,
+multiply it by three. The divisor 3 came from measurements on eNoteV2 capsules
+(whole file, characters per token): OpenAI `o200k_base` 3.82–4.02, OpenAI
+`cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash 3.17–3.51; Claude was not
+measured, and 3 sat below every measured value so the old hint erred large for
+sizing a context window. Capsule section content and order are unchanged when
+the budget fits everything. The `--content-budget` and `content_budget`
+descriptions and the `mcp-limits` row now state the byte unit, defaults and
+maximum.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

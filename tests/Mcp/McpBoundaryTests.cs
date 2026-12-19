@@ -287,7 +287,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new ContextTool(session);
 
-        var budget = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpContext(symbol: symbolId, content_budget: 200_001)));
+        var budget = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpContext(symbol: symbolId, content_budget: 400_001)));
         Assert.Equal(McpErrorCode.InvalidParams, budget.ErrorCode);
 
         var hops = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpContext(symbol: symbolId, max_hops: 21)));

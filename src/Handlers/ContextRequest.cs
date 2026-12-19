@@ -1,4 +1,5 @@
 using System.Globalization;
+using Lurp.Mcp;
 using Lurp.Storage;
 using Lurp.Workspace;
 
@@ -30,13 +31,13 @@ internal sealed record ContextRequest(
     private const string FingerprintMarker = "capsule-tier-v2";
     internal const int DefaultTierLimit = 25;
     internal const int DefaultMaxHops = 3;
-    internal const int DefaultBudget = 8000;
+    internal const int DefaultBudget = 24_000;
 
     // A type anchor's callee/caller tiers scale with member fan-out, so a capsule
     // for a type routinely needs more room than a method anchor's. This default
     // only applies when the caller omits --content-budget=; an explicit budget is always
     // honored as-is.
-    internal const int DefaultTypeAnchorBudget = 16000;
+    internal const int DefaultTypeAnchorBudget = 40_000;
 
     internal static (ContextRequest? Request, RequestError? Error) Parse(
         string? symbol,
@@ -92,6 +93,8 @@ internal sealed record ContextRequest(
         {
             if (!RequestError.TryParsePositiveInt(contentBudget, DefaultBudget, FlagCatalog.ContentBudget, out var b, out var budgetError))
                 return (null, budgetError);
+            if (b > McpLimits.MaxPayloadBytes)
+                return (null, new RequestError(RequestErrorKind.AboveMaximum, FlagCatalog.ContentBudget, Maximum: McpLimits.MaxPayloadBytes));
             parsedBudget = b;
         }
 

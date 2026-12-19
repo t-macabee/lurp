@@ -1,0 +1,140 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Lurp.Parity.Shared;
+using Lurp.Storage;
+
+namespace Lurp.Tests;
+
+public sealed class CapsuleByteBudgetTests : IntegrationTestBase
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
+
+    private static string BuildLargeSource()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("namespace BudgetProj;");
+        sb.AppendLine("public class Target");
+        sb.AppendLine("{");
+        sb.AppendLine("    public void Hit() { }");
+        sb.AppendLine("}");
+        for (var i = 0; i < 12; i++)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"public class Caller{i}");
+            sb.AppendLine("{");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"    public void Run()");
+            sb.AppendLine("    {");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"        var text = \"{new string('x', 700)}\";");
+            sb.AppendLine("        new Target().Hit();");
+            sb.AppendLine("    }");
+            sb.AppendLine("}");
+        }
+        return sb.ToString();
+    }
+
+    private async Task<(string Method, string Type)> IndexFixtureAsync()
+    {
+        CreateProject("BudgetProj", new Dictionary<string, string> { ["Models.cs"] = BuildLargeSource() });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        return (ResolveSymbolId(snapshot, "global::BudgetProj.Target.Hit"), ResolveSymbolId(snapshot, "global::BudgetProj.Target"));
+    }
+
+    private async Task<(string Method, string Type)> IndexNonAsciiAsync()
+    {
+        var source = "namespace BudgetProj;\npublic class Target\n{\n    public void Hit()\n    {\n        var text = \""
+            + string.Concat(Enumerable.Repeat("é", 4000)) + "\";\n    }\n}\n";
+        CreateProject("BudgetProj", new Dictionary<string, string> { ["Models.cs"] = source });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        return (ResolveSymbolId(snapshot, "global::BudgetProj.Target.Hit"), ResolveSymbolId(snapshot, "global::BudgetProj.Target"));
+    }
+
+    private static async Task<JsonElement> SendAsync(McpServeProcess server, object arguments) =>
+        (await server.Client.SendAsync("tools/call", new { name = "lurp_context", arguments }, Timeout)).Clone();
+
+    private static string ToolError(JsonElement response)
+    {
+        if (response.TryGetProperty("error", out var error))
+            return error.GetProperty("message").GetString()!;
+        var result = response.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean(), response.GetRawText());
+        return Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
+    }
+
+    private static JsonElement Capsule(JsonElement response)
+    {
+        Assert.False(response.TryGetProperty("error", out _), response.GetRawText());
+        var result = response.GetProperty("result");
+        Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
+        return result.GetProperty("structuredContent").GetProperty("capsule").Clone();
+    }
+
+    [Fact]
+    public async Task BudgetIsBytes()
+    {
+        var (method, _) = await IndexFixtureAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-budget", Timeout);
+
+        var full = Capsule(await SendAsync(server, new { symbol = method }));
+        Assert.True(Encoding.UTF8.GetByteCount(full.GetRawText()) > 12_000,
+            $"fixture full capsule is {Encoding.UTF8.GetByteCount(full.GetRawText())} bytes, expected over 12000");
+
+        var bounded = Capsule(await SendAsync(server, new { symbol = method, content_budget = 6000 }));
+        Assert.True(Encoding.UTF8.GetByteCount(bounded.GetRawText()) <= 6000,
+            $"capsule compact bytes {Encoding.UTF8.GetByteCount(bounded.GetRawText())} exceed 6000");
+    }
+
+    [Fact]
+    public async Task Defaults()
+    {
+        var (method, type) = await IndexFixtureAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-defaults", Timeout);
+
+        var methodCapsule = Capsule(await SendAsync(server, new { symbol = method }));
+        var typeCapsule = Capsule(await SendAsync(server, new { symbol = type }));
+        Assert.Equal(24_000, methodCapsule.GetProperty("budget").GetInt32());
+        Assert.Equal(40_000, typeCapsule.GetProperty("budget").GetInt32());
+    }
+
+    [Fact]
+    public async Task TooSmall()
+    {
+        var (method, _) = await IndexFixtureAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-too-small", Timeout);
+
+        var message = ToolError(await SendAsync(server, new { symbol = method, content_budget = 1 }));
+        Assert.Contains("content_budget", message, StringComparison.Ordinal);
+        Assert.Contains("UTF-8 bytes", message, StringComparison.Ordinal);
+        Assert.Contains("1-byte", message, StringComparison.Ordinal);
+        Assert.Matches(@"\d+ UTF-8 bytes", message);
+    }
+
+    [Fact]
+    public async Task AboveMaxBytes()
+    {
+        var (method, _) = await IndexFixtureAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-above-max", Timeout);
+
+        var message = ToolError(await SendAsync(server, new { symbol = method, content_budget = 50_000, max_bytes = 40_000 }));
+        Assert.Contains("content_budget", message, StringComparison.Ordinal);
+        Assert.Contains("max_bytes", message, StringComparison.Ordinal);
+        Assert.Contains("50000", message, StringComparison.Ordinal);
+        Assert.Contains("40000", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NonAscii()
+    {
+        var (method, _) = await IndexNonAsciiAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-non-ascii", Timeout);
+
+        var bounded = Capsule(await SendAsync(server, new { symbol = method, content_budget = 4000 }));
+        var bytes = Encoding.UTF8.GetByteCount(bounded.GetRawText());
+        Assert.True(bytes <= 4000, $"capsule compact bytes {bytes} exceed 4000");
+        Assert.True(bounded.GetProperty("anchor").GetProperty("source").GetString()!.Length < 4000);
+    }
+}

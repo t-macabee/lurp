@@ -144,7 +144,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         Assert.Equal(1, Occurrences(full, callerB));
 
         JsonElement? partial = null;
-        for (var budget = 1_000; budget <= 3_000; budget += 50)
+        for (var budget = 1_500; budget <= 20_000; budget += 100)
         {
             var candidate = Assemble(snapshot, anchor, budget);
             if (CallerIds(candidate).SequenceEqual([callerAId]) && SurfaceIds(candidate).SequenceEqual([callerAId]))
@@ -167,7 +167,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             StringComparison.Ordinal);
 
         JsonElement? absent = null;
-        for (var budget = 200; budget <= 2_000; budget += 25)
+        for (var budget = 200; budget <= 20_000; budget += 50)
         {
             var candidate = Assemble(snapshot, anchor, budget);
             if (CallerIds(candidate).Count == 0 && SurfaceIds(candidate).Count == 0
@@ -485,12 +485,12 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
     [Fact]
     public async Task CutTypeAnchor_MarksSurroundingSourceBudgetExhausted()
     {
-        // AlphaMethod carries 3,000 characters, so a 300-token budget (900 characters) cuts
+        // AlphaMethod carries 3,000 characters, so a 4,000-byte budget cuts
         // the anchor inside part A, before BetaMethod in part B.
         var padding = new string('x', 3_000);
         var (snapshot, part, _) = await IndexPartialTypeAsync($"public string AlphaMethod() {{ return \"{padding}\"; }}");
 
-        var capsule = Assemble(snapshot, part, 300);
+        var capsule = Assemble(snapshot, part, 4000);
         var anchorSource = capsule.GetProperty("anchor").GetProperty("source").GetString()!;
 
         Assert.DoesNotContain("BetaMethod", anchorSource, StringComparison.Ordinal);
@@ -516,7 +516,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             ? []
             : [new BindingIncompletenessRecord("Dup", null, BindingIncompletenessReason.CompilerError, 1, "0.0.0")];
 
-        var capsule = Assemble(snapshot, part, 300, missingReader, losses: losses);
+        var capsule = Assemble(snapshot, part, 4000, missingReader, losses: losses);
 
         Assert.DoesNotContain("BetaMethod", capsule.GetProperty("anchor").GetProperty("source").GetString(),
             StringComparison.Ordinal);
@@ -558,7 +558,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         var wholeBudgets = 0;
         // The range runs from a budget that empties the anchor to one that fits the capsule. It
         // crosses the budgets where the anchor fits only without the unresolved explanation.
-        for (var budget = 100; budget <= 1_500; budget += 10)
+        for (var budget = 500; budget <= 10_000; budget += 50)
         {
             var capsule = Assemble(snapshot, part, budget, false, losses: [loss]);
             var cut = capsule.GetProperty("anchor").GetProperty("source").GetString() != fullSource;

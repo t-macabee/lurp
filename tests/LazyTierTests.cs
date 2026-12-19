@@ -69,8 +69,7 @@ public sealed class LazyTierTests
         var context = Context(declarations);
         var tier = new CandidateTier(context, "direct_callers", ids);
         var over = Capsule();
-        var total = ContextBudgeter.Apply(over, context, [tier], 1, 100, Observable);
-        Assert.Equal(33, total);
+        ContextBudgeter.Apply(over, context, [tier], 1, Observable);
         Assert.Empty(over.DirectCallers);
         Assert.True(over.Truncated);
         Assert.Equal(["direct_callers"], over.TruncatedCategories);
@@ -81,8 +80,7 @@ public sealed class LazyTierTests
         declarations.ThrowOnParts.Clear();
         var fits = Capsule();
         var fitting = new CandidateTier(context, "direct_callers", ids);
-        var fittingTotal = ContextBudgeter.Apply(fits, context, [fitting], 1000, 100, Observable);
-        Assert.Equal(40, fittingTotal);
+        ContextBudgeter.Apply(fits, context, [fitting], 5000, Observable);
         Assert.Equal(ids, fits.DirectCallers.Select(item => item.SymbolId).ToArray());
         Assert.False(fits.Truncated);
         Assert.Single(declarations.PartsRequests);
@@ -95,9 +93,13 @@ public sealed class LazyTierTests
     {
         var exactDeclarations = Declarations([Id(0), Id(1)], 16);
         var exactContext = Context(exactDeclarations);
+        var probe = Capsule();
+        ContextBudgeter.Apply(probe, exactContext, [new CandidateTier(exactContext, "direct_callers", [Id(0), Id(1)])],
+            100_000, Observable);
+        var exactBudget = CapsuleBudgetEnforcer.Measure(probe);
         var exact = Capsule();
         ContextBudgeter.Apply(exact, exactContext, [new CandidateTier(exactContext, "direct_callers", [Id(0), Id(1)])],
-            10, 0, Observable);
+            exactBudget, Observable);
         Assert.Equal(2, exact.DirectCallers.Count);
         Assert.False(exact.Truncated);
         Assert.Empty(exact.OmittedTiers);
@@ -108,7 +110,7 @@ public sealed class LazyTierTests
         var missContext = Context(missDeclarations);
         var miss = Capsule();
         ContextBudgeter.Apply(miss, missContext,
-            [new CandidateTier(missContext, "direct_callers", [Id(0), Id(1)])], 10, 0, Observable);
+            [new CandidateTier(missContext, "direct_callers", [Id(0), Id(1)])], exactBudget, Observable);
         Assert.Equal([Id(0)], miss.DirectCallers.Select(item => item.SymbolId).ToArray());
         Assert.True(miss.Truncated);
         Assert.Contains(miss.OmittedTiers, static entry => entry is { Category: "direct_callers", Reason: "budget_exhausted" });
@@ -119,13 +121,13 @@ public sealed class LazyTierTests
         var cheapContext = Context(cheapDeclarations);
         var cheap = Capsule();
         ContextBudgeter.Apply(cheap, cheapContext,
-            [new CandidateTier(cheapContext, "direct_callers", [Id(0), Id(1)])], 20, 0, Observable);
+            [new CandidateTier(cheapContext, "direct_callers", [Id(0), Id(1)])], CapsuleBudgetEnforcer.Measure(Capsule()), Observable);
         Assert.Empty(cheap.DirectCallers);
         Assert.Contains(cheap.OmittedTiers, static entry => entry is { Category: "direct_callers", Reason: "budget_exhausted" });
 
         var cheapFits = Capsule();
         var cheapFitting = new CandidateTier(cheapContext, "direct_callers", [Id(0), Id(1)]);
-        ContextBudgeter.Apply(cheapFits, cheapContext, [cheapFitting], 100, 0, Observable);
+        ContextBudgeter.Apply(cheapFits, cheapContext, [cheapFitting], 5000, Observable);
         Assert.Equal([Id(0), Id(1)], cheapFits.DirectCallers.Select(item => item.SymbolId).ToArray());
         Assert.DoesNotContain(cheapFits.OmittedTiers, static entry => entry.Category == "direct_callers");
     }
@@ -139,8 +141,13 @@ public sealed class LazyTierTests
             midDeclarations.ThrowOnParts.Add(id);
         var midContext = Context(midDeclarations);
         var midTier = new CandidateTier(midContext, "direct_callers", ids);
+        var midProbeContext = Context(Declarations(ids, 10));
+        var midProbe = Capsule();
+        ContextBudgeter.Apply(midProbe, midProbeContext,
+            [new CandidateTier(midProbeContext, "direct_callers", ids.Take(3).ToArray())], 100_000, Observable);
+        var midBudget = CapsuleBudgetEnforcer.Measure(midProbe);
         var mid = Capsule();
-        ContextBudgeter.Apply(mid, midContext, [midTier], 10, 0, Observable);
+        ContextBudgeter.Apply(mid, midContext, [midTier], midBudget, Observable);
         Assert.Equal(3, mid.DirectCallers.Count);
         Assert.Equal(25, midTier.Enumerated);
         Assert.Single(midDeclarations.PartsRequests);
@@ -152,8 +159,13 @@ public sealed class LazyTierTests
             boundaryDeclarations.ThrowOnParts.Add(id);
         var boundaryContext = Context(boundaryDeclarations);
         var boundaryTier = new CandidateTier(boundaryContext, "direct_callers", ids);
+        var boundaryProbeContext = Context(Declarations(ids, 10));
+        var boundaryProbe = Capsule();
+        ContextBudgeter.Apply(boundaryProbe, boundaryProbeContext,
+            [new CandidateTier(boundaryProbeContext, "direct_callers", ids.Take(25).ToArray())], 100_000, Observable);
+        var boundaryBudget = CapsuleBudgetEnforcer.Measure(boundaryProbe);
         var boundary = Capsule();
-        ContextBudgeter.Apply(boundary, boundaryContext, [boundaryTier], 83, 0, Observable);
+        ContextBudgeter.Apply(boundary, boundaryContext, [boundaryTier], boundaryBudget, Observable);
         Assert.Equal(25, boundary.DirectCallers.Count);
         Assert.Equal(50, boundaryTier.Enumerated);
         Assert.Equal(2, boundaryDeclarations.PartsRequests.Count);
@@ -164,7 +176,7 @@ public sealed class LazyTierTests
         var fittingContext = Context(fittingDeclarations);
         var fittingTier = new CandidateTier(fittingContext, "direct_callers", ids);
         var fitting = Capsule();
-        ContextBudgeter.Apply(fitting, fittingContext, [fittingTier], 1000, 0, Observable);
+        ContextBudgeter.Apply(fitting, fittingContext, [fittingTier], 100_000, Observable);
         Assert.Equal(60, fitting.DirectCallers.Count);
         Assert.Equal(60, fittingTier.Enumerated);
         Assert.Equal(3, fittingDeclarations.PartsRequests.Count);
@@ -177,21 +189,20 @@ public sealed class LazyTierTests
         var declarations = Declarations([]);
         var context = Context(declarations);
         var empty = Capsule();
-        ContextBudgeter.Apply(empty, context, [new CandidateTier(context, "direct_callers", [])], 100, 0, Observable);
+        ContextBudgeter.Apply(empty, context, [new CandidateTier(context, "direct_callers", [])], 5000, Observable);
         Assert.Equal("empty", Assert.Single(empty.OmittedTiers).Reason);
         Assert.False(empty.Truncated);
 
         var unresolved = Capsule();
         ContextBudgeter.Apply(unresolved, context,
-            [new CandidateTier(context, "direct_callers", [])], 100, 0,
-            new BindingObservation(true, false, false, false));
+            [new CandidateTier(context, "direct_callers", [])], 5000, new BindingObservation(true, false, false, false));
         Assert.Equal("unresolved", Assert.Single(unresolved.OmittedTiers).Reason);
 
         var depthDeclarations = Declarations([]);
         var depthContext = new ContextTierContext(new FakeCapsuleEdgeStore([]), depthDeclarations, "snap",
             new SymbolId("M:Ns.Anchor", Assembly), 1, true);
         var depth = Capsule();
-        ContextBudgeter.Apply(depth, depthContext, [new SecondDegreeContextTierBuilder(depthContext)], 100, 0, Observable);
+        ContextBudgeter.Apply(depth, depthContext, [new SecondDegreeContextTierBuilder(depthContext)], 5000, Observable);
         Assert.Equal("depth_bounded", Assert.Single(depth.OmittedTiers).Reason);
 
         var anchor = SymbolId.Compose("M:Ns.Anchor", Assembly);
@@ -211,7 +222,7 @@ public sealed class LazyTierTests
             SymbolId.Parse(anchor), 1, true);
         var runtime = Capsule();
         ContextBudgeter.Apply(runtime, runtimeContext,
-            [new RegisteredImplementationsTierBuilder(runtimeContext)], 100, 0, Observable);
+            [new RegisteredImplementationsTierBuilder(runtimeContext)], 5000, Observable);
         Assert.Equal("unmodeled_construct", Assert.Single(runtime.OmittedTiers).Reason);
         Assert.Empty(runtime.RegisteredImplementations);
         Assert.DoesNotContain(runtimeDeclarations.PartsRequests.SelectMany(request => request),

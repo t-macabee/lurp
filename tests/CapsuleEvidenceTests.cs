@@ -480,6 +480,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
         var itemControl = new ContextCapsule(new CapsuleAnchor(anchor, "Ns.Anchor.Run", "Method", "anchor source"));
         itemControl.DirectCallees.Add(new CapsuleItem(keptItem, "Method", "Ns.Kept.Run", Provenance.CompilerProved,
             nameof(EdgeKind.Calls), "kept item source"));
+        cutDetector.PopulateUncertainties(itemControl, []);
         var itemBudget = CapsuleBudgetEnforcer.Measure(itemControl) + 200;
         cutDetector.PopulateUncertainties(itemCapsule, []);
         CapsuleBudgetEnforcer.Enforce(itemCapsule, itemBudget, ContextAssembler.TierNames, detector: cutDetector);

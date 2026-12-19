@@ -18,11 +18,7 @@ internal enum CapsuleDeliveryFormat
 }
 
 // Canonical serializer for the emitted capsule representation; each surface
-// writes exactly this, in its delivery format. Note which field describes it:
-// estimated_tokens is a content estimate and is smaller than this
-// serialization, because per-item identity/provenance framing is uncounted
-// navigation metadata. estimated_artifact_tokens is the estimate of this
-// serialization itself, in the delivery format of the surface.
+// writes exactly this, in its delivery format.
 internal static class ContextCapsuleJson
 {
     internal static string Serialize(ContextCapsule capsule, CapsuleDeliveryFormat format) =>

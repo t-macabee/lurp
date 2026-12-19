@@ -348,22 +348,6 @@ internal sealed record CapsuleTierPage(
     bool HasMore,
     string? PageEnd);
 
-/// <summary>
-///     Advisory restatement of the capsule's two token figures under role-named
-///     fields. <c>budgetBasis</c> is what <c>--content-budget</c> bounded (the content
-///     measure; per-item identity/provenance framing is excluded navigation
-///     metadata). <c>delivery</c> is the whole capsule as the surface delivers it
-///     (the indented CLI file or the compact MCP text), which the consumer must
-///     reserve a context window for. The two are not interchangeable and
-///     <c>delivery</c> is always the larger, so it is the one to size a context
-///     window from.
-/// </summary>
-internal sealed record TokenEstimateAdvisory(
-    [property: JsonPropertyName("budget_basis")]
-    int BudgetBasis,
-    [property: JsonPropertyName("delivery")]
-    int Delivery);
-
 internal sealed class ContextCapsule
 {
     public ContextCapsule(CapsuleAnchor anchor)
@@ -423,40 +407,6 @@ internal sealed class ContextCapsule
     [JsonPropertyName("completeness")] public SnapshotCompleteness? Completeness { get; set; }
 
     [JsonPropertyName("budget")] public int Budget { get; init; }
-
-    /// <summary>
-    ///     The settled CONTENT measure this capsule was budgeted against: anchor
-    ///     and item source plus the serialized weight of the substantive
-    ///     non-source sections. Per-item identity and provenance framing is
-    ///     navigation metadata and is deliberately not counted, so the emitted
-    ///     file is larger than this number. To size a context window, use
-    ///     <see cref="EstimatedArtifactTokens" />.
-    /// </summary>
-    [JsonPropertyName("estimated_tokens")]
-    public int EstimatedTokens { get; set; }
-
-    /// <summary>
-    ///     Estimate of the whole delivered capsule (serialized length ÷ 3, a model-neutral size hint,
-    ///     in the delivery format of the surface: the indented CLI file or the compact MCP text),
-    ///     including the identity/provenance framing <see cref="EstimatedTokens" />
-    ///     excludes. Reported, never budgeted against.
-    /// </summary>
-    [JsonPropertyName("estimated_artifact_tokens")]
-    public int EstimatedArtifactTokens { get; set; }
-
-    /// <summary>
-    ///     Advisory block restating <see cref="EstimatedTokens" /> and
-    ///     <see cref="EstimatedArtifactTokens" /> under names that carry their
-    ///     roles, so a consumer reading only the JSON payload : without
-    ///     <c>--help</c> or the summary line : cannot mistake the budget basis
-    ///     for the delivery size. Computed from the two integer fields, so it
-    ///     is always in sync with them; <see cref="CapsuleBudgetEnforcer" />'s
-    ///     artifact-estimate fixed point converges on the full serialization
-    ///     including this block.
-    /// </summary>
-    [JsonPropertyName("token_estimate")]
-    public TokenEstimateAdvisory TokenEstimate
-        => new(EstimatedTokens, EstimatedArtifactTokens);
 
     [JsonPropertyName("truncated")] public bool Truncated { get; set; }
 

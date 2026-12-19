@@ -512,11 +512,11 @@ Assemble a context capsule for a symbol or source location.
 | `--file=<path>` | Yes* | Source file path (use with `--line`). |
 | `--line=<n>` | Yes* | Line number in the source file. |
 | `--intent=<inspect\|modify\|diagnose>` | No | Intent hint for assembly (default: `inspect`). |
-| `--content-budget=<n>` | No | Token budget for capsule content (default: 8000, or 16000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted: a type's callee/caller tiers scale with member fan-out, so the default is kind-aware. An explicit `--content-budget=` is always honored as-is). Even at 16000, a large type anchor can still exhaust the budget before its lowest-priority tiers are reached (typically `relevant_tests` and `second_degree_context`). That is not a failure to budget away: refetch those tiers on their own with `--tier=`, e.g. `lurp --mode=context --symbol=<symbol-id> --tier=relevant_tests` (see `--tier=` below). Reported as `estimated_tokens`: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, verification, uncertainties, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length, so a budget of N allows up to 3N+2 counted characters. `suggested_verification` and `uncertainties` are assembled before the final pass and share a reserve of at most 3×min(N/4, 500) additional serialized characters, split half and half between the lists with unused space going to warnings first and then to verification; `suggested_verification` keeps whole entries in order, `uncertainties` is grouped by kind with every group header and full count kept while items drop from the largest group first, and each cut list leaves one `budget_exhausted` record in `omitted_tiers`. Per-item identity/provenance framing is navigation metadata and is not counted, so the emitted file is larger than `estimated_tokens`: size a context window from `estimated_artifact_tokens`. Over-budget capsules stop at the first cut that fits: incoming paths are bounded to the first three whole paths, then outgoing paths, then semantic causes to ten (each `summarized`), checking the fit after each bound; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first; the lowest-priority non-tier sections are then cleared greedily (`budget_exhausted`), with `suggested_verification` trimming from its end and discretionary uncertainty items dropping from the largest group first; remaining tier items drop one tail item at a time from the lowest-priority tier up, and the anchor source is bounded last. When a cut removes the items or paths behind a warning or suggestion, the two lists are recomputed for the surviving scope. `uncertainties` are bounded inside the reserve before the final pass and counted in the measure throughout. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
+| `--content-budget=<n>` | No | Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: 24000, or 40000 when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted; at most 400000). An explicit `--content-budget=` is always honored as-is unless the mandatory capsule metadata is larger, which is a size error naming the measured bytes and the budget. Over-budget capsules stop at the first cut that fits: incoming paths are bounded to the first three whole paths, then outgoing paths, then semantic causes to ten (each `summarized`), checking the fit after each bound; tier-item source is then capped at 800 characters one item at a time from the lowest-priority tier up, tail item first; the lowest-priority non-tier sections are then cleared greedily (`budget_exhausted`), with `suggested_verification` trimming from its end and discretionary uncertainty items dropping from the largest group first; remaining tier items drop one tail item at a time from the lowest-priority tier up, and the anchor source is bounded last. `suggested_verification` and `uncertainties` share a reserve of at most min(budget/4, 1500) bytes, split half and half with unused space going to warnings first and then to verification; `uncertainties` is grouped by kind with every group header and full count kept while items drop from the largest group first, and each cut list leaves one `budget_exhausted` record in `omitted_tiers`. When a cut removes the items or paths behind a warning or suggestion, the two lists are recomputed for the surviving scope. Every truncated category is declared in `omitted_tiers`. The anchor is never dropped. |
 | `--max-hops=<n>` | No | Maximum graph hops to expand (default: 3). |
 | `--scope=<label>` | No | Logical scope label recorded on the anchor (default: the symbol ID). |
 | `--affected-project=<name>` | No | Repeatable. A project affected by the change. May be repeated. |
-| `--tier=<contracts\|direct_callees\|direct_callers\|registered_implementations\|relevant_tests\|second_degree_context\|surrounding_source>` | No | Fetch ONE tier on its own instead of a capsule, with no token budget applied: this is how a capsule's `omitted_tiers` `budget_exhausted` entry is acted on. `--tier=` cannot be combined with `--intent=`, `--content-budget=` or `--affected-project=`; `--cursor=` requires `--tier=`. |
+| `--tier=<contracts\|direct_callees\|direct_callers\|registered_implementations\|relevant_tests\|second_degree_context\|surrounding_source>` | No | Fetch ONE tier on its own instead of a capsule, with no capsule byte budget applied: this is how a capsule's `omitted_tiers` `budget_exhausted` entry is acted on. `--tier=` cannot be combined with `--intent=`, `--content-budget=` or `--affected-project=`; `--cursor=` requires `--tier=`. |
 | `--tier-limit=<n>` | No | Most items per tier page (default: 25). A JSON or JSONL page also ends before it passes 40000 bytes; `page.page_end` says which bound ended it. |
 | `--cursor=<token>` | No | Continue a tier from its `page.next_cursor` (`--tier` only). |
 | `--completeness-detail` | No | Emit per-document `binding_incompleteness` rows. Without it, completeness carries a deterministic reason/project rollup (`binding_incompleteness_summary`) plus the total. |
@@ -672,53 +672,43 @@ A capsule delivers each piece of source once.
 - `--tier=surrounding_source` (CLI) and `tier=surrounding_source` (MCP) carry
   no anchor source, so their pages list every sibling.
 
-#### Capsule token estimates
+#### Capsule byte budget
 
-A capsule reports two different numbers, and they are not interchangeable:
+`content_budget` (CLI `--content-budget=`) is a byte budget: the UTF-8 bytes of
+the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact
+options), framing included. The capsule reports the configured value in
+`budget`. Defaults are 24000 bytes for a member anchor and 40000 bytes for a
+type anchor; the value may not exceed 400000 or an explicit `max_bytes`, and a
+budget smaller than the mandatory capsule metadata is a size error naming the
+measured bytes and the budget. The estimator fields `estimated_tokens`,
+`estimated_artifact_tokens` and `token_estimate` are removed.
 
-| Field | What it measures | Use it for |
-|---|---|---|
-| `estimated_tokens` | **Content only**: anchor and item source plus the serialized weight of the substantive non-source sections (paths, semantic causes, constraints, topology, completeness, suggested verification, uncertainties, likely change sites, affected public surfaces, inclusion reasons). Counted characters are summed first and divided by three once, rounding down: an item with no source counts 160 characters, the anchor counts its source length alone, and each substantive section counts its compact JSON length with nulls omitted, so a budget of N allows up to 3N+2 counted characters. Per-item identity/provenance framing (symbol IDs, fully-qualified names, edge kinds, provenance, coordinates) is navigation metadata and is not counted. | Understanding what `--content-budget` bounded. This is the budget basis. |
-| `estimated_artifact_tokens` | The **whole delivered capsule** (serialized length ÷ 3), framing included. The CLI measures the indented capsule file. `lurp_context` measures the compact capsule JSON inside `content[0].text`. | Sizing a context window. |
-
-Both numbers are a model-neutral, character-based size hint (characters ÷ 3).
-`estimated_tokens` divides its summed counted characters by three once, so
-rounding happens a single time for the whole capsule, and
-`estimated_artifact_tokens` divides the whole serialized length by three.
-They are not a token count for any model: Lurp does not know which model reads
-the capsule and ships no tokenizer. The divisor 3 was chosen once, from
+The byte unit replaces the former character-based token estimate. To migrate
+an old `content_budget` value, multiply it by three. The divisor 3 came from
 measurements on eNoteV2 capsules (whole file, characters per token): OpenAI
-`o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash
-3.17–3.51. Claude was not measured. 3 is below every measured value, so the
-hint errs large, which is the safe side when you size a context window. The
-model provider counts the real tokens.
-
-`estimated_artifact_tokens` is always the larger of the two, typically by a wide
-margin on capsules with many small items. It is reported, never budgeted
-against: budgeting on the whole serialization was measured to force dropping
-whole tiers (`direct_callees`, `registered_implementations`, `surrounding_source`)
-at realistic budgets, which is a worse capsule for the same context cost.
+`o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek
+V4.1-Flash 3.17–3.51. Claude was not measured; 3 sits below every measured
+value, so the old estimate erred large for sizing a context window.
 
 Population order decides what the budget sees. `suggested_verification` and
-`uncertainties` are both assembled before the final budget pass, so both count
-toward `estimated_tokens` — an empty list counts its two JSON characters — and
-both can be dropped to fit (`omitted_tiers`, category `suggested_verification`
-or `uncertainties`, reason `budget_exhausted`). In the final pass the
-verification list trims from its end, and uncertainty items drop from the
-largest group first (ties in group order; a leading `location_gap` item is
-never trimmed). When a cut removes the items or paths behind a warning or
-a suggestion, both lists are rebuilt from the warnings and suggestions eligible
-for the surviving scope, capped at the item counts shown before the cut and
-re-bounded inside the same shared reserve, so a warning whose count, project
-list or symbol group changed is shown in its updated form and items already
-removed for the budget are not restored. Enforcement stops at
-the first cut that fits, so a capsule that fits after an early bound keeps its
-later sections untouched. When only mandatory framing, the recovery reason,
-an unresolved explanation and required gap evidence remain, `estimated_tokens`
-reports that floor honestly instead of claiming the budget. The two lists share one hard ceiling inside the
-non-tier reserve: at most 3R additional serialized characters in total, where
-R is `min(budget/4, 500)` tokens. Each list starts with half the allowance
-(the odd character goes to `uncertainties`); unused space then goes to
+`uncertainties` are both assembled before the final budget pass and both can be
+dropped to fit (`omitted_tiers`, category `suggested_verification` or
+`uncertainties`, reason `budget_exhausted`). In the final pass the verification
+list trims from its end, and uncertainty items drop from the largest group
+first (ties in group order; a leading `location_gap` item is never trimmed).
+When a cut removes the items or paths behind a warning or a suggestion, both
+lists are rebuilt from the warnings and suggestions eligible for the surviving
+scope, capped at the item counts shown before the cut and re-bounded inside
+the same shared reserve, so a warning whose count, project list or symbol
+group changed is shown in its updated form and items already removed for the
+budget are not restored. Enforcement stops at the first cut that fits, so a
+capsule that fits after an early bound keeps its later sections untouched. When
+only mandatory framing, the recovery reason, an unresolved explanation and
+required gap evidence remain, the capsule reports that floor and the surface
+returns a size error naming the measured bytes. The two lists share one hard
+ceiling inside the non-tier reserve: at most R additional serialized bytes in
+total, where R is `min(budget/4, 1500)` bytes. Each list starts with half the
+allowance (the odd byte goes to `uncertainties`); unused space then goes to
 `uncertainty` items first and to `suggested_verification` after it.
 `suggested_verification` keeps a whole ordered prefix only, at its entries'
 serialized costs including escaping; `uncertainties` keeps every group header
@@ -731,14 +721,6 @@ it explains the missing anchor.
 under tier order above: a class filter runs every test in its class, a project
 command runs the whole project, and without a stored project path (a snapshot
 from before 4.0.0) the command names the indexed solution instead.
-`estimated_artifact_tokens` is stamped last, over the delivered capsule, so it
-includes both sections.
-
-The same two numbers are restated under an advisory `token_estimate` block:
-`budget_basis` mirrors `estimated_tokens` and `delivery` mirrors
-`estimated_artifact_tokens`, so a consumer reading only the JSON payload can
-distinguish the budget basis from the delivery size without the surrounding
-prose.
 
 #### Reading `omitted_tiers`
 
@@ -775,7 +757,7 @@ budget as their recovery there too (CLI `--content-budget`, MCP
 `content_budget`). A section only shortened to fit — bounded paths, causes
 cut to ten, or a cut anchor — states the same larger-budget recovery in words
 that say it was shortened rather than dropped, and the recovery reason is
-charged in `estimated_tokens`, including when the anchor cut is the last cut.
+charged against the byte budget, including when the anchor cut is the last cut.
 
 `depth_bounded` is recovered differently. Re-run with `--max-hops` of two or
 more. Fetching `second_degree_context` at the same hop limit returns the same
@@ -1209,13 +1191,12 @@ Size-driving inputs are bounded. The bounds are the constants in `McpLimits`:
 | UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page, a `lurp_dead_candidates` page and a `lurp_query` page | 40000 |
 | `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |
 | `limit` on `lurp_dead_candidates` | 200 |
-| `content_budget` on `lurp_context` (estimated tokens) | 200000 |
 | `max_depth` on `lurp_impact` | 20 |
 | `max_hops` on `lurp_context` | 20 |
 | `snippet_tokens` on `lurp_search` | 2000 |
 | `symbols` entries on `lurp_get_symbol` | 50 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
-| `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |
+| `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |
 <!-- /generated:mcp-limits -->
 A larger value returns a tool error (`isError: true`).
 

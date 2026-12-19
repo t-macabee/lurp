@@ -120,7 +120,7 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         Assert.Equal(2, CountSql("SELECT COUNT(*) FROM binding_incompleteness WHERE snapshot_id = @snapshot;", snapshotId));
 
         using var server = await StartServerAsync();
-        var capsule = await CallCapsuleAsync(server, "Fixture.ReflectionHost.All", 1500, maxHops: 1);
+        var capsule = await CallCapsuleAsync(server, "Fixture.ReflectionHost.All", 8000, maxHops: 1);
 
         var groups = Groups(capsule);
         var omittedText = capsule.TryGetProperty("uncertainties_omitted", out var omittedValue) ? omittedValue.GetRawText() : "absent";
@@ -283,7 +283,7 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         Assert.Equal(1, CountSql("SELECT COUNT(*) FROM binding_incompleteness WHERE snapshot_id = @snapshot;", snapshotId));
 
         using var server = await StartServerAsync();
-        var capsule = await CallCapsuleAsync(server, "Fixture.FixtureHost.Anchor", 1, maxHops: 1);
+        var capsule = await CallCapsuleAsync(server, "Fixture.FixtureHost.Anchor", 3400, maxHops: 1);
 
         var expected = new (string Kind, int Count)[]
         {
@@ -294,7 +294,8 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         var groups = capsule.GetProperty("uncertainties").EnumerateArray().ToList();
         Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.GetProperty("kind").GetString()));
         Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.GetProperty("count").GetInt32()));
-        Assert.All(groups, static group => Assert.Empty(group.GetProperty("items").EnumerateArray()));
+        Assert.Contains(groups, static group => group.GetProperty("items").GetArrayLength() < group.GetProperty("count").GetInt32());
+        Assert.All(groups, static group => Assert.True(group.GetProperty("items").GetArrayLength() <= group.GetProperty("count").GetInt32()));
         Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
             entry => entry.GetProperty("category").GetString() == "uncertainties"
                      && entry.GetProperty("reason").GetString() == "budget_exhausted");

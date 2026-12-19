@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Lurp.Parity.Shared;
 using Lurp.Shared;
@@ -178,12 +179,10 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 using var inner = JsonDocument.Parse(innerText!);
                 Assert.True(inner.RootElement.TryGetProperty("capsule", out var capsule));
 
-                // The delivery estimate describes the capsule as this surface emits it:
-                // characters ÷ 3 (docs/CLI_REFERENCE.md, "Capsule token estimates"), applied
-                // here to the capsule text inside content[0].text.
-                var expectedDelivery = capsule.GetRawText().Length / 3;
-                Assert.Equal(expectedDelivery, capsule.GetProperty("estimated_artifact_tokens").GetInt32());
-                Assert.Equal(expectedDelivery, capsule.GetProperty("token_estimate").GetProperty("delivery").GetInt32());
+                Assert.False(capsule.TryGetProperty("estimated_tokens", out _));
+                Assert.False(capsule.TryGetProperty("estimated_artifact_tokens", out _));
+                Assert.False(capsule.TryGetProperty("token_estimate", out _));
+                Assert.True(Encoding.UTF8.GetByteCount(capsule.GetRawText()) <= capsule.GetProperty("budget").GetInt32());
             }
 
             // 8. lurp_impact

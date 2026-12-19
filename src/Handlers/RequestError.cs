@@ -16,7 +16,8 @@ internal enum RequestErrorKind
     InvalidCursor,
     NoSymbolAtLocation,
     Requires,
-    ConflictsWith
+    ConflictsWith,
+    AboveMaximum
 }
 
 /// <summary>
@@ -34,7 +35,8 @@ internal sealed record RequestError(
     FlagSpec? SecondaryParameter = null,
     FlagSpec? TertiaryParameter = null,
     string? File = null,
-    int? Line = null)
+    int? Line = null,
+    int? Maximum = null)
 {
     internal static string FlagName(FlagSpec spec) => spec.Name.TrimEnd('=');
 
@@ -80,6 +82,8 @@ internal sealed record RequestError(
                 $"{name} requires {nameOf(SecondaryParameter!)}.",
             RequestErrorKind.ConflictsWith =>
                 $"{name} cannot be combined with {nameOf(SecondaryParameter!)}.",
+            RequestErrorKind.AboveMaximum =>
+                $"{name} must be <= {Maximum}.",
             _ => throw new InvalidOperationException($"Unhandled request error kind: {Kind}.")
         };
     }

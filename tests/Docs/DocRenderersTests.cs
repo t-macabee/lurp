@@ -130,7 +130,7 @@ public sealed class DocRenderersTests
             .Where(field => field.IsLiteral)
             .ToList();
 
-        Assert.Equal(11, fields.Count);
+        Assert.Equal(10, fields.Count);
         Assert.All(fields, field =>
             Assert.False(string.IsNullOrWhiteSpace(field.GetCustomAttribute<DescriptionAttribute>()?.Description), field.Name));
     }
@@ -144,13 +144,12 @@ public sealed class DocRenderersTests
             "| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page, a `lurp_dead_candidates` page and a `lurp_query` page | 40000 |\n" +
             "| `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |\n" +
             "| `limit` on `lurp_dead_candidates` | 200 |\n" +
-            "| `content_budget` on `lurp_context` (estimated tokens) | 200000 |\n" +
             "| `max_depth` on `lurp_impact` | 20 |\n" +
             "| `max_hops` on `lurp_context` | 20 |\n" +
             "| `snippet_tokens` on `lurp_search` | 2000 |\n" +
             "| `symbols` entries on `lurp_get_symbol` | 50 |\n" +
             "| `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |\n" +
-            "| `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |\n";
+            "| `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |\n";
 
         Assert.Equal(expected, DocRenderers.RenderMcpLimits());
     }

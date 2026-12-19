@@ -57,9 +57,8 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
         var observation = new BindingObservation(false, false, false, false);
 
         var fits = new ContextCapsule(new CapsuleAnchor("T:Anchor", "Anchor", nameof(IndexedSymbolKind.Type), string.Empty));
-        var total = ContextBudgeter.Apply(fits, context, builders, 1000, 0, observation);
+        ContextBudgeter.Apply(fits, context, builders, 100_000, observation);
 
-        Assert.Equal(164, total);
         Assert.Equal(
             ["contracts", "direct_callees", "direct_callers", "registered_implementations", "relevant_tests", "second_degree_context", "surrounding_source"],
             ContextAssembler.TierNames);
@@ -73,10 +72,10 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
              fits.RelevantTests.Count, fits.SecondDegreeContext.Count, fits.SurroundingSource.Count],
             static count => Assert.Equal(1, count));
 
+        var fullBytes = CapsuleBudgetEnforcer.Measure(fits);
         var over = new ContextCapsule(new CapsuleAnchor("T:Anchor", "Anchor", nameof(IndexedSymbolKind.Type), string.Empty));
-        var overTotal = ContextBudgeter.Apply(over, context, builders, 163, 0, observation);
+        ContextBudgeter.Apply(over, context, builders, fullBytes - 1, observation);
 
-        Assert.Equal(162, overTotal);
         Assert.Empty(over.SurroundingSource);
         Assert.Equal(["surrounding_source"], over.TruncatedCategories);
         Assert.Contains(over.OmittedTiers, static entry => entry.Category == "surrounding_source" && entry.Reason == "budget_exhausted");

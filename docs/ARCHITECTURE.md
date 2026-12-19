@@ -401,17 +401,21 @@ removes their last in-scope occurrence. MediatR warnings use the final
 scope. A wrapper pattern also qualifies if a `Handles` edge touches the
 effective anchor scope or a surviving item carries that edge kind.
 
-Budgeting: `--content-budget` bounds content tokens. Counted characters are the
-anchor source length, each item's source length (160 characters for an item with
-no source) and the compact ignore-null JSON length of each substantive section.
-Both passes sum the characters in wide integers and divide by three once, so
-budget B admits up to 3B+2 counted characters; tier selection reserves three
-characters per reserved token of that admission for the non-tier sections.
-The reserve R = min(B/4, 500) tokens is also a shared hard ceiling of 3R
-additional serialized characters for `uncertainties` and
-`suggested_verification` together: half each to start (the odd character to
+Budgeting: `--content-budget` bounds UTF-8 bytes of the compact serialized
+capsule, including its framing, measured once per decision with
+`ContextCapsuleJson.Serialize` and `PageByteCap.Utf8Bytes`. Tier selection and
+the enforcer compare the same serialized capsule against the budget; the
+non-tier reserve is R = min(B/4, 1500) bytes. The reserve R is also a shared
+hard ceiling of R additional serialized bytes for `uncertainties` and
+`suggested_verification` together: half each to start (the odd byte to
 warnings), unused space to warnings first and then to verification. Each cut
-list records one `budget_exhausted` entry. `uncertainties` is a list of kind
+list records one `budget_exhausted` entry. The byte unit replaces the former
+character-based token estimate, which divided counted characters by three; the
+divisor 3 came from measurements on eNoteV2 capsules (whole file, characters
+per token): OpenAI `o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08,
+DeepSeek V4.1-Flash 3.17–3.51. Claude was not measured. 3 sits below every
+measured value, so the old estimate erred large for sizing a context window;
+multiply an old `content_budget` by three to migrate.`uncertainties` is a list of kind
 groups `{kind, count, items}` in the detector's collector order: every group
 with at least one uncertainty keeps its header and full `count`, while a cut
 drops items from the end of the largest group first (ties in group order) and
@@ -457,10 +461,8 @@ symbol group changed replaces its stale form instead of disappearing. `suggested
 indexed project path: one test keeps its exact filter, one class keeps its
 class filter, and several classes keep one project command that names the
 project and the distinct test count; unknown or conflicting paths fall back
-to grouping by assembly and class with the indexed solution. The artifact
-estimate is stamped last over the
-capsule in the delivery format of the surface (the indented CLI file or the
-compact MCP text). Binding-incompleteness warnings cover document rows
+to grouping by assembly and class with the indexed solution.
+Binding-incompleteness warnings cover document rows
 inside the retained capsule scope and project-wide rows (no document) for
 each project whose stored document list contains a retained document. A
 file linked into several projects warns for each owner. Names from matched

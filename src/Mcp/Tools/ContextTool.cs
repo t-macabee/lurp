@@ -28,7 +28,7 @@ internal sealed class ContextTool
         int? line = null,
         [Description("Intent hint: inspect | modify | diagnose (default: inspect).")]
         string? intent = null,
-        [Description("Token budget for capsule content (default: 8000, or 16000 when the anchor resolves to a type (from symbol or file+line) and content_budget is omitted).")]
+        [Description("Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: 24000, or 40000 when the anchor resolves to a type (from symbol or file+line) and content_budget is omitted; at most 400000 and at most max_bytes).")]
         int? content_budget = null,
         int? max_hops = null,
         string? scope = null,
@@ -62,7 +62,8 @@ internal sealed class ContextTool
             if (parseError != null)
                 throw new McpProtocolException(parseError.FormatMcp(), McpErrorCode.InvalidParams);
 
-            McpLimits.RequireAtMost(content_budget, McpLimits.MaxContentBudget, "content_budget");
+            if (request!.ContentBudget is { } budget && ceiling is { } cap && budget > cap)
+                throw new McpProtocolException($"content_budget ({budget}) must be <= max_bytes ({cap}).", McpErrorCode.InvalidParams);
             McpLimits.RequireAtMost(max_hops, McpLimits.MaxMaxHops, "max_hops");
             McpLimits.RequireAtMost(tier_limit, McpLimits.MaxLimit, "tier_limit");
 
@@ -92,7 +93,7 @@ internal sealed class ContextTool
                         kind = tierPage.Kind,
                         page = PageEnvelope.Offset(tierPage.Items.Count, tierPage.TotalItems, tierPage.Offset,
                             nextCursor, tierPage.PageEnd),
-                        // The tier is rebuilt in isolation, so no capsule token budget applies here.
+                        // The tier is rebuilt in isolation, so no capsule byte budget applies here.
                         // Mirrors ContextHandler.RunTierContinuation: keep false so the page
                         // is not mistaken for a budgeted capsule section.
                         budget_applied = false,
@@ -114,6 +115,9 @@ internal sealed class ContextTool
 
             cancellationToken.ThrowIfCancellationRequested();
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store, cancellationToken);
+            var measuredBytes = CapsuleBudgetEnforcer.Measure(capsule);
+            if (measuredBytes > capsule.Budget)
+                throw new McpProtocolException($"content_budget: the mandatory capsule metadata is {measuredBytes} UTF-8 bytes, over the {capsule.Budget}-byte ceiling. Raise content_budget.", McpErrorCode.InvalidParams);
 
             var capsuleEnvelope = new ContextToolResponse(snapshotId,
                 _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken), true,

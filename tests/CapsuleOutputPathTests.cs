@@ -46,14 +46,14 @@ public sealed class CapsuleOutputFileTests : IntegrationTestBase
         var original = Write("--file=src/App/Service.cs", "--line=4");
         var originalJson = File.ReadAllText(original);
         const string symbol = "--symbol=Demo.Service.Run";
-        Assert.Equal(original, Write(symbol, "--intent=INSPECT", "--content-budget=8000", "--max-hops=3"));
+        Assert.Equal(original, Write(symbol, "--intent=INSPECT", "--content-budget=24000", "--max-hops=3"));
 
         var affectedProjectsPath = Write(symbol, "--affected-project=App", "--affected-project=Lib");
         var paths = new[]
         {
             original,
             Write(symbol, "--intent=diagnose"),
-            Write(symbol, "--content-budget=500"),
+            Write(symbol, "--content-budget=4000"),
             Write(symbol, "--max-hops=1"),
             Write(symbol, "--scope=other"),
             affectedProjectsPath,

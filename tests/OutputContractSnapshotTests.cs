@@ -252,7 +252,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("context", $"--symbol={fixture.CallerSymbolId}", "--max-hops=1", "--output=json"),
             "capsule");
         ExtractJsonShape("cli:context:json",
-            await RunMode("context", $"--symbol={fixture.TypeSymbolId}", "--content-budget=2000", "--output=json"),
+            await RunMode("context", $"--symbol={fixture.TypeSymbolId}", "--content-budget=6000", "--output=json"),
             "capsule");
         ExtractJsonShape("cli:context:json",
             await RunMode("context", $"--file={fixture.NavDocPath}", "--line=9999", "--output=json"),
@@ -381,7 +381,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         // The limited capsules of the CLI runs above, CLI/MCP parity.
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.CallerSymbolId, max_hops: 1));
-        ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.TypeSymbolId, content_budget: 2000));
+        ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.TypeSymbolId, content_budget: 6000));
         ExtractToolShape("lurp_context", () => contextTool.LurpContext(file: fixture.NavDocPath, line: 9999));
 
         var (mcpCursorSymbol, mcpCursorTier, mcpCursor) = FindMcpContextCursor(session);

@@ -76,8 +76,7 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
   snapshot: 2c67b79f357b4f489be0d5b6bb0c77af  intent: inspect  maxHops: 3
-  content tokens:  7658/8000  (estimated_tokens: the budget basis)
-  delivery tokens: ~17292  (estimated_artifact_tokens: whole emitted file; size the context window from this)
+  content bytes:  7658/24000
   truncated: True
   contracts                    1
   direct_callees               11
@@ -183,7 +182,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 |---|---|
 | eNoteV2 (425 docs at `4ba9901`) full index | 19.7 s |
 | eNoteV2 incremental (no changes) | 0.2 s |
-| Capsule token estimates | `estimated_tokens` (content) vs `estimated_artifact_tokens` (delivery) |
+| Capsule byte budget | `content_budget` and capsule `budget` are UTF-8 bytes of the compact serialized capsule |
 
 Measured on 2026-12-08 with Lurp 4.4.1 (Release build from `a6859c9` with the 4.4.1 release changes) and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
 

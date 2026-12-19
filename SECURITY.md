@@ -103,13 +103,12 @@ payload, and a `lurp_refresh` ack rejected this way does not move the pin.
 | UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page, a `lurp_dead_candidates` page and a `lurp_query` page | 40000 |
 | `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |
 | `limit` on `lurp_dead_candidates` | 200 |
-| `content_budget` on `lurp_context` (estimated tokens) | 200000 |
 | `max_depth` on `lurp_impact` | 20 |
 | `max_hops` on `lurp_context` | 20 |
 | `snippet_tokens` on `lurp_search` | 2000 |
 | `symbols` entries on `lurp_get_symbol` | 50 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
-| `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |
+| `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |
 <!-- /generated:mcp-limits -->
 
 ## What Lurp writes

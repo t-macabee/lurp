@@ -759,7 +759,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             var defaultText = await CallToolTextAsync(lurpDll, TestDir, arm == "A" ? "lurp_context" : arm == "B" ? "lurp_impact" : "lurp_query", args);
             var smallText = await CallToolTextAsync(lurpDll, TestDir, arm == "A" ? "lurp_context" : arm == "B" ? "lurp_impact" : "lurp_query", smallArgs);
             var expectedDefaultBase = BytesWithoutTimestamp(defaultText);
-            var expectedActualBase = BytesWithoutTimestamp(smallText);
+            var expectedActualBase = arm == "A" ? ErrorReportedBytes(smallText) : BytesWithoutTimestamp(smallText);
             Assert.True(expectedDefaultBase > 100, $"default reply for arm {arm} is too small: {expectedDefaultBase}");
             var entry = arms[arm];
             Assert.True(entry.GetProperty("coverage_fields_present").GetBoolean(), $"coverage fields missing for arm {arm}");
@@ -770,9 +770,19 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             Assert.Contains("UTF-8 bytes", message);
             Assert.Contains("ceiling", message);
             var actualBytes = entry.GetProperty("actual_bytes").GetInt32();
-            Assert.True(actualBytes - expectedActualBase is >= 20 and <= 28, $"arm {arm}: small actual {actualBytes} outside timestamp range around {expectedActualBase}");
+            if (arm == "A")
+                Assert.Equal(expectedActualBase, actualBytes);
+            else
+                Assert.True(actualBytes - expectedActualBase is >= 20 and <= 28, $"arm {arm}: small actual {actualBytes} outside timestamp range around {expectedActualBase}");
             Assert.Equal(1, entry.GetProperty("allowed_bytes").GetInt32());
         }
+    }
+
+    private static int ErrorReportedBytes(string text)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(text, @"is (\d+) UTF-8 bytes, over the (\d+)-byte ceiling");
+        Assert.True(match.Success, text);
+        return int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
     }
 
     private static int BytesWithoutTimestamp(string text)

@@ -2,29 +2,6 @@ using System.Text.Json;
 
 namespace Lurp.Workspace;
 
-// The tier budgeter bounds tier-item source against the same estimate; this
-// final pass applies the architecture's greedy priority policy across every
-// counted section. The budget measures CONTENT the agent consumes: anchor and
-// item source, plus the serialized weight of the substantive non-source
-// sections (paths, semantic causes, constraints, inclusion reasons, likely
-// change sites, topology, completeness, suggested verification, affected public
-// surfaces). Per-item identity framing (symbol ids, fully-qualified names, edge
-// kinds, provenance, coordinates) is navigation metadata and is not counted as
-// content. `uncertainties` and `suggested_verification` are bounded inside
-// the reserve before this pass and are counted here.
-//
-// Only when the residual non-anchor content alone still exceeds the budget is
-// the overflow declared with budget_exhausted. estimated_tokens is set to the
-// settled CONTENT measure of the capsule: the serialized artifact is larger,
-// because per-item identity and provenance framing is uncounted navigation
-// metadata; the whole-artifact figure is reported separately as
-// estimated_artifact_tokens.
-//
-// omitted_tiers carries exactly ONE terminal record per category: a later trim
-// of a category supersedes its earlier record in place, so the list describes
-// the settled capsule rather than the history of how it settled. The one
-// exception: summarized never supersedes budget_exhausted, because a tier cut
-// to a prefix still misses items after its kept item source is bounded.
 internal static class CapsuleBudgetEnforcer
 {
     private static readonly string[] PublicSurfaceFeederTiers =
@@ -33,9 +10,12 @@ internal static class CapsuleBudgetEnforcer
     private const int MaxBoundPaths = 3;
     private const int MaxBoundCauses = 10;
     private const int MaxItemSourceChars = 800;
-    private const string SourceTruncationMarker = "\n// … source truncated by token budget …";
+    internal const int MaxReserveBytes = 1500;
+    private const string SourceTruncationMarker = "\n// … source truncated by byte budget …";
 
     private static readonly JsonSerializerOptions SectionOptions = LurpJsonOptions.CompactIgnoreNull;
+
+    internal static int ReserveFor(int budget) => Math.Min(Math.Max(0, budget) / 4, MaxReserveBytes);
 
     /// <param name="anchorCoversSiblings">
     ///     True when <c>surrounding_source</c> left out siblings because the anchor source holds
@@ -53,7 +33,7 @@ internal static class CapsuleBudgetEnforcer
             detector?.CancellationToken.ThrowIfCancellationRequested();
         }
 
-        var reserveTokens = Math.Min(Math.Max(0, budget) / 4, 500);
+        var reserveBytes = ReserveFor(budget);
         var trimmer = new SectionTrimmer(capsule);
 
         bool Finalize(bool membershipChanged)
@@ -63,16 +43,14 @@ internal static class CapsuleBudgetEnforcer
             {
                 annotations?.RetainConstraints(capsule);
                 if (detector != null)
-                    RefreshReserveLists(capsule, annotations, detector, reserveTokens);
+                    RefreshReserveLists(capsule, annotations, detector, reserveBytes);
             }
 
             ThrowIfCancelled();
             SettlePublicSurfaces(capsule);
             ComposeRecoveryInstruction(capsule, tierPriority);
             ThrowIfCancelled();
-            var estimate = Measure(capsule);
-            capsule.EstimatedTokens = estimate;
-            return estimate <= budget;
+            return Measure(capsule) <= budget;
         }
 
         ThrowIfCancelled();
@@ -143,44 +121,25 @@ internal static class CapsuleBudgetEnforcer
         }
 
         ThrowIfCancelled();
-        var siblingsMarked = false;
-        var anchorRecorded = false;
-        for (var attempt = 0; attempt < 3; attempt++)
+        ComposeRecoveryInstruction(capsule, tierPriority);
+        if (capsule.Anchor.Source.Length > 0 && Measure(capsule) > budget)
         {
+            if (anchorCoversSiblings)
+                MarkSiblingsCut(capsule);
+            RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
             ComposeRecoveryInstruction(capsule, tierPriority);
-            var allowed = AllowedAnchorChars(capsule, budget);
-            var effectiveAllowed = siblingsMarked
-                ? Math.Min(allowed, capsule.Anchor.Source.Length - 1)
-                : allowed;
-            if (capsule.Anchor.Source.Length <= effectiveAllowed)
-                break;
-            if (!anchorRecorded)
-            {
-                if (anchorCoversSiblings && !siblingsMarked)
-                {
-                    MarkSiblingsCut(capsule);
-                    siblingsMarked = true;
-                }
-                RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
-                anchorRecorded = true;
-                continue;
-            }
-
-            BoundAnchorSourceToFit(capsule, effectiveAllowed);
-            break;
+            BoundAnchorSourceToFit(capsule, budget);
         }
 
         ThrowIfCancelled();
-        capsule.EstimatedTokens = Measure(capsule);
-        if (capsule.EstimatedTokens > budget)
+        if (Measure(capsule) > budget)
             RecordTruncation(capsule, new TruncationEntry("anchor", "budget_exhausted"));
         ComposeRecoveryInstruction(capsule, tierPriority);
         ThrowIfCancelled();
-        capsule.EstimatedTokens = Measure(capsule);
     }
 
     private static void RefreshReserveLists(ContextCapsule capsule, CapsuleAnnotationScope? annotations,
-        UncertaintyDetector detector, int reserveTokens)
+        UncertaintyDetector detector, int reserveBytes)
     {
         var previousWarnings = capsule.Uncertainties.Sum(static group => group.Items.Count);
         var previousVerification = capsule.SuggestedVerification.Count;
@@ -192,7 +151,7 @@ internal static class CapsuleBudgetEnforcer
         var warningCandidates = CapUncertaintyGroups(eligibleUncertainties, previousWarnings);
         var verificationCandidates = eligibleVerification.Take(previousVerification).ToList();
         ApplyReserveBounds(capsule, warningCandidates, verificationCandidates,
-            eligibleVerification.Count, reserveTokens, detector.CancellationToken);
+            eligibleVerification.Count, reserveBytes, detector.CancellationToken);
     }
 
     private static List<UncertaintyGroup> CapUncertaintyGroups(List<UncertaintyGroup> eligible, int maxItems)
@@ -231,12 +190,12 @@ internal static class CapsuleBudgetEnforcer
         }
     }
 
-    internal static void BoundReserveLists(ContextCapsule capsule, int reserveTokens,
+    internal static void BoundReserveLists(ContextCapsule capsule, int reserveBytes,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ApplyReserveBounds(capsule, CopyGroups(capsule.Uncertainties), capsule.SuggestedVerification.ToList(),
-            capsule.SuggestedVerification.Count, reserveTokens, cancellationToken);
+            capsule.SuggestedVerification.Count, reserveBytes, cancellationToken);
     }
 
     private static List<UncertaintyGroup> CopyGroups(IReadOnlyList<UncertaintyGroup> groups) =>
@@ -244,10 +203,10 @@ internal static class CapsuleBudgetEnforcer
 
     private static void ApplyReserveBounds(ContextCapsule capsule,
         List<UncertaintyGroup> warningCandidates, List<VerificationSuggestion> verificationCandidates,
-        int eligibleVerification, int reserveTokens, CancellationToken cancellationToken = default)
+        int eligibleVerification, int reserveBytes, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var totalAllowance = 3L * Math.Max(0, reserveTokens);
+        var totalAllowance = (long)Math.Max(0, reserveBytes);
         var groups = CopyGroups(warningCandidates);
         var verificationMarginals = EntryMarginals(verificationCandidates);
 
@@ -273,7 +232,7 @@ internal static class CapsuleBudgetEnforcer
     private static (long Used, List<RemovedUncertainty> Removed) TrimUncertaintyGroups(
         List<UncertaintyGroup> groups, long allowance)
     {
-        var used = SerializedChars(groups);
+        var used = SerializedBytes(groups);
         var removed = new List<RemovedUncertainty>();
         while (used > allowance)
         {
@@ -294,7 +253,7 @@ internal static class CapsuleBudgetEnforcer
                 break;
             var group = groups[index];
             var item = group.Items[^1];
-            var chars = SerializedChars(item) + (group.Items.Count > 1 ? 1 : 0);
+            var chars = SerializedBytes(item) + (group.Items.Count > 1 ? 1 : 0);
             group.Items.RemoveAt(group.Items.Count - 1);
             used -= chars;
             removed.Add(new RemovedUncertainty(index, item, chars));
@@ -319,7 +278,7 @@ internal static class CapsuleBudgetEnforcer
     {
         var marginals = new long[entries.Count];
         for (var index = 0; index < entries.Count; index++)
-            marginals[index] = SerializedChars(entries[index]) + (index == 0 ? 0 : 1);
+            marginals[index] = SerializedBytes(entries[index]) + (index == 0 ? 0 : 1);
         return marginals;
     }
 
@@ -390,81 +349,35 @@ internal static class CapsuleBudgetEnforcer
         capsule.InclusionReasons["omitted_tiers_budget_exhausted"] = string.Join(" ", parts);
     }
 
-    /// <summary>
-    ///     Records the whole-serialization estimate the consumer needs to size a
-    ///     context window. It is deliberately NOT the budget basis: budgeting on
-    ///     the whole serialization was measured to gut tier content at realistic
-    ///     budgets. The field is part of the document it measures, so its own
-    ///     digits change the length; iterate to a fixed point, and accept the
-    ///     last value if the length oscillates across a digit boundary (the
-    ///     residual error is one character, far below one token). The estimate
-    ///     measures the capsule in the delivery format of the surface that emits it.
-    /// </summary>
-    internal static void StampArtifactEstimate(ContextCapsule capsule, CapsuleDeliveryFormat format,
-        CancellationToken cancellationToken = default)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var estimate = ContextAssembler.EstimateTokens(ContextCapsuleJson.Serialize(capsule, format));
-            if (estimate == capsule.EstimatedArtifactTokens)
-                return;
-            capsule.EstimatedArtifactTokens = estimate;
-        }
-    }
-
-    /// <summary>
-    ///     Content measure of the capsule: the source text of the anchor and
-    ///     every item, plus the serialized weight of the substantive non-source
-    ///     sections. Per-item identity framing is not counted.
-    /// </summary>
     internal static int Measure(ContextCapsule capsule)
     {
-        return (int)(MeasureChars(capsule) / ContextAssembler.CharsPerToken);
+        return PageByteCap.Utf8Bytes(ContextCapsuleJson.Serialize(capsule, CapsuleDeliveryFormat.Compact));
     }
 
-    private static long MeasureChars(ContextCapsule capsule)
-    {
-        var chars = SourceChars(capsule.Anchor.Source);
-        chars += ContextAssembler.EnumerateTierItems(capsule).Sum(static item => (long)ContextAssembler.ItemChars(item));
-        chars += SerializedChars(capsule.AffectedPublicSurfaces);
-        chars += SerializedChars(capsule.IncomingPaths);
-        chars += SerializedChars(capsule.OutgoingPaths);
-        // The causes were part of the path sections before B60; they stay in the measure.
-        chars += SerializedChars(capsule.SemanticCauses);
-        chars += SerializedChars(capsule.Constraints);
-        chars += SerializedChars(capsule.InclusionReasons);
-        chars += SerializedChars(capsule.LikelyChangeSites);
-        chars += SerializedChars(capsule.Topology);
-        chars += SerializedChars(capsule.Completeness);
-        chars += SerializedChars(capsule.SuggestedVerification);
-        chars += SerializedChars(capsule.Uncertainties);
-        return chars;
-    }
-
-    /// <summary>
-    ///     Last-resort trim: bounds the anchor's own source to
-    ///     <paramref name="allowed" /> characters, keeping the truncation marker
-    ///     whenever it fits so the bounded source declares its own truncation
-    ///     the same way tier item sources do. Returns false when the anchor
-    ///     already fits and the overage is residual non-anchor content.
-    /// </summary>
-    private static bool BoundAnchorSourceToFit(ContextCapsule capsule, int allowed)
+    private static bool BoundAnchorSourceToFit(ContextCapsule capsule, int budget)
     {
         var source = capsule.Anchor.Source;
-        if (source.Length <= allowed)
+        if (source.Length == 0)
             return false;
 
-        var keepsMarker = allowed >= SourceTruncationMarker.Length;
-        var contentChars = keepsMarker ? allowed - SourceTruncationMarker.Length : allowed;
-        capsule.Anchor.Source = string.Concat(PageByteCap.Prefix(source, contentChars), keepsMarker ? SourceTruncationMarker : string.Empty);
-        return true;
-    }
+        bool Fits(string candidate)
+        {
+            capsule.Anchor.Source = candidate;
+            return Measure(capsule) <= budget;
+        }
 
-    private static int AllowedAnchorChars(ContextCapsule capsule, int budget)
-    {
-        var otherChars = MeasureChars(capsule) - capsule.Anchor.Source.Length;
-        return (int)Math.Clamp(3L * budget + 2 - otherChars, 0, int.MaxValue);
+        var withMarker = PageByteCap.LargestFitting(0, source.Length - 1,
+            count => Fits(PageByteCap.Prefix(source, count) + SourceTruncationMarker));
+        if (withMarker is { } markerCount)
+        {
+            capsule.Anchor.Source = PageByteCap.Prefix(source, markerCount) + SourceTruncationMarker;
+            return true;
+        }
+
+        var withoutMarker = PageByteCap.LargestFitting(0, source.Length - 1,
+            count => Fits(PageByteCap.Prefix(source, count)));
+        capsule.Anchor.Source = withoutMarker is { } plainCount ? PageByteCap.Prefix(source, plainCount) : string.Empty;
+        return true;
     }
 
     /// <summary>
@@ -479,14 +392,9 @@ internal static class CapsuleBudgetEnforcer
             capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
 
-    private static long SourceChars(string? text)
+    private static long SerializedBytes<T>(T value)
     {
-        return (text ?? string.Empty).Length;
-    }
-
-    private static long SerializedChars<T>(T value)
-    {
-        return JsonSerializer.Serialize(value, SectionOptions).Length;
+        return PageByteCap.Utf8Bytes(JsonSerializer.Serialize(value, SectionOptions));
     }
 
     internal static bool PublicSurfaceFeederCut(ContextCapsule capsule) =>

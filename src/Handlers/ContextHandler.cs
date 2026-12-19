@@ -52,6 +52,9 @@ internal static class ContextHandler
                 request.Intent, request.ContentBudget, request.MaxHops, request.IncludeGenerated,
                 request.Scope, request.AffectedProjects, request.CompletenessDetail, CapsuleDeliveryFormat.Indented);
             var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store);
+            var measuredBytes = CapsuleBudgetEnforcer.Measure(capsule);
+            if (measuredBytes > capsule.Budget)
+                HandlerBootstrap.Fail($"ERROR: --content-budget: the mandatory capsule metadata is {measuredBytes} UTF-8 bytes, over the {capsule.Budget}-byte ceiling. Raise --content-budget.");
 
             HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
 
@@ -79,7 +82,7 @@ internal static class ContextHandler
             ? new SequenceCursor(snapshotId, binding.Fingerprint!, ContextRequest.CursorKind, binding.Offset + tierPage.Items.Count).Encode()
             : null;
 
-        // The tier is rebuilt in isolation, so no capsule token budget applies here.
+        // The tier is rebuilt in isolation, so no capsule byte budget applies here.
         // budget_applied says so and keeps the page from being mistaken for a budgeted
         // capsule section.
         PageEnvelope PageFor(CapsuleTierPage tierPage) => PageEnvelope.Offset(tierPage.Items.Count,
@@ -220,12 +223,7 @@ internal static class ContextHandler
     {
         output.WriteLine($"capsule {capsule.Anchor.FullyQualifiedName} ({capsule.Anchor.Kind})");
         output.WriteLine($"  snapshot: {capsule.Anchor.SnapshotId}  intent: {capsule.Anchor.Intent}  maxHops: {capsule.Anchor.MaxHops}");
-        // The two numbers answer different questions and are not interchangeable:
-        // content is what --content-budget bounded, delivery is what loading the emitted
-        // file costs. The delivery number is always the larger; size a context
-        // window from it, never from content.
-        output.WriteLine($"  content tokens:  {capsule.EstimatedTokens}/{capsule.Budget}  (estimated_tokens: the budget basis)");
-        output.WriteLine($"  delivery tokens: ~{capsule.EstimatedArtifactTokens}  (estimated_artifact_tokens: whole emitted file; size the context window from this)");
+        output.WriteLine($"  content bytes:  {CapsuleBudgetEnforcer.Measure(capsule)}/{capsule.Budget}");
         output.WriteLine($"  truncated: {capsule.Truncated}");
 
         foreach (var name in ContextAssembler.TierNames)

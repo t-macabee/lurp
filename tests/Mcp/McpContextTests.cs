@@ -109,13 +109,13 @@ public sealed class McpContextTests : IntegrationTestBase
             Assert.Equal(anchorPipe, anchorDocId);
             Assert.Equal(anchorPipe, anchorFqn);
 
-            // Budget defaults inside capsule should be consistent (estimated_tokens)
+            // Budget defaults inside capsule should be consistent
             Assert.True(docPipe.RootElement.GetProperty("capsule").TryGetProperty("budget", out _));
         }
     }
 
     [Fact]
-    public async Task BudgetDefaults_8000_And_16000_ForTypeAnchor()
+    public async Task BudgetDefaults_24000_And_40000_ForTypeAnchor()
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         string? methodFound = null;
@@ -156,18 +156,18 @@ public sealed class McpContextTests : IntegrationTestBase
             using var docTypeDoc = JsonDocument.Parse(jsonTypeDoc);
             using var docTypeLocation = JsonDocument.Parse(jsonTypeLocation);
 
-            Assert.Equal(8000, docMethod.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
-            Assert.Equal(16000, docType.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
-            Assert.Equal(16000, docTypeFqn.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
-            Assert.Equal(16000, docTypeDoc.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
-            Assert.Equal(16000, docTypeLocation.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
+            Assert.Equal(24000, docMethod.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
+            Assert.Equal(40000, docType.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
+            Assert.Equal(40000, docTypeFqn.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
+            Assert.Equal(40000, docTypeDoc.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
+            Assert.Equal(40000, docTypeLocation.RootElement.GetProperty("capsule").GetProperty("budget").GetInt32());
         }
 
         var cliJson = await CliModeRunner.RunAsync("context", [
             "--file=src/CtxProj/Models.cs", "--line=2",
             "--output=json", $"--output-dir={TestDir}"]);
         using var cliDoc = JsonDocument.Parse(cliJson);
-        Assert.Equal(16000, cliDoc.RootElement.GetProperty("budget").GetInt32());
+        Assert.Equal(40000, cliDoc.RootElement.GetProperty("budget").GetInt32());
     }
 
     [Fact]
@@ -348,7 +348,7 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var budgeted = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", content_budget: 1)));
+            using var budgeted = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", content_budget: 2600)));
             var capsule = budgeted.RootElement.GetProperty("capsule");
             Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
                 entry => entry.GetProperty("category").GetString() == "direct_callers"
