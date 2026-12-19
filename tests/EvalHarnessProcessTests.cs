@@ -271,6 +271,50 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         }
     }
 
+    [Theory]
+    [InlineData("not-json")]
+    [InlineData("{}")]
+    public async Task ServeExitsOnStdinEofAfterMalformedLine(string line)
+    {
+        await IndexFullAsync("ServeMalformed", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace ServeMalformed; public static class Anchor { public static void Go() { } }\n"
+        });
+        var lurpDll = typeof(Lurp.Program).Assembly.Location;
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[] { lurpDll, "--mode=serve", $"--output-dir={TestDir}" })
+            psi.ArgumentList.Add(arg);
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start lurp serve");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.StandardInput.WriteLineAsync(line);
+            await process.StandardInput.FlushAsync();
+            process.StandardInput.Close();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            var stderr = await stderrTask;
+            _ = stdoutTask;
+            Assert.True(process.ExitCode == 0, $"exit {process.ExitCode}; stderr: {stderr}");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+            try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+        }
+    }
+
     [Fact]
     public async Task ProxyKillsHungChildAfterStdinEof()
     {
