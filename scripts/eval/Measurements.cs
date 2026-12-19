@@ -82,7 +82,7 @@ internal sealed class EvalMeasurements
         if (entries.Count == 0)
             return;
         var firstTimestamp = entries[0].TryGetProperty("timestamp_ms", out var first) ? first.GetDouble() : 0;
-        var pending = new Dictionary<long, (string Method, double Timestamp)>();
+        var pending = new Dictionary<string, (string Method, double Timestamp)>(StringComparer.Ordinal);
         var latencies = new List<double>();
         var evidenceTokens = task.Evidence.SelectMany(EvidenceTokens).Where(static t => t.Length > 0).ToList();
         foreach (var entry in entries)
@@ -98,8 +98,8 @@ internal sealed class EvalMeasurements
                     var method = message.TryGetProperty("method", out var m) ? m.GetString() ?? "" : "";
                     if (method == "tools/call")
                         result.ToolCalls++;
-                    if (message.TryGetProperty("id", out var idElement) && idElement.TryGetInt64(out var id))
-                        pending[id] = (method, timestamp);
+                    if (message.TryGetProperty("id", out var idElement) && idElement.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+                        pending[idElement.GetRawText()] = (method, timestamp);
                 }
             }
             else if (direction == "server")
@@ -111,9 +111,9 @@ internal sealed class EvalMeasurements
                 if (entry.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
                 {
                     var method = "";
-                    if (message.TryGetProperty("id", out var idElement) && idElement.TryGetInt64(out var id))
+                    if (message.TryGetProperty("id", out var idElement) && idElement.ValueKind is JsonValueKind.String or JsonValueKind.Number)
                     {
-                        if (pending.Remove(id, out var request))
+                        if (pending.Remove(idElement.GetRawText(), out var request))
                         {
                             method = request.Method;
                             if (method == "tools/call")

@@ -475,6 +475,28 @@ public sealed class EvalHarnessTests : IntegrationTestBase
     }
 
     [Fact]
+    public void MeasurementsPairStringProxyIds()
+    {
+        var runDirectory = Path.Combine(TestDir, "string-ids");
+        Directory.CreateDirectory(runDirectory);
+        File.WriteAllLines(Path.Combine(runDirectory, "proxy.jsonl"),
+        [
+            "{\"direction\":\"client\",\"timestamp_ms\":100,\"raw_bytes\":10,\"message\":{\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"method\":\"tools/list\",\"params\":{}}}",
+            "{\"direction\":\"server\",\"timestamp_ms\":110,\"raw_bytes\":40,\"message\":{\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"result\":{\"tools\":[]}}}",
+            "{\"direction\":\"client\",\"timestamp_ms\":200,\"raw_bytes\":12,\"message\":{\"jsonrpc\":\"2.0\",\"id\":\"call-2\",\"method\":\"tools/call\",\"params\":{\"name\":\"lurp_context\",\"arguments\":{}}}}",
+            "{\"direction\":\"server\",\"timestamp_ms\":260,\"raw_bytes\":80,\"content_text_bytes\":20,\"structured_content_bytes\":10,\"message\":{\"jsonrpc\":\"2.0\",\"id\":\"call-2\",\"result\":{\"content\":[]}}}"
+        ]);
+        var measurements = EvalMeasurements.Compute(new EvalTask(), runDirectory);
+        Assert.Equal(1, measurements.ToolCalls);
+        Assert.Equal(40, measurements.ToolsListRawBytes);
+        Assert.Equal(22, measurements.RawJsonRpcClientBytes);
+        Assert.Equal(80, measurements.RawJsonRpcServerBytes);
+        Assert.Equal(20, measurements.ContentTextBytes);
+        Assert.Equal(10, measurements.StructuredContentBytes);
+        Assert.Equal(60, measurements.ToolLatencyP95Ms);
+    }
+
+    [Fact]
     public async Task ProxyEchoesStringIds()
     {
         await IndexFullAsync("EvalProxyIds", new Dictionary<string, string>
