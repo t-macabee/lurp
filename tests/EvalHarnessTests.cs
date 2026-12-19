@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Lurp.Eval;
 using Lurp.Parity.Shared;
+using Lurp.Workspace;
 
 namespace Lurp.Tests;
 
@@ -494,6 +495,78 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal(20, measurements.ContentTextBytes);
         Assert.Equal(10, measurements.StructuredContentBytes);
         Assert.Equal(60, measurements.ToolLatencyP95Ms);
+    }
+
+    [Fact]
+    public async Task RunRebindsCopiedIndexWorkspaceToTree()
+    {
+        var input = Path.Combine(TestDir, "input");
+        IntegrationTestBase.WriteSolution(input, "InputFixture", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace InputFixture;\npublic static class Anchor\n{\n    public static void Target() { }\n}\n"
+        });
+        var sharedIndex = Path.Combine(TestDir, "shared-index");
+        Directory.CreateDirectory(sharedIndex);
+        using (var store = OpenStore(Path.Combine(sharedIndex, "index.db")))
+            await IndexRunner.RunAsync(store, Path.Combine(input, "Test.slnx"), [], "full", false, null, false, false, CancellationToken.None);
+        using (var source = TestDatabase.Open(Path.Combine(sharedIndex, "index.db")))
+        {
+            using var command = source.CreateCommand();
+            command.CommandText = "SELECT git_root FROM workspaces;";
+            Assert.Equal(PathNormalizer.ToForwardSlash(input), command.ExecuteScalar() as string);
+        }
+
+        var bin = Path.Combine(TestDir, "bin");
+        Directory.CreateDirectory(bin);
+        var fake = FixturePath("fake-agent-real.py");
+        var shim = Path.Combine(bin, "claude");
+        File.WriteAllText(shim, $"#!/usr/bin/env bash\nexec python3 -I '{fake}' claude \"$@\"\n");
+        Assert.Equal(0, TestProcess.Run("chmod", ["755", shim], TimeSpan.FromSeconds(10)).ExitCode);
+        var output = Path.Combine(TestDir, "out");
+        Directory.CreateDirectory(output);
+        var evalDll = typeof(EvalScorer).Assembly.Location;
+        var lurpDll = typeof(Lurp.Program).Assembly.Location;
+        var path = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        var result = TestProcess.Run("dotnet",
+        [
+            evalDll, "run", "--tasks", FixturePath("task.json"), "--task", "T-SCORE", "--arm", "C", "--agent", "claude",
+            "--model", "fake", "--repeat", "1", "--lurp", lurpDll, "--input", input, "--index", sharedIndex, "--out", output
+        ], TimeSpan.FromMinutes(3), new Dictionary<string, string>
+        {
+            ["PATH"] = path,
+            ["FAKE_EVAL_MODE"] = "connect"
+        }, ["MCP_TOOL_TIMEOUT"]);
+        var runDirectory = Assert.Single(Directory.GetDirectories(output));
+        var metadata = EvalRunMetadata.Read(runDirectory);
+        Assert.True(metadata.StopReason == "completed", $"stop {metadata.StopReason}: {metadata.Error}\n{result.Stdout}\n{result.Stderr}");
+
+        var expectedRoot = PathNormalizer.ToForwardSlash(Path.Combine(runDirectory, "tree"));
+        var expectedSolution = PathNormalizer.ToForwardSlash(Path.Combine(runDirectory, "tree", "Test.slnx"));
+        using var connection = TestDatabase.Open(Path.Combine(runDirectory, "index", "index.db"));
+        string workspaceId;
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT workspace_id, git_root, solution_path FROM workspaces;";
+            using var reader = command.ExecuteReader();
+            Assert.True(reader.Read());
+            workspaceId = reader.GetString(0);
+            Assert.Equal(expectedRoot, reader.GetString(1));
+            Assert.Equal(expectedSolution, reader.GetString(2));
+            Assert.DoesNotContain(PathNormalizer.ToForwardSlash(input), workspaceId, StringComparison.Ordinal);
+            Assert.False(reader.Read());
+        }
+        using (var snapshotCommand = connection.CreateCommand())
+        {
+            snapshotCommand.CommandText = "SELECT DISTINCT workspace_id FROM snapshots;";
+            Assert.Equal(workspaceId, snapshotCommand.ExecuteScalar() as string);
+        }
+
+        var status = TestProcess.Run("dotnet",
+            [lurpDll, "--mode=status", "--json", $"--output-dir={Path.Combine(runDirectory, "index")}"],
+            TimeSpan.FromSeconds(30));
+        Assert.True(status.ExitCode == 0, $"status failed: {status.Stdout}\n{status.Stderr}");
+        Assert.DoesNotContain(PathNormalizer.ToForwardSlash(input), status.Stdout, StringComparison.Ordinal);
+        Assert.Contains(expectedRoot, status.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

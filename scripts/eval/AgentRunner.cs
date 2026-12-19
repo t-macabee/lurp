@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Lurp.Shared;
+using Microsoft.Data.Sqlite;
 
 namespace Lurp.Eval;
 
@@ -118,6 +120,8 @@ internal static class EvalAgentRunner
         }
 
         var solutionPath = FindSolution(treeDirectory, task);
+        if (launchOverride is null)
+            RebindIndexWorkspace(indexDirectory, treeDirectory, solutionPath);
         var workingDirectory = solutionPath is not null
             ? Path.GetDirectoryName(solutionPath) ?? treeDirectory
             : treeDirectory;
@@ -509,6 +513,74 @@ internal static class EvalAgentRunner
         if (!Directory.Exists(root))
             return null;
         return Directory.EnumerateFiles(root, "*.sln*", SearchOption.TopDirectoryOnly).FirstOrDefault();
+    }
+
+    private static void RebindIndexWorkspace(string indexDirectory, string treeDirectory, string? solutionPath)
+    {
+        var dbPath = Path.Combine(indexDirectory, "index.db");
+        if (!File.Exists(dbPath))
+            return;
+        var treeRoot = Path.GetFullPath(treeDirectory);
+        using var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        connection.Open();
+        using (var pragma = connection.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA foreign_keys = OFF;";
+            pragma.ExecuteNonQuery();
+        }
+        var rows = new List<(string WorkspaceId, string SolutionPath)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.CommandText = "SELECT workspace_id, solution_path FROM workspaces;";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                rows.Add((reader.GetString(0), reader.GetString(1)));
+        }
+        if (rows.Count == 0)
+            return;
+        using var transaction = connection.BeginTransaction();
+        foreach (var row in rows)
+        {
+            var newSolution = solutionPath is not null
+                ? Path.GetFullPath(solutionPath)
+                : Path.Combine(treeRoot, Path.GetFileName(PathNormalizer.ToForwardSlash(row.SolutionPath)));
+            var newRoot = solutionPath is not null ? Path.GetDirectoryName(newSolution)! : treeRoot;
+            var root = PathNormalizer.NormalizeForStorage(newRoot).TrimEnd('/');
+            var solution = PathNormalizer.NormalizeForStorage(newSolution);
+            var relative = solution.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase)
+                ? solution[(root.Length + 1)..]
+                : solution;
+            var workspaceId = $"workspace://{root}/{relative}";
+            if (PathNormalizer.TryGetRelativePathInside(Path.GetFullPath(root), treeRoot) is null ||
+                PathNormalizer.TryGetRelativePathInside(Path.GetFullPath(solution), treeRoot) is null)
+                throw new EvalException($"copied index workspace is outside the run tree: {root}");
+            UpdateWorkspace(connection, transaction, row.WorkspaceId, workspaceId, root, solution);
+        }
+        transaction.Commit();
+    }
+
+    private static void UpdateWorkspace(SqliteConnection connection, SqliteTransaction transaction, string oldId, string newId, string gitRoot, string solutionPath)
+    {
+        if (newId != oldId)
+        {
+            foreach (var table in new[] { "snapshots", "snapshot_pins", "workspace_annotations" })
+            {
+                using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = $"UPDATE {table} SET workspace_id = @new WHERE workspace_id = @old;";
+                update.Parameters.AddWithValue("@new", newId);
+                update.Parameters.AddWithValue("@old", oldId);
+                update.ExecuteNonQuery();
+            }
+        }
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "UPDATE workspaces SET workspace_id = @new, git_root = @gitRoot, solution_path = @solutionPath WHERE workspace_id = @old;";
+        command.Parameters.AddWithValue("@new", newId);
+        command.Parameters.AddWithValue("@gitRoot", gitRoot);
+        command.Parameters.AddWithValue("@solutionPath", solutionPath);
+        command.Parameters.AddWithValue("@old", oldId);
+        command.ExecuteNonQuery();
     }
 
     private static void ApplySetup(string treeDirectory, EvalSetup setup, EvalTask task)
