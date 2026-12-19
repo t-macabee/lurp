@@ -13,7 +13,7 @@ public sealed class GateEvaluatorTests : IDisposable
     private static readonly string[] ComparedOperations =
     [
         "full_index", "incremental_1_file", "incremental_20_files", "diff", "dead_candidates",
-        "search", "grep", "find_symbol", "mcp_status.default"
+        "search", "grep", "symbol_metadata", "mcp_status.default"
     ];
 
     private readonly string _tempDir;

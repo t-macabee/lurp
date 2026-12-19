@@ -42,7 +42,7 @@ public sealed class PerfHarnessProtocolTests : IDisposable
 
         var diff = PerfHarnessResults.FindOperation(json, "diff");
         var newFile = Assert.Single(json["operations"]!.AsArray(),
-            op => (string?)op!["name"] == "find_symbol.freshness_auto_new_file")!.AsObject();
+            op => (string?)op!["name"] == "symbol_metadata.freshness_auto_new_file")!.AsObject();
         if (useFixture)
         {
             Assert.All(json["operations"]!.AsArray(), op =>

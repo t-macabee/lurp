@@ -36,8 +36,8 @@ internal static class Program
     // The surface audited against the analyzed tree. The gate derives both
     // lists from the tool at run time (--help and MCP tools/list) and fails if
     // either count drifts, so a stale list cannot hide a missing member.
-    private const int ExpectedCliModes = 21;
-    private const int ExpectedMcpTools = 19;
+    private const int ExpectedCliModes = 20;
+    private const int ExpectedMcpTools = 18;
 
     private static readonly string[] IntegrityOptions = ["--solution", "--lurp-cmd"];
 
@@ -345,9 +345,8 @@ internal static class Program
     private static IReadOnlyList<string> ModeArgs(string mode, RunContext context) => mode switch
     {
         "get-source" => ["--document=" + context.Document, "--quiet", "--solution=" + context.Solution],
-        "get-symbol" => ["--symbol=" + context.SymbolId, "--view=signature", "--solution=" + context.Solution],
+        "get-symbol" => ["--symbol=" + context.Fqn, "--view=metadata", "--quiet", "--solution=" + context.Solution],
         "search" => ["--query=" + context.Query, "--output=json", "--quiet", "--solution=" + context.Solution],
-        "find-symbol" => ["--symbol=" + context.Fqn, "--output=json", "--quiet", "--solution=" + context.Solution],
         "navigate" => ["--file=" + context.Document, "--line=" + context.Line.ToString(CultureInfo.InvariantCulture), "--quiet", "--solution=" + context.Solution],
         "diff" => ["--from-snapshot=" + context.Snapshot, "--to-snapshot=" + context.Snapshot, "--solution=" + context.Solution],
         "impact" => ["--symbol=" + context.SymbolId, "--direction=upstream", "--output=json", "--quiet", "--solution=" + context.Solution],
@@ -458,7 +457,6 @@ internal static class Program
         "lurp_dead_candidates" => new { limit = 5 },
         "lurp_diagnostics" => new { limit = 5 },
         "lurp_diff" => new { from_snapshot = context.Snapshot, to_snapshot = context.Snapshot },
-        "lurp_find_symbol" => new { symbol = context.Fqn },
         "lurp_get_annotations" => new { symbol = context.SymbolId },
         "lurp_get_source" => new { document = context.Document },
         "lurp_get_symbol" => new { symbol = context.SymbolId, view = "summary" },

@@ -138,14 +138,6 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 Assert.True(results.GetArrayLength() > 0, "searching for the fixture's Foo returned nothing");
             }
 
-            // 2. lurp_find_symbol
-            {
-                var res = await CallTool("lurp_find_symbol", new { symbol = "PurityProj.Foo" });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
-            }
-
             // 3. lurp_get_symbol
             {
                 var res = await CallTool("lurp_get_symbol", new { symbol = symbolId, view = "summary" });

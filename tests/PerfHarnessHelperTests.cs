@@ -167,7 +167,7 @@ public sealed class PerfHarnessHelperTests
         ]);
         string[] names = fixture
             ? ["full_index", "incremental_1_file", "incremental_20_files", "diff", "dead_candidates"]
-            : ["full_index", "noop_incremental", "impact.upstream.d6.middle", "context.default.middle", "search", "grep", "find_symbol", "dead_candidates"];
+            : ["full_index", "noop_incremental", "impact.upstream.d6.middle", "context.default.middle", "search", "grep", "symbol_metadata", "dead_candidates"];
         var operations = new List<OperationRecord>();
         foreach (var name in names)
         {

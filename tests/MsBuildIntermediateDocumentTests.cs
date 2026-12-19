@@ -53,12 +53,12 @@ public sealed class MsBuildIntermediateDocumentTests : IntegrationTestBase
         Assert.Contains("other=0", dropLine, StringComparison.Ordinal);
         store.Close();
 
-        var hidden = CapturingOutputSink.Capture(output => FindSymbolHandler.Run(
-            ["--mode=find-symbol", "--symbol=T:Fix.Gen", $"--output-dir={TestDir}"], output));
+        var hidden = CapturingOutputSink.Capture(output => GetSymbolHandler.Run(
+            ["--mode=get-symbol", "--symbol=T:Fix.Gen", "--view=metadata", $"--output-dir={TestDir}"], output));
         Assert.NotNull(hidden.Failure);
 
-        var found = CapturingOutputSink.Capture(output => FindSymbolHandler.Run(
-            ["--mode=find-symbol", "--symbol=T:Fix.Gen", $"--output-dir={TestDir}", "--include-generated"], output));
+        var found = CapturingOutputSink.Capture(output => GetSymbolHandler.Run(
+            ["--mode=get-symbol", "--symbol=T:Fix.Gen", "--view=metadata", $"--output-dir={TestDir}", "--include-generated"], output));
         Assert.Null(found.Failure);
         using var payload = JsonDocument.Parse(found.Stdout);
         var location = Assert.Single(payload.RootElement.GetProperty("locations").EnumerateArray());

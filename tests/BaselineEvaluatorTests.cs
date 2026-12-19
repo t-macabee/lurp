@@ -15,7 +15,7 @@ public sealed class BaselineEvaluatorTests : IDisposable
     private static readonly string[] DefaultOperationNames =
     [
         "full_index", "noop_incremental", "impact.upstream.d3.middle", "impact.upstream.d6.middle",
-        "context.default.middle", "search", "grep", "find_symbol", "dead_candidates",
+        "context.default.middle", "search", "grep", "symbol_metadata", "dead_candidates",
         "mcp_status.full"
     ];
 
@@ -584,7 +584,7 @@ public sealed class BaselineEvaluatorTests : IDisposable
     [InlineData("impact.upstream.d6.middle", 301, 1)]
     [InlineData("context.default.middle", 301, 1)]
     [InlineData("grep", 301, 1)]
-    [InlineData("find_symbol", 301, 1)]
+    [InlineData("symbol_metadata", 301, 1)]
     public void InteractiveMemoryCap_IsStrict(string name, int peak, int expectedCode)
     {
         var ops = DefaultOperations();

@@ -66,14 +66,6 @@ public static class Program
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],
             Sync(SearchHandler.Run)),
-        new("find-symbol", "Resolve a symbol in the selected snapshot. " + HandlerBootstrap.AcceptedSymbolFormsText,
-            [
-                FlagCatalog.Symbol with { Requirement = FlagRequirement.Required },
-                FlagCatalog.IncludeGenerated with { Description = "Allow resolving a symbol whose declarations are all source-generated (`locations` always lists every declaration with its own `is_generated`)." },
-                FlagCatalog.Snapshot,
-                FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
-            ],
-            Sync(FindSymbolHandler.Run)),
         new("navigate", "Resolve an indexed declaration by file and line.",
             [
                 FlagCatalog.File with { Requirement = FlagRequirement.Required },
@@ -260,6 +252,11 @@ public static class Program
                 HelpText.PrintModeHelp(helpEntry, output);
             else
             {
+                if (RetiredSurfaces.Message(requestedMode["--mode=".Length..]) is { } retiredHelp)
+                {
+                    output.WriteErrorLine(retiredHelp);
+                    Environment.Exit(1);
+                }
                 HelpText.PrintUnknownModeError(output);
                 Environment.Exit(1);
             }
@@ -335,6 +332,11 @@ public static class Program
         }
         else
         {
+            if (RetiredSurfaces.Message(mode) is { } retiredMode)
+            {
+                output.WriteErrorLine(retiredMode);
+                Environment.Exit(1);
+            }
             HelpText.PrintUnknownModeError(output);
             Environment.Exit(1);
         }

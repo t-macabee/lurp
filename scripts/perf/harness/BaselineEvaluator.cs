@@ -16,7 +16,7 @@ internal static class BaselineEvaluator
     private const double TimeFactor = 1.25;
     private const double TimeNoiseFloorMs = 25;
 
-    // Peak working set above this fails for an interactive read (impact, context, search, grep, find_symbol only).
+    // Peak working set above this fails for an interactive read (impact, context, search, grep, symbol_metadata only).
     private const double InteractiveReadPeakCapMiB = 300;
     private const double InteractiveReadPeakCapBytes = InteractiveReadPeakCapMiB * ResultFile.BytesPerMiB;
 
@@ -36,7 +36,7 @@ internal static class BaselineEvaluator
         "noop_incremental",
         "search",
         "grep",
-        "find_symbol",
+        "symbol_metadata",
         "dead_candidates"
     ];
 
@@ -177,7 +177,7 @@ internal static class BaselineEvaluator
     private static bool IsInteractiveRead(string name)
         => name.StartsWith("impact.", StringComparison.Ordinal)
            || name.StartsWith("context.", StringComparison.Ordinal)
-           || name is "search" or "grep" or "find_symbol" or "outline" or "navigate" or "get_symbol"
+           || name is "search" or "grep" or "symbol_metadata" or "outline" or "navigate" or "get_symbol"
                or "get_annotations.document" or "grep.ignore_case";
 
     private static bool IsImpactDepth6(string name)

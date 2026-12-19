@@ -64,8 +64,8 @@ public sealed class TargetTreeIntegrityTests
             var snapshotId = statusDoc.RootElement.GetProperty("latest_snapshot_id").GetString()!;
             Assert.Contains($"Index complete. Snapshot: {snapshotId}", index.Stdout);
 
-            var find = Cli(CliTimeout, "--mode=find-symbol", "--symbol=CallShapes.App.ShapeCallers.FromQueryLambda",
-                $"--solution={solutionPath}", "--output=json", "--quiet");
+            var find = Cli(CliTimeout, "--mode=get-symbol", "--symbol=CallShapes.App.ShapeCallers.FromQueryLambda", "--view=metadata",
+                $"--solution={solutionPath}", "--quiet");
             using var findDoc = JsonDocument.Parse(find.Stdout);
             var symbolId = findDoc.RootElement.GetProperty("symbol_id").GetString()!;
 
@@ -116,10 +116,10 @@ public sealed class TargetTreeIntegrityTests
             var tools = await client.SendAsync("tools/list", new { });
             var toolNames = tools.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
-            Assert.Equal(19, toolNames.Count);
+            Assert.Equal(18, toolNames.Count);
             foreach (var expected in new[]
                      {
-                         "lurp_context", "lurp_get_source", "lurp_outline", "lurp_navigate", "lurp_find_symbol",
+                         "lurp_context", "lurp_get_source", "lurp_outline", "lurp_navigate",
                          "lurp_search", "lurp_grep", "lurp_impact", "lurp_diff", "lurp_get_symbol",
                          "lurp_get_annotations", "lurp_diagnostics", "lurp_status", "lurp_timings",
                          "lurp_refresh", "lurp_dead_candidates", "lurp_query", "lurp_index", "lurp_retract_annotation"
@@ -132,7 +132,6 @@ public sealed class TargetTreeIntegrityTests
             await client.CallToolAsync("lurp_get_source", new { document = "App/ShapeCallers.cs" });
             await client.CallToolAsync("lurp_outline", new { document = "App/ShapeCallers.cs" });
             await client.CallToolAsync("lurp_navigate", new { file = "App/ShapeCallers.cs", line = 21 });
-            await client.CallToolAsync("lurp_find_symbol", new { symbol = "CallShapes.App.ShapeCallers.FromQueryLambda" });
             await client.CallToolAsync("lurp_get_symbol", new { symbol = symbolId, view = "summary" });
             await client.CallToolAsync("lurp_impact", new { symbol = symbolId, direction = "upstream" });
             await client.CallToolAsync("lurp_query", new { symbol = symbolId });

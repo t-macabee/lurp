@@ -52,17 +52,18 @@ public sealed class SymbolResolverTests : IntegrationTestBase
         return $"ERROR: Symbol '{input}' matches {ids.Length.ToString(CultureInfo.InvariantCulture)} symbols in snapshot '{snapshotId}'. Pass one of these ids: {string.Join(", ", ordered)}.";
     }
 
-    private CapturingOutputSink RunFindSymbol(string symbol, bool includeGenerated = false)
+    private CapturingOutputSink RunGetSymbol(string symbol, bool includeGenerated = false)
     {
         var args = new List<string>
         {
-            "--mode=find-symbol",
+            "--mode=get-symbol",
             $"--symbol={symbol}",
+            "--view=metadata",
             $"--output-dir={TestDir}"
         };
         if (includeGenerated)
             args.Add("--include-generated");
-        return CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([.. args], sink));
+        return CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([.. args], sink));
     }
 
     private int CountAnnotations()
@@ -78,7 +79,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_Prefix_IsNotFound()
     {
         var (snapshotId, _) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("Ns.Fo");
+        var result = RunGetSymbol("Ns.Fo");
 
         Assert.NotNull(result.Failure);
         Assert.Equal(1, result.Failure!.ExitCode);
@@ -89,7 +90,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_WildcardCharacter_IsNotFound()
     {
         var (snapshotId, _) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("Ns.My_Typ");
+        var result = RunGetSymbol("Ns.My_Typ");
 
         Assert.NotNull(result.Failure);
         Assert.Equal(1, result.Failure!.ExitCode);
@@ -100,7 +101,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_CaseVariant_IsNotFound()
     {
         var (snapshotId, _) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("ns.foobar");
+        var result = RunGetSymbol("ns.foobar");
 
         Assert.NotNull(result.Failure);
         Assert.Equal(1, result.Failure!.ExitCode);
@@ -111,7 +112,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_Overloads_IsAmbiguous()
     {
         var (snapshotId, asm) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("Ns.Foo.Do");
+        var result = RunGetSymbol("Ns.Foo.Do");
 
         Assert.NotNull(result.Failure);
         Assert.Equal(1, result.Failure!.ExitCode);
@@ -126,7 +127,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_GenericNameWithoutParameters_TwoArities_IsAmbiguous()
     {
         var (snapshotId, asm) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("Ns.Repo");
+        var result = RunGetSymbol("Ns.Repo");
 
         Assert.NotNull(result.Failure);
         Assert.Equal(1, result.Failure!.ExitCode);
@@ -141,7 +142,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_MemberOfGenericType_ByBareForm()
     {
         var (_, asm) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("Ns.Repo.Add");
+        var result = RunGetSymbol("Ns.Repo.Add");
 
         Assert.Null(result.Failure);
         using var doc = JsonDocument.Parse(result.Stdout);
@@ -156,7 +157,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
 
         foreach (var input in new[] { "Ns.Repo<T>", "global::Ns.Repo<T>" })
         {
-            var result = RunFindSymbol(input);
+            var result = RunGetSymbol(input);
             Assert.Null(result.Failure);
             using var doc = JsonDocument.Parse(result.Stdout);
             Assert.Equal(expected, doc.RootElement.GetProperty("symbol_id").GetString());
@@ -167,7 +168,7 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_FullIdWithWrongAssembly_IsNotFound()
     {
         var (snapshotId, _) = await SeedAndIndexAsync();
-        var result = RunFindSymbol("T:Ns.Plain|Wrong");
+        var result = RunGetSymbol("T:Ns.Plain|Wrong");
 
         Assert.NotNull(result.Failure);
         Assert.Equal(1, result.Failure!.ExitCode);
@@ -237,12 +238,12 @@ public sealed class SymbolResolverTests : IntegrationTestBase
         var (snapshotId, asm) = await SeedAndIndexAsync();
         var expected = $"T:Ns.GenOnly|{asm}";
 
-        var withoutFlag = RunFindSymbol("Ns.GenOnly", includeGenerated: false);
+        var withoutFlag = RunGetSymbol("Ns.GenOnly", includeGenerated: false);
         Assert.NotNull(withoutFlag.Failure);
         Assert.Equal(1, withoutFlag.Failure!.ExitCode);
         Assert.Equal(NotFoundMessage("Ns.GenOnly", snapshotId), withoutFlag.Failure.Message);
 
-        var withFlag = RunFindSymbol("Ns.GenOnly", includeGenerated: true);
+        var withFlag = RunGetSymbol("Ns.GenOnly", includeGenerated: true);
         Assert.Null(withFlag.Failure);
         using (var doc = JsonDocument.Parse(withFlag.Stdout))
             Assert.Equal(expected, doc.RootElement.GetProperty("symbol_id").GetString());
@@ -262,12 +263,12 @@ public sealed class SymbolResolverTests : IntegrationTestBase
     public async Task Resolve_McpAndCli_SameText()
     {
         await SeedAndIndexAsync();
-        var cliResult = RunFindSymbol("Ns.Foo.Do");
+        var cliResult = RunGetSymbol("Ns.Foo.Do");
         Assert.NotNull(cliResult.Failure);
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
-        var tool = new FindSymbolTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpFindSymbol(symbol: "Ns.Foo.Do")));
+        var tool = new GetSymbolTool(session);
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: "Ns.Foo.Do", view: "summary")));
 
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("ERROR: " + ex.Message, cliResult.Failure!.Message);

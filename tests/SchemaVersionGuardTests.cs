@@ -389,7 +389,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
 
         BumpSchemaAndRenameFqn(newer: true);
 
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo")));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "Foo", view: "summary")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
         Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
@@ -405,7 +405,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
 
         BumpSchemaAndRenameFqn(newer: false);
 
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo")));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "Foo", view: "summary")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(StaleVersion)["ERROR: ".Length..], ex.Message);
         Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
@@ -439,7 +439,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         BumpSchemaAndRenameFqn(newer: true);
 
         var ex = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: "Foo", snapshot_id: "snap-guard-b")));
+            McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "Foo", view: "summary", snapshot_id: "snap-guard-b")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
     }

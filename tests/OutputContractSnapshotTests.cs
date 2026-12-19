@@ -210,13 +210,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
                 await RunMode("search", "--query=CoreApi", $"--type={type}", "--output=jsonl"));
         }
 
-        ExtractJsonShape("cli:find-symbol:json",
-            await RunMode("find-symbol", $"--symbol={fixture.CallerSymbolId}", "--output=json"));
-
         // Type anchor (T11): a named type's metadata carries base_type, interfaces,
         // is_record and type_kind, which a method anchor does not.
-        ExtractJsonShape("cli:find-symbol:json",
-            await RunMode("find-symbol", $"--symbol={fixture.ContractImplSymbolId}", "--output=json"));
         ExtractJsonShape("cli:get-symbol:json",
             await RunMode("get-symbol", $"--symbol={fixture.ContractImplSymbolId}", "--view=metadata"));
 
@@ -286,8 +281,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("dead-candidates", "--output=json"));
 
         // --- read modes: the remaining JSONL variants (T8) ---
-        ExtractJsonlShape("find-symbol",
-            await RunMode("find-symbol", $"--symbol={fixture.CallerSymbolId}", "--output=jsonl"));
         ExtractJsonlShape("impact",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=jsonl"));
         ExtractJsonlShape("query",
@@ -398,7 +391,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         ExtractToolShape("lurp_outline", () => new OutlineTool(session).LurpOutline(document: fixture.DocPath));
         ExtractToolShape("lurp_navigate", () => new NavigateTool(session).LurpNavigate(file: fixture.NavDocPath, line: fixture.NavLine));
-        ExtractToolShape("lurp_find_symbol", () => new FindSymbolTool(session).LurpFindSymbol(symbol: fixture.CallerSymbolId));
 
         // lurp_search: one call per type value. Same query as the
         // CLI search (R9), so MCP and CLI are exercised with the same input.
@@ -420,7 +412,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.CallerSymbolId, view: view));
 
         // Type anchor (T11), CLI/MCP parity.
-        ExtractToolShape("lurp_find_symbol", () => new FindSymbolTool(session).LurpFindSymbol(symbol: fixture.ContractImplSymbolId));
         ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.ContractImplSymbolId, view: "summary"));
 
         ExtractToolShape("lurp_get_annotations", () => new AnnotationsTool(session).LurpGetAnnotations(symbol: fixture.MethodGroupSymbolId));
@@ -512,7 +503,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         await server.Client.InitializeAsync("output-contract", timeout);
         await CheckToolResultsOverStdio(server.Client, wireAnnotationId, timeout);
         var missingSymbol = await server.Client.SendAsync("tools/call",
-            new { name = "lurp_find_symbol", arguments = new { symbol = "T:Does.Not.Exist|Nope" } }, timeout);
+            new { name = "lurp_get_symbol", arguments = new { symbol = "T:Does.Not.Exist|Nope", view = "summary" } }, timeout);
         var unknownArgument = await server.Client.SendAsync("tools/call",
             new { name = "lurp_search", arguments = new { query = "CoreApi", bogus = 1 } }, timeout);
         ExtractJsonShape("mcp:error", missingSymbol.GetProperty("result").GetRawText());
@@ -530,7 +521,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ("lurp_get_source", new { document = fixture.DocPath, outline = true }),
             ("lurp_outline", new { document = fixture.DocPath }),
             ("lurp_navigate", new { file = fixture.NavDocPath, line = fixture.NavLine }),
-            ("lurp_find_symbol", new { symbol = fixture.CallerSymbolId }),
             ("lurp_search", new { query = "CoreApi" }),
             ("lurp_impact", new { symbol = fixture.DiffSymbolId }),
             ("lurp_query", new { symbol = fixture.DiffSymbolId }),

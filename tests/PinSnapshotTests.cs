@@ -934,8 +934,9 @@ public sealed class PinSnapshotTests : IDisposable
         var dir = CreateIndexedDirWithTwoSnapshots(out var staleId, out var latestId);
         try
         {
-            var result = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
+            var result = CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([
                 "--symbol=T:Missing.Type|assembly",
+                "--view=metadata",
                 $"--output-dir={dir}"
             ], sink));
 
@@ -1181,8 +1182,9 @@ public sealed class PinSnapshotTests : IDisposable
 
             // Positive control: the same database still has a stale pin, and a read
             // command still warns about it.
-            var read = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
+            var read = CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([
                 "--symbol=T:Missing.Type|assembly",
+                "--view=metadata",
                 $"--output-dir={dir}"
             ], sink));
             Assert.Contains($"WARNING: pinned snapshot '{staleId}' is not complete;", read.Stderr);

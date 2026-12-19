@@ -129,7 +129,7 @@ internal sealed class Session(
         var op = new OperationRecord { Name = name, TouchedFiles = touchedFiles };
         for (var i = 1; i <= options.Warmup + options.Runs; i++)
         {
-            var outcome = RunTool(["--mode=find-symbol", $"--symbol={symbolFqn}", $"--freshness={mode}", "--output=json", "--quiet", $"--output-dir={dbDir}"]);
+            var outcome = RunTool(["--mode=get-symbol", $"--symbol={symbolFqn}", "--view=metadata", $"--freshness={mode}", "--quiet", $"--output-dir={dbDir}"]);
             if (i <= options.Warmup)
                 continue;
 
@@ -144,8 +144,8 @@ internal sealed class Session(
             if (stamp == null)
             {
                 MarkFailed(op, expected is { } wanted
-                    ? $"find-symbol output has no freshness block (expected state={wanted.State}, changed_document_count={wanted.ChangedCount})."
-                    : "find-symbol output has no freshness block.");
+                    ? $"get-symbol output has no freshness block (expected state={wanted.State}, changed_document_count={wanted.ChangedCount})."
+                    : "get-symbol output has no freshness block.");
                 continue;
             }
 
@@ -174,8 +174,8 @@ internal sealed class Session(
             foreach (var (fullPath, _) in originals)
                 File.SetLastWriteTimeUtc(fullPath, touchedAtUtc);
 
-            Operations.Add(Freshness("find_symbol.freshness_auto_touched", "auto", symbolFqn, dbDir, touched.Count, ("stale", touched.Count)));
-            Operations.Add(Freshness("find_symbol.freshness_hash_touched", "hash", symbolFqn, dbDir, touched.Count, ("fresh", 0)));
+            Operations.Add(Freshness("symbol_metadata.freshness_auto_touched", "auto", symbolFqn, dbDir, touched.Count, ("stale", touched.Count)));
+            Operations.Add(Freshness("symbol_metadata.freshness_hash_touched", "hash", symbolFqn, dbDir, touched.Count, ("fresh", 0)));
         }
         finally
         {
@@ -204,7 +204,7 @@ internal sealed class Session(
                 created = true;
                 file.Write("namespace Perf.P0; internal sealed class LurpPerfNewFile { }\n"u8);
             }
-            Operations.Add(Freshness("find_symbol.freshness_auto_new_file", "auto", symbolFqn, dbDir, expected: ("stale", 1)));
+            Operations.Add(Freshness("symbol_metadata.freshness_auto_new_file", "auto", symbolFqn, dbDir, expected: ("stale", 1)));
         }
         finally
         {

@@ -426,9 +426,9 @@ Assert-True ($source.Text -match 'Greet') 'get-source output does not contain Gr
 $outline = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=outline', '--document=App/Lib.cs', "--output-dir=$DbDir", '--output=json', '--quiet')).Text
 Assert-True (@($outline.declarations).Count -ge 2) 'outline did not list the fixture declarations'
 
-$found = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=find-symbol', '--symbol=Smoke.App.Lib.Greet', "--output-dir=$DbDir", '--output=json', '--quiet')).Text
+$found = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=get-symbol', '--symbol=Smoke.App.Lib.Greet', '--view=metadata', "--output-dir=$DbDir", '--quiet')).Text
 $symbolId = $found.symbol_id
-Assert-True ($symbolId -like 'M:Smoke.App.Lib.Greet*') "find-symbol resolved unexpected symbol: $symbolId"
+Assert-True ($symbolId -like 'M:Smoke.App.Lib.Greet*') "get-symbol resolved unexpected symbol: $symbolId"
 
 $symbol = Invoke-Lurp @('--mode=get-symbol', "--symbol=$symbolId", '--view=signature', "--output-dir=$DbDir")
 Assert-True ($symbol.Text -match 'Greet') 'get-symbol output does not mention Greet'
@@ -490,12 +490,12 @@ try {
     $toolsResp = Read-McpResponse $serve 2
     $toolNames = @($toolsResp.result.tools | ForEach-Object { $_.name })
     $expectedRead = @(
-        'lurp_context', 'lurp_get_source', 'lurp_outline', 'lurp_navigate', 'lurp_find_symbol',
+        'lurp_context', 'lurp_get_source', 'lurp_outline', 'lurp_navigate',
         'lurp_search', 'lurp_grep', 'lurp_impact', 'lurp_diff', 'lurp_get_symbol',
         'lurp_get_annotations', 'lurp_diagnostics', 'lurp_status', 'lurp_timings',
         'lurp_refresh', 'lurp_dead_candidates', 'lurp_query'
     )
-    Assert-True ($toolNames.Count -eq 19) "tools/list returned $($toolNames.Count) tools, expected 19"
+    Assert-True ($toolNames.Count -eq 18) "tools/list returned $($toolNames.Count) tools, expected 18"
     foreach ($name in ($expectedRead + 'lurp_index', 'lurp_retract_annotation')) {
         Assert-True ($toolNames -contains $name) "tools/list is missing $name"
     }
@@ -518,7 +518,7 @@ try {
     $mcpNavigate = Get-McpToolJson $serve 8 'lurp_navigate' @{ file = 'App/Lib.cs'; line = 5 }
     Assert-True ($mcpNavigate.target.symbol_id -eq $symbolId) 'lurp_navigate resolved the wrong symbol'
 
-    $null = Get-McpToolJson $serve 9 'lurp_find_symbol' @{ symbol = 'Smoke.App.Lib.Greet' }
+    $null = Get-McpToolJson $serve 9 'lurp_get_symbol' @{ symbol = 'Smoke.App.Lib.Greet'; view = 'summary' }
     $null = Get-McpToolJson $serve 10 'lurp_get_symbol' @{ symbol = $symbolId }
 
     $mcpImpact = Get-McpToolJson $serve 11 'lurp_impact' @{ symbol = $symbolId; direction = 'upstream' }
@@ -557,8 +557,8 @@ try {
         # Both directions carry non-ASCII text: the symbol argument is written to
         # stdin and the source line comes back on stdout. The check guards the
         # UTF-8 contract of the MCP stdio transport.
-        $mcpMarker = Get-McpToolJson $pipeServe 202 'lurp_find_symbol' @{ symbol = 'Smoke.App.Café.Marker' }
-        Assert-True ($mcpMarker.symbol_id -clike 'F:Smoke.App.Café.Marker*') "find-symbol over MCP lost the Unicode symbol: $($mcpMarker.symbol_id)"
+        $mcpMarker = Get-McpToolJson $pipeServe 202 'lurp_get_symbol' @{ symbol = 'Smoke.App.Café.Marker'; view = 'summary' }
+        Assert-True ($mcpMarker.symbol_id -clike 'F:Smoke.App.Café.Marker*') "get-symbol over MCP lost the Unicode symbol: $($mcpMarker.symbol_id)"
         $mcpMarkerSource = Get-McpToolJson $pipeServe 203 'lurp_get_source' @{ document = 'App/Unicode.cs' }
         $markerLine = @($mcpMarkerSource.source -split "`r?`n" | Where-Object { $_.Contains('public const string Marker') })
         Assert-True ($markerLine.Count -eq 1 -and $markerLine[0] -ceq '    public const string Marker = "Café — Δ";') "get-source over MCP did not return the exact text Café — Δ: $($mcpMarkerSource.source)"

@@ -119,6 +119,15 @@ group header or its count. `uncertainties_omitted` is removed. To migrate,
 read each group's `kind`, `count` and `items` instead of treating the array as
 a flat list, and use the group counts instead of `uncertainties_omitted`.
 
+### lurp_find_symbol and find-symbol are removed (CLI/MCP contract version 12)
+
+`lurp_find_symbol` is removed. Call `lurp_get_symbol` with `view="summary"`;
+its payload adds `source` and `annotations` to the fields the removed tool
+returned. CLI `--mode=find-symbol` is removed. Run
+`--mode=get-symbol --view=metadata`, which produces the same metadata JSON.
+The removed `find-symbol --output=jsonl` form and the text summary have no
+replacement: a single-record lookup gains nothing from them.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

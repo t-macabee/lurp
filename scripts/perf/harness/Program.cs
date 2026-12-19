@@ -221,12 +221,12 @@ internal static class Program
             var simpleName = middleFqn[(middleFqn.LastIndexOf('.') + 1)..];
             string[] readArgs = ["--quiet", $"--output-dir={primaryDir}"];
             string[] jsonArgs = ["--output=json", .. readArgs];
-            string[] findSymbolArgs = ["--mode=find-symbol", $"--symbol={middleFqn}", .. jsonArgs];
-            var (document, line) = ReadMiddleAnchorLocation(toolArgv, findSymbolArgs, middleFqn);
+            string[] symbolMetadataArgs = ["--mode=get-symbol", $"--symbol={middleFqn}", "--view=metadata", "--quiet", $"--output-dir={primaryDir}"];
+            var (document, line) = ReadMiddleAnchorLocation(toolArgv, symbolMetadataArgs, middleFqn);
 
             operations.Add(session.Read("search", ["--mode=search", $"--query={simpleName}", .. jsonArgs]));
             operations.Add(session.Read("grep", ["--mode=grep", $"--query={simpleName}", .. jsonArgs]));
-            operations.Add(session.Read("find_symbol", findSymbolArgs));
+            operations.Add(session.Read("symbol_metadata", symbolMetadataArgs));
             operations.Add(session.Read("outline", ["--mode=outline", $"--document={document}", .. jsonArgs]));
             operations.Add(session.Read("navigate", ["--mode=navigate", $"--file={document}", $"--line={line.ToString(CultureInfo.InvariantCulture)}", .. readArgs]));
             operations.Add(session.Read("get_symbol", ["--mode=get-symbol", $"--symbol={middleFqn}", "--view=metadata", .. readArgs]));
@@ -251,14 +251,14 @@ internal static class Program
 
         if (anchors == null)
         {
-            operations.Add(Skipped("find_symbol.freshness_auto_untouched", null, SkipReasons.NoAnchors));
-            operations.Add(Skipped("find_symbol.freshness_hash_untouched", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped("symbol_metadata.freshness_auto_untouched", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped("symbol_metadata.freshness_hash_untouched", null, SkipReasons.NoAnchors));
         }
         else
         {
             var middleFqn = session.AnchorFqn("middle")!;
-            operations.Add(session.Freshness("find_symbol.freshness_auto_untouched", "auto", middleFqn, primaryDir));
-            operations.Add(session.Freshness("find_symbol.freshness_hash_untouched", "hash", middleFqn, primaryDir));
+            operations.Add(session.Freshness("symbol_metadata.freshness_auto_untouched", "auto", middleFqn, primaryDir));
+            operations.Add(session.Freshness("symbol_metadata.freshness_hash_untouched", "hash", middleFqn, primaryDir));
         }
 
         operations.Add(session.Read("dead_candidates", ["--mode=dead-candidates", "--output=json", "--quiet", $"--output-dir={primaryDir}"]));
@@ -269,15 +269,15 @@ internal static class Program
         // to keep it out of the touched file selection.
         if (fixtureRoot == null)
         {
-            operations.Add(Skipped("find_symbol.freshness_auto_touched", null, SkipReasons.NeverTouches));
-            operations.Add(Skipped("find_symbol.freshness_hash_touched", null, SkipReasons.NeverTouches));
-            operations.Add(Skipped("find_symbol.freshness_auto_new_file", null, SkipReasons.NeverEdits));
+            operations.Add(Skipped("symbol_metadata.freshness_auto_touched", null, SkipReasons.NeverTouches));
+            operations.Add(Skipped("symbol_metadata.freshness_hash_touched", null, SkipReasons.NeverTouches));
+            operations.Add(Skipped("symbol_metadata.freshness_auto_new_file", null, SkipReasons.NeverEdits));
         }
         else if (anchors == null)
         {
-            operations.Add(Skipped("find_symbol.freshness_auto_touched", null, SkipReasons.NoAnchors));
-            operations.Add(Skipped("find_symbol.freshness_hash_touched", null, SkipReasons.NoAnchors));
-            operations.Add(Skipped("find_symbol.freshness_auto_new_file", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped("symbol_metadata.freshness_auto_touched", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped("symbol_metadata.freshness_hash_touched", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped("symbol_metadata.freshness_auto_new_file", null, SkipReasons.NoAnchors));
         }
         else
         {
@@ -297,7 +297,7 @@ internal static class Program
         {
             var fqn = session.AnchorFqn(role)!;
             var outcome = ProcessRunner.Run(
-                Session.BuildArgv(toolArgv, ["--mode=find-symbol", $"--symbol={fqn}", "--output=json", "--quiet", $"--output-dir={primaryDir}"]),
+                Session.BuildArgv(toolArgv, ["--mode=get-symbol", $"--symbol={fqn}", "--view=metadata", "--quiet", $"--output-dir={primaryDir}"]),
                 2 * 60 * 1000);
             if (outcome.ExitCode != 0 || outcome.TimedOut)
             {
@@ -312,9 +312,9 @@ internal static class Program
         return true;
     }
 
-    private static (string Document, int Line) ReadMiddleAnchorLocation(string[] toolArgv, string[] findSymbolArgs, string middleFqn)
+    private static (string Document, int Line) ReadMiddleAnchorLocation(string[] toolArgv, string[] symbolMetadataArgs, string middleFqn)
     {
-        var outcome = ProcessRunner.Run(Session.BuildArgv(toolArgv, findSymbolArgs), 2 * 60 * 1000);
+        var outcome = ProcessRunner.Run(Session.BuildArgv(toolArgv, symbolMetadataArgs), 2 * 60 * 1000);
         if (outcome.TimedOut)
             throw new HarnessError($"The location lookup for middle anchor '{middleFqn}' timed out.");
         if (outcome.ExitCode != 0)
@@ -367,7 +367,7 @@ internal static class Program
 
     private static void AddMiddleReadSkips(List<OperationRecord> operations, string reason)
     {
-        foreach (var name in (string[])["search", "grep", "find_symbol", "outline", "navigate",
+        foreach (var name in (string[])["search", "grep", "symbol_metadata", "outline", "navigate",
                      "get_symbol", "get_annotations.document", "grep.ignore_case"])
             operations.Add(Skipped(name, null, reason));
     }
@@ -381,11 +381,11 @@ internal static class Program
         AddAnchorSkipped(operations, anchors == null ? SkipReasons.NoAnchorsPassAnchors : reason);
         AddMiddleReadSkips(operations, anchors == null ? SkipReasons.NoAnchors : reason);
         operations.Add(Skipped("diff", null, editReason));
-        operations.Add(Skipped("find_symbol.freshness_auto_untouched", null, anchors == null ? SkipReasons.NoAnchors : reason));
-        operations.Add(Skipped("find_symbol.freshness_hash_untouched", null, anchors == null ? SkipReasons.NoAnchors : reason));
-        operations.Add(Skipped("find_symbol.freshness_auto_touched", null, fixturePresent ? reason : SkipReasons.NeverTouches));
-        operations.Add(Skipped("find_symbol.freshness_hash_touched", null, fixturePresent ? reason : SkipReasons.NeverTouches));
-        operations.Add(Skipped("find_symbol.freshness_auto_new_file", null, editReason));
+        operations.Add(Skipped("symbol_metadata.freshness_auto_untouched", null, anchors == null ? SkipReasons.NoAnchors : reason));
+        operations.Add(Skipped("symbol_metadata.freshness_hash_untouched", null, anchors == null ? SkipReasons.NoAnchors : reason));
+        operations.Add(Skipped("symbol_metadata.freshness_auto_touched", null, fixturePresent ? reason : SkipReasons.NeverTouches));
+        operations.Add(Skipped("symbol_metadata.freshness_hash_touched", null, fixturePresent ? reason : SkipReasons.NeverTouches));
+        operations.Add(Skipped("symbol_metadata.freshness_auto_new_file", null, editReason));
         operations.Add(Skipped("dead_candidates", null, reason));
         operations.Add(Skipped("mcp_status.default", null, reason));
         operations.Add(Skipped("mcp_status.full", null, reason));

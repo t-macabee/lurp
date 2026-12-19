@@ -56,9 +56,9 @@ Assert-True (@($search.results).Count -ge 1) 'search returned no results'
 $grep = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=grep', '--query=Greet', "--output-dir=$DbDir", '--output=json', '--quiet')).Text
 Assert-True (@($grep.results).Count -ge 1) 'grep returned no results'
 
-$found = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=find-symbol', '--symbol=Smoke.App.Lib.Greet', "--output-dir=$DbDir", '--output=json', '--quiet')).Text
+$found = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=get-symbol', '--symbol=Smoke.App.Lib.Greet', '--view=metadata', "--output-dir=$DbDir", '--quiet')).Text
 $symbolId = $found.symbol_id
-Assert-True ($symbolId -like 'M:Smoke.App.Lib.Greet*') "find-symbol resolved unexpected symbol: $symbolId"
+Assert-True ($symbolId -like 'M:Smoke.App.Lib.Greet*') "get-symbol resolved unexpected symbol: $symbolId"
 
 $null = Invoke-Lurp @('--mode=get-symbol', "--symbol=$symbolId", '--view=signature', "--output-dir=$DbDir")
 

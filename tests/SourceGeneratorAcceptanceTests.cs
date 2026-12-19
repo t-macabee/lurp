@@ -118,13 +118,13 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     [InlineData("P:PayloadJson.Payload", "PayloadJson.Payload.g.cs")]
     [InlineData("M:AppOptionsValidator.Validate(System.String,AppOptions)", "Validators.g.cs")]
     [InlineData("M:Microsoft.Extensions.Configuration.Binder.SourceGeneration.BindingExtensions.Get``1(Microsoft.Extensions.Configuration.IConfiguration)", "BindingExtensions.g.cs")]
-    public void A3_FindSymbolShowsGeneratedDeclarationsOnlyWithFlag(string docCommentId, string hint)
+    public void A3_GetSymbolShowsGeneratedDeclarationsOnlyWithFlag(string docCommentId, string hint)
     {
         var index = fixture.Index;
         // Use the file-local ID to locate the interceptor. Its raw ID is not the D5 ID.
         var symbol = hint == "BindingExtensions.g.cs" ? Interceptor : docCommentId;
         var flag = $"--symbol={symbol}";
-        using var found = index.Json("find-symbol", flag, "--include-generated");
+        using var found = GetSymbolMetadataJson(index, flag, "--include-generated");
         var location = Assert.Single(found.RootElement.GetProperty("locations").EnumerateArray());
         var path = location.GetProperty("document_path").GetString();
         Assert.StartsWith("Web/~generated/Web/", path, StringComparison.Ordinal);
@@ -132,8 +132,15 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         if (hint == "BindingExtensions.g.cs")
             Assert.Equal(Interceptor, found.RootElement.GetProperty("symbol_id").GetString());
 
-        var hidden = SourceGeneratorTree.Command("find-symbol", index.OutputDir, index.Cache, flag);
+        var hidden = SourceGeneratorTree.Command("get-symbol", index.OutputDir, index.Cache, "--view=metadata", flag);
         Assert.True(hidden.ExitCode == 1, hidden.Stdout + hidden.Stderr);
+    }
+
+    private static JsonDocument GetSymbolMetadataJson(GeneratorIndex index, params string[] args)
+    {
+        var result = SourceGeneratorTree.Command("get-symbol", index.OutputDir, index.Cache, ["--view=metadata", .. args]);
+        Assert.True(result.ExitCode == 0, $"Exit {result.ExitCode}\n{result.Stderr}\n{result.Stdout}");
+        return JsonDocument.Parse(result.Stdout);
     }
 
     [Fact]
@@ -207,7 +214,7 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
         Assert.Equal("fresh", cheap.GetProperty("state").GetString());
         Assert.Equal(0, cheap.GetProperty("changed_document_count").GetInt32());
 
-        using var required = index.Json("find-symbol", "--symbol=P:AppOptions.Value",
+        using var required = GetSymbolMetadataJson(index, "--symbol=P:AppOptions.Value",
             "--freshness=hash", "--require-fresh");
         Assert.Equal("fresh", required.RootElement.GetProperty("freshness").GetProperty("state").GetString());
         using var full = index.Json("status", $"--solution={fixture.Tree.SolutionPath}");

@@ -60,7 +60,7 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains("lurp_search", names);
-        Assert.Equal(17, names.Count);
+        Assert.Equal(16, names.Count);
         Assert.DoesNotContain("lurp_index", names);
         Assert.DoesNotContain("lurp_retract_annotation", names);
     }
@@ -77,7 +77,7 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
         var names = list.GetProperty("result").GetProperty("tools")
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
 
-        Assert.Equal(19, names.Count);
+        Assert.Equal(18, names.Count);
         Assert.Contains("lurp_index", names);
         Assert.Contains("lurp_retract_annotation", names);
 
@@ -103,7 +103,6 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
             ["lurp_get_source"] = ["document"],
             ["lurp_outline"] = ["document"],
             ["lurp_navigate"] = ["file", "line"],
-            ["lurp_find_symbol"] = ["symbol"],
             ["lurp_get_symbol"] = ["symbol"],
             ["lurp_impact"] = ["symbol"],
             ["lurp_search"] = ["query"],
@@ -114,7 +113,7 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
 
         var list = await server.Client.SendAsync("tools/list", null, timeout);
         var tools = list.GetProperty("result").GetProperty("tools");
-        Assert.Equal(19, tools.GetArrayLength());
+        Assert.Equal(18, tools.GetArrayLength());
         foreach (var tool in tools.EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString()!;

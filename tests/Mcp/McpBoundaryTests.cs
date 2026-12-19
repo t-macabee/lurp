@@ -132,7 +132,6 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             "dead_candidates" => McpToolText.Of(new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: maxBytes)),
             "diagnostics" => McpToolText.Of(new DiagnosticsTool(session).LurpDiagnostics(max_bytes: maxBytes)),
             "diff" => McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snapshotId, to_snapshot: snapshotId, max_bytes: maxBytes)),
-            "find_symbol" => McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: symbolId, max_bytes: maxBytes)),
             "get_source" => McpToolText.Of(new GetSourceTool(session).LurpGetSource(document: documentPath, max_bytes: maxBytes)),
             "get_symbol" => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: symbolId, max_bytes: maxBytes)),
             "grep" => McpToolText.Of(new GrepTool(session).LurpGrep(query: "Bar", max_bytes: maxBytes)),
@@ -146,7 +145,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         };
 
     private static readonly string[] CeilingTools =
-        ["annotations", "context", "dead_candidates", "diagnostics", "diff", "find_symbol", "get_source", "get_symbol", "grep", "impact", "query", "navigate", "outline", "search", "timings"];
+        ["annotations", "context", "dead_candidates", "diagnostics", "diff", "get_source", "get_symbol", "grep", "impact", "query", "navigate", "outline", "search", "timings"];
 
     [Fact]
     public async Task MaxBytes_ExactBytesSucceedIdentically_OneBelowFails_OnEveryReadTool()
@@ -188,7 +187,6 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             ("dead_candidates", mb => new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: mb)),
             ("diagnostics", mb => new DiagnosticsTool(session).LurpDiagnostics(max_bytes: mb)),
             ("diff", mb => new DiffTool(session).LurpDiff(max_bytes: mb)),
-            ("find_symbol", mb => new FindSymbolTool(session).LurpFindSymbol(max_bytes: mb)),
             ("get_source", mb => new GetSourceTool(session).LurpGetSource(max_bytes: mb)),
             ("get_symbol", mb => new GetSymbolTool(session).LurpGetSymbol(max_bytes: mb)),
             ("grep", mb => new GrepTool(session).LurpGrep(max_bytes: mb)),
@@ -200,7 +198,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             ("search", mb => new SearchTool(session).LurpSearch(max_bytes: mb)),
             ("timings", mb => new TimingsTool(session).LurpTimings(max_bytes: mb)),
         };
-        Assert.Equal(16, invalidCalls.Length);
+        Assert.Equal(15, invalidCalls.Length);
 
         foreach (var (tool, call) in invalidCalls)
         {

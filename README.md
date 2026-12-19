@@ -50,7 +50,6 @@ separately.
 | `diff` | Show semantic changes between two snapshots. |
 | `search` | Full-text search over source and symbols. |
 | `grep` | Literal/exact-text search over source content with line numbers. |
-| `find-symbol` | Resolve a symbol by its fully-qualified name. |
 | `navigate` | Resolve an indexed declaration by file and line. |
 | `get-symbol` | Look up symbol metadata (signature, provenance, declaration spans). |
 | `get-source` | Retrieve source text for a document by relative path. |
@@ -199,7 +198,7 @@ Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explic
 
 ## MCP server
 
-`--mode=serve` exposes <!-- generated:mcp-tools:read -->17 read tools (`lurp_context`, `lurp_get_source`, `lurp_outline`, `lurp_navigate`, `lurp_find_symbol`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_get_annotations`, `lurp_diagnostics`, `lurp_grep`, `lurp_status`, `lurp_timings`, `lurp_refresh`, `lurp_dead_candidates`, `lurp_query`)<!-- /generated:mcp-tools:read --> over stdio; `--enable-write-tools` additionally registers <!-- generated:mcp-tools:write -->`lurp_index` and `lurp_retract_annotation`<!-- /generated:mcp-tools:write --> (background re-index and annotation retraction). Index first via CLI, then serve. See [CLI_REFERENCE.md#mcp-server---modeserve](docs/CLI_REFERENCE.md#mcp-server---modeserve).
+`--mode=serve` exposes <!-- generated:mcp-tools:read -->16 read tools (`lurp_context`, `lurp_get_source`, `lurp_outline`, `lurp_navigate`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_get_annotations`, `lurp_diagnostics`, `lurp_grep`, `lurp_status`, `lurp_timings`, `lurp_refresh`, `lurp_dead_candidates`, `lurp_query`)<!-- /generated:mcp-tools:read --> over stdio; `--enable-write-tools` additionally registers <!-- generated:mcp-tools:write -->`lurp_index` and `lurp_retract_annotation`<!-- /generated:mcp-tools:write --> (background re-index and annotation retraction). Index first via CLI, then serve. See [CLI_REFERENCE.md#mcp-server---modeserve](docs/CLI_REFERENCE.md#mcp-server---modeserve).
 
 ## Documentation & license
 

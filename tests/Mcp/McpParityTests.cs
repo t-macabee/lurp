@@ -90,20 +90,14 @@ public sealed class McpParityTests : IntegrationTestBase
         AssertSameProperty(cli.RootElement, mcp.RootElement, "snapshot_id");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SymbolMetadata_Parity(bool getSymbol)
+    [Fact]
+    public async Task SymbolMetadata_Parity()
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var json = getSymbol
-            ? McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: BarFqn, view: "summary"))
-            : McpToolText.Of(new FindSymbolTool(session).LurpFindSymbol(symbol: BarFqn));
+        var json = McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: BarFqn, view: "summary"));
         using var mcp = JsonDocument.Parse(json);
-        using var cli = getSymbol
-            ? RunCliJson(GetSymbolHandler.Run, [$"--symbol={BarFqn}", "--view=metadata", $"--snapshot={snapshotId}"])
-            : RunCliJson(FindSymbolHandler.Run, [$"--symbol={BarFqn}", "--output=json", $"--snapshot={snapshotId}"]);
+        using var cli = RunCliJson(GetSymbolHandler.Run, [$"--symbol={BarFqn}", "--view=metadata", $"--snapshot={snapshotId}"]);
 
         Assert.Equal(BarFqn, mcp.RootElement.GetProperty("fully_qualified_name").GetString());
         Assert.Equal("Method", mcp.RootElement.GetProperty("kind").GetString());

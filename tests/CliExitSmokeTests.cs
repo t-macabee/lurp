@@ -217,8 +217,6 @@ public sealed class CliExitSmokeTests : IDisposable
     public void RequireFlag_FormatsPlaceholderFromFlagSpec_AndRejectsMissing()
     {
         var output = new CapturingOutputSink();
-        Assert.Equal("ERROR: --symbol=<id> is required for --mode=find-symbol.",
-            Assert.Throws<CliExitException>(() => FindSymbolHandler.Run([], output)).Message);
         Assert.Equal("ERROR: --symbol=<id> is required for --mode=get-symbol.",
             Assert.Throws<CliExitException>(() => GetSymbolHandler.Run([], output)).Message);
         Assert.Equal("ERROR: --symbol=<id> is required for --mode=annotate.",
@@ -480,13 +478,14 @@ public sealed class CliExitSmokeTests : IDisposable
     }
 
     [Fact]
-    public void FindSymbol_UnknownSnapshot_FailsWithSnapshotText()
+    public void GetSymbol_UnknownSnapshot_FailsWithSnapshotText()
     {
         var dir = CreateIndexedDir(withSnapshot: true);
         try
         {
-            var ex = Assert.Throws<CliExitException>(() => FindSymbolHandler.Run([
+            var ex = Assert.Throws<CliExitException>(() => GetSymbolHandler.Run([
                 "--symbol=T:Some.Type|assembly",
+                "--view=metadata",
                 "--snapshot=nope",
                 $"--output-dir={dir}"
             ], new CapturingOutputSink()));

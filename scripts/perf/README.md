@@ -166,7 +166,7 @@ A value equal to its limit passes.
 - A candidate peak above 1.25 times the baseline peak fails for every operation. Both
   values are exact bytes when both files record `peak_working_set_bytes`.
 - A candidate peak above 300 MiB fails for `impact.*`, `context.*`, `search`, `grep`,
-  `find_symbol`, `outline`, `navigate`, `get_symbol`, `get_annotations.document`
+  `symbol_metadata`, `outline`, `navigate`, `get_symbol`, `get_annotations.document`
   and `grep.ignore_case`.
 - A candidate wall time above 1.25 times the baseline wall time warns when the baseline
   median is at least 25 ms.
@@ -269,13 +269,13 @@ otherwise drop it. The pin is cleared before the read operations run.
 
 Index operations: `full_index`, `noop_incremental`, `incremental_1_file`,
 `incremental_20_files`. Reads: `impact.{upstream|downstream}.d{3|6}.{anchor}`,
-`context.{default|maxhops6}.{anchor}`, `search`, `grep`, `find_symbol`, `outline`,
+`context.{default|maxhops6}.{anchor}`, `search`, `grep`, `symbol_metadata`, `outline`,
 `navigate`, `get_symbol`, `get_annotations.document`, `grep.ignore_case`, `diff`,
-`find_symbol.freshness_{auto|hash}_{untouched|touched}`,
-`find_symbol.freshness_auto_new_file`, `dead_candidates`, `mcp_status.{default|full}`.
+`symbol_metadata.freshness_{auto|hash}_{untouched|touched}`,
+`symbol_metadata.freshness_auto_new_file`, `dead_candidates`, `mcp_status.{default|full}`.
 The eight reads from `search` through `grep.ignore_case` use the middle anchor, and the
-`find_symbol.freshness_*` reads use it too. The harness skips them when no anchor is
-available. The `get_symbol` read uses `--view=metadata`.
+`symbol_metadata.freshness_*` reads use it too. The harness skips them when no anchor is
+available. The `symbol_metadata` and `get_symbol` reads use `--view=metadata`.
 The touched and new-file operations run after `mcp_status`. See "Edits".
 
 `timings_total_ms` and `timings_steps` come from one `--mode=timings --json` call per index run
@@ -325,7 +325,7 @@ snapshot and a step-1 metric.
 
 A fixture `diff` must report a positive `change_count`.
 
-Before `find_symbol.freshness_auto_touched` and `find_symbol.freshness_hash_touched`, the harness
+Before `symbol_metadata.freshness_auto_touched` and `symbol_metadata.freshness_hash_touched`, the harness
 selects every 10th fixture document (`.cs` files outside `obj`/`bin`, sorted by relative path,
 ordinal) and sets its `LastWriteTimeUtc` to now + 1 minute without changing its content. The two
 operations record the count as `touched_files`. The harness restores every original mtime in a
@@ -335,7 +335,7 @@ with 0 changed documents. A mismatch marks the operation failed and records the 
 in `failure`.
 
 After the touched operations, the harness adds a temporary C# source file to the first
-fixture project and runs `find_symbol.freshness_auto_new_file`. The result must report
+fixture project and runs `symbol_metadata.freshness_auto_new_file`. The result must report
 `stale` and one changed document. The harness deletes the source file in a `finally` block.
 
 ## Work directories
@@ -357,6 +357,6 @@ The generator's manifest carries role-based anchors that mean the same at every 
 }
 ```
 
-The harness checks each anchor with `--mode=find-symbol` (exit 0) after the first full index and
+The harness checks each anchor with `--mode=get-symbol --view=metadata` (exit 0) after the first full index and
 aborts with a clear error before measuring anything else if one fails to resolve. A `--solution`
 run without `--anchors` skips every anchor-based operation.

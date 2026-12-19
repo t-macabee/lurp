@@ -98,9 +98,10 @@ public sealed class LineBreakIndexingTests : IntegrationTestBase
         await IndexCrProjectAsync();
         var outputDir = Path.GetDirectoryName(DbPath)!;
 
-        var findJson = await CliModeRunner.RunAsync("find-symbol", [
+        var findJson = await CliModeRunner.RunAsync("get-symbol", [
             $"--output-dir={outputDir}",
-            "--symbol=CrProj.A"
+            "--symbol=CrProj.A",
+            "--view=metadata"
         ]);
         using var findDoc = JsonDocument.Parse(findJson);
         var loc = Assert.Single(findDoc.RootElement.GetProperty("locations").EnumerateArray());

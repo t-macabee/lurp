@@ -30,12 +30,11 @@ public sealed class SurfaceConstantFactTests : IntegrationTestBase
         Assert.Contains("document_versions", Assert.Single(trace.Statements));
         string[] args = [$"--output-dir={TestDir}", $"--symbol={id}", $"--snapshot={snapshot}"];
         Check(JsonSerializer.Deserialize<JsonElement>(await CliModeRunner.RunAsync("get-symbol", [.. args, "--view=metadata"])));
-        Check(JsonSerializer.Deserialize<JsonElement>(await CliModeRunner.RunAsync("find-symbol", [.. args, "--output=json"])));
+        Check(JsonSerializer.Deserialize<JsonElement>(await CliModeRunner.RunAsync("get-symbol", [.. args, "--view=metadata"])));
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         foreach (var result in new[]
                  {
-                     new GetSymbolTool(session).LurpGetSymbol(symbol: id, view: "summary"),
-                     new FindSymbolTool(session).LurpFindSymbol(symbol: id)
+                     new GetSymbolTool(session).LurpGetSymbol(symbol: id, view: "summary")
                  })
         {
             Check(JsonSerializer.Deserialize<JsonElement>(McpToolText.Of(result)));

@@ -50,7 +50,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var badAnnotation = await Call("lurp_retract_annotation", new { annotation_id = long.MinValue });
         Assert.Equal("annotation_id must be a positive integer.", AssertToolError(badAnnotation));
 
-        var missing = await Call("lurp_find_symbol", new { symbol = "Nope.Nope" });
+        var missing = await Call("lurp_get_symbol", new { symbol = "Nope.Nope", view = "summary" });
         Assert.Equal($"Symbol 'Nope.Nope' not found in snapshot '{snapshotId}'. {HandlerBootstrap.AcceptedSymbolFormsText}",
             AssertToolError(missing));
 
@@ -254,7 +254,6 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
             ("lurp_get_source", new { document = documentPath, max_bytes = 1 }),
             ("lurp_outline", new { document = documentPath, max_bytes = 1 }),
             ("lurp_navigate", new { file = documentPath, line = 3, max_bytes = 1 }),
-            ("lurp_find_symbol", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_search", new { query = "Foo", max_bytes = 1 }),
             ("lurp_impact", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_query", new { symbol = symbolId, max_bytes = 1 }),
@@ -267,7 +266,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
             ("lurp_refresh", new { max_bytes = 1 }),
             ("lurp_dead_candidates", new { max_bytes = 1 }),
         };
-        Assert.Equal(16, calls.Length);
+        Assert.Equal(15, calls.Length);
 
         foreach (var (name, arguments) in calls)
         {

@@ -12,7 +12,6 @@ internal static class CliOutputWriter
         {
             ["search"] = "result",
             ["grep"] = "result",
-            ["find-symbol"] = "symbol",
             ["impact"] = "symbol",
             ["outline"] = "declaration",
             ["diagnostics"] = "diagnostic",

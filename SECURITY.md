@@ -58,7 +58,7 @@ A database that someone else made can hold any rows.
 
 ## MCP tools
 
-`serve` has <!-- generated:mcp-tools:total -->19<!-- /generated:mcp-tools:total --> tools.
+`serve` has <!-- generated:mcp-tools:total -->18<!-- /generated:mcp-tools:total --> tools.
 This table is generated from the tool attributes in the code. The parameters of
 each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server".
 
@@ -69,7 +69,6 @@ each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server"
 | `lurp_get_source` | always | read-only |
 | `lurp_outline` | always | read-only |
 | `lurp_navigate` | always | read-only |
-| `lurp_find_symbol` | always | read-only |
 | `lurp_search` | always | read-only |
 | `lurp_impact` | always | read-only |
 | `lurp_diff` | always | read-only |

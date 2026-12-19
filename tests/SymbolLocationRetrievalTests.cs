@@ -111,44 +111,15 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
     ///     returned in the result rather than thrown.
     /// </summary>
     [Fact]
-    public async Task FindSymbol_ReturnsLocationsArray()
-    {
-        var snapshotId = await SeedAndIndexAsync();
-        var widgetId = ResolveSymbolId(snapshotId, SymbolFqn);
-
-        var result = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
-            $"--symbol={widgetId}",
-            $"--output-dir={TestDir}"
-        ], sink));
-
-        Assert.Null(result.Failure);
-
-        using var doc = JsonDocument.Parse(result.Stdout);
-        var root = doc.RootElement;
-
-        Assert.True(root.TryGetProperty("locations", out var locationsProp));
-        Assert.Equal(JsonValueKind.Array, locationsProp.ValueKind);
-
-        var locations = locationsProp.EnumerateArray().ToList();
-        Assert.Single(locations);
-
-        var loc = locations[0];
-        Assert.Equal(Document, loc.GetProperty("document_path").GetString());
-        Assert.Equal(3, loc.GetProperty("start_line").GetInt32());
-        Assert.Equal(10, loc.GetProperty("end_line").GetInt32()); // Widget's `}` is line 10 (last decl in file)
-        Assert.False(loc.GetProperty("is_generated").GetBoolean());
-    }
-
-    [Fact]
-    public async Task FindSymbol_PartialType_ReturnsAllLocations()
+    public async Task GetSymbolMetadata_PartialType_ReturnsAllLocations()
     {
         var snapshotId = await SeedAndIndexAsync();
         var partialId = ResolveSymbolId(snapshotId, PartialFqn);
 
-        var result = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
+        var result = CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([
+            "--mode=get-symbol",
             $"--symbol={partialId}",
+            "--view=metadata",
             $"--output-dir={TestDir}"
         ], sink));
 
@@ -179,14 +150,15 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task FindSymbol_WithIncludeGenerated_ReturnsGeneratedLocations()
+    public async Task GetSymbolMetadata_WithIncludeGenerated_ReturnsGeneratedLocations()
     {
         var snapshotId = await SeedAndIndexAsync();
         var generatedId = ResolveSymbolId(snapshotId, GeneratedFqn);
 
-        var result = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
+        var result = CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([
+            "--mode=get-symbol",
             $"--symbol={generatedId}",
+            "--view=metadata",
             $"--output-dir={TestDir}",
             "--include-generated"
         ], sink));
@@ -208,52 +180,15 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task FindSymbol_JsonlEmitsMetaAndSymbolEnvelope()
+    public async Task GetSymbolMetadata_JsonEmitsMetadataObject()
     {
         var snapshotId = await SeedAndIndexAsync();
         var widgetId = ResolveSymbolId(snapshotId, SymbolFqn);
 
-        var jsonResult = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
+        var jsonResult = CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([
+            "--mode=get-symbol",
             $"--symbol={widgetId}",
-            $"--output-dir={TestDir}"
-        ], sink));
-        Assert.Null(jsonResult.Failure);
-        using var jsonDoc = JsonDocument.Parse(jsonResult.Stdout);
-        var jsonSymbolId = jsonDoc.RootElement.GetProperty("symbol_id").GetString();
-
-        var jsonlResult = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
-            $"--symbol={widgetId}",
-            "--output=jsonl",
-            $"--output-dir={TestDir}"
-        ], sink));
-        Assert.Null(jsonlResult.Failure);
-
-        var lines = jsonlResult.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(2, lines.Length);
-
-        using var metaDoc = JsonDocument.Parse(lines[0]);
-        Assert.Equal("meta", metaDoc.RootElement.GetProperty("type").GetString());
-        var meta = metaDoc.RootElement.GetProperty("meta");
-        Assert.Equal(snapshotId, meta.GetProperty("snapshot_id").GetString());
-        Assert.True(meta.TryGetProperty("freshness", out _));
-
-        using var symbolDoc = JsonDocument.Parse(lines[1]);
-        Assert.Equal("symbol", symbolDoc.RootElement.GetProperty("type").GetString());
-        Assert.Equal(jsonSymbolId, symbolDoc.RootElement.GetProperty("symbol").GetProperty("symbol_id").GetString());
-    }
-
-    [Fact]
-    public async Task FindSymbol_JsonEmitsMetadataObject()
-    {
-        var snapshotId = await SeedAndIndexAsync();
-        var widgetId = ResolveSymbolId(snapshotId, SymbolFqn);
-
-        var jsonResult = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
-            $"--symbol={widgetId}",
-            "--output=json",
+            "--view=metadata",
             $"--output-dir={TestDir}"
         ], sink));
         Assert.Null(jsonResult.Failure);
@@ -518,30 +453,19 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task FindSymbol_PartialWithGeneratedPart_ListsEveryDeclaration()
+    public async Task GetSymbolMetadata_PartialWithGeneratedPart_ListsEveryDeclaration()
     {
         await SeedAndIndexAsync();
 
-        var result = CapturingOutputSink.Capture(sink => FindSymbolHandler.Run([
-            "--mode=find-symbol",
+        var result = CapturingOutputSink.Capture(sink => GetSymbolHandler.Run([
+            "--mode=get-symbol",
             "--symbol=Core.Split",
+            "--view=metadata",
             $"--output-dir={TestDir}"
         ], sink));
 
         Assert.Null(result.Failure);
         using var doc = JsonDocument.Parse(result.Stdout);
-        AssertSplitLocations(doc.RootElement);
-    }
-
-    [Fact]
-    public async Task McpFindSymbol_PartialWithGeneratedPart_ListsEveryDeclaration()
-    {
-        await SeedAndIndexAsync();
-
-        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
-        var tool = new FindSymbolTool(session);
-        var json = McpToolText.Of(tool.LurpFindSymbol(symbol: "Core.Split"));
-        using var doc = JsonDocument.Parse(json);
         AssertSplitLocations(doc.RootElement);
     }
 

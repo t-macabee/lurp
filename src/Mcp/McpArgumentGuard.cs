@@ -22,7 +22,11 @@ internal static class McpArgumentGuard
         async (context, cancellationToken) =>
         {
             if (context.MatchedPrimitive is not McpServerTool tool)
+            {
+                if (RetiredSurfaces.Message(context.Params?.Name) is { } retired)
+                    return McpErrorMapper.ToToolResult(new McpProtocolException(retired, McpErrorCode.InvalidParams));
                 return await next(context, cancellationToken);
+            }
 
             var arguments = context.Params?.Arguments;
             if (arguments is { Count: > 0 })

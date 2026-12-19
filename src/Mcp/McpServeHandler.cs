@@ -22,7 +22,6 @@ internal static class McpServeHandler
         typeof(GetSourceTool),
         typeof(OutlineTool),
         typeof(NavigateTool),
-        typeof(FindSymbolTool),
         typeof(SearchTool),
         typeof(ImpactTool),
         typeof(DiffTool),

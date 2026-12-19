@@ -81,7 +81,6 @@ public sealed class McpToolResultTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(args);
 
         AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(symbol: "ResultProj.Foo.Bar", view: "summary"));
-        AssertBothFields(new FindSymbolTool(session).LurpFindSymbol(symbol: "ResultProj.Foo.Bar"));
         AssertBothFields(new SearchTool(session).LurpSearch(query: "Foo", type: "symbol"));
         AssertBothFields(new OutlineTool(session).LurpOutline(document: documentPath));
         AssertBothFields(new GetSourceTool(session).LurpGetSource(document: documentPath));

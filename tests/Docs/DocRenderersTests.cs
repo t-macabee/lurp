@@ -101,7 +101,7 @@ public sealed class DocRenderersTests
             table);
 
         var rows = table.Split('\n').Where(line => line.StartsWith("| `", StringComparison.Ordinal)).ToList();
-        Assert.Equal(19, rows.Count);
+        Assert.Equal(18, rows.Count);
     }
 
     [Fact]
