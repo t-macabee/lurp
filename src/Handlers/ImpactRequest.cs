@@ -19,7 +19,8 @@ internal sealed record ImpactRequest(
     IReadOnlySet<string> AllowedKinds,
     HashSet<string>? AllowedProvenance,
     string? Cursor,
-    bool IncludeGenerated)
+    bool IncludeGenerated,
+    bool IncludeGroups = false)
 {
     internal const string CursorKind = "impact";
     // Part of the fingerprint so a cursor from a sequence layout this build does not
@@ -37,7 +38,8 @@ internal sealed record ImpactRequest(
         string? maxDepth,
         string? limit,
         string? cursor,
-        bool includeGenerated = true)
+        bool includeGenerated = true,
+        bool includeGroups = false)
     {
         if (string.IsNullOrEmpty(symbol))
             return (null, new RequestError(RequestErrorKind.Missing, FlagCatalog.Symbol));
@@ -115,7 +117,8 @@ internal sealed record ImpactRequest(
             allowedKinds,
             allowedProvenance,
             cursor,
-            includeGenerated), null);
+            includeGenerated,
+            includeGroups), null);
     }
 
     internal (ImpactBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId)

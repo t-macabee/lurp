@@ -128,8 +128,8 @@ public sealed class McpParityTests : IntegrationTestBase
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
         const string caller = "global::ParityProj.Foo.Caller";
-        using var mcp = JsonDocument.Parse(McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: caller, direction: "downstream", max_depth: 1)));
-        using var cli = RunCliJson(ImpactHandler.Run, [$"--symbol={caller}", "--direction=downstream", "--max-depth=1", "--output=json", $"--snapshot={snapshotId}"]);
+        using var mcp = JsonDocument.Parse(McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: caller, direction: "downstream", max_depth: 1, include_groups: true)));
+        using var cli = RunCliJson(ImpactHandler.Run, [$"--symbol={caller}", "--direction=downstream", "--max-depth=1", "--include-groups", "--output=json", $"--snapshot={snapshotId}"]);
 
         var target = Assert.Single(mcp.RootElement.GetProperty("symbols").EnumerateArray(),
             row => SymbolId.DocCommentIdOf(row.GetProperty("symbol_id").GetString()!) == BarId);

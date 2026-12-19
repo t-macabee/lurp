@@ -47,6 +47,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             "--mode=impact",
             $"--symbol={symbolId}",
             $"--direction={direction}",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=json",
             "--limit=200"
@@ -84,6 +85,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             "--mode=impact",
             $"--symbol={barId}",
             "--direction=upstream",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=json",
             "--limit=50"
@@ -119,6 +121,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
                 "--mode=impact",
                 $"--symbol={barId}",
                 "--direction=upstream",
+                "--include-groups",
                 $"--output-dir={TestDir}",
                 "--output=json",
                 "--limit=1"
@@ -237,6 +240,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             "--mode=impact",
             $"--symbol={barId}",
             "--direction=upstream",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=summary",
             "--limit=50"
@@ -253,6 +257,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             "--mode=impact",
             $"--symbol={barId}",
             "--direction=upstream",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=jsonl",
             "--limit=50"
@@ -303,6 +308,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             "--mode=impact",
             $"--symbol={targetId}",
             "--direction=upstream",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=json",
             "--limit=50"
@@ -362,6 +368,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             "--mode=impact",
             $"--symbol={targetId}",
             "--direction=upstream",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=json",
             "--limit=50"

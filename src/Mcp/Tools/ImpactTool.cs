@@ -21,7 +21,7 @@ internal sealed class ImpactTool
 
     [McpServerTool(Name = "lurp_impact", Title = "Lurp Impact", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ImpactResponse))]
-    [Description("Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table, plus up to 50 first-hop groups on the first page. group_count_total and groups_truncated describe the full group set. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; page carries the pagination envelope; page.page_end is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set. Generated evidence is included by default; pass exclude_generated=true to exclude source-generated symbols and evidence.")]
+    [Description("Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; page carries the pagination envelope; page.page_end is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set. Generated evidence is included by default; pass exclude_generated=true to exclude source-generated symbols and evidence.")]
     public CallToolResult LurpImpact(
         [McpRequired] string? symbol = null,
         string? direction = null,
@@ -33,6 +33,7 @@ internal sealed class ImpactTool
         string? snapshot_id = null,
         [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
         [Description("Exclude source-generated symbols and evidence from impact traversal. Omitted, null, or false includes generated evidence (the default); true excludes it.")] bool? exclude_generated = null,
+        [Description("Include the first-hop group table and its totals. Omitted, null, or false omits them (the default); true includes at most 50 groups on the first page.")] bool? include_groups = null,
         CancellationToken cancellationToken = default)
     {
         var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
@@ -46,7 +47,8 @@ internal sealed class ImpactTool
                 max_depth?.ToString(CultureInfo.InvariantCulture),
                 limit?.ToString(CultureInfo.InvariantCulture),
                 cursor,
-                exclude_generated != true);
+                exclude_generated != true,
+                include_groups == true);
             if (parseError != null)
                 throw new McpProtocolException(parseError.FormatMcp(), McpErrorCode.InvalidParams);
 
@@ -76,7 +78,8 @@ internal sealed class ImpactTool
                 ImpactRequest.CursorKind,
                 candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate, LurpJsonOptions.Compact)),
                 pinned: true,
-                includeLimitEcho: true);
+                includeLimitEcho: true,
+                includeGroups: request.IncludeGroups);
 
             return McpToolResult.Success(response, ceiling);
         }, cancellationToken);

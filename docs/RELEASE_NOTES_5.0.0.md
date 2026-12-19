@@ -162,6 +162,17 @@ query in a capped scan leave `total` and `remaining` null. A search
 `next_cursor`. Cursor bodies keep their existing fields and old cursors still
 decode.
 
+### Impact groups only with `include_groups` (CLI/MCP contract version 12)
+
+`lurp_impact` and `--mode=impact` now omit first-hop groups by default.
+`groups`, `group_count_total` and `groups_truncated` are `null` unless you pass
+`include_groups=true` (MCP) or `--include-groups` (CLI); with it the response
+matches the previous group table and totals. To migrate, pass
+`include_groups=true` or `--include-groups`, or use `lurp_query` with
+`group_by` for grouped counts. Reached symbols, hops, witness paths and
+semantic causes are unchanged, and the CLI summary prints group lines only when
+groups are requested.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

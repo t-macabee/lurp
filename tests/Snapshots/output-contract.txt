@@ -779,8 +779,8 @@ cli:impact:json $.freshness.scope string
 cli:impact:json $.freshness.snapshot_id string
 cli:impact:json $.freshness.state string
 cli:impact:json $.frontier_count number
-cli:impact:json $.group_count_total number
-cli:impact:json $.groups array
+cli:impact:json $.group_count_total null|number
+cli:impact:json $.groups array|null
 cli:impact:json $.groups[] object
 cli:impact:json $.groups[].edge_kind string
 cli:impact:json $.groups[].first_hop_source_symbol_id string
@@ -788,7 +788,7 @@ cli:impact:json $.groups[].first_hop_target_symbol_id string
 cli:impact:json $.groups[].max_depth number
 cli:impact:json $.groups[].provenance string
 cli:impact:json $.groups[].symbol_count number
-cli:impact:json $.groups_truncated boolean
+cli:impact:json $.groups_truncated boolean|null
 cli:impact:json $.hops array
 cli:impact:json $.hops[] object
 cli:impact:json $.hops[].edge_kind string
@@ -847,8 +847,8 @@ cli:impact:jsonl:meta $.meta.freshness.scope string
 cli:impact:jsonl:meta $.meta.freshness.snapshot_id string
 cli:impact:jsonl:meta $.meta.freshness.state string
 cli:impact:jsonl:meta $.meta.frontier_count number
-cli:impact:jsonl:meta $.meta.group_count_total number
-cli:impact:jsonl:meta $.meta.groups array
+cli:impact:jsonl:meta $.meta.group_count_total null|number
+cli:impact:jsonl:meta $.meta.groups array|null
 cli:impact:jsonl:meta $.meta.groups[] object
 cli:impact:jsonl:meta $.meta.groups[].edge_kind string
 cli:impact:jsonl:meta $.meta.groups[].first_hop_source_symbol_id string
@@ -856,7 +856,7 @@ cli:impact:jsonl:meta $.meta.groups[].first_hop_target_symbol_id string
 cli:impact:jsonl:meta $.meta.groups[].max_depth number
 cli:impact:jsonl:meta $.meta.groups[].provenance string
 cli:impact:jsonl:meta $.meta.groups[].symbol_count number
-cli:impact:jsonl:meta $.meta.groups_truncated boolean
+cli:impact:jsonl:meta $.meta.groups_truncated boolean|null
 cli:impact:jsonl:meta $.meta.hops array
 cli:impact:jsonl:meta $.meta.hops[] object
 cli:impact:jsonl:meta $.meta.hops[].edge_kind string
@@ -2487,8 +2487,8 @@ mcp:impact $.freshness.scope string
 mcp:impact $.freshness.snapshot_id string
 mcp:impact $.freshness.state string
 mcp:impact $.frontier_count number
-mcp:impact $.group_count_total number
-mcp:impact $.groups array
+mcp:impact $.group_count_total null|number
+mcp:impact $.groups array|null
 mcp:impact $.groups[] object
 mcp:impact $.groups[].edge_kind string
 mcp:impact $.groups[].first_hop_source_symbol_id string
@@ -2496,7 +2496,7 @@ mcp:impact $.groups[].first_hop_target_symbol_id string
 mcp:impact $.groups[].max_depth number
 mcp:impact $.groups[].provenance string
 mcp:impact $.groups[].symbol_count number
-mcp:impact $.groups_truncated boolean
+mcp:impact $.groups_truncated boolean|null
 mcp:impact $.hops array
 mcp:impact $.hops[] object
 mcp:impact $.hops[].edge_kind string

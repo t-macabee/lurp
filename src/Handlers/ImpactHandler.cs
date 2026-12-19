@@ -94,7 +94,8 @@ internal static class ImpactHandler
             HandlerBootstrap.GetArgValue(args, "--max-depth="),
             HandlerBootstrap.GetArgValue(args, "--limit="),
             HandlerBootstrap.GetArgValue(args, "--cursor="),
-            !args.Contains("--exclude-generated"));
+            !args.Contains("--exclude-generated"),
+            args.Contains("--include-groups"));
         if (parseError != null)
             HandlerBootstrap.Fail(parseError.FormatCli());
 
@@ -126,7 +127,8 @@ internal static class ImpactHandler
                 binding.Fingerprint,
                 ImpactRequest.CursorKind,
                 candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
-                    CliOutputWriter.JsonlItemTypes["impact"], candidate.symbols));
+                    CliOutputWriter.JsonlItemTypes["impact"], candidate.symbols),
+                includeGroups: request.IncludeGroups);
 
             CliOutputWriter.Write(outputMode, output, () =>
             {
@@ -138,7 +140,7 @@ internal static class ImpactHandler
                 var offset = Math.Max(0, total - response.symbols.Count - (response.page.remaining ?? 0));
                 WriteSummary(displayName(response.symbol_id), response.direction, total, response.symbols.Count, offset,
                     response.group_count_total, response.frontier_count,
-                    response.groups.Select(group => ($"{displayName(group.first_hop_source_symbol_id)} → {displayName(group.first_hop_target_symbol_id)} [{group.edge_kind}]", group.symbol_count)),
+                    response.groups?.Select(group => ($"{displayName(group.first_hop_source_symbol_id)} → {displayName(group.first_hop_target_symbol_id)} [{group.edge_kind}]", group.symbol_count)) ?? [],
                     response.page.next_cursor, output);
             },
             () => response,
@@ -179,20 +181,27 @@ internal static class ImpactHandler
     private static string DocCommentPart(string symbolId)
         => SymbolId.DocCommentIdOf(symbolId);
 
-    private static void WriteSummary(string symbolName, string direction, int total, int returned, int offset, int groupCount, int frontierCount,
+    private static void WriteSummary(string symbolName, string direction, int total, int returned, int offset, int? groupCount, int frontierCount,
         IEnumerable<(string Label, int Count)> groupLines, string? nextCursor, IOutputSink output)
     {
         output.WriteLine($"impact {direction} of {symbolName}");
-        output.WriteLine($"  symbols: {total} total, {returned} in this page (offset {offset}); {groupCount} distinct first hop(s); {frontierCount} at max depth");
-        var shown = 0;
-        foreach (var (label, count) in groupLines)
+        if (groupCount is { } groups)
         {
-            output.WriteLine($"  {count,5}  {label}");
-            shown++;
-        }
+            output.WriteLine($"  symbols: {total} total, {returned} in this page (offset {offset}); {groups} distinct first hop(s); {frontierCount} at max depth");
+            var shown = 0;
+            foreach (var (label, count) in groupLines)
+            {
+                output.WriteLine($"  {count,5}  {label}");
+                shown++;
+            }
 
-        if (shown < groupCount && offset == 0)
-            output.WriteLine($"  ({groupCount - shown} more first hop(s) not listed)");
+            if (shown < groups && offset == 0)
+                output.WriteLine($"  ({groups - shown} more first hop(s) not listed)");
+        }
+        else
+        {
+            output.WriteLine($"  symbols: {total} total, {returned} in this page (offset {offset}); {frontierCount} at max depth");
+        }
 
         if (nextCursor is not null)
             output.WriteLine("  truncated: pass --cursor=<token from --output=json> to continue.");

@@ -102,6 +102,10 @@ public sealed class ImpactGroupStructureTests
         invocation.Ancestors().OfType<IfStatementSyntax>().Any(statement =>
             ConditionIsOffsetZero(statement) && statement.Else?.Statement.Span.Contains(invocation.Span) == true);
 
+    private static bool IsUnderIncludeGroupsCondition(InvocationExpressionSyntax invocation) =>
+        invocation.Ancestors().OfType<IfStatementSyntax>().Any(statement =>
+            Regex.IsMatch(statement.Condition.ToString(), @"\bincludeGroups\b") && statement.Statement.Span.Contains(invocation.Span));
+
     private static bool IsInsideCompose(InvocationExpressionSyntax invocation) =>
         invocation.Ancestors().OfType<LocalFunctionStatementSyntax>()
             .Any(local => local.Identifier.ValueText == "Compose");
@@ -232,6 +236,8 @@ public sealed class ImpactGroupStructureTests
         Assert.False(IsInElseBranch(build.Node));
         Assert.True(IsInElseBranch(count.Node), "Later-page distinct triple count must be in the positive offset branch.");
         Assert.False(IsInThenBranch(count.Node));
+        Assert.True(IsUnderIncludeGroupsCondition(build.Node), "First-page group aggregation must be gated by includeGroups.");
+        Assert.True(IsUnderIncludeGroupsCondition(count.Node), "Later-page group count must be gated by includeGroups.");
 
         var populateCalls = sites.Where(site =>
             site.TargetMethod == nameof(ImpactReachability.PopulateSites) &&
@@ -283,6 +289,8 @@ public sealed class ImpactGroupStructureTests
             .Single(invocation => IsNamed(invocation, "CountFirstHopGroups"));
         Assert.False(IsInThenBranch(badBuild));
         Assert.False(IsInElseBranch(badCount));
+        Assert.False(IsUnderIncludeGroupsCondition(badBuild));
+        Assert.False(IsUnderIncludeGroupsCondition(badCount));
 
         var swapped = CSharpSyntaxTree.ParseText("""
             class Swapped

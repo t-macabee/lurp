@@ -935,7 +935,8 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
         Assert.Equal(pageIds.Distinct(StringComparer.Ordinal).Count(), pageIds.Count);
 
         var firstPage = ImpactPaging.BuildSymbolsResponse(
-            "snap", new { }, "A", ImpactDirection.Downstream, 10, leafResult, leafReachability, [], 0, 50, "fp", "impact", _ => 0);
+            "snap", new { }, "A", ImpactDirection.Downstream, 10, leafResult, leafReachability, [], 0, 50, "fp", "impact", _ => 0,
+            includeGroups: true);
         Assert.Equal(
             [
                 ("A", "B", "Calls", 3, 2),
@@ -943,7 +944,7 @@ public sealed class SharedReachabilityTests : IntegrationTestBase
                 ("A", "D", "Calls", 1, 1),
                 ("A", "E", "Reads", 1, 1)
             ],
-            firstPage.groups.Select(group => (group.first_hop_source_symbol_id, group.first_hop_target_symbol_id, group.edge_kind, group.symbol_count, group.max_depth)).ToArray());
+            firstPage.groups!.Select(group => (group.first_hop_source_symbol_id, group.first_hop_target_symbol_id, group.edge_kind, group.symbol_count, group.max_depth)).ToArray());
 
         foreach (var seed in new[] { 1, 2, 3 })
         {

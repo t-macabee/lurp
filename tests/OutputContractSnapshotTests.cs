@@ -226,6 +226,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         // OutputContractCaller, so symbols and groups stay filled.
         ExtractJsonShape("cli:impact:json",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=json"));
+        ExtractJsonShape("cli:impact:json",
+            await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--include-groups", "--output=json"));
 
         ExtractJsonShape("cli:query:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=json"));
@@ -283,6 +285,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         // --- read modes: the remaining JSONL variants (T8) ---
         ExtractJsonlShape("impact",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=jsonl"));
+        ExtractJsonlShape("impact",
+            await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--include-groups", "--output=jsonl"));
         ExtractJsonlShape("query",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=jsonl"));
         ExtractJsonlShape("query",
@@ -399,6 +403,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ExtractToolShape("lurp_search", () => searchTool.LurpSearch(query: "CoreApi", type: type));
 
         ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream"));
+        ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream", include_groups: true));
         var queryTool = new QueryTool(session);
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId));
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", limit: 5));

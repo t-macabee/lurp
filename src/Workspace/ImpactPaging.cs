@@ -26,9 +26,9 @@ internal sealed record ImpactResponse(
     int max_depth,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? limit,
     int frontier_count,
-    int group_count_total,
-    bool groups_truncated,
-    IReadOnlyList<ImpactSymbolGroup> groups,
+    int? group_count_total,
+    bool? groups_truncated,
+    IReadOnlyList<ImpactSymbolGroup>? groups,
     IReadOnlyList<SemanticCauseJson> semantic_causes,
     bool semantic_causes_truncated,
     PageEnvelope page,
@@ -91,25 +91,29 @@ internal static class ImpactPaging
         string cursorKind,
         Func<ImpactResponse, int> measureBytes,
         bool pinned = false,
-        bool includeLimitEcho = false)
+        bool includeLimitEcho = false,
+        bool includeGroups = false)
     {
         var allSymbols = reachability.Symbols;
         var window = allSymbols.Skip(offset).Take(limit).ToList();
         var windowPaths = window.Select(symbol => reachability.WitnessPath(symbol.SymbolId)).ToList();
         siteLoader.PopulateSites(windowPaths.SelectMany(static path => path));
 
-        int groupCountTotal;
-        List<ImpactSymbolGroup> firstPageGroups;
-        if (offset == 0)
+        int? groupCountTotal = null;
+        List<ImpactSymbolGroup> firstPageGroups = [];
+        if (includeGroups)
         {
-            var allGroups = BuildFirstHopGroups(allSymbols, reachability, direction);
-            groupCountTotal = allGroups.Count;
-            firstPageGroups = allGroups.Take(MaxFirstPageGroups).ToList();
-        }
-        else
-        {
-            groupCountTotal = CountFirstHopGroups(allSymbols, reachability);
-            firstPageGroups = [];
+            if (offset == 0)
+            {
+                var allGroups = BuildFirstHopGroups(allSymbols, reachability, direction);
+                groupCountTotal = allGroups.Count;
+                firstPageGroups = allGroups.Take(MaxFirstPageGroups).ToList();
+            }
+            else
+            {
+                groupCountTotal = CountFirstHopGroups(allSymbols, reachability);
+                firstPageGroups = [];
+            }
         }
         var causes = semanticCauses.Select(SemanticCauseJson.From).ToList();
         var frontierCount = allSymbols.Count(static symbol => symbol.IsFrontier);
@@ -136,8 +140,8 @@ internal static class ImpactPaging
                 frontier_count: frontierCount,
                 group_count_total: groupCountTotal,
                 // A later page carries no groups; the flag still describes the first page.
-                groups_truncated: groupCountTotal > (offset == 0 ? groupCount : MaxFirstPageGroups),
-                groups: firstPageGroups.Take(groupCount).ToList(),
+                groups_truncated: groupCountTotal is { } total ? total > (offset == 0 ? groupCount : MaxFirstPageGroups) : null,
+                groups: includeGroups ? firstPageGroups.Take(groupCount).ToList() : null,
                 semantic_causes: causes.Take(causeCount).ToList(),
                 semantic_causes_truncated: causeCount < causes.Count,
                 page: PageEnvelope.Offset(symbolCount, allSymbols.Count, offset, cursor, pageEnd),
@@ -157,10 +161,13 @@ internal static class ImpactPaging
         // Not even one symbol fits with the full metadata: keep one symbol and trim the
         // metadata. A page that still does not fit without groups, causes and sites is
         // delivered as it is, because no smaller page can make progress.
-        var groups = PageByteCap.LargestFitting(0, fullGroups,
-            g => Fits(Compose(minimum, g, causes.Count, ImpactHop.MaxSitesPerHop)));
-        if (groups is { } groupCount)
-            return Compose(minimum, groupCount, causes.Count, ImpactHop.MaxSitesPerHop);
+        if (includeGroups)
+        {
+            var groups = PageByteCap.LargestFitting(0, fullGroups,
+                g => Fits(Compose(minimum, g, causes.Count, ImpactHop.MaxSitesPerHop)));
+            if (groups is { } groupCount)
+                return Compose(minimum, groupCount, causes.Count, ImpactHop.MaxSitesPerHop);
+        }
 
         var causeCount = PageByteCap.LargestFitting(0, causes.Count,
             c => Fits(Compose(minimum, 0, c, ImpactHop.MaxSitesPerHop)));

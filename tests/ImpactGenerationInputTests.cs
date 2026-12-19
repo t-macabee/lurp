@@ -281,7 +281,9 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
             var root = page.RootElement;
             Assert.Equal(2, root.GetProperty("page").GetProperty("total").GetInt32());
             Assert.Equal(pageIndex, root.GetProperty("page").GetProperty("total").GetInt32() - root.GetProperty("page").GetProperty("returned").GetInt32() - root.GetProperty("page").GetProperty("remaining").GetInt32());
-            Assert.Equal(pageIndex == 0, root.GetProperty("groups").GetArrayLength() > 0);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("groups").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("group_count_total").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("groups_truncated").ValueKind);
             foreach (var hop in root.GetProperty("hops").EnumerateArray())
             {
                 Assert.NotEqual(ids.Generated, hop.GetProperty("source_symbol_id").GetString());
@@ -389,11 +391,15 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
     {
         var impactEntry = Program.FindMode("impact")!;
         Assert.Equal(1, impactEntry.Flags.Count(flag => flag == "--exclude-generated"));
+        Assert.Equal(1, impactEntry.Flags.Count(flag => flag == "--include-groups"));
         var impactFlags = impactEntry.Flags.ToList();
         Assert.True(impactFlags.IndexOf("--exclude-generated") > impactFlags.IndexOf("--cursor="));
-        Assert.True(impactFlags.IndexOf("--exclude-generated") < impactFlags.IndexOf("--snapshot="));
+        Assert.True(impactFlags.IndexOf("--exclude-generated") < impactFlags.IndexOf("--include-groups"));
+        Assert.True(impactFlags.IndexOf("--include-groups") < impactFlags.IndexOf("--snapshot="));
         Assert.All(Program.ModeRegistry.Where(entry => entry.Name != "impact"),
             entry => Assert.DoesNotContain("--exclude-generated", entry.Flags));
+        Assert.All(Program.ModeRegistry.Where(entry => entry.Name != "impact"),
+            entry => Assert.DoesNotContain("--include-groups", entry.Flags));
 
         var method = typeof(ImpactTool).GetMethod(nameof(ImpactTool.LurpImpact))!;
         var parameters = method.GetParameters();
@@ -402,11 +408,18 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         Assert.Equal(typeof(bool?), excludeParameter.ParameterType);
         Assert.Equal(typeof(CancellationToken), parameters[^1].ParameterType);
         Assert.True(parameters.ToList().IndexOf(excludeParameter) > parameters.ToList().FindIndex(parameter => parameter.Name == "max_bytes"));
-        Assert.Equal(parameters.Length - 2, parameters.ToList().IndexOf(excludeParameter));
+        Assert.Equal(parameters.Length - 3, parameters.ToList().IndexOf(excludeParameter));
+        var includeParameter = Assert.Single(parameters, parameter => parameter.Name == "include_groups");
+        Assert.Equal(typeof(bool?), includeParameter.ParameterType);
+        Assert.Equal(parameters.Length - 2, parameters.ToList().IndexOf(includeParameter));
         var excludeDescription = excludeParameter.GetCustomAttribute<DescriptionAttribute>()?.Description ?? string.Empty;
         Assert.Contains("Omitted", excludeDescription, StringComparison.Ordinal);
         Assert.Contains("false", excludeDescription, StringComparison.Ordinal);
         Assert.Contains("true", excludeDescription, StringComparison.Ordinal);
+        var includeDescription = includeParameter.GetCustomAttribute<DescriptionAttribute>()?.Description ?? string.Empty;
+        Assert.Contains("Omitted", includeDescription, StringComparison.Ordinal);
+        Assert.Contains("false", includeDescription, StringComparison.Ordinal);
+        Assert.Contains("true", includeDescription, StringComparison.Ordinal);
 
         var valued = Assert.Throws<CliExitException>(() =>
             CliFlagValidation.Validate(impactEntry, ["--mode=impact", "--exclude-generated=true"]));
@@ -431,6 +444,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         Assert.Contains("unknown flag '--exclude-generated='", valuedProcess.Stderr, StringComparison.Ordinal);
 
         var summaryArgs = CliImpactArgs(ids.Anchor, excluded: true);
+        summaryArgs.Add("--include-groups");
         summaryArgs[summaryArgs.IndexOf("--output=json")] = "--output=summary";
         var summary = RunCli([.. summaryArgs]);
         Assert.True(summary.ExitCode == 0, summary.Stdout + summary.Stderr);
@@ -468,13 +482,16 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         var schema = tool.GetProperty("inputSchema");
         var propertyNames = schema.GetProperty("properties").EnumerateObject().Select(property => property.Name).ToList();
         Assert.DoesNotContain("include_generated", propertyNames);
-        Assert.Equal("exclude_generated", propertyNames[^1]);
-        Assert.Equal("max_bytes", propertyNames[^2]);
+        Assert.Equal("include_groups", propertyNames[^1]);
+        Assert.Equal("exclude_generated", propertyNames[^2]);
+        Assert.Equal("max_bytes", propertyNames[^3]);
         var required = schema.TryGetProperty("required", out var requiredValues)
             ? requiredValues.EnumerateArray().Select(value => value.GetString()).ToList()
             : [];
         Assert.DoesNotContain("exclude_generated", required);
+        Assert.DoesNotContain("include_groups", required);
         Assert.Contains("exclude_generated", tool.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Contains("include_groups", tool.GetProperty("description").GetString(), StringComparison.Ordinal);
         Assert.Contains("generated", schema.GetProperty("properties").GetProperty("exclude_generated").GetProperty("description").GetString(), StringComparison.OrdinalIgnoreCase);
 
         var result = await server.Client.CallToolAsync("lurp_impact", ImpactArguments(ids.Anchor, ExcludedMode.True), StdioTimeout);

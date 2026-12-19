@@ -85,6 +85,7 @@ public static class Program
                 FlagCatalog.Limit with { Description = $"Most symbols per page (default: {ImpactRequest.DefaultLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes. The response carries `page` with `returned`, `total`, `remaining`, `next_cursor` and `page_end`; `page_end` is `limit` or `size`." },
                 FlagCatalog.Cursor with { Description = "Continue from a previous page's `page.next_cursor`." },
                 FlagCatalog.ExcludeGenerated,
+                FlagCatalog.IncludeGroups,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
             ],

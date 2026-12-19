@@ -32,15 +32,15 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var target = ResolveSymbolId(snapshot, "global::Groups.C.Target");
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
-        using var first = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1)));
+        using var first = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, include_groups: true)));
         Assert.Equal(count, first.RootElement.GetProperty("group_count_total").GetInt32());
         Assert.Equal(count > 50, first.RootElement.GetProperty("groups_truncated").GetBoolean());
         Assert.Equal(50, first.RootElement.GetProperty("groups").GetArrayLength());
         var cursor = first.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
-        using var second = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, cursor: cursor)));
+        using var second = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, cursor: cursor, include_groups: true)));
         Assert.Empty(second.RootElement.GetProperty("groups").EnumerateArray());
 
-        var cli = CapturingOutputSink.Capture(sink => ImpactHandler.Run(["--mode=impact", $"--symbol={target}", "--direction=upstream", "--kinds=Calls", "--limit=1", $"--output-dir={TestDir}", "--output=json"], sink));
+        var cli = CapturingOutputSink.Capture(sink => ImpactHandler.Run(["--mode=impact", $"--symbol={target}", "--direction=upstream", "--kinds=Calls", "--limit=1", "--include-groups", $"--output-dir={TestDir}", "--output=json"], sink));
         Assert.Null(cli.Failure);
         using var cliDoc = JsonDocument.Parse(cli.Stdout);
         Assert.Equal(count, cliDoc.RootElement.GetProperty("group_count_total").GetInt32());
@@ -113,7 +113,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         string? cursor = null;
         while (true)
         {
-            var jsonPage = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", limit: 1, cursor: cursor));
+            var jsonPage = McpToolText.Of(impact.LurpImpact(symbol: barId, direction: "upstream", limit: 1, cursor: cursor, include_groups: true));
             using var docPage = JsonDocument.Parse(jsonPage);
             var pageRoot = docPage.RootElement;
             Assert.True(pageRoot.GetProperty("group_count_total").GetInt32() > 0);
@@ -194,12 +194,12 @@ public sealed class McpImpactTests : ImpactIndexFixture
         using (var declaresOnly = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: hitId, direction: "upstream", kinds: ["Declares"], limit: 200))))
             Assert.Equal([targetId], McpSymbolIds(declaresOnly));
 
-        using var downstream = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: targetId, direction: "downstream", max_depth: 1, limit: 200)));
+        using var downstream = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: targetId, direction: "downstream", max_depth: 1, limit: 200, include_groups: true)));
         Assert.DoesNotContain(downstream.RootElement.GetProperty("groups").EnumerateArray(),
             group => StructuralKinds.Contains(group.GetProperty("edge_kind").GetString()));
 
         using var structural = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: targetId, direction: "downstream",
-            kinds: StructuralKinds, max_depth: 1, limit: 200)));
+            kinds: StructuralKinds, max_depth: 1, limit: 200, include_groups: true)));
         Assert.Equal(StructuralKinds, structural.RootElement.GetProperty("groups").EnumerateArray()
             .Select(group => group.GetProperty("edge_kind").GetString()).Order(StringComparer.Ordinal));
     }
@@ -247,7 +247,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         using (var store = OpenStore(DbPath))
             callerId = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("ImpactProj.Foo.Caller") == true);
 
-        var mcpJson = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind, max_depth: 3, limit: 50));
+        var mcpJson = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind, max_depth: 3, limit: 50, include_groups: true));
         using var mcpDoc = JsonDocument.Parse(mcpJson);
 
         // Contract/acceptance: the CLI and MCP documents come from the same
@@ -259,6 +259,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
             "--kinds=Calls",
             "--max-depth=3",
             "--limit=50",
+            "--include-groups",
             $"--output-dir={TestDir}",
             "--output=json"
         ], sink));

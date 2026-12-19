@@ -1,0 +1,100 @@
+{
+  "symbols": [
+    {
+      "symbol_id": "M:ImpactGroups.CallerA.RunA|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "depth": 1,
+      "shortest_path_count": 1,
+      "frontier": false,
+      "witness_path": {
+        "total_steps": 1,
+        "hop_indexes": [
+          0
+        ]
+      }
+    },
+    {
+      "symbol_id": "M:ImpactGroups.CallerB.RunB|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "depth": 1,
+      "shortest_path_count": 1,
+      "frontier": false,
+      "witness_path": {
+        "total_steps": 1,
+        "hop_indexes": [
+          1
+        ]
+      }
+    },
+    {
+      "symbol_id": "M:ImpactGroups.CallerC.RunC|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "depth": 1,
+      "shortest_path_count": 1,
+      "frontier": false,
+      "witness_path": {
+        "total_steps": 1,
+        "hop_indexes": [
+          2
+        ]
+      }
+    }
+  ],
+  "hops": [
+    {
+      "source_symbol_id": "M:ImpactGroups.CallerA.RunA|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "target_symbol_id": "M:ImpactGroups.Target.Hit|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "edge_kind": "Calls",
+      "provenance": "compiler_proved",
+      "source_document": "src/ImpactGroupsProj/Models.cs",
+      "source_line": 3,
+      "source_end_line": 3,
+      "site_count": 1,
+      "sites": [
+        {
+          "document": "src/ImpactGroupsProj/Models.cs",
+          "line": 3,
+          "column": 44,
+          "end_line": 3,
+          "end_column": 62
+        }
+      ]
+    },
+    {
+      "source_symbol_id": "M:ImpactGroups.CallerB.RunB|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "target_symbol_id": "M:ImpactGroups.Target.Hit|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "edge_kind": "Calls",
+      "provenance": "compiler_proved",
+      "source_document": "src/ImpactGroupsProj/Models.cs",
+      "source_line": 4,
+      "source_end_line": 4,
+      "site_count": 1,
+      "sites": [
+        {
+          "document": "src/ImpactGroupsProj/Models.cs",
+          "line": 4,
+          "column": 44,
+          "end_line": 4,
+          "end_column": 62
+        }
+      ]
+    },
+    {
+      "source_symbol_id": "M:ImpactGroups.CallerC.RunC|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "target_symbol_id": "M:ImpactGroups.Target.Hit|ImpactGroupsProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+      "edge_kind": "Calls",
+      "provenance": "compiler_proved",
+      "source_document": "src/ImpactGroupsProj/Models.cs",
+      "source_line": 5,
+      "source_end_line": 5,
+      "site_count": 1,
+      "sites": [
+        {
+          "document": "src/ImpactGroupsProj/Models.cs",
+          "line": 5,
+          "column": 44,
+          "end_line": 5,
+          "end_column": 62
+        }
+      ]
+    }
+  ],
+  "semantic_causes": []
+}

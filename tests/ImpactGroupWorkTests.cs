@@ -128,7 +128,8 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             limit,
             "fp",
             ImpactRequest.CursorKind,
-            measure ?? (static _ => 0));
+            measure ?? (static _ => 0),
+            includeGroups: true);
 
     private static JsonElement PageEnvelopeJson(ImpactResponse response)
     {
@@ -141,7 +142,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
 
     private static List<(string Source, string Target, string Kind, string Provenance, int Count, int MaxDepth)> GroupTuples(
         ImpactResponse response) =>
-        response.groups.Select(group => (
+        response.groups!.Select(group => (
             group.first_hop_source_symbol_id,
             group.first_hop_target_symbol_id,
             group.edge_kind,
@@ -210,11 +211,11 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             if (offset == 0)
             {
                 Assert.Equal(expectedGroups.Take(ImpactPaging.MaxFirstPageGroups), GroupTuples(page));
-                Assert.Equal(expectedGroups.Count > page.groups.Count, page.groups_truncated);
+                Assert.Equal(expectedGroups.Count > page.groups!.Count, page.groups_truncated);
             }
             else
             {
-                Assert.Empty(page.groups);
+                Assert.Empty(page.groups!);
                 Assert.Equal(expectedGroups.Count > ImpactPaging.MaxFirstPageGroups, page.groups_truncated);
             }
 
@@ -416,12 +417,12 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             int Measure(ImpactResponse response)
             {
                 measures++;
-                return response.groups.Count > 10 ? int.MaxValue : 1;
+                return response.groups!.Count > 10 ? int.MaxValue : 1;
             }
 
             var first = Page(reachability, result, Anchor, ImpactDirection.Downstream, 3, 0, 50, Measure);
             Assert.Single(first.symbols);
-            Assert.Equal(10, first.groups.Count);
+            Assert.Equal(10, first.groups!.Count);
             Assert.Equal(count, first.group_count_total);
             Assert.True(first.groups_truncated);
             Assert.Equal("size", PageEnvelopeJson(first).GetProperty("page_end").GetString());
@@ -434,7 +435,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
 
             var second = Page(reachability, result, Anchor, ImpactDirection.Downstream, 3, offset, 50,
                 static _ => 1);
-            Assert.Empty(second.groups);
+            Assert.Empty(second.groups!);
             Assert.Equal(count, second.group_count_total);
             Assert.Equal(count > ImpactPaging.MaxFirstPageGroups, second.groups_truncated);
             Assert.Equal(2, store.SiteLoads);
@@ -614,7 +615,8 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             session.InvalidateFreshnessCache();
             trace.Clear();
             var json = McpToolText.Of(tool.LurpImpact(
-                symbol: target, direction: "upstream", kinds: ["Calls"], max_depth: 1, limit: 1, cursor: cursor));
+                symbol: target, direction: "upstream", kinds: ["Calls"], max_depth: 1, limit: 1, cursor: cursor,
+                include_groups: true));
             var statements = trace.Statements.ToList();
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;

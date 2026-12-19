@@ -183,12 +183,12 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
     private Page FetchImpact(Surface surface, ImpactTool tool, string anchor, string? cursor, int limit)
     {
         if (surface == Surface.Mcp)
-            return ParseMcp(McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: limit, cursor: cursor)), "symbols");
+            return ParseMcp(McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: limit, cursor: cursor, include_groups: true)), "symbols");
 
         var args = new List<string>
         {
             "--mode=impact", $"--symbol={anchor}", "--direction=upstream", "--kinds=Calls", $"--limit={limit}",
-            $"--output-dir={TestDir}", surface == Surface.CliJson ? "--output=json" : "--output=jsonl"
+            "--include-groups", $"--output-dir={TestDir}", surface == Surface.CliJson ? "--output=json" : "--output=jsonl"
         };
         if (cursor != null)
             args.Add($"--cursor={cursor}");
@@ -295,16 +295,17 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         Assert.NotEmpty(causes);
 
         ImpactResponse Build(Func<ImpactResponse, int> measure) => ImpactPaging.BuildSymbolsResponse(
-            snapshot, new { }, barId, ImpactDirection.Upstream, 3, traced, reachability, causes, 0, 50, "fp", "impact", measure);
+            snapshot, new { }, barId, ImpactDirection.Upstream, 3, traced, reachability, causes, 0, 50, "fp", "impact", measure,
+            includeGroups: true);
 
-        var noMetadata = Build(response => response.groups.Count > 0 || response.semantic_causes.Count > 0 ? int.MaxValue : 0);
+        var noMetadata = Build(response => response.groups!.Count > 0 || response.semantic_causes.Count > 0 ? int.MaxValue : 0);
         Assert.Single(noMetadata.symbols);
-        Assert.Empty(noMetadata.groups);
+        Assert.Empty(noMetadata.groups!);
         Assert.True(noMetadata.groups_truncated);
         Assert.Empty(noMetadata.semantic_causes);
         Assert.True(noMetadata.semantic_causes_truncated);
 
-        var noSites = Build(response => response.groups.Count > 0 || response.semantic_causes.Count > 0
+        var noSites = Build(response => response.groups!.Count > 0 || response.semantic_causes.Count > 0
             || response.hops.Any(hop => hop.sites.Count > 0) ? int.MaxValue : 0);
         Assert.Single(noSites.symbols);
         Assert.All(noSites.hops, hop => Assert.Empty(hop.sites));

@@ -40,6 +40,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec IncludeGenerated = new("--include-generated", "Include source-generated symbols.");
 
     public static readonly FlagSpec ExcludeGenerated = new("--exclude-generated", "Exclude source-generated symbols and evidence from the traversal. Generated evidence is included by default, so omitting this flag keeps the inclusive result.");
+    public static readonly FlagSpec IncludeGroups = new("--include-groups", "Include first-hop groups (at most 50 on the first page) and the group totals in the response. Off by default.");
 
     public static readonly FlagSpec Solution = new("--solution=", "Path to the `.sln` or `.slnx` file.", "path");
     public static readonly FlagSpec Strategy = new("--strategy=", "`full`: index every document from scratch. `incremental`: re-index changed documents, their reverse-edge closure and type parts; when a document is added, deleted or edited outside member bodies, re-index its project and dependent projects. Default: `full` on first run, `incremental` on subsequent runs. `full` reuses a snapshot with the same id only when a full run built it; `full` is the definition of correctness: use it to recover a known-good index.", AllowedValues: IndexRunner.Strategies);
