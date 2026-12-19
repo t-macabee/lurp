@@ -530,47 +530,152 @@ public sealed class ContextPresetTests : IntegrationTestBase
         Assert.False(capsule.TryGetProperty("second_degree_context", out _));
     }
 
-    [Fact]
-    public async Task Statements()
+    private static StatementTerms.Terms ContextTerms(int callers, bool separateFiles, int assemblyPasses)
     {
-        CreateProject("StProj", new Dictionary<string, string>
+        var pages = Math.Max(1, (callers + 255) / 256) + 3;
+        var later = callers > 256 ? 1 : 0;
+        var sites = Math.Max(1, (callers + 1999) / 2000);
+        var spans = 3 + sites;
+        var siteReads = 2 * sites + 1;
+        var documentReads = separateFiles ? callers == 1 ? 2 : 3 : 1;
+        var assemblies = assemblyPasses;
+        var perAssembly = 3 + spans + documentReads + 3 + pages + later + 3 + 3 + 4 + siteReads + 1 + 1 + 1 + 1 + 1;
+        return new StatementTerms.Terms(0, 2, 0, 1, 3 * assemblies, spans * assemblies, documentReads * assemblies,
+            3 * assemblies, pages * assemblies, later * assemblies, 3 * assemblies, 3 * assemblies, 4 * assemblies,
+            siteReads * assemblies, 4 + 3 * assemblies, assemblies, 0, 8 + assemblies * (3 + perAssembly),
+            1, assemblies, assemblies, assemblies, assemblies);
+    }
+
+    private static StatementTerms.Terms SectionTerms(string section, int callers)
+    {
+        if (section == "direct_callers")
         {
-            ["Models.cs"] = """
-                namespace StProj;
-                public class Target { public void Hit() { } }
-                public static class Callers
-                {
-                    public static void C1(Target t) => t.Hit();
-                    public static void C2(Target t) => t.Hit();
-                    public static void C3(Target t) => t.Hit();
-                    public static void C4(Target t) => t.Hit();
-                    public static void C5(Target t) => t.Hit();
-                    public static void C6(Target t) => t.Hit();
-                }
-                """
-        });
+            var pages = Math.Max(1, (callers + 255) / 256) + 2;
+            var later = callers > 256 ? 1 : 0;
+            var sites = Math.Max(1, (callers + 1999) / 2000);
+            return new StatementTerms.Terms(0, 2, 0, 1, 2, 3, 2, 1, pages, later, 2, 0, 2, sites, 7, 1, 0,
+                24 + pages + later + sites, 1, 0, 0);
+        }
+        if (section == "surrounding_source")
+            return new StatementTerms.Terms(0, 2, 0, 1, 2, 2, 2, 0, 2, 0, 2, 1, 3, 1, 7, 1, 0, 27, 1, 0, 0);
+        if (section is "contracts-outgoing" or "direct_callees")
+            return new StatementTerms.Terms(0, 2, 0, 1, 1, 1, 1, 0, 2, 0, 1, 1, 3, 0, 7, 1, 0, 22, 1, 0, 0);
+        return new StatementTerms.Terms(0, 2, 0, 1, 1, 1, 1, 1, 3, 0, 1, 0, 2, 0, 7, 1, 0, 22, 1, 0, 0);
+    }
+
+    private static readonly (string Section, string Direction, string[] Relations, string[] Dispatch, string Evidence, string? QueryAnchor)[] SectionMappings =
+    [
+        ("contracts-outgoing", "outgoing", ["Overrides", "Inherits", "Implements"], ["direct"], "signature", null),
+        ("contracts-incoming", "incoming", ["MayDispatchTo"], ["polymorphic"], "signature", null),
+        ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "member_body", null),
+        ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "StaticallyCalls", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
+        ("registered_implementations", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
+        ("surrounding_source", "outgoing", ["Declares"], ["direct"], "signature", "containing")
+    ];
+
+    [Theory]
+    [InlineData(1, false, false, 1)]
+    [InlineData(1, true, true, 1)]
+    [InlineData(4001, false, false, 1)]
+    [InlineData(4001, true, true, 2)]
+    public async Task Statements(int count, bool separateFiles, bool reversed, int assemblyPasses)
+    {
+        using (var connection = OpenDbConnection())
+            McpStatementProbe.AssertZeroWindow(connection);
+        CreateProject("Hub", HubStatementTests.Fixture(count, separateFiles, reversed));
         var snapshot = await RunFullIndexAsync(DbPath);
-        var anchor = ResolveSymbolId(snapshot, "global::StProj.Target.Hit");
-        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
-        var tool = new ContextTool(session);
-        var prewarmed = session.OpenReadStore();
-        var connection = WriteObserver.GetStoreConnection(prewarmed);
-        using var trace = new StatementTrace(connection);
-        trace.Start();
-        prewarmed.Dispose();
+        var anchor = ResolveSymbolId(snapshot, "global::Hub.Anchor.Go");
+        var containingType = ResolveSymbolId(snapshot, "global::Hub.Anchor");
+        var assembly = AssemblyOf(anchor);
+        const string symbolArg = "global::Hub.Anchor.Go";
+        var sessionArgs = McpStatementProbe.SessionArgs(SolutionPath, Path.GetDirectoryName(DbPath)!);
+        var contextArgs = new Dictionary<string, object?> { ["symbol"] = symbolArg, ["content_budget"] = 40_000 };
+        TracedCall contextBefore;
+        var sectionQueries = new List<(string Section, TracedCall Call)>();
+        using (var probe = new McpStatementProbe(sessionArgs))
+        {
+        contextBefore = probe.Trace("lurp_context", contextArgs);
+        var contextTerms = StatementTerms.Classify(contextBefore.Statements);
+        Assert.True(ContextTerms(count, separateFiles, assemblyPasses) == contextTerms,
+            $"Context expected {ContextTerms(count, separateFiles, assemblyPasses)} actual {contextTerms}\n{StatementTerms.Describe(contextBefore.Statements)}");
+        Assert.Equal(0, contextTerms.Unknown);
+        using (var document = JsonDocument.Parse(contextBefore.Payload))
+        {
+            var capsule = document.RootElement.GetProperty("capsule");
+            Assert.Equal(count, capsule.GetProperty("direct_callers").GetProperty("total").GetInt32());
+        }
+        await McpStatementProbe.AssertMcpParityAsync("lurp_context", sessionArgs, contextArgs, contextBefore.Payload);
 
-        session.InvalidateFreshnessCache();
-        trace.Clear();
-        var json = McpToolText.Of(tool.LurpContext(symbol: anchor, content_budget: 40_000));
-        var first = trace.Statements.ToList();
-        Assert.NotEmpty(first);
-        using var document = JsonDocument.Parse(json);
-        Assert.Equal(6, document.RootElement.GetProperty("capsule").GetProperty("direct_callers").GetProperty("total").GetInt32());
+        foreach (var mapping in SectionMappings)
+        {
+            var queryArgs = new Dictionary<string, object?>
+            {
+                ["symbol"] = mapping.QueryAnchor == "containing" ? containingType : anchor,
+                ["direction"] = mapping.Direction,
+                ["relations"] = mapping.Relations,
+                ["dispatch"] = mapping.Dispatch,
+                ["evidence"] = mapping.Evidence,
+                ["limit"] = 50
+            };
+            var traced = probe.Trace("lurp_query", queryArgs);
+            var terms = StatementTerms.Classify(traced.Statements);
+            var expected = SectionTerms(mapping.Section, count);
+            Assert.True(expected == terms,
+                $"Section {mapping.Section} expected {expected} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
+            Assert.Equal(0, terms.Unknown);
+            sectionQueries.Add((mapping.Section, traced));
+        }
 
-        session.InvalidateFreshnessCache();
-        trace.Clear();
-        _ = McpToolText.Of(tool.LurpContext(symbol: anchor, content_budget: 40_000));
-        var second = trace.Statements.ToList();
-        Assert.Equal(first.Count, second.Count);
+        }
+        var separateSum = sectionQueries.Sum(static item => item.Call.Statements.Count);
+        Assert.True(contextBefore.Statements.Count <= separateSum,
+            $"Context used {contextBefore.Statements.Count} statements, separate queries used {separateSum}.");
+
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Other", index, assembly), SyntheticId("Dest", index, assembly))).ToList(),
+            assembly);
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Unrelated", index, assembly), SyntheticId("Other", index, assembly))).ToList(),
+            assembly, kind: "TestedBy");
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls' AND target_symbol_id NOT IN (SELECT value FROM json_each(@ids));",
+            ("@s", snapshot), ("@ids", JsonSerializer.Serialize(new[] { anchor }))));
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'TestedBy' AND target_symbol_id NOT IN (SELECT value FROM json_each(@ids));",
+            ("@s", snapshot), ("@ids", JsonSerializer.Serialize(new[] { anchor }))));
+
+        TracedCall contextAfterUnrelated;
+        using (var probe = new McpStatementProbe(sessionArgs))
+            contextAfterUnrelated = probe.Trace("lurp_context", contextArgs);
+        var afterUnrelatedTerms = StatementTerms.Classify(contextAfterUnrelated.Statements);
+        Assert.True(ContextTerms(count, separateFiles, assemblyPasses) == afterUnrelatedTerms,
+            $"Context after unrelated expected {ContextTerms(count, separateFiles, assemblyPasses)} actual {afterUnrelatedTerms}\n{StatementTerms.Describe(contextAfterUnrelated.Statements)}");
+        Assert.Equal(StatementTerms.Normalize(contextBefore.Statements), StatementTerms.Normalize(contextAfterUnrelated.Statements));
+
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Incident", index, assembly), anchor)).ToList(),
+            assembly, kind: "TestedBy");
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'TestedBy';",
+            ("@s", snapshot), ("@a", anchor)));
+        TracedCall contextAfterIncident;
+        using (var probe = new McpStatementProbe(sessionArgs))
+            contextAfterIncident = probe.Trace("lurp_context", contextArgs);
+        var incidentTerms = StatementTerms.Classify(contextAfterIncident.Statements);
+        var baseTerms = ContextTerms(count, separateFiles, assemblyPasses);
+        var assemblies = assemblyPasses;
+        var expectedIncident = baseTerms with
+        {
+            GeneratedBatches = baseTerms.GeneratedBatches + assemblies,
+            Total = baseTerms.Total + assemblies
+        };
+        Assert.True(expectedIncident == incidentTerms,
+            $"Context after incident expected {expectedIncident} actual {incidentTerms}\n{StatementTerms.Describe(contextAfterIncident.Statements)}");
+        Assert.Equal(contextBefore.Statements.Count + assemblies, contextAfterIncident.Statements.Count);
+        using (var document = JsonDocument.Parse(contextAfterIncident.Payload))
+        {
+            var capsule = document.RootElement.GetProperty("capsule");
+            Assert.Equal(count, capsule.GetProperty("direct_callers").GetProperty("total").GetInt32());
+        }
     }
 }

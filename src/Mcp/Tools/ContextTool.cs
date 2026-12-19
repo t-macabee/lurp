@@ -82,8 +82,6 @@ internal sealed class ContextTool
                 ContextCapsuleJson.SerializeToElement(value, assemblyOptions.DeliveryFormat));
 
             var targetBudget = Math.Min(configuredBudget, budget);
-            var reportedBudget = request.ContentBudget ?? Math.Min(configuredBudget, budget);
-            capsule.Budget = reportedBudget;
             var effectiveBudget = targetBudget;
             var capsuleEnvelope = BuildEnvelope(capsule);
             var envelopeBytes = PageByteCap.Utf8Bytes(JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Compact));
@@ -97,7 +95,7 @@ internal sealed class ContextTool
                 effectiveBudget = target;
                 var retryOptions = assemblyOptions with { Budget = target };
                 var retried = ContextAssembler.ResolveAndAssemble(store, store, lookup, retryOptions, store, store, store, cancellationToken);
-                retried.Budget = reportedBudget;
+                retried.Budget = targetBudget;
                 capsule = retried;
                 capsuleEnvelope = BuildEnvelope(capsule);
                 envelopeBytes = PageByteCap.Utf8Bytes(JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Compact));

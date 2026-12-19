@@ -128,45 +128,101 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
                 $"{name} differs from the before reply.");
     }
 
-    [Fact]
-    public async Task Statements()
+    [Theory]
+    [InlineData(1, false, false)]
+    [InlineData(1, true, true)]
+    [InlineData(4001, false, false)]
+    [InlineData(4001, true, true)]
+    public async Task Statements(int count, bool separateFiles, bool reversed)
     {
-        var (_, target) = await IndexFixtureAsync();
-        var sessionArgs = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
-        await using var session = McpSessionContext.Create(sessionArgs);
-        var tool = new ImpactTool(session);
-        var prewarmed = session.OpenReadStore();
-        var connection = WriteObserver.GetStoreConnection(prewarmed);
-        using var trace = new StatementTrace(connection);
-        trace.Start();
-        prewarmed.Dispose();
+        using (var connection = OpenDbConnection())
+            McpStatementProbe.AssertZeroWindow(connection);
 
-        session.InvalidateFreshnessCache();
-        trace.Clear();
-        var withoutGroups = CallImpactInProcess(tool, target, includeGroups: false);
-        var withoutStatements = trace.Statements.ToList();
+        CreateProject("Hub", HubStatementTests.Fixture(count, separateFiles, reversed));
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Hub.Anchor.Go");
+        var assembly = AssemblyOf(anchor);
+        const string symbolArg = "global::Hub.Anchor.Go";
+        var sessionArgs = McpStatementProbe.SessionArgs(SolutionPath, Path.GetDirectoryName(DbPath)!);
+        var baseline = new List<TracedCall>();
+        using (var probe = new McpStatementProbe(sessionArgs))
+        {
+            foreach (var includeGroups in new[] { false, true })
+            {
+                var arguments = new Dictionary<string, object?>
+                {
+                    ["symbol"] = symbolArg, ["direction"] = "upstream", ["include_groups"] = includeGroups
+                };
+                var traced = probe.Trace("lurp_impact", arguments);
+                var terms = StatementTerms.Classify(traced.Statements);
+                var expected = StatementTerms.ImpactTerms(count);
+                Assert.True(expected == terms, $"Expected {expected} on include_groups={includeGroups} count={count} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
+                Assert.Equal(0, terms.Unknown);
+                using var document = JsonDocument.Parse(traced.Payload);
+                var root = document.RootElement;
+                var page = root.GetProperty("page");
+                Assert.Equal(count, page.GetProperty("total").GetInt32());
+                Assert.Equal(page.GetProperty("returned").GetInt32(), root.GetProperty("symbols").GetArrayLength());
+                if (count == 1)
+                    Assert.Equal(1, root.GetProperty("symbols").GetArrayLength());
+                else
+                    Assert.InRange(root.GetProperty("symbols").GetArrayLength(), 1, 50);
+                if (!includeGroups)
+                {
+                    Assert.Equal(JsonValueKind.Null, root.GetProperty("groups").ValueKind);
+                    Assert.Equal(JsonValueKind.Null, root.GetProperty("group_count_total").ValueKind);
+                    Assert.Equal(JsonValueKind.Null, root.GetProperty("groups_truncated").ValueKind);
+                }
+                else
+                {
+                    Assert.Equal(count, root.GetProperty("group_count_total").GetInt32());
+                    Assert.Equal(count > 50, root.GetProperty("groups_truncated").GetBoolean());
+                    Assert.InRange(root.GetProperty("groups").GetArrayLength(), 1, Math.Min(count, 50));
+                }
+                await McpStatementProbe.AssertMcpParityAsync("lurp_impact", sessionArgs, arguments, traced.Payload);
+                baseline.Add(traced);
+            }
+        }
 
-        session.InvalidateFreshnessCache();
-        trace.Clear();
-        var withGroups = CallImpactInProcess(tool, target, includeGroups: true);
-        var withStatements = trace.Statements.ToList();
+        Assert.Equal(StatementTerms.Normalize(baseline[0].Statements), StatementTerms.Normalize(baseline[1].Statements));
 
-        using var withoutDocument = JsonDocument.Parse(withoutGroups);
-        using var withDocument = JsonDocument.Parse(withGroups);
-        Assert.Equal(3, withoutDocument.RootElement.GetProperty("symbols").GetArrayLength());
-        Assert.Equal(JsonValueKind.Null, withoutDocument.RootElement.GetProperty("groups").ValueKind);
-        Assert.Equal(JsonValueKind.Null, withoutDocument.RootElement.GetProperty("group_count_total").ValueKind);
-        Assert.Equal(JsonValueKind.Null, withoutDocument.RootElement.GetProperty("groups_truncated").ValueKind);
-        Assert.Equal(3, withDocument.RootElement.GetProperty("groups").GetArrayLength());
-        Assert.Equal(3, withDocument.RootElement.GetProperty("group_count_total").GetInt32());
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Unrelated", index, assembly), anchor)).ToList(),
+            assembly, kind: "TestedBy");
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Other", index, assembly), SyntheticId("Dest", index, assembly))).ToList(),
+            assembly);
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'TestedBy';",
+            ("@s", snapshot), ("@a", anchor)));
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls' AND target_symbol_id NOT IN (SELECT value FROM json_each(@ids));",
+            ("@s", snapshot), ("@ids", JsonSerializer.Serialize(new[] { anchor }))));
 
-        Assert.NotEmpty(withoutStatements);
-        Assert.Contains(withoutStatements,
-            statement => statement.Contains("SELECT status FROM snapshots WHERE snapshot_id =", StringComparison.Ordinal));
-        Assert.Equal(withoutStatements, withStatements);
-
-        var pooled = session.OpenReadStore();
-        Assert.Same(connection, WriteObserver.GetStoreConnection(pooled));
-        pooled.Dispose();
+        var after = new List<TracedCall>();
+        using (var probe = new McpStatementProbe(sessionArgs))
+        {
+            foreach (var includeGroups in new[] { false, true })
+            {
+                var arguments = new Dictionary<string, object?>
+                {
+                    ["symbol"] = symbolArg, ["direction"] = "upstream", ["include_groups"] = includeGroups
+                };
+                var traced = probe.Trace("lurp_impact", arguments);
+                var terms = StatementTerms.Classify(traced.Statements);
+                Assert.True(StatementTerms.ImpactTerms(count) == terms, $"Expected after-seed {StatementTerms.ImpactTerms(count)} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
+                Assert.Equal(0, terms.Unknown);
+                using var document = JsonDocument.Parse(traced.Payload);
+                var root = document.RootElement;
+                Assert.Equal(count, root.GetProperty("page").GetProperty("total").GetInt32());
+                if (count == 1)
+                    Assert.Equal(1, root.GetProperty("symbols").GetArrayLength());
+                else
+                    Assert.InRange(root.GetProperty("symbols").GetArrayLength(), 1, 50);
+                after.Add(traced);
+            }
+        }
+        Assert.Equal(StatementTerms.Normalize(baseline[0].Statements), StatementTerms.Normalize(after[0].Statements));
+        Assert.Equal(StatementTerms.Normalize(baseline[1].Statements), StatementTerms.Normalize(after[1].Statements));
     }
 }

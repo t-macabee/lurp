@@ -238,9 +238,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractJsonShape("cli:query:evidence:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--evidence=member_body", "--limit=5", "--output=json"));
 
-        // context: a capsule for each anchor, then a real tier page and its cursor page.
-        // JSON carries two payload variants (capsule and tier); JSONL is tier only, so its
-        // surface stays unchanged.
+        // context: a capsule for each anchor.
+        // JSONL is not supported for context.
         foreach (var anchor in fixture.AnchorSymbolIds)
             ExtractJsonShape("cli:context:json",
                 await RunMode("context", $"--symbol={anchor}", "--affected-project=CallShapes.App", "--output=json"),

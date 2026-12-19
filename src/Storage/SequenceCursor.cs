@@ -2,11 +2,11 @@ namespace Lurp.Storage;
 
 /// <summary>
 ///     Opaque continuation cursor for a deterministically-ordered result sequence that is
-///     recomputed in memory on every request (impact symbols or deprecated impact paths, context-capsule tier items).
+///     recomputed in memory on every request (impact symbols, diff pages).
 ///     Deliberately NOT the same shape as <see cref="SearchCursor" />. That one is a keyset
 ///     cursor because its sequence comes from a SQL <c>ORDER BY</c> whose sort key can be
 ///     pushed back into the next query. These sequences have no such key: they are produced
-///     by graph traversal and tier-builder relevance ordering, so the continuation is an
+///     by graph traversal, so the continuation is an
 ///     offset.
 ///     An offset is sound here for exactly one reason, and it is worth stating because it
 ///     does not generalize: the sequence is derived from an immutable snapshot by a

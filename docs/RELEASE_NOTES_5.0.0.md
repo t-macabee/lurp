@@ -100,8 +100,8 @@ needed.
 symbol resolves at the requested file and line. No topology walk runs for a gap
 capsule, so the previous zero-count object implied that no paths existed. The
 field stays present; treat `null` as "not computed". A normal capsule still
-carries the `topology` object, and a topology dropped by the budget remains
-absent and is declared in `omitted_tiers`.
+carries the `topology` object, and a topology dropped by the budget serializes
+as `null` and is declared in `omitted_tiers`.
 
 ### Capsule uncertainties are grouped by kind (CLI/MCP contract version 12)
 
@@ -205,7 +205,7 @@ character-based estimator (`CharsPerToken`, `EstimateTokens`,
 truncation marker now says `byte budget`. To migrate an old `content_budget`,
 multiply it by three. The divisor 3 came from measurements on eNoteV2 capsules
 (whole file, characters per token): OpenAI `o200k_base` 3.82–4.02, OpenAI
-`cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash 3.17–3.51; Claude was not
+`cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash and V3 3.17–3.51; Claude was not
 measured, and 3 sat below every measured value so the old hint erred large for
 sizing a context window. Capsule section content and order are unchanged when
 the budget fits everything. The `--content-budget` and `content_budget`
@@ -1227,7 +1227,7 @@ An unresolved registration stays on its service or registering member. It cannot
 `--mode=get-symbol --view=` names. The CLI keeps `metadata` and
 `containing-type`; the MCP tool rejects them. `summary` and `source` behave as
 before, including the `context_lines` fallback of `source` to `declaration`
-when surrounding lines are unavailable; `view="all"` is removed below. The explicit views
+when surrounding lines are unavailable; `view="all"` is removed above. The explicit views
 select only their own view regardless of `context_lines`; `surrounding`
 defaults to 3 lines and accepts zero, and every view rejects a negative
 `context_lines`. Missing requested text returns InvalidParams naming the symbol

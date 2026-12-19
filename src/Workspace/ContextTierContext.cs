@@ -19,18 +19,18 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
 
     /// <summary>
     ///     The spans of the anchor source that an assembled capsule delivers, read before the
-    ///     budget pass. Null on a standalone tier page, which carries no anchor source.
+    ///     budget pass. Not set for a gap capsule, which carries no anchor source.
     /// </summary>
     internal IReadOnlyList<DeclarationSourceSpan>? AnchorSourceSpans { get; set; }
 
-    // Tier builders call this at each loop that reads the store, so a cancelled
-    // request stops inside the assembly. The context is per request and never
-    // shared, so holding the token here is safe.
+    // Shared traversal and candidate materialization call this at each loop that
+    // reads the store, so a cancelled request stops inside the assembly. The
+    // context is per request and never shared, so holding the token here is safe.
     internal void ThrowIfCancellationRequested() => CancellationToken.ThrowIfCancellationRequested();
 
     // Member-level facts (Calls, Constructs, MayDispatchTo, TestedBy) are
-    // persisted on member symbol IDs; a type anchor carries none of them. Tier
-    // builders therefore query an effective scope: the anchor id plus, for a
+    // persisted on member symbol IDs; a type anchor carries none of them. The
+    // shared traversal therefore queries an effective scope: the anchor id plus, for a
     // type anchor, its directly declared members, or for a property or event
     // anchor, its accessors. Each id is queried independently and results
     // keep the originating edge's kind and provenance, so no type-level edges

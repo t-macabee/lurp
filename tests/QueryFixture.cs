@@ -110,31 +110,6 @@ public abstract class QueryFixture : IntegrationTestBase
         });
     }
 
-    internal T Sql<T>(string sql, params (string Name, object Value)[] parameters)
-    {
-        using var connection = OpenDbConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
-            command.Parameters.AddWithValue(name, value);
-        var raw = command.ExecuteScalar() ?? throw new InvalidOperationException($"No row for: {sql}");
-        return (T)Convert.ChangeType(raw, typeof(T), CultureInfo.InvariantCulture);
-    }
-
-    internal List<string> Strings(string sql, params (string Name, object Value)[] parameters)
-    {
-        using var connection = OpenDbConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
-            command.Parameters.AddWithValue(name, value);
-        var values = new List<string>();
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-            values.Add(reader.GetString(0));
-        return values;
-    }
-
     internal string SymbolIdOf(string snapshotId, string docCommentId) =>
         Sql<string>(
             "SELECT symbol_id FROM snapshot_symbols WHERE snapshot_id = @s AND symbol_id LIKE @p || '|%';",
@@ -234,62 +209,4 @@ public abstract class QueryFixture : IntegrationTestBase
         Assert.Equal(sitesExact, facet.GetProperty("sites_exact").GetBoolean());
     }
 
-    internal void SeedCalls(string snapshotId, IReadOnlyList<(string Source, string Target)> calls, string assemblyIdentity,
-        string kind = "Calls")
-    {
-        using (var connection = OpenDbConnection())
-        {
-            using var off = connection.CreateCommand();
-            off.CommandText = "PRAGMA foreign_keys = OFF;";
-            off.ExecuteNonQuery();
-            using var transaction = connection.BeginTransaction();
-            using var symbols = connection.CreateCommand();
-            symbols.Transaction = transaction;
-            symbols.CommandText = "INSERT OR IGNORE INTO symbols (symbol_id, doc_comment_id, assembly_identity, kind) VALUES (@id, @doc, @asm, 'Method');";
-            var id = symbols.Parameters.Add("@id", SqliteType.Text);
-            var doc = symbols.Parameters.Add("@doc", SqliteType.Text);
-            symbols.Parameters.AddWithValue("@asm", assemblyIdentity);
-            using var links = connection.CreateCommand();
-            links.Transaction = transaction;
-            links.CommandText = "INSERT OR IGNORE INTO snapshot_symbols (snapshot_id, symbol_id, fqn, metadata_json, bare_fqn) VALUES (@s, @id, @fqn, NULL, @fqn);";
-            links.Parameters.AddWithValue("@s", snapshotId);
-            var linkId = links.Parameters.Add("@id", SqliteType.Text);
-            var fqn = links.Parameters.Add("@fqn", SqliteType.Text);
-            foreach (var source in calls.Select(static call => call.Source).Distinct(StringComparer.Ordinal))
-            {
-                id.Value = source;
-                linkId.Value = source;
-                var name = source[..source.IndexOf('|', StringComparison.Ordinal)];
-                doc.Value = name;
-                fqn.Value = "global::" + name[2..];
-                symbols.ExecuteNonQuery();
-                links.ExecuteNonQuery();
-            }
-
-            transaction.Commit();
-        }
-
-        using var store = OpenStore(DbPath);
-        var records = new List<EdgeRecord>(calls.Count);
-        for (var index = 0; index < calls.Count; index++)
-            records.Add(new EdgeRecord
-            {
-                SourceSymbolId = calls[index].Source,
-                TargetSymbolId = calls[index].Target,
-                Kind = kind,
-                Provenance = "compiler_proved",
-                ExtractorVersion = "1.0.0",
-                SourceDocumentPath = "src/Q/Anchor.cs",
-                SourceStartLine = index + 1,
-                SourceStartColumn = 1,
-                SourceEndLine = index + 1,
-                SourceEndColumn = 5
-            });
-        store.SaveEdges(snapshotId, records);
-    }
-
-    internal static string SyntheticId(string prefix, int index, string assemblyIdentity) =>
-        $"M:Q.{prefix}.S{index.ToString("D5", CultureInfo.InvariantCulture)}|{assemblyIdentity}";
-
-    internal static string AssemblyOf(string symbolId) => symbolId[(symbolId.IndexOf('|', StringComparison.Ordinal) + 1)..];
 }

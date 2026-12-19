@@ -45,7 +45,7 @@ of a capsule with cut item source become smaller.
 
 The CLI reference said that each capsule tier sorts by depth, then by symbol ID.
 Only `direct_callers`, `second_degree_context` and `relevant_tests` sort in that
-order. [Paths, topology and tier order](CLI_REFERENCE.md#paths-topology-and-tier-order)
+order. [Paths, topology and section order](CLI_REFERENCE.md#paths-topology-and-section-order)
 now states the order of each tier. For example, `direct_callees` lists the
 direct targets in call-site order, then the dispatch candidates. The behavior
 does not change.

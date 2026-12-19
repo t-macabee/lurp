@@ -50,20 +50,14 @@ Accepted by the read commands: `--mode=search`, `--mode=grep`,
 bytes or one JSON document — so they accept `--freshness=`, `--require-fresh`, and
 `--quiet` but reject `--output=`.
 
-**Pagination.** Every paged response carries one `page` object (the get_source
-and outline uses `outline_page`):
+**Pagination.** Every paged response carries one `page` object; `lurp_get_source`
+carries the envelope for its outline as `outline_page`:
 `returned` (units on this page), `total` (or `null` when not computed exactly),
 `remaining` (or `null` when `total` is `null`), `next_cursor` and `page_end`.
 Pass `page.next_cursor` to `--cursor=` to get the next page. A `null`
 `next_cursor` marks the last page.
 
-**Page size cap.** A page of `impact`, `query` and `dead-candidates`
-ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes
-first. The CLI counts the bytes it writes: for `--output=json` the indented
-document and its line ending, for `--output=jsonl` every record and line ending.
-`--output=summary` has no byte cap. The MCP tools `lurp_impact`, `lurp_query`
-and `lurp_dead_candidates` count the bytes of `content[0].text`.
-`page.page_end` says which bound ended the page: `limit`, `size`, `source_cap`, or `truncated` for a search reply whose byte cap dropped results that no cursor can resume.
+**Page size cap.** Every MCP read tool except `lurp_status` caps its compact JSON payload at `max_bytes`: default 40,000 UTF-8 bytes, at most 400,000. The cap applies to both `content[0].text` and `structuredContent`, which carry the same compact JSON. Paged tools fill pages to that cap; `grep`, `diagnostics`, `get-annotations`, `outline`, `diff` and `search` fit their fetched page to it and set `page.page_end` to `size` when the cap cut the page early. `lurp_get_source` and `lurp_get_symbol` cut source at the last whole line within the cap and report a continuation. `lurp_context` fits the envelope and capsule to `content_budget` and `max_bytes`. A CLI page of `impact`, `query` or `dead-candidates` ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes first. The CLI counts the bytes it writes: for `--output=json` the indented document and its line ending, for `--output=jsonl` every record and line ending. `--output=summary` has no byte cap. `page.page_end` says which bound ended the page: `limit`, `size`, `source_cap`, or `truncated` for a search reply whose byte cap dropped results that no cursor can resume.
 On the last page, `next_cursor` and `page_end` are `null`. Each page is one complete JSON document
 (or one complete JSONL stream). When one item alone does not fit, the page still
 carries that item, cut so that it fits:
@@ -129,7 +123,7 @@ A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A 
 
 **Null fields:** every CLI and MCP JSON response prints every key of its mode; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys.
 
-**Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`, tier-page `path:start_line`).
+**Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`).
 
 **Declaration spans.** Outline, navigation, and symbol locations start at the first attached comment or declaration token and end on the line containing the final token. Byte offsets and end columns mark the exclusive end of the span. Outline's `signature_start_line` is the same as `start_line`, while `name_start_line` identifies the declared name. A single field or field-like event includes its type and modifiers. When several variables share a declaration, each owns only its name and initializer. An indexer uses the `this` token for its name. Use the reported line range with `get-source` or use `get-symbol --view=declaration` for the exact span.
 
@@ -436,7 +430,7 @@ Every response carries `symbols`: the reached symbols, each with its depth, `sho
 
 When an upstream traversal runs, the members of a type anchor are additional starting points at depth zero, whatever the edge-kind set — even when `Declares` is selected; the type's own incoming `Declares` edge then still counts as an ordinary hop to its container. When a downstream traversal excludes `Declares`, the members of a type anchor are likewise depth-zero starting points. A property or event anchor always adds its accessors as depth-zero starting points in both directions, whatever the edge-kind set. A witness can start at one of those points. For property and event accesses, a witness can cross to an accessor body while keeping the recorded endpoints and source location of each edge.
 
-With `--exclude-generated`, generated evidence cannot seed, bridge or extend the traversal in either direction: a symbol whose declarations are all generated is not admitted at any depth, a generated-only anchor does not resolve, and a mixed relation shows its highest visible site and grade as in [`--mode=context`](#paths-topology-and-tier-order). Omitting the flag keeps the inclusive default. Over MCP the same switch is `exclude_generated: true`; omitted, `null` and `false` include. A paging cursor binds the visibility setting that issued it, so a cursor from one setting is rejected under the other.
+With `--exclude-generated`, generated evidence cannot seed, bridge or extend the traversal in either direction: a symbol whose declarations are all generated is not admitted at any depth, a generated-only anchor does not resolve, and a mixed relation shows its highest visible site and grade as in [`--mode=context`](#paths-topology-and-section-order). Omitting the flag keeps the inclusive default. Over MCP the same switch is `exclude_generated: true`; omitted, `null` and `false` include. A paging cursor binds the visibility setting that issued it, so a cursor from one setting is rejected under the other.
 
 Top-level fields: `snapshot_id`, `freshness`, `symbol_id`, `direction`, `max_depth`, `frontier_count` (reached symbols at `--max-depth` that have followable edges beyond their witness path), `group_count_total`, `groups_truncated`, `groups` (all three `null` unless `--include-groups`), `semantic_causes`, `semantic_causes_truncated`, `page` (`returned`, `total` — reached symbols on all pages, the anchor is not included —, `remaining`, `next_cursor` and `page_end` `limit` or `size`), `hops` and `symbols`. Symbols come in depth order, then symbol ID, and the cursor pages over that order. A cursor from a 1.x or 4.1.0 build is rejected.
 
@@ -531,7 +525,7 @@ The suffix uses the first 16 hexadecimal characters of the SHA-256 hash of the c
 
 The top-level JSON records `snapshot_id`, `tool_version`, and `output_schema_version`. Use `status` to check the file's origin. Lurp writes a sibling `.tmp` file and moves it atomically over the target. This keeps the previous file intact if the write fails and prevents readers from seeing a partial file.
 
-#### Paths, topology and tier order
+#### Paths, topology and section order
 
 `incoming_paths` and `outgoing_paths` hold witness paths, not every simple path. A capsule emits the witness path of each reached symbol that no other emitted path passes through. A path that ends at `--max-hops` with followable edges beyond it carries `truncated: true` and `truncation_reason: "max depth reached"`. For each hop, `site_count` gives the total number of sites at the edge's highest provenance and `sites` lists up to the first 20 in source order. Over the budget, incoming paths are bounded to the first three whole paths, then outgoing paths likewise, then `semantic_causes` to ten, each recorded as `summarized`. Both path directions use the default impact filter, which excludes `Declares`, `Contains` and `TestedBy`. With generated evidence excluded, path traversal uses only visible evidence.
 
@@ -557,9 +551,9 @@ Intent orders the fill of mapped sections. `inspect` uses `contracts`, `direct_c
 
 #### Capsule byte budget
 
-`content_budget` (CLI `--content-budget=`) is a byte budget: the UTF-8 bytes of the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact options), framing included. The capsule reports the configured value in `budget`. Defaults are 24000 bytes for a member anchor and 40000 bytes for a type anchor; the value may not exceed 400000 or an explicit `max_bytes`, and a budget smaller than the mandatory capsule metadata is a size error naming the measured bytes and the budget.
+`content_budget` (CLI `--content-budget=`) is a byte budget: the UTF-8 bytes of the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact options), framing included. The capsule reports the configured value in `budget`; when `content_budget` is omitted and `max_bytes` cuts the MCP reply, `budget` reports `max_bytes`. Defaults are 24000 bytes for a member anchor and 40000 bytes for a type anchor; the value may not exceed 400000 or an explicit `max_bytes`, and a budget smaller than the mandatory capsule metadata is a size error naming the measured bytes and the budget.
 
-The byte unit replaces the former character-based token estimate. To migrate an old `content_budget` value, multiply it by three. The divisor 3 came from measurements on eNoteV2 capsules (whole file, characters per token): OpenAI `o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash 3.17–3.51. Claude was not measured; 3 sits below every measured value, so the old estimate erred large for sizing a context window.
+The byte unit replaces the former character-based token estimate. To migrate an old `content_budget` value, multiply it by three. The divisor 3 came from measurements on eNoteV2 capsules (whole file, characters per token): OpenAI `o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash and V3 3.17–3.51. Claude was not measured; 3 sits below every measured value, so the old estimate erred large for sizing a context window.
 
 The envelope is reserved first: the anchor, the capsule-only parts at their cut rules, and every section header with its counts and `continue_with`. When the mandatory metadata alone exceeds the budget, the surface returns the size error naming the measured bytes. To fit, the capsule trims `relevant_tests` from its end first, then bounds paths and causes, clears optional sections in this order: `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` detail then whole section, `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` from its end, `uncertainties` items from the largest group first (headers and counts stay), and the anchor source last. Every cut is recorded in `omitted_tiers`. A section cut ends with `continue_with` and records `budget_exhausted`. `suggested_verification` groups entries by test project as before.
 
@@ -579,7 +573,7 @@ For contracts, direct callees and surrounding source, Lurp checks binding loss i
 
 A cut mapped section is recovered with its `continue_with` `lurp_query` request, following `page.next_cursor`. `inclusion_reasons["omitted_tiers_budget_exhausted"]` states this in surface-neutral terms. Sections that no continuation serves name a larger content budget. A section only shortened to fit states that it was shortened rather than dropped.
 
-A missing section is not the same as an empty one. When the budget drops `topology` or `completeness`, they are omitted from the JSON entirely rather than serialized with zeroed counts. The corresponding `omitted_tiers` record is the authority.
+A missing section is not the same as an empty one. When the budget drops `completeness`, it is omitted from the JSON entirely rather than serialized with zeroed counts; `topology` serializes as JSON `null`. The corresponding `omitted_tiers` record is the authority.
 
 #### Regeneration is bounded by snapshot retention
 

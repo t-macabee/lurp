@@ -77,31 +77,17 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
                 """;
             command.ExecuteNonQuery();
 
-            void InsertAnnotation(long id, string snapshotId, string symbolId, string kind, string value, string? path)
-            {
-                using var insert = connection.CreateCommand();
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO annotations (annotation_id, snapshot_id, symbol_id, kind, value, document_path)
-                    VALUES (@id, @snapshot, @symbol, @kind, @value, @path);
-                    """;
-                insert.Parameters.AddWithValue("@id", id);
-                insert.Parameters.AddWithValue("@snapshot", snapshotId);
-                insert.Parameters.AddWithValue("@symbol", symbolId);
-                insert.Parameters.AddWithValue("@kind", kind);
-                insert.Parameters.AddWithValue("@value", value);
-                insert.Parameters.AddWithValue("@path", (object?)path ?? DBNull.Value);
-                insert.ExecuteNonQuery();
-            }
+            void Insert(long id, string snapshotId, string symbolId, string kind, string value, string? path) =>
+                AnnotationSeed.InsertAnnotation(connection, transaction, id, snapshotId, symbolId, kind, value, path);
 
-            InsertAnnotation(1, snapshot, symbols["Foo"], "todo", "e1", DocA);
-            InsertAnnotation(2, snapshot, symbols["Bar"], "note", "e2", DocA);
-            InsertAnnotation(3, snapshot, symbols["Foo"], "note", "e3", DocA);
-            InsertAnnotation(4, snapshot, symbols["Other"], "note", "e4", DocB);
-            InsertAnnotation(5, snapshot, symbols["Foo"], "todo", "e5", DocB);
-            InsertAnnotation(6, snapshot, symbols["Bar"], "note", "e6", DocB);
-            InsertAnnotation(7, snapshot, symbols["Bar"], "note", "e7", DocA);
-            InsertAnnotation(8, "s-other", symbols["Foo"], "note", "other-snapshot", DocA);
+            Insert(1, snapshot, symbols["Foo"], "todo", "e1", DocA);
+            Insert(2, snapshot, symbols["Bar"], "note", "e2", DocA);
+            Insert(3, snapshot, symbols["Foo"], "note", "e3", DocA);
+            Insert(4, snapshot, symbols["Other"], "note", "e4", DocB);
+            Insert(5, snapshot, symbols["Foo"], "todo", "e5", DocB);
+            Insert(6, snapshot, symbols["Bar"], "note", "e6", DocB);
+            Insert(7, snapshot, symbols["Bar"], "note", "e7", DocA);
+            Insert(8, "s-other", symbols["Foo"], "note", "other-snapshot", DocA);
 
             using (var delete = connection.CreateCommand())
             {

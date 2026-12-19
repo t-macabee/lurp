@@ -74,17 +74,9 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
             }
             """;
 
-        public async Task<string> IndexAsync(bool noise)
+        public async Task<string> IndexAsync()
         {
             var files = new Dictionary<string, string> { ["Many.cs"] = ManySource };
-            if (noise)
-            {
-                var sb = new StringBuilder("namespace BatchNoise\n{\n    public class N\n    {\n");
-                for (var i = 1; i <= 400; i++)
-                    sb.Append("        public void N").Append(i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture)).AppendLine("() {}");
-                sb.AppendLine("    }\n}");
-                files["Noise.cs"] = sb.ToString();
-            }
             CreateProject("BatchMany", files);
             return await RunFullIndexAsync(DbPath);
         }
@@ -239,7 +231,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
     public async Task FillAndResume()
     {
         using var fixture = new ManyFixture();
-        var snapshot = await fixture.IndexAsync(noise: false);
+        var snapshot = await fixture.IndexAsync();
         string[] ids;
         using (var store = IntegrationTestBase.OpenStore(fixture.DbPath))
             ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();
@@ -293,7 +285,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
     public async Task StaleCursor()
     {
         using var fixture = new ManyFixture();
-        var snapshotA = await fixture.IndexAsync(noise: false);
+        var snapshotA = await fixture.IndexAsync();
         string[] ids;
         using (var store = IntegrationTestBase.OpenStore(fixture.DbPath))
             ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshotA, $"M:BatchMany.C.M{i:D2}")).ToArray();
@@ -360,57 +352,88 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Contains("not found in snapshot", singleUnknown.Message, StringComparison.Ordinal);
     }
 
+    private static StatementTerms.Terms GetSymbolTerms(int count) =>
+        new(0, 2, 0, count, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 10 + count, 1, 1, 0);
+
     [Fact]
     public async Task Statements()
     {
-        using var small = new ManyFixture();
-        using var large = new ManyFixture();
-        var smallSnapshot = await small.IndexAsync(noise: false);
-        var largeSnapshot = await large.IndexAsync(noise: true);
-        string[] smallIds, largeIds;
-        using (var store = IntegrationTestBase.OpenStore(small.DbPath))
-            smallIds = Enumerable.Range(1, 20).Select(i => ResolveId(store, smallSnapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();
-        using (var store = IntegrationTestBase.OpenStore(large.DbPath))
-            largeIds = Enumerable.Range(1, 20).Select(i => ResolveId(store, largeSnapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();
-
+        using (var connection = OpenDbConnection())
+            McpStatementProbe.AssertZeroWindow(connection);
+        using var fixture = new ManyFixture();
+        var snapshot = await fixture.IndexAsync();
+        string[] ids;
+        using (var store = IntegrationTestBase.OpenStore(fixture.DbPath))
+            ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();
+        var assembly = AssemblyOf(ids[0]);
+        var sessionArgs = McpStatementProbe.SessionArgs(fixture.SolutionPath, fixture.TestDir);
         const string symbolInfosSql = "COUNT(sdecl.declaration_id) AS decl_count";
         const string partsSql = "SELECT d.symbol_id, d.document_version_id, doc.relative_path";
         const string annotationsSql = "SELECT annotation_id, symbol_id, kind, value, document_path FROM";
 
-        List<string> Trace(McpSessionContext session, Dictionary<string, object?> arguments)
+        var singleArgs = new Dictionary<string, object?> { ["symbols"] = ids.Take(1).ToArray(), ["view"] = "source" };
+        var manyArgs = new Dictionary<string, object?> { ["symbols"] = ids, ["view"] = "source" };
+        TracedCall one, twenty;
+        using (var probe = new McpStatementProbe(sessionArgs))
         {
-            _ = CallDirect(session, arguments);
-            var lease = session.OpenReadStore();
-            using var trace = new StatementTrace(WriteObserver.GetStoreConnection(lease));
-            trace.Start();
-            lease.Dispose();
-            _ = CallDirect(session, arguments);
-            return trace.Statements.ToList();
+            one = probe.Trace("lurp_get_symbol", singleArgs);
+            twenty = probe.Trace("lurp_get_symbol", manyArgs);
         }
 
-        await using var smallSession = McpSessionContext.Create([$"--solution={small.SolutionPath}", $"--output-dir={small.TestDir}"]);
-        await using var largeSession = McpSessionContext.Create([$"--solution={large.SolutionPath}", $"--output-dir={large.TestDir}"]);
-
-        var smallOne = Trace(smallSession, new() { ["symbols"] = new[] { smallIds[0] }, ["view"] = "source" });
-        var smallMany = Trace(smallSession, new() { ["symbols"] = smallIds, ["view"] = "source" });
-        var largeOne = Trace(largeSession, new() { ["symbols"] = new[] { largeIds[0] }, ["view"] = "source" });
-        var largeMany = Trace(largeSession, new() { ["symbols"] = largeIds, ["view"] = "source" });
-
-        foreach (var statements in new[] { smallOne, smallMany, largeOne, largeMany })
+        void AssertTrace(TracedCall traced, int count, string[] expectedIds)
         {
-            Assert.Single(statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
-            Assert.Single(statements, sql => sql.Contains(partsSql, StringComparison.Ordinal) && sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
-            Assert.Single(statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal) && sql.Contains("symbol_id IN (SELECT value FROM json_each(", StringComparison.Ordinal));
+            var terms = StatementTerms.Classify(traced.Statements);
+            var expected = GetSymbolTerms(count);
+            Assert.True(expected == terms, $"Expected {expected} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
+            Assert.Equal(0, terms.Unknown);
+            Assert.Contains(traced.Statements,
+                sql => sql.Contains("SELECT status FROM snapshots WHERE snapshot_id =", StringComparison.Ordinal));
+            Assert.Single(traced.Statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
+            Assert.Single(traced.Statements, sql => sql.Contains(partsSql, StringComparison.Ordinal) && sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
+            Assert.Single(traced.Statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal) && sql.Contains("symbol_id IN (SELECT value FROM json_each(", StringComparison.Ordinal));
+            using var document = JsonDocument.Parse(traced.Payload);
+            var root = document.RootElement;
+            var items = root.GetProperty("items").EnumerateArray().ToList();
+            Assert.Equal(count, items.Count);
+            var requested = items.Select(item => item.GetProperty("requested")[0].GetString()!).ToArray();
+            Assert.Equal(expectedIds, requested);
+            Assert.Equal(requested, items.Select(item => item.GetProperty("symbol_id").GetString()!).ToArray());
         }
-        Assert.Equal(smallOne.Count, largeOne.Count);
-        Assert.Equal(smallMany.Count, largeMany.Count);
-        Assert.Equal(smallOne.Count + 19, smallMany.Count);
+
+        AssertTrace(one, 1, ids.Take(1).ToArray());
+        AssertTrace(twenty, 20, ids);
+        await McpStatementProbe.AssertMcpParityAsync("lurp_get_symbol", sessionArgs, singleArgs, one.Payload);
+        await McpStatementProbe.AssertMcpParityAsync("lurp_get_symbol", sessionArgs, manyArgs, twenty.Payload);
+
+        var unrelatedIds = Enumerable.Range(0, 4001).Select(index => SyntheticId("Unrelated", index, assembly)).ToList();
+        fixture.InsertSyntheticSymbols(snapshot, unrelatedIds, assembly);
+        AnnotationSeed.InsertAnnotations(fixture.DbPath, snapshot, 1,
+            unrelatedIds.Select(static id => (id, "note", "unrelated", (string?)null)).ToList());
+        Assert.Equal(4001L, fixture.Sql<long>(
+            "SELECT COUNT(*) FROM annotations WHERE snapshot_id = @s;", ("@s", snapshot)));
+
+        TracedCall afterOne, afterTwenty;
+        using (var probe = new McpStatementProbe(sessionArgs))
+        {
+            afterOne = probe.Trace("lurp_get_symbol", singleArgs);
+            afterTwenty = probe.Trace("lurp_get_symbol", manyArgs);
+        }
+        AssertTrace(afterOne, 1, ids.Take(1).ToArray());
+        AssertTrace(afterTwenty, 20, ids);
+        Assert.Equal(one.Statements.Count, afterOne.Statements.Count);
+        Assert.Equal(twenty.Statements.Count, afterTwenty.Statements.Count);
+        Assert.Equal(one.Statements.Count + 19, twenty.Statements.Count);
+        Assert.Equal(StatementTerms.Normalize(one.Statements), StatementTerms.Normalize(afterOne.Statements));
+        Assert.Equal(StatementTerms.Normalize(twenty.Statements), StatementTerms.Normalize(afterTwenty.Statements));
+        await McpStatementProbe.AssertMcpParityAsync("lurp_get_symbol", sessionArgs, singleArgs, afterOne.Payload);
+        await McpStatementProbe.AssertMcpParityAsync("lurp_get_symbol", sessionArgs, manyArgs, afterTwenty.Payload);
     }
+
     [Fact]
     public async Task StaleCursorSkipsBatchReads()
     {
         using var fixture = new ManyFixture();
-        var snapshot = await fixture.IndexAsync(noise: false);
+        var snapshot = await fixture.IndexAsync();
         string[] ids;
         using (var store = IntegrationTestBase.OpenStore(fixture.DbPath))
             ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();

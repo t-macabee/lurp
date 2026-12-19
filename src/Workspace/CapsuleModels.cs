@@ -26,7 +26,7 @@ internal sealed class CapsuleAnchor
 
     [JsonPropertyName("kind")] public string Kind { get; init; }
 
-    // Settable so the budget enforcer can bound the anchor's source as the
+    // Settable so ContextAssembler.FitCapsuleOnly can bound the anchor's source as the
     // last-resort trim step; the anchor itself is never dropped.
     [JsonPropertyName("source")] public string Source { get; set; }
 
@@ -403,8 +403,8 @@ internal sealed class ContextCapsule
     [JsonPropertyName("affected_public_surfaces")]
     public List<CapsuleSurfaceReference> AffectedPublicSurfaces { get; init; } = [];
 
-    // Null once the budget enforcer drops it: zeroed counts would read as a
-    // positive "no references" claim. Its absence is declared in omitted_tiers.
+    // Null on a gap capsule or once the budget trim drops it: zeroed counts would
+    // read as a positive "no references" claim. omitted_tiers records the cut.
     [JsonPropertyName("topology")] [JsonIgnore(Condition = JsonIgnoreCondition.Never)] public CapsuleTopology? Topology { get; set; }
 
     [JsonPropertyName("completeness")] public SnapshotCompleteness? Completeness { get; set; }

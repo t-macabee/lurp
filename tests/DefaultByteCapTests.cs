@@ -352,68 +352,158 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         return dict;
     }
 
+    private static StatementTerms.Terms QueryStatementTerms(int callers)
+    {
+        var pages = Math.Max(1, (callers + 255) / 256) + 2;
+        var later = callers > 256 ? 1 : 0;
+        var sites = Math.Max(1, (callers + 1999) / 2000);
+        return new StatementTerms.Terms(0, 2, 0, 1, 2, 1, 1, 1, pages, later, 2, 0, 2, sites, 7, 1, 0,
+            21 + pages + later + sites, 1, 0, 0);
+    }
+
+    private static async Task WalkAsync(McpServeProcess server, int callers, string tool, object baseArgs, string itemsProperty, bool nestedSymbol)
+    {
+        string? cursor = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pages = 0;
+        for (var guard = 0; guard < 100; guard++)
+        {
+            var args = new Dictionary<string, object?>();
+            foreach (var p in baseArgs.GetType().GetProperties())
+                args[p.Name] = p.GetValue(baseArgs);
+            if (cursor != null)
+                args["cursor"] = cursor;
+            var (text, root) = await CallOkAsync(server, tool, args);
+            Assert.True(Utf8(text) <= DefaultCap, $"{tool} page {pages} has {Utf8(text)} bytes");
+            var page = root.GetProperty("page");
+            var returned = page.GetProperty("returned").GetInt32();
+            Assert.True(returned >= 1, $"{tool} page {pages} made no progress");
+            if (pages == 0)
+            {
+                Assert.Equal("size", page.GetProperty("page_end").GetString());
+                Assert.Equal(callers, page.GetProperty("total").GetInt32());
+            }
+            foreach (var item in root.GetProperty(itemsProperty).EnumerateArray())
+            {
+                var id = nestedSymbol
+                    ? item.GetProperty("symbol").GetProperty("symbol_id").GetString()!
+                    : item.GetProperty("symbol_id").GetString()!;
+                Assert.True(seen.Add(id), $"{tool}: duplicate symbol {id}");
+            }
+            cursor = page.GetProperty("next_cursor").GetString();
+            pages++;
+            if (cursor is null)
+            {
+                Assert.Equal(JsonValueKind.Null, page.GetProperty("page_end").ValueKind);
+                Assert.Equal(callers, seen.Count);
+                Assert.True(pages > 1);
+                return;
+            }
+        }
+        Assert.Fail($"{tool}: cursor did not end");
+    }
+
     [Fact]
     public async Task HubAtDefault()
     {
         const int callers = 4001;
-        var methods = string.Join('\n', Enumerable.Range(0, callers).Select(i => $"        public static void M{i:D4}() => Hub.Anchor.Go();"));
-        var source = $$"""
-            namespace Hub;
-            public static class Anchor { public static void Go() { } }
-            public static class Callers
-            {
-            {{methods}}
-            }
-            """;
-        var snapshot = await IndexFullAsync("Hub", new Dictionary<string, string> { ["Calls.cs"] = source });
+        var snapshot = await IndexFullAsync("Hub", HubStatementTests.Fixture(callers, separateFiles: false, reversed: false));
         var anchor = ResolveSymbolId(snapshot, "global::Hub.Anchor.Go");
         using var server = await StartServerAsync();
+        await WalkAsync(server, callers, "lurp_impact", new { symbol = anchor, direction = "upstream", limit = 500 }, "symbols", false);
+        await WalkAsync(server, callers, "lurp_query", new { symbol = anchor, direction = "incoming", limit = 500 }, "rows", true);
+        Assert.Equal(0, server.Close(5000));
+    }
 
-        async Task WalkAsync(string tool, object baseArgs, string itemsProperty, bool nestedSymbol)
+    [Theory]
+    [InlineData(1, false, false)]
+    [InlineData(1, true, true)]
+    public Task HubStatementsSmall(int callers, bool separateFiles, bool reversed) =>
+        HubStatementsAsync(callers, separateFiles, reversed);
+
+    [Theory]
+    [InlineData(4001, false, false)]
+    [InlineData(4001, true, true)]
+    [Trait("Category", "Slow")]
+    public Task HubStatements(int callers, bool separateFiles, bool reversed) =>
+        HubStatementsAsync(callers, separateFiles, reversed);
+
+    private async Task HubStatementsAsync(int callers, bool separateFiles, bool reversed)
+    {
+        using (var connection = OpenDbConnection())
+            McpStatementProbe.AssertZeroWindow(connection);
+        var snapshot = await IndexFullAsync("Hub", HubStatementTests.Fixture(callers, separateFiles, reversed));
+        var anchor = ResolveSymbolId(snapshot, "global::Hub.Anchor.Go");
+        var assembly = AssemblyOf(anchor);
+        var sessionArgs = McpStatementProbe.SessionArgs(SolutionPath, TestDir);
+
+        var impactArgs = new Dictionary<string, object?>
         {
-            string? cursor = null;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var pages = 0;
-            for (var guard = 0; guard < 100; guard++)
-            {
-                var args = new Dictionary<string, object?>();
-                foreach (var p in baseArgs.GetType().GetProperties())
-                    args[p.Name] = p.GetValue(baseArgs);
-                if (cursor != null)
-                    args["cursor"] = cursor;
-                var (text, root) = await CallOkAsync(server, tool, args);
-                Assert.True(Utf8(text) <= DefaultCap, $"{tool} page {pages} has {Utf8(text)} bytes");
-                var page = root.GetProperty("page");
-                var returned = page.GetProperty("returned").GetInt32();
-                Assert.True(returned >= 1, $"{tool} page {pages} made no progress");
-                if (pages == 0)
-                {
-                    Assert.Equal("size", page.GetProperty("page_end").GetString());
-                    Assert.Equal(callers, page.GetProperty("total").GetInt32());
-                }
-                foreach (var item in root.GetProperty(itemsProperty).EnumerateArray())
-                {
-                    var id = nestedSymbol
-                        ? item.GetProperty("symbol").GetProperty("symbol_id").GetString()!
-                        : item.GetProperty("symbol_id").GetString()!;
-                    Assert.True(seen.Add(id), $"{tool}: duplicate symbol {id}");
-                }
-                cursor = page.GetProperty("next_cursor").GetString();
-                pages++;
-                if (cursor is null)
-                {
-                    Assert.Equal(JsonValueKind.Null, page.GetProperty("page_end").ValueKind);
-                    Assert.Equal(callers, seen.Count);
-                    Assert.True(pages > 1);
-                    return;
-                }
-            }
-            Assert.Fail($"{tool}: cursor did not end");
+            ["symbol"] = anchor, ["direction"] = "upstream", ["limit"] = 500
+        };
+        var queryArgs = new Dictionary<string, object?>
+        {
+            ["symbol"] = anchor, ["direction"] = "incoming", ["limit"] = 500
+        };
+        TracedCall impactBefore, queryBefore;
+        using (var probe = new McpStatementProbe(sessionArgs))
+        {
+            impactBefore = probe.Trace("lurp_impact", impactArgs);
+            queryBefore = probe.Trace("lurp_query", queryArgs);
+        }
+        AssertTerms("Impact", StatementTerms.ImpactTerms(callers), impactBefore);
+        AssertTerms("Query", QueryStatementTerms(callers), queryBefore);
+        AssertFirstPage(impactBefore.Payload, "symbols");
+        AssertFirstPage(queryBefore.Payload, "rows");
+        await McpStatementProbe.AssertMcpParityAsync("lurp_impact", sessionArgs, impactArgs, impactBefore.Payload);
+        await McpStatementProbe.AssertMcpParityAsync("lurp_query", sessionArgs, queryArgs, queryBefore.Payload);
+
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Unrelated", index, assembly), anchor)).ToList(),
+            assembly, kind: "TestedBy");
+        SeedCalls(snapshot,
+            Enumerable.Range(0, 4001).Select(index => (SyntheticId("Other", index, assembly), SyntheticId("Dest", index, assembly))).ToList(),
+            assembly);
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'TestedBy';",
+            ("@s", snapshot), ("@a", anchor)));
+        Assert.Equal(4001L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Calls' AND target_symbol_id NOT IN (SELECT value FROM json_each(@ids));",
+            ("@s", snapshot), ("@ids", JsonSerializer.Serialize(new[] { anchor }))));
+
+        TracedCall impactAfter, queryAfter;
+        using (var probe = new McpStatementProbe(sessionArgs))
+        {
+            impactAfter = probe.Trace("lurp_impact", impactArgs);
+            queryAfter = probe.Trace("lurp_query", queryArgs);
+        }
+        AssertTerms("Impact after", StatementTerms.ImpactTerms(callers), impactAfter);
+        AssertTerms("Query after", QueryStatementTerms(callers), queryAfter);
+        AssertFirstPage(impactAfter.Payload, "symbols");
+        AssertFirstPage(queryAfter.Payload, "rows");
+        Assert.Equal(StatementTerms.Normalize(impactBefore.Statements), StatementTerms.Normalize(impactAfter.Statements));
+        Assert.Equal(StatementTerms.Normalize(queryBefore.Statements), StatementTerms.Normalize(queryAfter.Statements));
+
+        void AssertTerms(string label, StatementTerms.Terms expected, TracedCall traced)
+        {
+            var actual = StatementTerms.Classify(traced.Statements);
+            Assert.True(expected == actual, $"{label} expected {expected} actual {actual}\n{StatementTerms.Describe(traced.Statements)}");
+            Assert.Equal(0, actual.Unknown);
         }
 
-        await WalkAsync("lurp_impact", new { symbol = anchor, direction = "upstream", limit = 500 }, "symbols", false);
-        await WalkAsync("lurp_query", new { symbol = anchor, direction = "incoming", limit = 500 }, "rows", true);
-        Assert.Equal(0, server.Close(5000));
+        void AssertFirstPage(string payload, string itemsProperty)
+        {
+            Assert.True(Utf8(payload) <= DefaultCap);
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            var page = root.GetProperty("page");
+            var returned = page.GetProperty("returned").GetInt32();
+            Assert.Equal(callers, page.GetProperty("total").GetInt32());
+            Assert.Equal(returned, root.GetProperty(itemsProperty).GetArrayLength());
+            Assert.InRange(returned, 1, callers);
+            var pageEnd = page.GetProperty("page_end");
+            Assert.Equal(callers > returned ? "size" : null, pageEnd.ValueKind == JsonValueKind.Null ? null : pageEnd.GetString());
+        }
     }
 
     [Fact]

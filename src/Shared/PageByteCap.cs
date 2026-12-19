@@ -3,8 +3,8 @@ using System.Text;
 namespace Lurp.Shared;
 
 /// <summary>
-///     The size cap of one delivered page of a paged read: impact pages, context tier
-///     pages and dead-candidate pages, on the CLI (<c>--output=json</c> and
+///     The size cap of one delivered page of a paged read: impact pages and
+///     dead-candidate pages, on the CLI (<c>--output=json</c> and
 ///     <c>--output=jsonl</c>) and over MCP (<c>content[0].text</c>). Each surface
 ///     measures the bytes that it emits, so a page holds the items that fit in that
 ///     surface's format. Item limits (<c>limit</c>) still apply: a

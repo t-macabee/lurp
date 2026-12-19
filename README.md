@@ -11,7 +11,7 @@ Lurp indexes a .NET solution into SQLite with Roslyn, so an agent gets a small,
 sufficient code neighborhood instead of re-grepping and re-parsing the whole
 thing for every question. It loads the solution through the compiler and stores
 symbols, typed relationships, source spans, and provenance in one database, then
-serves retrieval, semantic diffs, impact reachability, and token-bounded context
+serves retrieval, semantic diffs, impact reachability, and byte-bounded context
 capsules. Index once, query as many times as you want, and get back exact
 source with evidence levels each time.
 
@@ -37,8 +37,8 @@ Lurp flips that cost around. A one-time index builds a snapshot-bound semantic
 graph. After that, every query just reads persisted facts: no Roslyn reload, no
 re-grep. Capsules return the smallest neighborhood that's actually sufficient
 for the task, each fact states its provenance (`compiler_proved` →
-`runtime_unknown`), and any omitted tier is named so you can fetch it
-separately.
+`runtime_unknown`), and each cut section carries a `continue_with` `lurp_query`
+request for the rest.
 
 ## The mental model
 

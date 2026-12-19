@@ -40,151 +40,6 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         return files;
     }
 
-    private sealed record Terms(
-        int OpenPragmas, int SchemaProbes, int SnapshotBinding, int Resolutions, int SymbolBatches,
-        int SpanReads, int DocumentReads, int IncomingPreCounts, int IncomingPages, int LaterKinds,
-        int GeneratedBatches, int OutgoingPreCounts, int OutgoingPages, int SiteReads, int FreshnessReads,
-        int BindingReads, int Unknown, int Total)
-    {
-        internal static Terms Expected(int callers)
-        {
-            var pages = Math.Max(1, (callers + 255) / 256) + 2;
-            var later = callers > 256 ? 1 : 0;
-            var sites = Math.Max(1, (callers + 1999) / 2000);
-            return new Terms(0, 2, 3, 1, 1, 1, 1, 1, pages, later, 2, 1, 2, sites, 4, 1, 0,
-                0 + 2 + 3 + 1 + 1 + 1 + 1 + 1 + pages + later + 2 + 1 + 2 + sites + 4 + 1);
-        }
-    }
-
-    private static Terms Classify(List<string> statements)
-    {
-        var openPragmas = 0;
-        var schema = 0;
-        var snapshotBinding = 0;
-        var resolutions = 0;
-        var symbolBatches = 0;
-        var spanReads = 0;
-        var documentReads = 0;
-        var incomingPreCounts = 0;
-        var incomingPages = 0;
-        var laterKinds = 0;
-        var generatedBatches = 0;
-        var outgoingPreCounts = 0;
-        var outgoingPages = 0;
-        var siteReads = 0;
-        var freshnessReads = 0;
-        var bindingReads = 0;
-        var unknown = 0;
-        foreach (var raw in statements)
-        {
-            var sql = Regex.Replace(raw, @"\s+", " ").Trim();
-            if (sql.StartsWith("PRAGMA ", StringComparison.Ordinal))
-            {
-                openPragmas++;
-                continue;
-            }
-            if (sql.Contains("FROM sqlite_master WHERE type='table' AND name='schema_metadata'", StringComparison.Ordinal) ||
-                sql.Contains("SELECT version FROM schema_metadata", StringComparison.Ordinal))
-            {
-                schema++;
-                continue;
-            }
-            if (sql.Contains("FROM snapshot_pins sp", StringComparison.Ordinal) ||
-                sql.Contains("SELECT snapshot_id FROM snapshots WHERE status = 'complete'", StringComparison.Ordinal))
-            {
-                snapshotBinding++;
-                continue;
-            }
-            if (sql.Contains("FROM symbols s JOIN snapshot_symbols ss", StringComparison.Ordinal) &&
-                !sql.Contains("json_each(", StringComparison.Ordinal) &&
-                (sql.Contains("AND ss.fqn =", StringComparison.Ordinal) ||
-                 sql.Contains("AND s.doc_comment_id =", StringComparison.Ordinal) ||
-                 sql.Contains("AND s.symbol_id =", StringComparison.Ordinal)))
-            {
-                resolutions++;
-                continue;
-            }
-            if (sql.Contains("COUNT(sdecl.declaration_id) AS decl_count", StringComparison.Ordinal) &&
-                sql.Contains("FROM json_each(", StringComparison.Ordinal))
-            {
-                symbolBatches++;
-                continue;
-            }
-            if (sql.Contains("SELECT d.symbol_id, d.document_version_id, doc.relative_path", StringComparison.Ordinal))
-            {
-                spanReads++;
-                continue;
-            }
-            if (sql.Contains("WITH requested AS (", StringComparison.Ordinal))
-            {
-                documentReads++;
-                continue;
-            }
-            if (sql.Contains("SELECT COUNT(*) FROM json_each(", StringComparison.Ordinal) &&
-                sql.Contains("INDEXED BY idx_edges_target_kind_source", StringComparison.Ordinal))
-            {
-                incomingPreCounts++;
-                continue;
-            }
-            if (sql.Contains("SELECT COUNT(*) FROM json_each(", StringComparison.Ordinal) &&
-                sql.Contains("INDEXED BY ux_edges_relation", StringComparison.Ordinal))
-            {
-                outgoingPreCounts++;
-                continue;
-            }
-            if (sql.Contains("FROM edges WHERE snapshot_id =", StringComparison.Ordinal) &&
-                sql.Contains("ORDER BY target_symbol_id, kind, source_symbol_id", StringComparison.Ordinal))
-            {
-                if (sql.Contains("AND target_symbol_id =", StringComparison.Ordinal) &&
-                    !sql.Contains("AND source_symbol_id >", StringComparison.Ordinal))
-                    laterKinds++;
-                else
-                    incomingPages++;
-                continue;
-            }
-            if (sql.Contains("FROM edges WHERE snapshot_id =", StringComparison.Ordinal) &&
-                sql.Contains("ORDER BY source_symbol_id, target_symbol_id, kind", StringComparison.Ordinal))
-            {
-                outgoingPages++;
-                continue;
-            }
-            if (sql.Contains("SELECT ss.symbol_id, COALESCE(d.is_generated, 0) = 0", StringComparison.Ordinal))
-            {
-                generatedBatches++;
-                continue;
-            }
-            if (sql.Contains("FROM json_each(", StringComparison.Ordinal) &&
-                sql.Contains("es.document_path", StringComparison.Ordinal))
-            {
-                siteReads++;
-                continue;
-            }
-            if (sql.Contains("SELECT d.relative_path, dv.document_version_id, length(dv.content)", StringComparison.Ordinal))
-            {
-                spanReads++;
-                continue;
-            }
-            if (sql.Contains("FROM binding_incompleteness WHERE snapshot_id =", StringComparison.Ordinal))
-            {
-                bindingReads++;
-                continue;
-            }
-            if (sql.Contains("FROM snapshots s JOIN workspaces w", StringComparison.Ordinal) ||
-                sql.Contains("FROM project_references pr JOIN projects p", StringComparison.Ordinal) ||
-                sql.Contains("FROM projects WHERE snapshot_id =", StringComparison.Ordinal) ||
-                sql.Contains("FROM snapshot_documents sd JOIN document_versions dv", StringComparison.Ordinal))
-            {
-                freshnessReads++;
-                continue;
-            }
-            unknown++;
-        }
-
-        return new Terms(openPragmas, schema, snapshotBinding, resolutions, symbolBatches, spanReads,
-            documentReads, incomingPreCounts, incomingPages, laterKinds, generatedBatches, outgoingPreCounts,
-            outgoingPages, siteReads, freshnessReads, bindingReads, unknown, statements.Count);
-    }
-
     private sealed record Trace(List<string> Statements, JsonElement Anchor, JsonElement Facets, JsonElement Scan, string AnchorId);
 
     private Trace TraceRequest(string snapshotId, string symbolArg)
@@ -254,8 +109,8 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         AssertSameJson(trace.Facets, cliRoot.GetProperty("facets"));
         AssertSameJson(trace.Scan, cliRoot.GetProperty("scan"));
 
-        var expectedTerms = Terms.Expected(count);
-        var terms = Classify(trace.Statements);
+        var expectedTerms = StatementTerms.Terms.Expected(count);
+        var terms = StatementTerms.Classify(trace.Statements);
         output.WriteLine($"TERMS count={count} separate={separateFiles}: {terms}");
         Assert.Equal(expectedTerms, terms);
         Assert.Equal(terms.Total, trace.Statements.Count);
@@ -314,7 +169,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var withUnrelatedStatements = withUnrelated.Statements.Select(static sql => Regex.Replace(sql, @"\s+", " ").Trim()).ToList();
         Assert.Equal(baselineStatements, withUnrelatedStatements);
         Assert.Equal(baselineStatements.Count, withUnrelatedStatements.Count);
-        Assert.Equal(Classify(withUnrelated.Statements), Terms.Expected(count));
+        Assert.Equal(StatementTerms.Classify(withUnrelated.Statements), StatementTerms.Terms.Expected(count));
         await AssertHubRequestAsync(snapshotId, symbolArg, count, separateFiles);
     }
 
@@ -346,8 +201,8 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var baseline = TraceRequest(snapshotId, symbolArg);
         Assert.Equal(anchorId, baseline.AnchorId);
         Assert.Equal("Method", baseline.Anchor.GetProperty("kind").GetString());
-        var baselineTerms = Classify(baseline.Statements);
-        var expected = new Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 2, 3, 2, 4, 1, 0, 28);
+        var baselineTerms = StatementTerms.Classify(baseline.Statements);
+        var expected = new StatementTerms.Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 2, 3, 2, 4, 1, 0, 28);
         output.WriteLine($"TERMS markers: {baselineTerms}");
         Assert.Equal(expected, baselineTerms);
         Assert.Equal(expected.Total, baseline.Statements.Count);
@@ -369,7 +224,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var baselineStatements = baseline.Statements.Select(static sql => Regex.Replace(sql, @"\s+", " ").Trim()).ToList();
         var withUnrelatedStatements = withUnrelated.Statements.Select(static sql => Regex.Replace(sql, @"\s+", " ").Trim()).ToList();
         Assert.Equal(baselineStatements, withUnrelatedStatements);
-        Assert.Equal(baselineTerms, Classify(withUnrelated.Statements));
+        Assert.Equal(baselineTerms, StatementTerms.Classify(withUnrelated.Statements));
         Assert.Equal(anchorId, withUnrelated.AnchorId);
         using var document = await QueryJsonAsync($"--symbol={symbolArg}");
         Assert.Equal(1, document.RootElement.GetProperty("unresolved").GetProperty("relationships").GetInt32());
@@ -425,7 +280,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var onlyIncoming = Assert.Single(incomingRows);
         Assert.Equal("direct", onlyIncoming.GetProperty("dispatch_route").GetString());
         Assert.Equal(caller, onlyIncoming.GetProperty("symbol").GetProperty("symbol_id").GetString());
-        Assert.Equal(0, Classify(incoming.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(incoming.Statements).Unknown);
 
         SeedCalls(snapshotId,
             Enumerable.Range(0, 4001).Select(index => (SyntheticId("Reads", index, assembly), anchor)).ToList(),
@@ -444,7 +299,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         var onlyOutgoing = Assert.Single(outgoing.Root.GetProperty("rows").EnumerateArray());
         Assert.Equal(callee, onlyOutgoing.GetProperty("symbol").GetProperty("symbol_id").GetString());
         Assert.Equal(JsonValueKind.Null, outgoing.Root.GetProperty("scan").GetProperty("stop_reason").ValueKind);
-        Assert.Equal(0, Classify(outgoing.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(outgoing.Statements).Unknown);
 
         SeedCalls(snapshotId,
             Enumerable.Range(0, 4001).Select(index => (callee, SyntheticId("Other", index, assembly))).ToList(),
@@ -461,8 +316,8 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
 
         var direct = TraceSelection(snapshotId, $"--symbol={anchor}", "--direction=outgoing",
             "--relations=Calls", "--dispatch=direct");
-        var polyTerms = Classify(outgoing.Statements);
-        var directTerms = Classify(direct.Statements);
+        var polyTerms = StatementTerms.Classify(outgoing.Statements);
+        var directTerms = StatementTerms.Classify(direct.Statements);
         Assert.Equal(polyTerms.OutgoingPreCounts - 1, directTerms.OutgoingPreCounts);
         Assert.Equal(polyTerms.OutgoingPages - 1, directTerms.OutgoingPages);
         Assert.Equal(0, directTerms.Unknown);
@@ -487,7 +342,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(1, bothCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
         Assert.Equal(1, bothCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
         Assert.Equal("limit", both.Root.GetProperty("page").GetProperty("page_end").GetString());
-        Assert.Equal(0, Classify(both.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(both.Statements).Unknown);
 
         SeedCalls(snapshotId,
             Enumerable.Range(0, 4001).Select(index => (SyntheticId("DirectAdded", index, assembly), anchor)).ToList(),
@@ -505,7 +360,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(4002 - hubRows, hubCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
         Assert.Equal("size", hub.Root.GetProperty("page").GetProperty("page_end").GetString());
         Assert.Equal(JsonValueKind.String, hub.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
-        Assert.Equal(0, Classify(hub.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(hub.Statements).Unknown);
     }
 
     [Fact]
@@ -537,7 +392,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             !sql.Contains("\"Registers\"", StringComparison.Ordinal);
 
         var before = TraceSelection(snapshotId, $"--symbol={baseType}", "--direction=outgoing", "--relations=Calls");
-        Assert.Equal(0, Classify(before.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(before.Statements).Unknown);
         Assert.Equal(2, before.Root.GetProperty("scan").GetProperty("examined_edges").GetInt64());
         Assert.Contains(before.Statements, ReadsOutgoingCalls);
 
@@ -554,7 +409,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(25_002, scan.GetProperty("pending_edges").GetInt64());
         Assert.Equal(0, capped.Root.GetProperty("rows").GetArrayLength());
         Assert.DoesNotContain(capped.Statements, ReadsOutgoingCalls);
-        Assert.Equal(0, Classify(capped.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(capped.Statements).Unknown);
     }
 
     [Fact]
@@ -573,7 +428,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             "--relations=Calls", "--dispatch=direct", "--group-by=project,relation");
         Assert.Equal(NormalizeStatements(ungrouped.Statements), NormalizeStatements(grouped.Statements));
         Assert.Equal(ungrouped.Statements.Count, grouped.Statements.Count);
-        Assert.Equal(0, Classify(grouped.Statements).Unknown);
+        Assert.Equal(0, StatementTerms.Classify(grouped.Statements).Unknown);
         Assert.Equal(JsonValueKind.Null, grouped.Root.GetProperty("rows").ValueKind);
         var group = Assert.Single(grouped.Root.GetProperty("groups").EnumerateArray());
         Assert.Equal("Hub", group.GetProperty("project").GetString());
@@ -602,7 +457,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
             ("@s", snapshotId), ("@a", anchorId)));
 
-        var expected = new Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 24);
+        var expected = new StatementTerms.Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 24);
         var cursor = (string?)null;
         var baseline = new List<List<string>>();
         var pageRows = new List<int>();
@@ -616,7 +471,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             if (cursor != null)
                 args.Add($"--cursor={cursor}");
             var traced = TraceSelection(snapshotId, [.. args]);
-            var terms = Classify(traced.Statements);
+            var terms = StatementTerms.Classify(traced.Statements);
             Assert.Equal(expected, terms);
             Assert.Equal(expected.Total, traced.Statements.Count);
             var root = traced.Root;
@@ -656,7 +511,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
                 args.Add($"--cursor={cursor}");
             var traced = TraceSelection(snapshotId, [.. args]);
             Assert.Equal(baseline[page], NormalizeStatements(traced.Statements));
-            Assert.Equal(expected, Classify(traced.Statements));
+            Assert.Equal(expected, StatementTerms.Classify(traced.Statements));
             Assert.Equal(pageRows[page], traced.Root.GetProperty("rows").GetArrayLength());
             cursor = traced.Root.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
@@ -683,10 +538,10 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
 
         var traced = TraceSelection(snapshotId, $"--symbol={anchorId}", "--direction=incoming",
             "--relations=Calls", "--dispatch=direct", $"--evidence={evidence}", "--limit=50");
-        var terms = Classify(traced.Statements);
+        var terms = StatementTerms.Classify(traced.Statements);
         var expected = evidence == "member_body"
-            ? new Terms(0, 2, 3, 1, 2, 3, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 27)
-            : new Terms(0, 2, 3, 1, 2, 2, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 26);
+            ? new StatementTerms.Terms(0, 2, 3, 1, 2, 3, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 27)
+            : new StatementTerms.Terms(0, 2, 3, 1, 2, 2, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 26);
         output.WriteLine($"TERMS evidence={evidence} count={count}: {terms}");
         Assert.Equal(expected, terms);
         Assert.Equal(expected.Total, traced.Statements.Count);
