@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -25,10 +26,10 @@ internal sealed class GrepTool
         bool? ignore_case = null,
         bool? include_generated = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             if (string.IsNullOrEmpty(query))
@@ -55,12 +56,28 @@ internal sealed class GrepTool
 
             var results = page.Items.Select(r => new GrepMatch(
                 r.DocumentPath, r.StartLine, r.StartColumn, r.EndLine, r.EndColumn, r.LineText)).ToList();
-            var pageEnvelope = PageEnvelope.Keyset(results.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
-            var envelope = new GrepResponse(snapshotId, freshness, pinned: true, query, ignoreCase,
-                results, pageEnvelope);
+            var fingerprint = TextSearchCursor.ComputeFingerprint(query, includeGenerated, ignoreCase);
+            string? CursorAfter(int kept) => kept < page.Items.Count
+                ? new TextSearchCursor(snapshotId, fingerprint, page.Items[kept - 1].DocumentPath, page.Items[kept - 1].StartOffset)
+                {
+                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                }.Encode()
+                : page.NextCursor;
 
-            return McpToolResult.Success(envelope, ceiling);
+            GrepResponse Compose(int kept)
+            {
+                var next = CursorAfter(kept);
+                var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
+                return new GrepResponse(snapshotId, freshness, pinned: true, query, ignoreCase,
+                    results.Take(kept).ToList(), PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+            }
+
+            var fitting = page.Items.Count == 0
+                ? 0
+                : PageByteCap.LargestFitting(1, page.Items.Count,
+                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+
+            return McpToolResult.Success(Compose(fitting), budget);
         }, cancellationToken);
     }
 }

@@ -349,14 +349,15 @@ internal sealed class SearchSymbolStore
 
     private static SymbolSearchPage BuildPage(List<RankedSymbolRow> rows, int limit, string snapshotId, string fingerprint)
     {
-        var page = rows.Take(limit).Select(static row => row.Result).ToList();
+        var kept = rows.Take(limit).ToList();
+        var page = kept.Select(static row => row.Result).ToList();
+        var cursors = kept.Select(row => new SearchCursor(snapshotId, fingerprint, row.Tier, row.IsTest, row.KindRank,
+            row.MatchRank, row.Result.FullyQualifiedName, row.Result.SymbolId)).ToList();
         if (rows.Count <= limit)
-            return new SymbolSearchPage(page, null);
+            return new SymbolSearchPage(page, null, cursors);
 
-        var last = rows[limit - 1];
-        var next = new SearchCursor(snapshotId, fingerprint, last.Tier, last.IsTest, last.KindRank,
-            last.MatchRank, last.Result.FullyQualifiedName, last.Result.SymbolId);
-        return new SymbolSearchPage(page, next.Encode());
+        var next = cursors[^1];
+        return new SymbolSearchPage(page, next.Encode(), cursors);
     }
 
     private sealed record RankedSymbolRow(SymbolSearchResult Result, int Tier, int IsTest, int KindRank, int MatchRank);

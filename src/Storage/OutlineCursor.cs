@@ -52,4 +52,5 @@ public sealed record DeclarationOutlineEntry(
     int? NameStartLine,
     bool IsPartial,
     bool IsGenerated,
-    int FullStart);
+    int FullStart,
+    int FullEnd);

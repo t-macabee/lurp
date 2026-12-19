@@ -1,3 +1,4 @@
+using Lurp.Mcp;
 using Lurp.Workspace;
 using System.Text.Json;
 
@@ -35,6 +36,8 @@ internal static class GetSymbolHandler
     internal static ViewSelection ResolveViewSelection(string viewArg, string? contextLinesArg)
     {
         var contextLines = HandlerBootstrap.ParseNonNegativeIntArg(contextLinesArg, "--context-lines=") ?? DefaultContextLines;
+        if (contextLines > McpLimits.MaxContextLines)
+            HandlerBootstrap.Fail($"ERROR: --context-lines must be <= {McpLimits.MaxContextLines}.");
         var selection = TrySelectView(viewArg, contextLines);
         if (selection != null)
             return selection;

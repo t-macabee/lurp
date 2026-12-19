@@ -93,12 +93,12 @@ internal static class DeadCandidatePayload
     ///     <c>locations[]</c> is cut (<c>declaration_count</c> still gives the full count),
     ///     so the cursor still moves on.
     /// </summary>
-    internal static DeadCandidatePage Fit(DeadCandidatePage page, Func<DeadCandidatePage, int> measureBytes)
+    internal static DeadCandidatePage Fit(DeadCandidatePage page, Func<DeadCandidatePage, int> measureBytes, int budget = PageByteCap.MaxBytes)
     {
         if (page.Candidates.Count == 0)
             return page;
 
-        bool Fits(DeadCandidatePage candidate) => PageByteCap.Fits(measureBytes(candidate));
+        bool Fits(DeadCandidatePage candidate) => measureBytes(candidate) <= budget;
 
         var count = PageByteCap.LargestFitting(1, page.Candidates.Count, n => Fits(page.Take(n)));
         if (count is { } fitting)

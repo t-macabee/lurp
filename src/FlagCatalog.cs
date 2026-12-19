@@ -55,7 +55,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec Document = new("--document=", "Relative path of the document within the solution.", "relative-path");
     public static readonly FlagSpec StartLine = new("--start-line=", "1-based start line for line window (inclusive).", "n");
     public static readonly FlagSpec EndLine = new("--end-line=", "1-based end line for line window (inclusive).", "n");
-    public static readonly FlagSpec ContextLines = new("--context-lines=", "Lines of context (symmetric expansion). Requires `--start-line=` or `--end-line=`.", "n");
+    public static readonly FlagSpec ContextLines = new("--context-lines=", $"Lines of context (symmetric expansion), at most {McpLimits.MaxContextLines}. Requires `--start-line=` or `--end-line=`.", "n");
 
     public static readonly FlagSpec View = new("--view=", "What to return.", AllowedValues: GetSymbolHandler.ViewNames);
 

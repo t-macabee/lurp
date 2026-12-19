@@ -1,3 +1,4 @@
+using Lurp.Mcp;
 using Lurp.Workspace;
 
 namespace Lurp.Handlers;
@@ -14,6 +15,8 @@ internal static class GetSourceHandler
         int? startLine = string.IsNullOrEmpty(startLineRaw) ? null : HandlerBootstrap.ParsePositiveIntArg(args, "--start-line=", 1);
         int? endLine = string.IsNullOrEmpty(endLineRaw) ? null : HandlerBootstrap.ParsePositiveIntArg(args, "--end-line=", 1);
         var contextLines = HandlerBootstrap.ParseNonNegativeIntArg(HandlerBootstrap.GetArgValue(args, "--context-lines="), "--context-lines=");
+        if (contextLines > McpLimits.MaxContextLines)
+            HandlerBootstrap.Fail($"ERROR: --context-lines must be <= {McpLimits.MaxContextLines}.");
         if (contextLines.HasValue && startLine == null && endLine == null)
             HandlerBootstrap.Fail("ERROR: --context-lines requires --start-line or --end-line.");
         if (startLine.HasValue && endLine.HasValue && startLine.Value > endLine.Value)

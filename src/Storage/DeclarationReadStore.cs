@@ -873,7 +873,7 @@ internal sealed class DeclarationReadStore
                     endLine = 0;
                 }
 
-                rows.Add(new DeclarationOutlineEntry(symbolId, kind, fqn, startLine, endLine, sigStartLine, nameStartLine, isPartial, isGenerated, fullStart));
+                rows.Add(new DeclarationOutlineEntry(symbolId, kind, fqn, startLine, endLine, sigStartLine, nameStartLine, isPartial, isGenerated, fullStart, fullEnd));
             }
         }
 

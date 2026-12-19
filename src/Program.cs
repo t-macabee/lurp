@@ -48,7 +48,7 @@ public static class Program
             [
                 FlagCatalog.Symbol with { Requirement = FlagRequirement.Required },
                 FlagCatalog.View with { Requirement = FlagRequirement.Required },
-                FlagCatalog.ContextLines with { Description = $"Lines of context for `--view=surrounding` (default: {GetSymbolHandler.DefaultContextLines})." },
+                FlagCatalog.ContextLines with { Description = $"Lines of context for `--view=surrounding` (default: {GetSymbolHandler.DefaultContextLines}, at most {McpLimits.MaxContextLines})." },
                 FlagCatalog.IncludeGenerated with { Description = "Allow resolving a symbol whose declarations are all source-generated, and include generated declarations in source views (`--view=metadata` always lists every declaration with its own `is_generated`)." },
                 FlagCatalog.Snapshot,
                 FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet

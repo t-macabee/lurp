@@ -39,10 +39,10 @@ internal sealed class QueryTool
         [Description("Continue from a previous page's page.next_cursor. The cursor is bound to the snapshot, anchor, filters and order.")] string? cursor = null,
         [Description("Include source-generated symbols.")] bool? include_generated = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var (request, parseError) = QueryRequest.Parse(
@@ -72,7 +72,6 @@ internal sealed class QueryTool
                 throw new McpProtocolException(bindError.FormatMcp(), McpErrorCode.InvalidParams);
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var budget = ceiling ?? PageByteCap.MaxBytes;
             var response = QueryHandler.BuildResponse(
                 store,
                 snapshotId,
@@ -85,7 +84,7 @@ internal sealed class QueryTool
                 pinned: true,
                 cancellationToken);
 
-            return McpToolResult.Success(response, ceiling);
+            return McpToolResult.Success(response, budget);
         }, cancellationToken);
     }
 

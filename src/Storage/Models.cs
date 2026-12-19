@@ -209,7 +209,7 @@ public sealed class DiagnosticRecord
 ///     index-time extraction type. The <see cref="DocumentPath" /> on this
 ///     record is the normalized git-relative path, not the raw stored value.
 /// </summary>
-public sealed record DiagnosticEntry(DiagnosticRecord Record, string? NormalizedDocumentPath, bool? InSnapshot);
+public sealed record DiagnosticEntry(DiagnosticRecord Record, string? NormalizedDocumentPath, bool? InSnapshot, long DiagnosticId = 0);
 
 public sealed record BindingIncompletenessRecord(
     [property: JsonPropertyName("project_name")]

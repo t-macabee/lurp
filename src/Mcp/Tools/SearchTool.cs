@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Lurp.Handlers;
 using ModelContextProtocol;
@@ -29,10 +30,10 @@ internal sealed class SearchTool
         string? cursor = null,
         bool? include_generated = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             if (string.IsNullOrEmpty(query))
@@ -69,20 +70,42 @@ internal sealed class SearchTool
             }
 
             var results = new List<object>();
+            var resultCursors = new List<SearchCursor?>();
             foreach (var r in combined.Sources)
             {
                 results.Add(new { type = "source", document_path = r.DocumentPath, snippet = r.Snippet });
+                resultCursors.Add(null);
             }
-            foreach (var r in combined.Symbols)
+            for (var i = 0; i < combined.Symbols.Count; i++)
             {
+                var r = combined.Symbols[i];
                 results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
+                resultCursors.Add(i < (combined.SymbolCursors?.Count ?? 0) ? combined.SymbolCursors![i] : null);
             }
 
-            var pageEnvelope = PageEnvelope.Keyset(results.Count, null, combined.NextCursor,
-                combined.NextCursor != null || combined.Truncated == true ? PageEnds.Limit : null);
-            var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, pageEnvelope);
+            string? CursorAfter(int kept)
+            {
+                if (kept < results.Count)
+                    return typeArg == "symbol" && resultCursors[kept - 1] is { } cursorKey ? cursorKey.Encode() : null;
+                return combined.NextCursor;
+            }
 
-            return McpToolResult.Success(envelope, ceiling);
+            SearchResponse Compose(int kept)
+            {
+                var next = CursorAfter(kept);
+                var pageEnd = kept < results.Count
+                    ? PageEnds.Size
+                    : next != null || combined.Truncated == true ? PageEnds.Limit : null;
+                return new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg,
+                    results.Take(kept).ToList(), PageEnvelope.Keyset(kept, null, next, pageEnd));
+            }
+
+            var fitting = results.Count == 0
+                ? 0
+                : PageByteCap.LargestFitting(1, results.Count,
+                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+
+            return McpToolResult.Success(Compose(fitting), budget);
         }, cancellationToken);
     }
 }

@@ -197,7 +197,7 @@ Retrieve source text for a document.
 | `--document=<relative-path>` | Yes | Relative path of the document within the solution. |
 | `--start-line=<n>` | No | 1-based start line for line window (inclusive). |
 | `--end-line=<n>` | No | 1-based end line for line window (inclusive). |
-| `--context-lines=<n>` | No | Lines of context (symmetric expansion). Requires `--start-line=` or `--end-line=`. |
+| `--context-lines=<n>` | No | Lines of context (symmetric expansion), at most 475. Requires `--start-line=` or `--end-line=`. |
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
 <!-- /generated:flags:get-source -->
 
@@ -281,7 +281,7 @@ snapshot has no known constant value. The same rules apply to MCP symbol lookups
 |---|---|---|
 | `--symbol=<id>` | Yes | The symbol to look up. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. |
 | `--view=<metadata\|signature\|body\|declaration\|containing-type\|surrounding>` | Yes | What to return. |
-| `--context-lines=<n>` | No | Lines of context for `--view=surrounding` (default: 3). |
+| `--context-lines=<n>` | No | Lines of context for `--view=surrounding` (default: 3, at most 475). |
 | `--include-generated` | No | Allow resolving a symbol whose declarations are all source-generated, and include generated declarations in source views (`--view=metadata` always lists every declaration with its own `is_generated`). |
 | `--snapshot=<id>` | No | Snapshot to use (default: latest, or the pinned snapshot when one is set; see `--mode=pin-snapshot`). The literal `latest` means the same. |
 <!-- /generated:flags:get-symbol -->
@@ -1071,13 +1071,13 @@ The `required` array in `inputSchema` lists the parameters each tool always need
 | Tool | Access | Parameters | Description |
 |---|---|---|---|
 | `lurp_context` | read | `symbol` (string), `file` (string), `line` (int), `intent` (string), `content_budget` (int), `max_hops` (int), `scope` (string), `affected_project` (string[]), `include_generated` (bool), `completeness_detail` (bool), `tier` (string), `tier_limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Assemble a context capsule for a symbol or file location. Exactly one of symbol or file+line is required. Intent: inspect \| modify \| diagnose (default: inspect). Supports tier continuation via tier/cursor; a tier page ends at tier_limit items or at 40,000 bytes of text, whichever comes first, and tier_page.page.page_end says which bound ended it. Passing file without line, or line without file, is an error, also when symbol is given. Combining tier with intent, content_budget or a nonempty affected_project is an error, as is a nonempty cursor without tier. |
-| `lurp_get_source` | read | `document` (string, required), `start_line` (int), `end_line` (int), `context_lines` (int), `snapshot_id` (string), `outline` (bool), `max_bytes` (int) | Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically. When no window is given the whole file is returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed. |
+| `lurp_get_source` | read | `document` (string, required), `start_line` (int), `end_line` (int), `context_lines` (int), `snapshot_id` (string), `outline` (bool), `max_bytes` (int) | Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically and is at most 475. When no window is given the whole file is returned; a reply over max_bytes is cut at the last whole line within the budget with truncated=true and end_line naming the last line returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed. |
 | `lurp_outline` | read | `document` (string, required), `include_generated` (bool), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | List declarations in a document with 1-based line spans. Ordered by full_start. Linked-file copies of the same span collapse to one row per span, preferring the owning project. Supports pagination via limit/cursor and filtering generated declarations. page carries the pagination envelope, with page.total as the total match count. Compiler-generated members (record Equals, ToString and similar) are not listed. |
 | `lurp_navigate` | read | `file` (string, required), `line` (int, required), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Navigate to the declaration containing a file+line in the pinned snapshot. A null target is success when no declaration contains the line; an unknown document is an error. |
 | `lurp_search` | read | `query` (string, required), `type` (string), `kind` (string), `limit` (int), `snippet_tokens` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens. |
 | `lurp_impact` | read | `symbol` (string, required), `direction` (string), `kinds` (string[]), `provenance` (string[]), `max_depth` (int), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int), `exclude_generated` (bool), `include_groups` (bool) | Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; page carries the pagination envelope; page.page_end is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set. Generated evidence is included by default; pass exclude_generated=true to exclude source-generated symbols and evidence. |
 | `lurp_diff` | read | `from_snapshot` (string, required), `to_snapshot` (string, required), `limit` (int), `cursor` (string), `max_bytes` (int) | Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass page.next_cursor to continue. |
-| `lurp_get_symbol` | read | `symbol` (string), `symbols` (string[]), `view` (string), `context_lines` (int), `include_generated` (bool), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. View summary\|source\|signature\|body\|declaration\|surrounding controls payload; metadata and containing-type are CLI-only. |
+| `lurp_get_symbol` | read | `symbol` (string), `symbols` (string[]), `view` (string), `context_lines` (int), `include_generated` (bool), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. View summary\|source\|signature\|body\|declaration\|surrounding controls payload; metadata and containing-type are CLI-only. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_source and the next line. |
 | `lurp_get_annotations` | read | `symbol` (string), `document` (string), `kind` (string), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Get annotations in the pinned snapshot. Supports three modes: by symbol (Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error.), by document (solution-relative forward-slashed path; returns annotations whose document_path is that document and annotations of every symbol declared in it, user annotations included), or whole-snapshot when neither is given. Optional kind filter and keyset pagination via limit/cursor (default 100, ordered by annotation_id). page carries the pagination envelope, with page.total as the total match count. |
 | `lurp_diagnostics` | read | `document` (string), `project` (string), `severity` (string), `id` (string), `limit` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Compiler and analyzer diagnostics captured at index time; analyzers_skipped marks --skip-analyzers runs. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated. |
 | `lurp_grep` | read | `query` (string, required), `limit` (int), `cursor` (string), `ignore_case` (bool), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Literal/exact-text search over source content in the pinned snapshot. Returns per-occurrence results with 1-based start_line/end_line and 0-based start_column/end_column plus the full line_text. Use this instead of lurp_search when you need the exact line where a string appears. Supports pagination via cursor and case-insensitive search via ignore_case. page carries the pagination envelope, with page.total as the total match count. |
@@ -1170,18 +1170,20 @@ map. An empty array produces a `null` map. Every entry must be a nonblank string
 `target_frameworks`). When manifest details are requested, `detail.filters`
 echoes `projects` and `max_bytes`. CLI `status --json` uses `--detail=` and has no size cap.
 
-Every other read tool also accepts an optional `max_bytes`: a positive
-integer ceiling, at most 400,000, on the UTF-8 bytes of the final compact
-JSON payload (the `content[0].text` copy, counted once). Omitted or `null`
-means no ceiling, as before. A payload at or under the ceiling returns
-unchanged. Over it, the call returns an `InvalidParams` tool error naming
-the actual and allowed byte counts, with guidance to narrow the scope or
-raise `max_bytes`; no partial payload is returned. Existing page caps and
-trimming run first, so a byte-trimmed page is measured at its final size,
-not the untrimmed one. On `lurp_refresh` with `ack`, the acknowledged reply
-is sized before the pin moves, so a rejected ack leaves the pin unchanged.
+Every other read tool also accepts `max_bytes`: a positive integer from 1 to
+400,000, defaulting to 40,000, on the UTF-8 bytes of the final compact JSON
+payload (the `content[0].text` copy, counted once). Paged tools fill each page
+to that budget; `lurp_get_source` and `lurp_get_symbol` cut source at the last
+whole line within the budget; `lurp_navigate`, `lurp_timings` and
+`lurp_refresh` use it as a ceiling. A reply at or under the budget returns
+unchanged. If the mandatory metadata cannot fit, the call returns an
+`InvalidParams` tool error naming the actual and allowed byte counts, with
+guidance to narrow the scope or raise `max_bytes`. Existing page caps and
+trimming run first, so a byte-trimmed page is measured at its final size, not
+the untrimmed one. On `lurp_refresh` with `ack`, the acknowledged reply is
+sized before the pin moves, so a rejected ack leaves the pin unchanged.
 `lurp_status` keeps its own `max_bytes` meaning above, and the write tools
-take no `max_bytes`.
+take no `max_bytes`. CLI output has no byte cap.
 
 Size-driving inputs are bounded. The bounds are the constants in `McpLimits`:
 <!-- generated:mcp-limits -->
@@ -1197,6 +1199,8 @@ Size-driving inputs are bounded. The bounds are the constants in `McpLimits`:
 | `symbols` entries on `lurp_get_symbol` | 50 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
 | `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |
+| Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 40000 |
+| `context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=` | 475 |
 <!-- /generated:mcp-limits -->
 A larger value returns a tool error (`isError: true`).
 
@@ -1206,7 +1210,9 @@ A larger value returns a tool error (`isError: true`).
 `--mode=get-symbol --view=` names. `metadata` and `containing-type` remain
 CLI-only. `source` keeps its existing behavior, including the
 `context_lines` fallback to `declaration`; the explicit views never substitute
-another view. A negative `context_lines` is rejected on every view.
+another view. A negative `context_lines` is rejected on every view, and a
+value above 475 is rejected on MCP `lurp_get_source`, `lurp_get_symbol` and
+CLI `get-source --context-lines=` and `get-symbol --context-lines=`.
 `view="all"` was removed in contract 12 and returns an error naming
 `view="source"`.
 

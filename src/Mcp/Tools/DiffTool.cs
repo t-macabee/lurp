@@ -28,11 +28,11 @@ internal sealed class DiffTool
         [McpRequired] string? to_snapshot = null,
         int? limit = null,
         string? cursor = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
-            var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+            var budget = McpLimits.ResolvePayloadBudget(max_bytes);
             using var store = _session.OpenReadStore(cancellationToken);
             try
             {
@@ -64,15 +64,30 @@ internal sealed class DiffTool
                 var rows = changes.Skip(offset).Take(pageSize).Select(static c => new DiffChange(c.ChangeId, c.ChangeType, c.SymbolId,
                     c.DetailJson != null ? JsonSerializer.Deserialize<JsonElement>(c.DetailJson) : null,
                     c.CreatedAtUtc)).ToList();
-                var nextCursor = offset + rows.Count < changes.Count
-                    ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode()
-                    : null;
-                var envelope = new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
-                    skippedComparisons, rows,
-                    PageEnvelope.Offset(rows.Count, changes.Count, offset, nextCursor,
-                        nextCursor is null ? null : PageEnds.Limit));
+                string? CursorAfter(int kept)
+                {
+                    if (kept < rows.Count)
+                        return new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + kept).Encode();
+                    return offset + rows.Count < changes.Count
+                        ? new SequenceCursor(toSnapshotId, fingerprint, "diff", offset + rows.Count).Encode()
+                        : null;
+                }
 
-                return McpToolResult.Success(envelope, ceiling);
+                DiffResponse Compose(int kept)
+                {
+                    var next = CursorAfter(kept);
+                    var pageEnd = next is null ? null : kept < rows.Count ? PageEnds.Size : PageEnds.Limit;
+                    return new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
+                        skippedComparisons, rows.Take(kept).ToList(),
+                        PageEnvelope.Offset(kept, changes.Count, offset, next, pageEnd));
+                }
+
+                var fitting = rows.Count == 0
+                    ? 0
+                    : PageByteCap.LargestFitting(1, rows.Count,
+                        count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+
+                return McpToolResult.Success(Compose(fitting), budget);
             }
             catch (SqliteException)
             {

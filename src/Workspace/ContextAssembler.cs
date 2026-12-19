@@ -401,9 +401,9 @@ internal sealed class ContextAssembler
     ///     source cut and <see cref="PageSourceTruncationMarker" /> appended, so the cursor
     ///     still moves on.
     /// </summary>
-    internal static CapsuleTierPage FitTierPage(CapsuleTierPage page, Func<CapsuleTierPage, int> measureBytes)
+    internal static CapsuleTierPage FitTierPage(CapsuleTierPage page, Func<CapsuleTierPage, int> measureBytes, int budget = PageByteCap.MaxBytes)
     {
-        bool Fits(CapsuleTierPage candidate) => PageByteCap.Fits(measureBytes(candidate));
+        bool Fits(CapsuleTierPage candidate) => measureBytes(candidate) <= budget;
 
         CapsuleTierPage Cut(int count) => count == page.Items.Count
             ? page

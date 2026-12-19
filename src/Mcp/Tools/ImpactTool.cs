@@ -31,12 +31,12 @@ internal sealed class ImpactTool
         int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         [Description("Exclude source-generated symbols and evidence from impact traversal. Omitted, null, or false includes generated evidence (the default); true excludes it.")] bool? exclude_generated = null,
         [Description("Include the first-hop group table and its totals. Omitted, null, or false omits them (the default); true includes at most 50 groups on the first page.")] bool? include_groups = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var (request, parseError) = ImpactRequest.Parse(
@@ -79,9 +79,10 @@ internal sealed class ImpactTool
                 candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate, LurpJsonOptions.Compact)),
                 pinned: true,
                 includeLimitEcho: true,
-                includeGroups: request.IncludeGroups);
+                includeGroups: request.IncludeGroups,
+                budget: budget);
 
-            return McpToolResult.Success(response, ceiling);
+            return McpToolResult.Success(response, budget);
         }, cancellationToken);
     }
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -28,10 +29,10 @@ internal sealed class DiagnosticsTool
         string? cursor = null,
         bool? include_generated = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             string? normalizedDocument = null;
@@ -68,14 +69,31 @@ internal sealed class DiagnosticsTool
             var analyzersSkipped = store.LoadSnapshotMetadata(snapshotId)?.AnalyzersSkipped ?? false;
 
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();
+            var fingerprint = DiagnosticsCursor.ComputeFingerprint(projectFilter, normalizedDocument, severityFilter,
+                excludeHidden: severityFilter == null, includeGenerated, idFilter);
+            string? CursorAfter(int kept) => kept < page.Items.Count
+                ? new DiagnosticsCursor(snapshotId, fingerprint, page.Items[kept - 1].DiagnosticId)
+                {
+                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                }.Encode()
+                : page.NextCursor;
 
-            var pageEnvelope = PageEnvelope.Keyset(diagnostics.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
-            var envelope = new DiagnosticsResponse(snapshotId, freshness, pinned: true,
-                normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
-                analyzersSkipped, diagnostics, pageEnvelope);
+            DiagnosticsResponse Compose(int kept)
+            {
+                var next = CursorAfter(kept);
+                var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
+                return new DiagnosticsResponse(snapshotId, freshness, pinned: true,
+                    normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
+                    analyzersSkipped, diagnostics.Take(kept).ToList(),
+                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+            }
 
-            return McpToolResult.Success(envelope, ceiling);
+            var fitting = page.Items.Count == 0
+                ? 0
+                : PageByteCap.LargestFitting(1, page.Items.Count,
+                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+
+            return McpToolResult.Success(Compose(fitting), budget);
         }, cancellationToken);
     }
 }

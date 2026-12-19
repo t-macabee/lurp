@@ -92,9 +92,11 @@ MSBuild, writes a new snapshot and prunes old snapshots as `--mode=index` does.
 ## Input limits
 
 Each bound is a constant in `src/Mcp/McpLimits.cs`. A larger value returns a
-tool error (`isError: true`). The read tools' optional `max_bytes` is such a
-bound: over the ceiling the tool returns that error instead of an oversized
-payload, and a `lurp_refresh` ack rejected this way does not move the pin.
+tool error (`isError: true`). Every read tool except `lurp_status` has a
+default `max_bytes` of 40000 and accepts at most 400000; paged and source
+tools fill to the budget, and a reply whose mandatory metadata exceeds it
+returns that error instead of an oversized payload. A `lurp_refresh` ack
+rejected this way does not move the pin. `context_lines` is at most 475.
 
 <!-- generated:mcp-limits -->
 | Parameter | Maximum |
@@ -109,6 +111,8 @@ payload, and a `lurp_refresh` ack rejected this way does not move the pin.
 | `symbols` entries on `lurp_get_symbol` | 50 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
 | `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |
+| Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 40000 |
+| `context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=` | 475 |
 <!-- /generated:mcp-limits -->
 
 ## What Lurp writes

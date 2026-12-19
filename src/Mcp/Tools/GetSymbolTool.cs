@@ -24,7 +24,7 @@ internal sealed class GetSymbolTool
 
     [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpGetSymbolResponse))]
-    [Description("Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only.")]
+    [Description("Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_source and the next line.")]
     public CallToolResult LurpGetSymbol(
         string? symbol = null,
         string[]? symbols = null,
@@ -33,10 +33,10 @@ internal sealed class GetSymbolTool
         bool? include_generated = null,
         string? cursor = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var singleMode = !string.IsNullOrEmpty(symbol);
@@ -60,6 +60,7 @@ internal sealed class GetSymbolTool
 
             if (context_lines.HasValue && context_lines.Value < 0)
                 throw new McpProtocolException("context_lines must be a non-negative integer.", McpErrorCode.InvalidParams);
+            McpLimits.RequireAtMost(context_lines, McpLimits.MaxContextLines, "context_lines");
 
             var includeGenerated = include_generated ?? false;
             var contextLines = context_lines ?? GetSymbolHandler.DefaultContextLines;
@@ -223,31 +224,31 @@ internal sealed class GetSymbolTool
             int Measure(JsonElement element) => PageByteCap.Utf8Bytes(element.GetRawText());
             McpGetSymbolResponse Response(JsonElement element) => JsonSerializer.Deserialize<McpGetSymbolResponse>(element.GetRawText(), LurpJsonOptions.Compact)!;
 
-            if (ceiling is null || start >= total)
+            if (start >= total)
             {
-                var response = Response(ComposeItems(start >= total ? 0 : total - start));
-                return McpToolResult.Success(response, ceiling);
+                var response = Response(ComposeItems(0));
+                return McpToolResult.Success(response, budget);
             }
 
             var available = total - start;
-            bool FitsWhole(int n) => Measure(ComposeItems(n)) <= ceiling.Value;
+            bool FitsWhole(int n) => Measure(ComposeItems(n)) <= budget;
             var whole = PageByteCap.LargestFitting(0, available, FitsWhole);
             if (whole == available)
-                return McpToolResult.Success(Response(ComposeItems(available)), ceiling);
+                return McpToolResult.Success(Response(ComposeItems(available)), budget);
             if (whole is { } wholeCount && wholeCount > 0)
             {
                 if (TryCutItem(start + wholeCount, wholeCount, out var cutElement))
-                    return McpToolResult.Success(Response(cutElement), ceiling);
-                return McpToolResult.Success(Response(ComposeItems(wholeCount)), ceiling);
+                    return McpToolResult.Success(Response(cutElement), budget);
+                return McpToolResult.Success(Response(ComposeItems(wholeCount)), budget);
             }
 
             if (TryCutItem(start, 0, out var firstCut))
-                return McpToolResult.Success(Response(firstCut), ceiling);
+                return McpToolResult.Success(Response(firstCut), budget);
 
             var firstResponse = ComposeItems(start < total ? 1 : 0);
             var bytes = Measure(firstResponse);
             throw new McpProtocolException(
-                $"max_bytes: the payload is {bytes} UTF-8 bytes, over the {ceiling.Value}-byte ceiling. Narrow the scope or raise max_bytes.",
+                $"max_bytes: the payload is {bytes} UTF-8 bytes, over the {budget}-byte ceiling. Narrow the scope or raise max_bytes.",
                 McpErrorCode.InvalidParams);
 
             bool TryCutItem(int entryIndex, int itemsBefore, out JsonElement composed)
@@ -259,8 +260,10 @@ internal sealed class GetSymbolTool
                 if (entry.Error is not null || entry.Source is null)
                     return false;
                 var candidates = BuildCutCandidates(entry.Source);
-                var best = PageByteCap.LargestFitting(0, candidates.Count - 1,
-                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[candidateIndex]))) <= ceiling.Value);
+                if (candidates.Count < 2)
+                    return false;
+                var best = PageByteCap.LargestFitting(1, candidates.Count - 1,
+                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[candidateIndex]))) <= budget);
                 if (best is null)
                     return false;
                 composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[best.Value]));

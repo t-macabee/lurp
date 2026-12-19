@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -25,10 +26,10 @@ internal sealed class OutlineTool
         int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var normalized = Lurp.Handlers.HandlerBootstrap.NormalizeDocumentPath(document);
@@ -56,13 +57,33 @@ internal sealed class OutlineTool
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var declarations = page.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
+            var fingerprint = OutlineCursor.ComputeFingerprint(normalized, includeGenerated);
+            string? CursorAfter(int kept)
+            {
+                if (kept >= page.Items.Count)
+                    return page.NextCursor;
+                var last = page.Items[kept - 1];
+                return new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd)
+                {
+                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                }.Encode();
+            }
 
-            var pageEnvelope = PageEnvelope.Keyset(declarations.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
-            var envelope = new OutlineResponse(snapshotId, freshness, pinned: true, normalized,
-                declarations, pageEnvelope);
+            OutlineResponse Compose(int kept)
+            {
+                var next = CursorAfter(kept);
+                var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
+                return new OutlineResponse(snapshotId, freshness, pinned: true, normalized,
+                    declarations.Take(kept).ToList(),
+                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+            }
 
-            return McpToolResult.Success(envelope, ceiling);
+            var fitting = page.Items.Count == 0
+                ? 0
+                : PageByteCap.LargestFitting(1, page.Items.Count,
+                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+
+            return McpToolResult.Success(Compose(fitting), budget);
         }, cancellationToken);
     }
 }

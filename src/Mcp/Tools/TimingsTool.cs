@@ -21,10 +21,10 @@ internal sealed class TimingsTool
     [Description("Show step-by-step timing data and snapshot metrics for the pinned snapshot.")]
     public CallToolResult LurpTimings(
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var built = TimingsPayload.Build(store, snapshotId);
@@ -32,7 +32,7 @@ internal sealed class TimingsTool
 
             var envelope = new TimingsResponse(snapshotId, freshness, pinned: true, built.TotalMs, built.Steps, built.Metrics);
 
-            return McpToolResult.Success(envelope, ceiling);
+            return McpToolResult.Success(envelope, budget);
         }, cancellationToken);
     }
 }

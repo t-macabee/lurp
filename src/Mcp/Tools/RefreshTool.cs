@@ -23,11 +23,11 @@ internal sealed class RefreshTool
     public CallToolResult LurpRefresh(
         string? ack = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
         McpSessionContext.RunTool(() =>
         {
-            var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+            var budget = McpLimits.ResolvePayloadBudget(max_bytes);
 
             var oldSnapshotId = _session.PinnedSnapshotId;
 
@@ -42,14 +42,14 @@ internal sealed class RefreshTool
                 {
                     _session.InvalidateFreshnessCache();
                     var response = new RefreshResponse(oldSnapshotId, latest, changed, changed, false, _session.GetFreshnessJsonBypassingCache(store, oldSnapshotId, cancellationToken: cancellationToken));
-                    return McpToolResult.Success(response, ceiling);
+                    return McpToolResult.Success(response, budget);
                 }
 
                 if (!string.Equals(ack, latest, StringComparison.Ordinal))
                     throw new McpProtocolException($"ack must equal the new_snapshot_id of a lurp_refresh call without ack ({latest}).", McpErrorCode.InvalidParams);
 
                 var acknowledged = new RefreshResponse(oldSnapshotId, latest, false, false, true, _session.GetFreshnessJsonBypassingCache(store, latest, cancellationToken: cancellationToken));
-                var result = McpToolResult.Success(acknowledged, ceiling);
+                var result = McpToolResult.Success(acknowledged, budget);
 
                 if (changed)
                 {

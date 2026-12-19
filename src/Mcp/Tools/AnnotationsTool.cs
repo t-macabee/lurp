@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -26,10 +27,10 @@ internal sealed class AnnotationsTool
         int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var hasSymbol = !string.IsNullOrEmpty(symbol);
@@ -74,13 +75,30 @@ internal sealed class AnnotationsTool
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var annotations = page.Items.Select(SurfacePayloads.AnnotationRow).ToList();
-            var pageEnvelope = PageEnvelope.Keyset(annotations.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
-            var envelope = new AnnotationsResponse(snapshotId, freshness, pinned: true,
-                resolvedSymbol, normalizedDocument, kindFilter,
-                annotations, pageEnvelope);
+            var fingerprint = AnnotationCursor.ComputeFingerprint(resolvedSymbol, normalizedDocument, kindFilter);
+            string? CursorAfter(int kept) => kept < page.Items.Count
+                ? new AnnotationCursor(snapshotId, fingerprint, page.Items[kept - 1].AnnotationId)
+                {
+                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                }.Encode()
+                : page.NextCursor;
 
-            return McpToolResult.Success(envelope, ceiling);
+            AnnotationsResponse Compose(int kept)
+            {
+                var next = CursorAfter(kept);
+                var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
+                return new AnnotationsResponse(snapshotId, freshness, pinned: true,
+                    resolvedSymbol, normalizedDocument, kindFilter,
+                    annotations.Take(kept).ToList(),
+                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+            }
+
+            var fitting = page.Items.Count == 0
+                ? 0
+                : PageByteCap.LargestFitting(1, page.Items.Count,
+                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+
+            return McpToolResult.Success(Compose(fitting), budget);
         }, cancellationToken);
     }
 }

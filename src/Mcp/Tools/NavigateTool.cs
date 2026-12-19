@@ -24,10 +24,10 @@ internal sealed class NavigateTool
         [McpRequired] int? line = null,
         bool? include_generated = null,
         string? snapshot_id = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var normalized = HandlerBootstrap.NormalizeDocumentPath(file);
@@ -48,7 +48,7 @@ internal sealed class NavigateTool
 
             var envelope = new NavigateResponse(snapshotId, freshness, pinned: true, target);
 
-            return McpToolResult.Success(envelope, ceiling);
+            return McpToolResult.Success(envelope, budget);
         }, cancellationToken);
     }
 }

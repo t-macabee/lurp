@@ -212,6 +212,21 @@ the budget fits everything. The `--content-budget` and `content_budget`
 descriptions and the `mcp-limits` row now state the byte unit, defaults and
 maximum.
 
+### Default byte caps and a `context_lines` cap (CLI/MCP contract version 12)
+
+Every MCP read tool except `lurp_status` now has a default `max_bytes` of
+40000 for the compact JSON payload; an explicit value may range from 1 to
+400000. Paged tools fill pages to that budget, `lurp_get_source` and
+`lurp_get_symbol` cut source at the last whole line within the budget, and
+`lurp_navigate`, `lurp_timings` and `lurp_refresh` use it as a ceiling. A
+reply that cannot fit its mandatory metadata returns the existing size error
+naming the actual and allowed bytes. Previously an omitted or null `max_bytes`
+meant no ceiling. To migrate, pass a larger `max_bytes` for larger replies and
+continue cut source with `lurp_get_source` `start_line`; CLI output has no byte
+cap. `context_lines` (MCP) and `--context-lines=` (CLI) are now at most 475;
+larger values are rejected with the cap in the message. Replies under 40000
+bytes stay byte-identical.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

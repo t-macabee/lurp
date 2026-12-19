@@ -84,7 +84,8 @@ internal static class SearchHandler
         IReadOnlyList<SourceSearchResult> Sources,
         IReadOnlyList<SymbolSearchResult> Symbols,
         string? NextCursor,
-        bool? Truncated);
+        bool? Truncated,
+        IReadOnlyList<SearchCursor>? SymbolCursors = null);
 
     internal static CombinedResult RunCombined(
         SqliteIndexStore store,
@@ -122,6 +123,7 @@ internal static class SearchHandler
         }
 
         var symbols = new List<SymbolSearchResult>();
+        IReadOnlyList<SearchCursor> symbolCursors = [];
         var symbolOverflow = false;
         string? nextCursor = null;
         if (typeArg is "symbol" or "all")
@@ -134,13 +136,14 @@ internal static class SearchHandler
                 canonicalKind,
                 typeArg == "symbol" ? cursor : null);
             symbols = page.Items;
+            symbolCursors = page.ItemCursors;
             symbolOverflow = page.NextCursor != null;
             if (typeArg == "symbol")
                 nextCursor = page.NextCursor;
         }
 
         bool? truncated = typeArg == "all" ? sourceOverflow || symbolOverflow : null;
-        return new CombinedResult(sources, symbols, nextCursor, truncated);
+        return new CombinedResult(sources, symbols, nextCursor, truncated, symbolCursors);
     }
 
     private sealed record SearchJsonPayload(

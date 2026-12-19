@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Lurp.Handlers;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -18,7 +19,7 @@ internal sealed class GetSourceTool
 
     [McpServerTool(Name = "lurp_get_source", Title = "Lurp Get Source", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(GetSourceResponse))]
-    [Description("Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically. When no window is given the whole file is returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed.")]
+    [Description("Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically and is at most 475. When no window is given the whole file is returned; a reply over max_bytes is cut at the last whole line within the budget with truncated=true and end_line naming the last line returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed.")]
     public CallToolResult LurpGetSource(
         [McpRequired] string? document = null,
         int? start_line = null,
@@ -26,10 +27,10 @@ internal sealed class GetSourceTool
         int? context_lines = null,
         string? snapshot_id = null,
         bool? outline = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             var normalized = HandlerBootstrap.NormalizeDocumentPath(document);
@@ -42,6 +43,7 @@ internal sealed class GetSourceTool
                 throw new McpProtocolException("end_line must be a positive integer (>=1).", McpErrorCode.InvalidParams);
             if (context_lines.HasValue && context_lines.Value < 0)
                 throw new McpProtocolException("context_lines must be a non-negative integer.", McpErrorCode.InvalidParams);
+            McpLimits.RequireAtMost(context_lines, McpLimits.MaxContextLines, "context_lines");
             if (context_lines.HasValue && start_line == null && end_line == null)
                 throw new McpProtocolException("context_lines requires start_line or end_line.", McpErrorCode.InvalidParams);
             if (start_line.HasValue && end_line.HasValue && start_line.Value > end_line.Value)
@@ -84,11 +86,32 @@ internal sealed class GetSourceTool
                 }
             }
 
-            var envelope = new GetSourceResponse(snapshotId, freshness, pinned: true,
-                slice.Source, normalized, slice.StartLine, slice.EndLine, slice.TotalLines, slice.Truncated,
-                outlinePayload, outlinePageEnvelope);
+            var lineEnds = new List<int>();
+            for (var i = 0; i < slice.Source.Length; i++)
+            {
+                if (slice.Source[i] == '\n')
+                    lineEnds.Add(i + 1);
+            }
+            if (lineEnds.Count == 0 || lineEnds[^1] < slice.Source.Length)
+                lineEnds.Add(slice.Source.Length);
 
-            return McpToolResult.Success(envelope, ceiling);
+            GetSourceResponse Compose(int lineCount)
+            {
+                var full = lineCount == lineEnds.Count;
+                var text = slice.Source[..lineEnds[lineCount - 1]];
+                var endLine = full ? slice.EndLine : slice.StartLine + lineCount - 1;
+                return new GetSourceResponse(snapshotId, freshness, pinned: true,
+                    text, normalized, slice.StartLine, endLine, slice.TotalLines, full ? slice.Truncated : true,
+                    outlinePayload, outlinePageEnvelope);
+            }
+
+            int Measure(GetSourceResponse response) =>
+                PageByteCap.Utf8Bytes(JsonSerializer.Serialize(response, LurpJsonOptions.Compact));
+
+            var fitting = PageByteCap.LargestFitting(1, lineEnds.Count, count => Measure(Compose(count)) <= budget);
+            var envelope = fitting is { } kept ? Compose(kept) : Compose(1);
+
+            return McpToolResult.Success(envelope, budget);
         }, cancellationToken);
     }
 }

@@ -51,6 +51,17 @@ internal static class McpLimits
     [Description("`max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes)")]
     public const int MaxPayloadBytes = 400_000;
 
+    [Description("Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes)")]
+    public const int DefaultPayloadBytes = PageByteCap.MaxBytes;
+
+    [Description("`context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=`")]
+    public const int MaxContextLines = 475;
+
+    internal const string MaxBytesDescription = "Ceiling in UTF-8 bytes for the compact JSON payload: default 40000, at most 400000. Paged and source tools fill to it; a reply that cannot fit fails naming the actual and allowed bytes.";
+
+    public static int ResolvePayloadBudget(int? maxBytes) =>
+        RequirePositiveAtMost(maxBytes, DefaultPayloadBytes, MaxPayloadBytes, "max_bytes");
+
     /// <summary>
     ///     Uses the default when no value is supplied and validates the resolved value
     ///     against the inclusive range from 1 to <paramref name="max" />.

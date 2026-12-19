@@ -29,8 +29,9 @@ public sealed record SearchCursor(string SnapshotId, string Fingerprint, int Tie
     }
 }
 
-public sealed class SymbolSearchPage(List<SymbolSearchResult> items, string? nextCursor)
+public sealed class SymbolSearchPage(List<SymbolSearchResult> items, string? nextCursor, IReadOnlyList<SearchCursor>? itemCursors = null)
 {
     public List<SymbolSearchResult> Items { get; } = items;
     public string? NextCursor { get; } = nextCursor;
+    public IReadOnlyList<SearchCursor> ItemCursors { get; } = itemCursors ?? [];
 }

@@ -215,7 +215,7 @@ internal sealed class DiagnosticStore
                 };
                 string? normalized = reader.IsDBNull(10) ? null : reader.GetString(10);
                 bool? inSnapshot = reader.IsDBNull(11) ? null : reader.GetInt32(11) != 0;
-                rows.Add((diagId, new DiagnosticEntry(raw, normalized, inSnapshot)));
+                rows.Add((diagId, new DiagnosticEntry(raw, normalized, inSnapshot, diagId)));
             }
         }
 

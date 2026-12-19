@@ -30,10 +30,10 @@ internal sealed class DeadCandidatesTool
         bool? include_public = null,
         bool? include_generated = null,
         bool? include_tests = null,
-        [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
+        [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
-        var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
+        var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
             if (!string.IsNullOrEmpty(kind) && !DeadCandidateLiveness.IsCandidateKind(kind!))
@@ -70,10 +70,10 @@ internal sealed class DeadCandidatesTool
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
             var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests);
             page = DeadCandidatePayload.Fit(page, candidate => PageByteCap.Utf8Bytes(
-                JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)));
+                JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)), budget);
             var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);
 
-            return McpToolResult.Success(envelope, ceiling);
+            return McpToolResult.Success(envelope, budget);
         }, cancellationToken);
     }
 }

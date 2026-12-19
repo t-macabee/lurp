@@ -92,7 +92,8 @@ internal static class ImpactPaging
         Func<ImpactResponse, int> measureBytes,
         bool pinned = false,
         bool includeLimitEcho = false,
-        bool includeGroups = false)
+        bool includeGroups = false,
+        int budget = PageByteCap.MaxBytes)
     {
         var allSymbols = reachability.Symbols;
         var window = allSymbols.Skip(offset).Take(limit).ToList();
@@ -149,7 +150,7 @@ internal static class ImpactPaging
                 symbols: symbols);
         }
 
-        bool Fits(ImpactResponse response) => PageByteCap.Fits(measureBytes(response));
+        bool Fits(ImpactResponse response) => measureBytes(response) <= budget;
 
         var minimum = Math.Min(1, window.Count);
         var fullGroups = firstPageGroups.Count;

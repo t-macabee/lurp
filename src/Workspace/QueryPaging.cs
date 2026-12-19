@@ -419,7 +419,12 @@ internal static class QueryPaging
                         return Compose(1, lines);
                 }
                 if (resumed)
+                {
+                    var dropped = Compose(1, null, dropFirstEvidence: true);
+                    if (Fits(dropped))
+                        return dropped;
                     return Compose(1, 1);
+                }
             }
         }
 

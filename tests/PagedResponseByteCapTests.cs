@@ -55,10 +55,11 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         Assert.Equal(unbounded, exact);
         Assert.True(Utf8(exact) <= Cap);
 
-        var rejected = Assert.Throws<ModelContextProtocol.McpProtocolException>(
-            () => McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: 50, max_bytes: bytes - 1)));
-        Assert.Equal(ModelContextProtocol.McpErrorCode.InvalidParams, rejected.ErrorCode);
-        Assert.Contains($"payload is {bytes} UTF-8 bytes", rejected.Message, StringComparison.Ordinal);
+        var trimmed = McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: 50, max_bytes: bytes - 1));
+        Assert.True(Utf8(trimmed) <= bytes - 1);
+        Assert.NotEqual(unbounded, trimmed);
+        using var trimmedDocument = JsonDocument.Parse(trimmed);
+        Assert.Equal("size", trimmedDocument.RootElement.GetProperty("page").GetProperty("page_end").GetString());
     }
 
     private static int Utf8(string text) => Encoding.UTF8.GetByteCount(text);

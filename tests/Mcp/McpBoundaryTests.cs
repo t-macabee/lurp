@@ -161,11 +161,19 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             Assert.Equal(unbounded, CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes));
             Assert.Equal(unbounded, CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes + 1000));
 
-            var rejected = Assert.Throws<McpProtocolException>(
-                () => CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes - 1));
-            Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
-            Assert.Contains($"payload is {bytes} UTF-8 bytes", rejected.Message, StringComparison.Ordinal);
-            Assert.Contains($"over the {bytes - 1}-byte ceiling", rejected.Message, StringComparison.Ordinal);
+            try
+            {
+                var trimmed = CallReadTool(session, tool, symbolId, documentPath, snapshotId, bytes - 1);
+                Assert.True(Encoding.UTF8.GetByteCount(trimmed) <= bytes - 1,
+                    $"{tool}: a reply trimmed under max_bytes={bytes - 1} still has {Encoding.UTF8.GetByteCount(trimmed)} bytes");
+                Assert.NotEqual(unbounded, trimmed);
+            }
+            catch (McpProtocolException rejected)
+            {
+                Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
+                Assert.Contains("payload is", rejected.Message, StringComparison.Ordinal);
+                Assert.Contains($"over the {bytes - 1}-byte ceiling", rejected.Message, StringComparison.Ordinal);
+            }
         }
 
         var refresh = McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 400_000));
