@@ -49,7 +49,6 @@ internal static class EvalValidator
             failures.AddRange(IndexAndSourceFailures(file, index!, input!));
         foreach (var failure in failures)
             await Console.Error.WriteLineAsync(failure.StartsWith("FAIL", StringComparison.Ordinal) ? failure : "FAIL " + failure);
-        var checkedPremises = schemaOnly ? 1 : 1 + file.Tasks.Count + file.Probes.Count;
         if (failures.Count == 0)
         {
             if (schemaOnly)
@@ -58,7 +57,6 @@ internal static class EvalValidator
                 await Console.Out.WriteLineAsync($"PASS validation: {file.Tasks.Count} tasks and {file.Probes.Count} probes");
             return 0;
         }
-        _ = checkedPremises;
         return 1;
     }
 
@@ -188,7 +186,6 @@ internal static class EvalValidator
                     Console.WriteLine($"PASS {task.Id}: setup test fails and reference fix passes");
             }
         }
-        _ = failures.Count;
         return failures;
     }
 

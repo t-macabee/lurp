@@ -77,37 +77,6 @@ internal sealed class UncertaintyDetector
         }
     }
 
-    internal List<UncertaintyGroup> ComputeUncertainties(ContextCapsule capsule,
-        IEnumerable<AnnotationRecord> mediatRPatterns)
-    {
-        var view = ScopeView(capsule);
-        PopulateUncertainties(view, mediatRPatterns);
-        return view.Uncertainties;
-    }
-
-    internal List<VerificationSuggestion> ComputeSuggestedVerification(ContextCapsule capsule)
-    {
-        var view = ScopeView(capsule);
-        PopulateSuggestedVerification(view);
-        return view.SuggestedVerification;
-    }
-
-    private static ContextCapsule ScopeView(ContextCapsule capsule)
-    {
-        var view = new ContextCapsule(capsule.Anchor)
-        {
-            IncomingPaths = capsule.IncomingPaths,
-            OutgoingPaths = capsule.OutgoingPaths
-        };
-        view.Contracts.Rows = capsule.Contracts.Rows;
-        view.DirectCallees.Rows = capsule.DirectCallees.Rows;
-        view.DirectCallers.Rows = capsule.DirectCallers.Rows;
-        view.RegisteredImplementations.Rows = capsule.RegisteredImplementations.Rows;
-        view.SurroundingSource.Rows = capsule.SurroundingSource.Rows;
-        view.RelevantTests.AddRange(capsule.RelevantTests);
-        return view;
-    }
-
     private void SortUncertaintiesFrom(List<UncertaintyEntry> entries, int start, Action collect)
     {
         collect();

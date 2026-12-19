@@ -82,12 +82,7 @@ internal sealed class DiffTool
                         PageEnvelope.Offset(kept, changes.Count, offset, next, pageEnd));
                 }
 
-                var fitting = rows.Count == 0
-                    ? 0
-                    : PageByteCap.LargestFitting(1, rows.Count,
-                        count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
-
-                return McpToolResult.Success(Compose(fitting), budget);
+                return McpToolResult.Paged(rows.Count, Compose, budget);
             }
             catch (SqliteException)
             {

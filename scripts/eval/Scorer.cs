@@ -44,9 +44,9 @@ internal static partial class EvalScorer
         var finalMessage = ReadFinalMessage(runDirectory);
         var eventsPath = Path.Combine(runDirectory, "events.jsonl");
         var proxyPath = Path.Combine(runDirectory, "proxy.jsonl");
-        var eventLines = File.Exists(eventsPath) ? File.ReadLines(eventsPath) : [];
+        var eventLines = File.Exists(eventsPath) ? File.ReadLines(eventsPath).ToList() : [];
         var agent = DetectAgent(eventLines);
-        var events = EvalEventParser.ParseAgent(agent, File.Exists(eventsPath) ? File.ReadLines(eventsPath) : []);
+        var events = EvalEventParser.ParseAgent(agent, eventLines);
 
         var score = new EvalScore { TruthCount = task.Truth.Count };
         var metadataPath = Path.Combine(runDirectory, "run.json");

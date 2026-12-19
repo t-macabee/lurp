@@ -69,23 +69,6 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     }
 
     [Fact]
-    public void RequireOptionalPositiveAtMost_NullPasses_ZeroAndNegativeFail_AboveMaxFails()
-    {
-        Assert.Null(McpLimits.RequireOptionalPositiveAtMost(null, 5, "x"));
-        Assert.Equal(1, McpLimits.RequireOptionalPositiveAtMost(1, 5, "x"));
-        Assert.Equal(5, McpLimits.RequireOptionalPositiveAtMost(5, 5, "x"));
-
-        foreach (var value in new[] { 0, -1 })
-        {
-            var error = Assert.Throws<McpProtocolException>(() => McpLimits.RequireOptionalPositiveAtMost(value, 5, "x"));
-            Assert.Equal("x must be a positive integer.", error.Message);
-        }
-
-        var aboveMax = Assert.Throws<McpProtocolException>(() => McpLimits.RequireOptionalPositiveAtMost(6, 5, "x"));
-        Assert.Equal("x must be <= 5.", aboveMax.Message);
-    }
-
-    [Fact]
     public void PayloadCeiling_CountsTheFinalCompactTextOnce_InUtf8Bytes()
     {
         var payload = new { text = "café 😀 \"x\" \\ <tag>" };

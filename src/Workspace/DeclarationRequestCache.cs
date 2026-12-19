@@ -17,8 +17,6 @@ internal sealed class DeclarationRequestCache
     private readonly HashSet<string> _loadedParts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DeclarationDocument?> _documents = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loadedDocuments = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<DeclarationSourceSpan>> _sourceSpans = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _loadedSourceSpans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _sources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DeclarationLocation>> _locations = new(StringComparer.Ordinal);
     private readonly Dictionary<(string SymbolId, ViewKind View, bool IncludeContent), List<DeclarationPart>> _viewedParts = new();
@@ -246,24 +244,6 @@ internal sealed class DeclarationRequestCache
             }
         }
         return requested.Where(_documentInfos.ContainsKey).ToDictionary(path => path, path => _documentInfos[path], StringComparer.Ordinal);
-    }
-
-    internal Dictionary<string, List<DeclarationSourceSpan>> GetSourceSpans(IEnumerable<string> symbolIds, CancellationToken cancellationToken)
-    {
-        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
-        var missing = Missing(ids, _loadedSourceSpans);
-        if (missing.Count > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var loaded = _store?.GetDeclarationSourceSpans(_snapshotId, missing, _includeGenerated);
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach (var id in missing)
-            {
-                _sourceSpans[id] = loaded != null && loaded.TryGetValue(id, out var spans) ? spans : [];
-                _loadedSourceSpans.Add(id);
-            }
-        }
-        return ids.Where(_sourceSpans.ContainsKey).ToDictionary(id => id, id => _sourceSpans[id], StringComparer.Ordinal);
     }
 
     internal IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(IEnumerable<string> symbolIds, CancellationToken cancellationToken)

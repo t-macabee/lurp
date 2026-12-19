@@ -266,7 +266,7 @@ public sealed class CapsuleEvidenceTests : IntegrationTestBase
             var run = await AssembleAsync(snapshotId, anchorId, count, facts, 8000);
             Assert.Equal(1, run.Buckets.ScopedEvidence);
             Assert.Equal(1, run.Buckets.SnapshotBindings);
-            Assert.Equal(1, run.Buckets.AnchorSpans);
+            Assert.Equal(0, run.Buckets.AnchorSpans);
             Assert.Equal(1, run.Buckets.Annotations);
             Assert.InRange(run.Buckets.SiteLoad, 0, 5);
             Assert.Equal(1, run.Buckets.GeneratedNeighbor);

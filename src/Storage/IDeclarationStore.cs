@@ -24,7 +24,6 @@ public interface IDeclarationStore
     ///     <paramref name="includeGenerated" />. A symbol without such a declaration has no entry.
     ///     Reads no document content.
     /// </summary>
-    Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated);
     string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated);
     string? GetSurroundingLines(string symbolId, string snapshotId, int contextLines, bool includeGenerated);
     List<DeclarationLocation> GetDeclarationLocations(string symbolId, string snapshotId, bool includeGenerated = false);

@@ -6,8 +6,6 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record DeadCandidateCursor(string SnapshotId, string Fingerprint, string LastSymbolId)
 {
-    public int Consumed { get; init; }
-
     public static string ComputeFingerprint(string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests)
     {
         return CursorUtils.JoinFingerprint(project, document, kind, includePublic, includeGenerated, includeTests);

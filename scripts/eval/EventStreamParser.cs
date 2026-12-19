@@ -108,7 +108,7 @@ internal sealed class EvalEventAccumulator
             }
             if (message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
                 EvalEventParser.ReadContentBlocks(content, _summary, "Read");
-            _summary.FinalMessage = EvalEventParser.ExtractClaudeText(message) ?? _summary.FinalMessage;
+            _summary.FinalMessage = EvalEventParser.ExtractMessageText(message) ?? _summary.FinalMessage;
         }
         else if (type == "result")
         {
@@ -131,7 +131,7 @@ internal sealed class EvalEventAccumulator
                 _summary.Turns++;
                 if (message.TryGetProperty("usage", out var usage))
                     _summary.Usage = EvalTokenUsage.Add(_summary.Usage, EvalEventParser.ReadPiUsage(usage));
-                var text = EvalEventParser.ExtractPiText(message);
+                var text = EvalEventParser.ExtractMessageText(message);
                 if (text is not null)
                     _summary.FinalMessage = text;
             }
@@ -346,26 +346,7 @@ internal static class EvalEventParser
         }
     }
 
-    internal static string? ExtractClaudeText(JsonElement message)
-    {
-        if (!message.TryGetProperty("content", out var content))
-            return null;
-        if (content.ValueKind == JsonValueKind.String)
-            return content.GetString();
-        if (content.ValueKind != JsonValueKind.Array)
-            return null;
-        var builder = new StringBuilder();
-        foreach (var block in content.EnumerateArray())
-        {
-            if (block.ValueKind == JsonValueKind.Object &&
-                block.TryGetProperty("type", out var type) && type.GetString() == "text" &&
-                block.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
-                builder.Append(text.GetString());
-        }
-        return builder.Length == 0 ? null : builder.ToString();
-    }
-
-    internal static string? ExtractPiText(JsonElement message)
+    internal static string? ExtractMessageText(JsonElement message)
     {
         if (!message.TryGetProperty("content", out var content))
             return null;

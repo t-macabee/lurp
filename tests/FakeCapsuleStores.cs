@@ -110,7 +110,6 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
     private readonly Dictionary<string, string?> _sources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DeclarationLocation>> _locations = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<DeclarationSourceSpan>> _spans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DeclarationPart>> _parts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DeclarationDocument> _documents = new(StringComparer.Ordinal);
 
@@ -198,10 +197,6 @@ internal sealed class FakeCapsuleDeclarationStore : IDeclarationStore
 
     public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
         symbolIds.Where(GeneratedOnly.Contains).ToHashSet(StringComparer.Ordinal);
-
-    public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(
-        string snapshotId, IEnumerable<string> symbolIds, bool includeGenerated) =>
-        symbolIds.Where(_spans.ContainsKey).ToDictionary(id => id, id => _spans[id], StringComparer.Ordinal);
 
     public Dictionary<string, List<DeclarationPart>> GetDeclarationParts(string snapshotId, IEnumerable<string> symbolIds,
         bool includeGenerated, ViewKind view = ViewKind.Declaration, bool includeContent = false, CancellationToken cancellationToken = default)

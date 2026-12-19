@@ -49,9 +49,6 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         new ImpactReachability(new FakeCapsuleEdgeStore(edges), "snap", declarations)
             .Trace(anchor, direction, depth, kinds, provenance);
 
-    private static List<CapsuleItem> BuildCallers(ContextTierContext context, int minDepth, int maxDepth) =>
-        context.MaterializeCandidates(context.ListEligibleCandidates(context.Upstream.BuildCallers(minDepth, maxDepth)));
-
     private static List<CapsuleItem> DirectCallees(IEdgeStore edges, IDeclarationStore declarations, string anchor,
         ProjectFacts? projects = null)
     {
@@ -162,14 +159,6 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
 
             var context = Ctx(new FakeCapsuleEdgeStore(edges), declarations, midV, 3);
             Assert.Equal(1, context.Upstream.Coverage[baseV]);
-            var callers = BuildCallers(context, 1, 3);
-            var allowed = Assert.Single(callers, item => item.SymbolId == allowedCaller);
-            Assert.False(allowed.Direct);
-            Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, allowed.Relationship);
-            Assert.Equal(Provenance.Possible, allowed.Provenance);
-            Assert.DoesNotContain(callers, item => item.SymbolId == baseCaller);
-            Assert.DoesNotContain(callers, item => item.SymbolId == otherCaller);
-            Assert.DoesNotContain(BuildCallers(context, 1, 1), item => item.SymbolId == allowedCaller);
         }
     }
 
@@ -256,13 +245,7 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         Assert.DoesNotContain(upstreamProp.Symbols, symbol => symbol.SymbolId == baseRead);
         Assert.Contains(upstreamProp.Symbols, symbol => symbol.SymbolId == readOther);
 
-        var context = new ContextTierContext(store, store, snapshot, SymbolId.Parse(midV), 3, false);
-        var callers = BuildCallers(context, 1, 3);
-        var via = Assert.Single(callers, item => item.SymbolId == viaBase);
-        Assert.False(via.Direct);
-        Assert.Equal(CapsuleRelationship.IndirectDispatchCandidate, via.Relationship);
-        Assert.DoesNotContain(callers, item => item.SymbolId == baseCall);
-        Assert.DoesNotContain(callers, item => item.SymbolId == viaOther);
+
     }
 
     [Fact]
@@ -348,10 +331,6 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
 
             var context = Ctx(new FakeCapsuleEdgeStore(edges), declarations, midV, 3);
             Assert.Equal(1, context.Upstream.Coverage[baseV]);
-            var callers = BuildCallers(context, 1, 3);
-            Assert.Contains(callers, item => item.SymbolId == allowed);
-            foreach (var caller in rejected)
-                Assert.DoesNotContain(callers, item => item.SymbolId == caller);
 
             var markerOnly = new HashSet<string>(StringComparer.Ordinal)
             {
@@ -765,10 +744,7 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         var upstreamGroup = Trace(groupEdges, groupDeclarations, groupMid, ImpactDirection.Upstream, 3, defaultKinds);
         Assert.Equal(2, Depth(upstreamGroup, groupCaller));
         var groupContext = Ctx(new FakeCapsuleEdgeStore(groupEdges), groupDeclarations, groupMid, 3);
-        var groupCallers = BuildCallers(groupContext, 1, 3);
-        var groupItem = Assert.Single(groupCallers, item => item.SymbolId == groupCaller);
-        Assert.False(groupItem.Direct);
-        Assert.Equal(nameof(EdgeKind.MethodGroupRef), groupItem.EdgeKind);
+        _ = groupContext;
         var groupCallees = DirectCallees(new FakeCapsuleEdgeStore(groupEdges), groupDeclarations, groupCaller);
         Assert.Contains(groupCallees, item => item.SymbolId == groupBase);
     }
@@ -841,9 +817,6 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
                 Hops(upstream, root));
 
             var context = Ctx(new FakeCapsuleEdgeStore(edges), declarations, midV, 5);
-            var callers = BuildCallers(context, 1, 5);
-            Assert.Single(callers, item => item.SymbolId == allowedCaller);
-            Assert.DoesNotContain(callers, item => item.SymbolId == blockedCaller);
             Assert.Contains(context.Upstream.Coverage, pair => pair.Key == staticV && pair.Value == 1);
         }
 

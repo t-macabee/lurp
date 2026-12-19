@@ -250,11 +250,7 @@ internal sealed class GetSymbolTool
             if (TryCutItem(start, 0, out var firstCut))
                 return McpToolResult.Success(Response(firstCut), budget);
 
-            var firstResponse = ComposeItems(start < total ? 1 : 0);
-            var bytes = Measure(firstResponse);
-            throw new McpProtocolException(
-                $"max_bytes: the payload is {bytes} UTF-8 bytes, over the {budget}-byte ceiling. Narrow the scope or raise max_bytes.",
-                McpErrorCode.InvalidParams);
+            return McpToolResult.Success(Response(ComposeItems(start < total ? 1 : 0)), budget);
 
             bool TryCutItem(int entryIndex, int itemsBefore, out JsonElement composed)
             {
@@ -264,14 +260,14 @@ internal sealed class GetSymbolTool
                 var entry = entries[entryIndex];
                 if (entry.Error is not null || entry.Source is null)
                     return false;
-                var candidates = BuildCutCandidates(entry.Source);
-                if (candidates.Count < 2)
+                var cuts = BuildCutCandidates(entry.Source);
+                if (cuts.Count == 0)
                     return false;
-                var best = PageByteCap.LargestFitting(1, candidates.Count - 1,
-                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[candidateIndex]))) <= budget);
+                var best = PageByteCap.LargestFitting(0, cuts.Count - 1,
+                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex])))) <= budget);
                 if (best is null)
                     return false;
-                composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[best.Value]));
+                composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[best.Value])));
                 return true;
             }
 
@@ -339,26 +335,23 @@ internal sealed class GetSymbolTool
             : new SymbolSource(string.Join("\n\n", segments.Select(static segment => segment.Text)), segments);
     }
 
-    private static List<CutCandidate> BuildCutCandidates(SymbolSource source)
+    private static List<CutPoint> BuildCutCandidates(SymbolSource source)
     {
-        var candidates = new List<CutCandidate>();
-        var first = source.Segments[0];
-        candidates.Add(new CutCandidate(string.Empty, first.DocumentPath, first.StartLine));
-        var prefix = new StringBuilder();
-        var fullLength = source.Text.Length;
+        var candidates = new List<CutPoint>();
+        var offset = 0;
         for (var segmentIndex = 0; segmentIndex < source.Segments.Count; segmentIndex++)
         {
             var segment = source.Segments[segmentIndex];
             if (segmentIndex > 0)
-                prefix.Append("\n\n");
+                offset += 2;
             var newlines = 0;
             for (var index = 0; index < segment.Text.Length; index++)
             {
                 if (segment.Text[index] != '\n')
                     continue;
                 newlines++;
-                var text = prefix.ToString() + segment.Text[..(index + 1)];
-                if (text.Length == fullLength)
+                var cutOffset = offset + index + 1;
+                if (cutOffset == source.Text.Length)
                     continue;
                 var document = segment.DocumentPath;
                 var startLine = segment.StartLine + newlines;
@@ -368,12 +361,15 @@ internal sealed class GetSymbolTool
                     document = next.DocumentPath;
                     startLine = next.StartLine;
                 }
-                candidates.Add(new CutCandidate(text, document, startLine));
+                candidates.Add(new CutPoint(cutOffset, document, startLine));
             }
-            prefix.Append(segment.Text);
+            offset += segment.Text.Length;
         }
         return candidates;
     }
+
+    private static CutCandidate CutAt(SymbolSource source, CutPoint point) =>
+        new(source.Text[..point.Offset], point.DocumentPath, point.StartLine);
 
     private static JsonElement BuildFullItem(BatchEntry entry) =>
         entry.Error is not null
@@ -429,4 +425,5 @@ internal sealed class GetSymbolTool
     private sealed record SymbolSource(string Text, IReadOnlyList<SourceSegment> Segments);
 
     private sealed record CutCandidate(string Text, string DocumentPath, int StartLine);
+    private sealed record CutPoint(int Offset, string DocumentPath, int StartLine);
 }

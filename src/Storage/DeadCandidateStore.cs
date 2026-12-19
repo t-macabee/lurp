@@ -305,10 +305,7 @@ internal sealed class DeadCandidateStore
         {
             pageItems.RemoveAt(pageItems.Count - 1);
             var last = pageItems[^1];
-            nextCursor = (new DeadCandidateCursor(snapshotId, fingerprint, last.Candidate.SymbolId)
-            {
-                Consumed = consumedBefore + pageItems.Count
-            }).Encode();
+            nextCursor = new DeadCandidateCursor(snapshotId, fingerprint, last.Candidate.SymbolId).Encode();
         }
 
         // Locations are built for the delivered page only: no classification step reads them.

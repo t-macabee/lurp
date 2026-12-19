@@ -297,12 +297,6 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
         Assert.Equal(2, DepthOf(upstreamOnRemove, subscribe));
         Assert.Equal(2, DepthOf(upstreamOnRemove, unsubscribe));
 
-        var getterContext = new ContextTierContext(store, store, snapshot, SymbolId.Parse(shapeGet), 5, false);
-        var getterCallers = getterContext.MaterializeCandidates(getterContext.ListEligibleCandidates(getterContext.Upstream.BuildCallers(1, 5))).Select(item => item.SymbolId).ToArray();
-        Assert.Contains(rdr, getterCallers);
-        Assert.Contains(compound, getterCallers);
-        Assert.DoesNotContain(w, getterCallers);
-
         var propertyContext = new ContextTierContext(store, store, snapshot, SymbolId.Parse(shapeValue), 5, false);
         Assert.Equal(1, propertyContext.Upstream.Coverage[w]);
         Assert.Equal(1, propertyContext.Upstream.Coverage[rdr]);

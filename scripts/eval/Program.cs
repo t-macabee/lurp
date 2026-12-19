@@ -34,7 +34,7 @@ internal static class Program
 
     private static async Task<int> ScoreCommand(string[] args)
     {
-        var score = await EvalScorer.ScoreCommandAsync(args);
-        return score.NoAnswer ? 0 : 0;
+        await EvalScorer.ScoreCommandAsync(args);
+        return 0;
     }
 }

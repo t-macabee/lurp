@@ -462,8 +462,8 @@ public sealed class QueryStructureTests : IntegrationTestBase
             }
         }
 
-        Assert.Contains(("ContextTierContext", "IsProvedInterfaceDispatch"), callers);
         Assert.Contains(callers, caller => caller.Type == "GraphQueryEngine");
+        Assert.All(callers, caller => Assert.Equal("GraphQueryEngine", caller.Type));
 
         var dispatchReaders = new List<(string Type, string Method)>();
         foreach (var (_, tree) in trees)

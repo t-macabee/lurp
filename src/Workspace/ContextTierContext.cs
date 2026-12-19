@@ -17,12 +17,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     internal CancellationToken CancellationToken { get; } = cancellationToken;
     internal ProjectFacts? ProjectFacts { get; } = projectFacts;
 
-    /// <summary>
-    ///     The spans of the anchor source that an assembled capsule delivers, read before the
-    ///     budget pass. Not set for a gap capsule, which carries no anchor source.
-    /// </summary>
-    internal IReadOnlyList<DeclarationSourceSpan>? AnchorSourceSpans { get; set; }
-
     // Shared traversal and candidate materialization call this at each loop that
     // reads the store, so a cancelled request stops inside the assembly. The
     // context is per request and never shared, so holding the token here is safe.
@@ -95,12 +89,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         var distinct = ids.Distinct(StringComparer.Ordinal).ToList();
         Cache.PrepareAccessors(distinct, CancellationToken);
         return distinct.ToDictionary(id => id, id => Cache.GetAccessors(id, CancellationToken), StringComparer.Ordinal);
-    }
-
-    internal Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(IEnumerable<string> ids)
-    {
-        ThrowIfCancellationRequested();
-        return Cache.GetSourceSpans(ids, CancellationToken);
     }
 
     internal string? GetDeclarationSource(string id)
@@ -277,35 +265,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         comparison = StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
         if (comparison != 0) return comparison;
         return StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
-    }
-
-    internal static int CompareEdgesBySite(EdgeRecord left, EdgeRecord right)
-    {
-        var comparison = CompareSites(left, right);
-        if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.TargetSymbolId, right.TargetSymbolId);
-        if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.Kind, right.Kind);
-        if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.Provenance, right.Provenance);
-        if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.SourceSymbolId, right.SourceSymbolId);
-        return comparison;
-    }
-
-    internal List<EdgeRecord> GetDispatchSourceEdges(string symbolId)
-    {
-        return [.. TraversalGraph.ReadIncoming(symbolId, [nameof(EdgeKind.MayDispatchTo)], CancellationToken)
-            .Where(edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))];
-    }
-
-    internal bool IsProvedInterfaceDispatch(EdgeRecord edge)
-    {
-        if (edge.Kind != nameof(EdgeKind.MayDispatchTo) || edge.Provenance != Provenance.CompilerProved ||
-            edge.SourceSymbolId == edge.TargetSymbolId)
-            return false;
-
-        return TraversalGraph.IsInterfaceMember(edge.SourceSymbolId, CancellationToken);
     }
 
     internal bool HasUnmodeledRegistrations()

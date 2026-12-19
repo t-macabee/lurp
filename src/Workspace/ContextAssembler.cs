@@ -19,7 +19,8 @@ internal sealed record ContextAssemblyOptions(
     string? Scope = null,
     IReadOnlyList<string>? AffectedProjects = null,
     bool IncludeCompletenessDetail = false,
-    CapsuleDeliveryFormat DeliveryFormat = CapsuleDeliveryFormat.Indented
+    CapsuleDeliveryFormat DeliveryFormat = CapsuleDeliveryFormat.Indented,
+    int EnvelopeOverheadBytes = 0
 );
 
 internal sealed class ContextAssembler
@@ -120,10 +121,6 @@ internal sealed class ContextAssembler
             snapshotMetadata is null ? null : ProjectFacts.FromRows(snapshotMetadata.Projects), cancellationToken);
         context.PrefetchSymbols([SymbolId.Value]);
         context.PrefetchDeclarationFacts([SymbolId.Value]);
-        // The spans of the anchor source, before the budget pass can cut it. The sibling tier
-        // leaves out the members whose source these spans already deliver.
-        context.AnchorSourceSpans = context.GetDeclarationSourceSpans([SymbolId.Value])
-            .GetValueOrDefault(SymbolId.Value) ?? [];
         var anchor = BuildAnchor(context, snapshotMetadata?.ExtractorVersion ?? string.Empty);
         var capsule = new ContextCapsule(anchor)
         {
@@ -1180,7 +1177,6 @@ internal sealed class ContextAssembler
                         [gapAnchor.SymbolId],
                         "location_gap",
                         $"No symbol found at {lookup.FileArg}:{lookup.LineNumber}. The location may be in a comment, whitespace, or within a region not represented in the index.")]));
-                FitGap(gapCapsule, gapBudget, cancellationToken);
 
                 return gapCapsule;
             }
@@ -1188,6 +1184,7 @@ internal sealed class ContextAssembler
             resolvedSymbolId = SymbolId.Parse(resolvedId);
         }
 
+        var configuredBudget = ResolveBudget(options.Budget, resolvedSymbolId);
         var assembler = new ContextAssembler
         {
             EdgeStore = edgeStore,
@@ -1198,7 +1195,7 @@ internal sealed class ContextAssembler
             SnapshotId = lookup.SnapshotId,
             SymbolId = resolvedSymbolId,
             Intent = options.Intent,
-            Budget = ResolveBudget(options.Budget, resolvedSymbolId),
+            Budget = Math.Max(1, configuredBudget - options.EnvelopeOverheadBytes),
             MaxHops = options.MaxHops,
             IncludeGenerated = options.IncludeGenerated,
             Scope = options.Scope,
@@ -1206,33 +1203,11 @@ internal sealed class ContextAssembler
             IncludeCompletenessDetail = options.IncludeCompletenessDetail,
             DeliveryFormat = options.DeliveryFormat
         };
-        return assembler.Assemble(cancellationToken);
+        var capsule = assembler.Assemble(cancellationToken);
+        capsule.Budget = configuredBudget;
+        return capsule;
     }
 
-    private static void FitGap(ContextCapsule gapCapsule, int gapBudget, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        while (ContextCapsuleJson.Measure(gapCapsule) > gapBudget)
-        {
-            var index = -1;
-            var largest = 0;
-            for (var candidate = 0; candidate < gapCapsule.Uncertainties.Count; candidate++)
-            {
-                var group = gapCapsule.Uncertainties[candidate];
-                if (string.Equals(group.Kind, "location_gap", StringComparison.Ordinal))
-                    continue;
-                if (group.Items.Count <= largest)
-                    continue;
-                largest = group.Items.Count;
-                index = candidate;
-            }
-            if (index < 0)
-                break;
-            gapCapsule.Uncertainties[index].Items.RemoveAt(gapCapsule.Uncertainties[index].Items.Count - 1);
-            RecordTruncation(gapCapsule, new TruncationEntry("uncertainties", "budget_exhausted"));
-        }
-    }
-
-    private static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>
+    internal static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>
         explicitBudget ?? (symbolId is { IsType: true } ? ContextRequest.DefaultTypeAnchorBudget : ContextRequest.DefaultBudget);
 }

@@ -192,7 +192,7 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         var calls = InspectInvocations(trees, compilation);
         var relevant = calls.Where(call =>
             call.TargetMethod is nameof(IEdgeStore.ReadScopedEvidence) or nameof(TraversalGraph.ReadUncertaintyEvidence) or
-                nameof(UncertaintyDetector.PopulateUncertainties) or nameof(UncertaintyDetector.ComputeUncertainties) or
+                nameof(UncertaintyDetector.PopulateUncertainties) or
                 nameof(IEdgeStore.ReadIncomingPage) or nameof(IEdgeStore.ReadOutgoingPage)).ToList();
         Assert.All(relevant, call => Assert.True(call.Bound, $"Unbound {call.TargetType}.{call.TargetMethod} in {call.Type}.{call.Method}"));
 
@@ -210,10 +210,6 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
 
         var populateCalls = relevant.Where(call => call.TargetMethod == nameof(UncertaintyDetector.PopulateUncertainties) && call.Bound).ToList();
         Assert.Contains(populateCalls, call => call.Type == nameof(ContextAssembler));
-        Assert.Contains(populateCalls, call => call.Type == nameof(UncertaintyDetector) && call.Method == nameof(UncertaintyDetector.ComputeUncertainties));
-
-        var computeCalls = relevant.Where(call => call.TargetMethod == nameof(UncertaintyDetector.ComputeUncertainties) && call.Bound).ToList();
-        Assert.DoesNotContain(computeCalls, call => call.Type == nameof(UncertaintyDetector));
 
         var detectorType = trees.SelectMany(tree => tree.Tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
             .Single(type => type.Identifier.ValueText == nameof(UncertaintyDetector));
@@ -328,12 +324,13 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         Assert.Equal(0, edges.OutgoingPages);
         Assert.Equal([nameof(IDeclarationStore.GetGeneratedOnlySourceSymbolIds)], declarationProbe.Calls.Distinct().ToList());
 
-        var recomputed = detector.ComputeUncertainties(capsule, []);
+        capsule.Uncertainties.Clear();
+        detector.PopulateUncertainties(capsule, []);
         Assert.Equal(1, edges.ScopedReads);
         Assert.Equal(0, edges.IncomingPages);
         Assert.Equal(0, edges.OutgoingPages);
         Assert.Equal([nameof(IDeclarationStore.GetGeneratedOnlySourceSymbolIds)], declarationProbe.Calls.Distinct().ToList());
-        Assert.Contains(recomputed.SelectMany(static group => group.Items), entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate));
+        Assert.Contains(capsule.Uncertainties.SelectMany(static group => group.Items), entry => entry.RelationshipKind == nameof(EdgeKind.ReflectionNameCandidate));
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();

@@ -378,8 +378,8 @@ internal static class QueryPaging
                 new QueryCount(selection.MatchedSites, selection.ExcludedSites, shownSites,
                     0, selection.MatchedSites - consumedSites, selection.SitesExact));
             var pageTotal = selection.Exact ? ordered.Count : (int?)null;
-            var pageEnvelope = new PageEnvelope(pageRows.Count, pageTotal,
-                pageTotal is null ? null : Math.Max(0, pageTotal.Value - consumedRows.Count), nextCursor, pageEnd);
+            var pageEnvelope = PageEnvelope.Keyset(pageRows.Count, pageTotal, nextCursor, pageEnd,
+                consumedRows.Count - pageRows.Count);
 
             return new QueryResponse(
                 request.SnapshotId,
@@ -700,8 +700,8 @@ internal static class QueryPaging
                 new QueryCount(selection.MatchedSites, selection.ExcludedSites, shownSites,
                     0, selection.MatchedSites - consumedSites, selection.SitesExact));
             var pageTotal = selection.Exact ? ordered.Count : (int?)null;
-            var pageEnvelope = new PageEnvelope(pageGroups.Count, pageTotal,
-                pageTotal is null ? null : Math.Max(0, pageTotal.Value - consumedCount), nextCursor, pageEnd);
+            var pageEnvelope = PageEnvelope.Keyset(pageGroups.Count, pageTotal, nextCursor, pageEnd,
+                consumedCount - pageGroups.Count);
 
             return new QueryResponse(
                 request.SnapshotId,

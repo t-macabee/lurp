@@ -9,6 +9,15 @@ internal static class McpToolResult
     internal static CallToolResult Success<T>(T payload, int? maxBytes = null) =>
         Success(JsonSerializer.SerializeToElement(payload, LurpJsonOptions.Compact), maxBytes);
 
+    internal static CallToolResult Paged<T>(int itemCount, Func<int, T> compose, int budget)
+    {
+        var fitting = itemCount == 0
+            ? 0
+            : PageByteCap.LargestFitting(1, itemCount,
+                count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
+        return Success(compose(fitting), budget);
+    }
+
     internal static CallToolResult Success(JsonElement structuredContent, int? maxBytes = null)
     {
         var text = structuredContent.GetRawText();

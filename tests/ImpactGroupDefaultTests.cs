@@ -9,7 +9,6 @@ namespace Lurp.Tests;
 public sealed class ImpactGroupDefaultTests : IntegrationTestBase
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
-    private const string ModelsPath = "src/ImpactGroupsProj/Models.cs";
     private const string ModelsSource = """
         namespace ImpactGroups;
         public class Target { public void Hit() { } }

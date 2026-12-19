@@ -88,12 +88,7 @@ internal sealed class DiagnosticsTool
                     PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
-            var fitting = page.Items.Count == 0
-                ? 0
-                : PageByteCap.LargestFitting(1, page.Items.Count,
-                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
-
-            return McpToolResult.Success(Compose(fitting), budget);
+            return McpToolResult.Paged(page.Items.Count, Compose, budget);
         }, cancellationToken);
     }
 }

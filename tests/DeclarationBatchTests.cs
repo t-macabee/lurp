@@ -230,10 +230,6 @@ public sealed class DeclarationBatchTests : IDisposable
         public IReadOnlySet<string> GetGeneratedOnlySourceSymbolIds(string snapshotId, IEnumerable<string> symbolIds) =>
             inner.GetGeneratedOnlySourceSymbolIds(snapshotId, symbolIds);
 
-        public Dictionary<string, List<DeclarationSourceSpan>> GetDeclarationSourceSpans(string snapshotId,
-            IEnumerable<string> symbolIds, bool includeGenerated) =>
-            inner.GetDeclarationSourceSpans(snapshotId, symbolIds, includeGenerated);
-
         public string? GetContainingTypeSource(string symbolId, string snapshotId, bool includeGenerated) =>
             inner.GetContainingTypeSource(symbolId, snapshotId, includeGenerated);
 

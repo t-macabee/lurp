@@ -99,7 +99,7 @@ internal static class QueryHandler
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);
             response = new QueryResponse(snapshotId, freshness,
                 pinned ? true : null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
-                null, null, null, null, new PageEnvelope(0, null, null, null, null));
+                null, null, null, null, PageEnvelope.Keyset(0, null, null, null));
         }
         else
         {

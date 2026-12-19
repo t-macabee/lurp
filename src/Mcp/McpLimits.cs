@@ -69,17 +69,6 @@ internal static class McpLimits
         return resolved;
     }
 
-    public static int? RequireOptionalPositiveAtMost(int? value, int max, string name)
-    {
-        if (value == null)
-            return null;
-        if (value.Value < 1)
-            throw new McpProtocolException($"{name} must be a positive integer.", McpErrorCode.InvalidParams);
-
-        RequireAtMost(value, max, name);
-        return value;
-    }
-
     /// <summary>
     ///     Rejects a value above <paramref name="max" /> with the MCP invalid-params
     ///     code. Null and below-maximum values pass through untouched.

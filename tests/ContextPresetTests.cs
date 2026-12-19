@@ -661,15 +661,15 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var pages = Math.Max(1, (callers + 255) / 256) + 3;
         var later = callers > 256 ? 1 : 0;
         var sites = Math.Max(1, (callers + 1999) / 2000);
-        var spans = 3 + sites;
+        var spans = 4 + sites;
         var siteReads = 2 * sites + 1;
-        var documentReads = separateFiles ? callers == 1 ? 2 : 3 : 1;
+        var documentReads = separateFiles ? 2 : 1;
         var assemblies = assemblyPasses;
-        var perAssembly = 3 + spans + documentReads + 3 + pages + later + 3 + 3 + 4 + siteReads + 1 + 1 + 1 + 1 + 1;
+        var perAssembly = 3 + spans + documentReads + 3 + pages + later + 3 + 3 + 4 + siteReads + 1 + 1 + 1 + 1;
         return new StatementTerms.Terms(0, 2, 0, 1, 3 * assemblies, spans * assemblies, documentReads * assemblies,
             3 * assemblies, pages * assemblies, later * assemblies, 3 * assemblies, 3 * assemblies, 4 * assemblies,
             siteReads * assemblies, 4 + 3 * assemblies, assemblies, 0, 8 + assemblies * (3 + perAssembly),
-            1, assemblies, assemblies, assemblies, assemblies);
+            1, assemblies, assemblies, assemblies, 0);
     }
 
     private static StatementTerms.Terms SectionTerms(string section, int callers)
@@ -703,7 +703,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
     [InlineData(1, false, false, 1)]
     [InlineData(1, true, true, 1)]
     [InlineData(4001, false, false, 1)]
-    [InlineData(4001, true, true, 2)]
+    [InlineData(4001, true, true, 1)]
     public async Task Statements(int count, bool separateFiles, bool reversed, int assemblyPasses)
     {
         using (var connection = OpenDbConnection())

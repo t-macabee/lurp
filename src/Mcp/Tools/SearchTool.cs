@@ -101,12 +101,7 @@ internal sealed class SearchTool
                     results.Take(kept).ToList(), PageEnvelope.Keyset(kept, null, next, pageEnd));
             }
 
-            var fitting = results.Count == 0
-                ? 0
-                : PageByteCap.LargestFitting(1, results.Count,
-                    count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
-
-            return McpToolResult.Success(Compose(fitting), budget);
+            return McpToolResult.Paged(results.Count, Compose, budget);
         }, cancellationToken);
     }
 }

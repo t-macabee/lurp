@@ -173,6 +173,7 @@ internal static class EvalAgentRunner
         var piAssistantSeen = false;
         var eventLock = new object();
 
+        using var eventsWriter = new StreamWriter(eventsPath, append: false, new UTF8Encoding(false));
         var stderrTask = Task.Run(async () =>
         {
             while (await process.StandardError.ReadLineAsync() is { } line)
@@ -192,7 +193,7 @@ internal static class EvalAgentRunner
             {
                 var redacted = EvalSecrets.Redact(line);
                 lock (eventLock)
-                    File.AppendAllText(eventsPath, redacted + "\n", new UTF8Encoding(false));
+                    eventsWriter.WriteLine(redacted);
                 if (request.Agent == "claude" && EvalEventParser.ReadClaudeInit(line) is { } init)
                 {
                     initSeen = true;
@@ -481,11 +482,11 @@ internal static class EvalAgentRunner
         };
         if (solutionPath is not null)
             proxyArgs.Add($"--solution={solutionPath}");
-        WriteMcpConfig(mcpConfigPath, request.Agent, "dotnet", proxyArgs);
 
         var environment = new Dictionary<string, string>(credentials, StringComparer.Ordinal);
         if (request.Agent == "claude")
         {
+            WriteMcpConfig(mcpConfigPath, request.Agent, "dotnet", proxyArgs);
             environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
             environment["MCP_TOOL_TIMEOUT"] = (McpToolTimeoutSeconds * 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
             return new EvalAgentLaunch
@@ -707,7 +708,6 @@ internal static class EvalAgentRunner
         if (!Directory.Exists(source))
             throw new EvalException($"input directory not found: {source}");
         Directory.CreateDirectory(destination);
-        var sourceFull = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
         {
             if (directory.Contains("/.git/", StringComparison.Ordinal) || directory.EndsWith("/.git", StringComparison.Ordinal))
@@ -726,7 +726,6 @@ internal static class EvalAgentRunner
                 Directory.CreateDirectory(parent);
             File.Copy(file, target, overwrite: true);
         }
-        _ = sourceFull;
     }
 
     private static string Sanitize(string value)
