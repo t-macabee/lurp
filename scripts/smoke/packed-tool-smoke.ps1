@@ -558,7 +558,7 @@ try {
         # stdin and the source line comes back on stdout. The check guards the
         # UTF-8 contract of the MCP stdio transport.
         $mcpMarker = Get-McpToolJson $pipeServe 202 'lurp_get_symbol' @{ symbol = 'Smoke.App.Café.Marker'; view = 'summary' }
-        Assert-True ($mcpMarker.symbol_id -clike 'F:Smoke.App.Café.Marker*') "get-symbol over MCP lost the Unicode symbol: $($mcpMarker.symbol_id)"
+        Assert-True ($mcpMarker.items[0].symbol_id -clike 'F:Smoke.App.Café.Marker*') "get-symbol over MCP lost the Unicode symbol: $($mcpMarker.items[0].symbol_id)"
         $mcpMarkerSource = Get-McpToolJson $pipeServe 203 'lurp_get_source' @{ document = 'App/Unicode.cs' }
         $markerLine = @($mcpMarkerSource.source -split "`r?`n" | Where-Object { $_.Contains('public const string Marker') })
         Assert-True ($markerLine.Count -eq 1 -and $markerLine[0] -ceq '    public const string Marker = "Café — Δ";') "get-source over MCP did not return the exact text Café — Δ: $($mcpMarkerSource.source)"

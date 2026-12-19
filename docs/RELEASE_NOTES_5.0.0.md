@@ -173,6 +173,23 @@ matches the previous group table and totals. To migrate, pass
 semantic causes are unchanged, and the CLI summary prints group lines only when
 groups are requested.
 
+### `lurp_get_symbol` batches symbols and returns items and a page (CLI/MCP contract version 12)
+
+`lurp_get_symbol` now takes exactly one of `symbol` or `symbols` (1 to 50
+entries) and returns `snapshot_id`, `freshness` and `pinned` once at the top
+level, plus `items` and `page`. Each item carries the symbol fields
+(`symbol_id` through `annotations`) and the `requested` strings that resolved
+to it. A `symbols` entry that is unknown or ambiguous becomes an item with
+`requested` and `error` and no payload, so one bad entry does not fail the
+batch; the single `symbol` form still returns the call error. Entries are
+deduplicated by resolved symbol ID in first-request order. Items fill to
+`max_bytes`; an oversized item's source is cut at a line boundary with
+`source_truncated = true` and `continue_with` naming `lurp_get_source`, the
+document and the next line. `page.next_cursor` resumes the remaining items
+and is bound to the snapshot, the ordered request list, the view and
+`context_lines`. To migrate single-symbol callers, read `items[0]` and the
+top-level `snapshot_id`, `freshness` and `pinned`.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

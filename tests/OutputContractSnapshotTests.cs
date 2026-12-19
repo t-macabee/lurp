@@ -912,6 +912,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
                 || MapPaths.Any(map => IsAtOrUnder(path, map))
                 || IsAtOrUnder(path, "$.manifest") || IsAtOrUnder(path, "$.detail.manifest")
                 || IsAtOrUnder(path, "$.capsule") || IsAtOrUnder(path, "$.metadata")
+                || IsAtOrUnder(path, "$.items[].metadata")
                 || IsAtOrUnder(path, "$.changes[].detail") || IsAtOrUnder(path, "$.error_data")
                 || (surface is "cli:search:json" or "mcp:search" && IsAtOrUnder(path, "$.results[]"))
                 || ((surface is "cli:search:json" or "mcp:search") && path == "$")

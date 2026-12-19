@@ -208,16 +208,16 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
             Assert.Equal(snapshotId, docDocId.RootElement.GetProperty("snapshot_id").GetString());
             Assert.Equal(snapshotId, docFqn.RootElement.GetProperty("snapshot_id").GetString());
 
-            var fqnPipe = docPipe.RootElement.GetProperty("fully_qualified_name").GetString();
-            var fqnDocId = docDocId.RootElement.GetProperty("fully_qualified_name").GetString();
-            var fqnFqn = docFqn.RootElement.GetProperty("fully_qualified_name").GetString();
+            var fqnPipe = docPipe.RootElement.GetProperty("items")[0].GetProperty("fully_qualified_name").GetString();
+            var fqnDocId = docDocId.RootElement.GetProperty("items")[0].GetProperty("fully_qualified_name").GetString();
+            var fqnFqn = docFqn.RootElement.GetProperty("items")[0].GetProperty("fully_qualified_name").GetString();
 
             Assert.Equal(fqnPipe, fqnDocId);
             Assert.Equal(fqnPipe, fqnFqn);
 
             Assert.True(docPipe.RootElement.GetProperty("pinned").GetBoolean());
             Assert.True(docPipe.RootElement.TryGetProperty("freshness", out _));
-            Assert.True(docPipe.RootElement.TryGetProperty("locations", out _));
+            Assert.True(docPipe.RootElement.GetProperty("items")[0].TryGetProperty("locations", out _));
         }
     }
 

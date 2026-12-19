@@ -48,8 +48,9 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         using var dPipe = JsonDocument.Parse(jsonPipe);
         using var dDoc = JsonDocument.Parse(jsonDoc);
         using var dFqn = JsonDocument.Parse(jsonFqn);
-        Assert.Equal(dPipe.RootElement.GetProperty("symbol_id").GetString(), dDoc.RootElement.GetProperty("symbol_id").GetString());
-        Assert.Equal(dPipe.RootElement.GetProperty("symbol_id").GetString(), dFqn.RootElement.GetProperty("symbol_id").GetString());
+        var itemPipe = dPipe.RootElement.GetProperty("items")[0];
+        Assert.Equal(itemPipe.GetProperty("symbol_id").GetString(), dDoc.RootElement.GetProperty("items")[0].GetProperty("symbol_id").GetString());
+        Assert.Equal(itemPipe.GetProperty("symbol_id").GetString(), dFqn.RootElement.GetProperty("items")[0].GetProperty("symbol_id").GetString());
         Assert.True(dPipe.RootElement.TryGetProperty("freshness", out _));
         Assert.True(dPipe.RootElement.GetProperty("pinned").GetBoolean());
     }
@@ -66,17 +67,18 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
 
         var jsonSummary = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "summary"));
         using var dSummary = JsonDocument.Parse(jsonSummary);
-        Assert.True(dSummary.RootElement.TryGetProperty("metadata", out var metadataSummary) && metadataSummary.ValueKind == JsonValueKind.Object);
-        Assert.True(dSummary.RootElement.TryGetProperty("locations", out _));
-        Assert.True(dSummary.RootElement.GetProperty("source").ValueKind == JsonValueKind.Null);
+        var summaryItem = dSummary.RootElement.GetProperty("items")[0];
+        Assert.True(summaryItem.TryGetProperty("metadata", out var metadataSummary) && metadataSummary.ValueKind == JsonValueKind.Object);
+        Assert.True(summaryItem.TryGetProperty("locations", out _));
+        Assert.True(summaryItem.GetProperty("source").ValueKind == JsonValueKind.Null);
 
         var jsonSource = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source"));
         using var dSource = JsonDocument.Parse(jsonSource);
-        Assert.True(dSource.RootElement.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(src.GetString()));
+        Assert.True(dSource.RootElement.GetProperty("items")[0].TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(src.GetString()));
 
         var jsonCtx = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: 5));
         using var dCtx = JsonDocument.Parse(jsonCtx);
-        Assert.True(dCtx.RootElement.TryGetProperty("source", out _));
+        Assert.True(dCtx.RootElement.GetProperty("items")[0].TryGetProperty("source", out _));
     }
 
     [Fact]
@@ -99,21 +101,21 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         {
             var json = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: view, context_lines: 5));
             using var doc = JsonDocument.Parse(json);
-            Assert.Equal(sourceText, doc.RootElement.GetProperty("source").GetString());
+            Assert.Equal(sourceText, doc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
             Assert.Equal(sourceText, await CliModeRunner.RunAsync("get-symbol",
                 [$"--output-dir={Path.GetDirectoryName(DbPath)!}", $"--symbol={barId}", $"--view={view}", "--quiet"]));
         }
 
         var surrounding = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "surrounding", context_lines: 0));
         using var surroundingDoc = JsonDocument.Parse(surrounding);
-        Assert.Equal("        public void Bar() {}\n", surroundingDoc.RootElement.GetProperty("source").GetString());
+        Assert.Equal("        public void Bar() {}\n", surroundingDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
 
         var source = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source"));
         using var sourceDoc = JsonDocument.Parse(source);
-        Assert.Equal("public void Bar() {}", sourceDoc.RootElement.GetProperty("source").GetString());
+        Assert.Equal("public void Bar() {}", sourceDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
         var sourceContext = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: 0));
         using var sourceContextDoc = JsonDocument.Parse(sourceContext);
-        Assert.Equal("        public void Bar() {}\n", sourceContextDoc.RootElement.GetProperty("source").GetString());
+        Assert.Equal("        public void Bar() {}\n", sourceContextDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
 
         var retired = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "all")));
         Assert.Equal(McpErrorCode.InvalidParams, retired.ErrorCode);
@@ -147,12 +149,13 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         foreach (var item in cases)
         {
             var text = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: item.Context));
-            var actual = JsonNode.Parse(text)!.AsObject();
-            Assert.True(actual.ContainsKey("freshness"), "Missing freshness in source payload.");
-            Assert.True(actual.ContainsKey("snapshot_id"), "Missing snapshot_id in source payload.");
-            actual.Remove("freshness");
-            actual.Remove("snapshot_id");
+            var root = JsonNode.Parse(text)!.AsObject();
+            Assert.True(root.ContainsKey("freshness"), "Missing freshness in source payload.");
+            Assert.True(root.ContainsKey("snapshot_id"), "Missing snapshot_id in source payload.");
+            var actual = root["items"]![0]!.AsObject();
+            actual.Remove("requested");
             var expected = JsonNode.Parse(item.Expected)!;
+            expected.AsObject().Remove("pinned");
             var contextText = item.Context is int context ? context.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null";
             Assert.True(JsonNode.DeepEquals(expected, actual), $"Source payload differs from the before all payload for context {contextText}: {actual.ToJsonString()}");
         }

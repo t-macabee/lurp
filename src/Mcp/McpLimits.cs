@@ -39,6 +39,9 @@ internal static class McpLimits
     [Description("`snippet_tokens` on `lurp_search`")]
     public const int MaxSnippetTokens = 2_000;
 
+    [Description("`symbols` entries on `lurp_get_symbol`")]
+    public const int MaxSymbols = 50;
+
     /// <remarks>
     ///     Bounds the manifest parts only. The JSON appears in both <c>content[0].text</c>
     ///     and <c>structuredContent</c>, and client size limits apply to both copies.

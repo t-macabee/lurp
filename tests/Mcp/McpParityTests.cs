@@ -99,12 +99,14 @@ public sealed class McpParityTests : IntegrationTestBase
         using var mcp = JsonDocument.Parse(json);
         using var cli = RunCliJson(GetSymbolHandler.Run, [$"--symbol={BarFqn}", "--view=metadata", $"--snapshot={snapshotId}"]);
 
-        Assert.Equal(BarFqn, mcp.RootElement.GetProperty("fully_qualified_name").GetString());
-        Assert.Equal("Method", mcp.RootElement.GetProperty("kind").GetString());
-        Assert.Equal(BarId, mcp.RootElement.GetProperty("doc_comment_id").GetString());
-        foreach (var key in new[] { "snapshot_id", "symbol_id", "doc_comment_id", "assembly_identity",
+        var item = mcp.RootElement.GetProperty("items")[0];
+        Assert.Equal(BarFqn, item.GetProperty("fully_qualified_name").GetString());
+        Assert.Equal("Method", item.GetProperty("kind").GetString());
+        Assert.Equal(BarId, item.GetProperty("doc_comment_id").GetString());
+        AssertSameProperty(cli.RootElement, mcp.RootElement, "snapshot_id");
+        foreach (var key in new[] { "symbol_id", "doc_comment_id", "assembly_identity",
                      "fully_qualified_name", "kind", "metadata", "declaration_count", "is_partial", "locations" })
-            AssertSameProperty(cli.RootElement, mcp.RootElement, key);
+            AssertSameProperty(cli.RootElement, item, key);
     }
 
     [Fact]

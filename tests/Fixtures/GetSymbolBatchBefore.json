@@ -1,0 +1,206 @@
+{
+  "summary": {
+    "symbol_id": "M:BatchProj.Foo.Bar|BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:BatchProj.Foo.Bar",
+    "assembly_identity": "BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::BatchProj.Foo.Bar",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void Bar()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "locations": [
+      {
+        "document_path": "src/BatchProj/Foo.cs",
+        "start_line": 5,
+        "start_column": 8,
+        "end_line": 5,
+        "end_column": 28,
+        "is_generated": false
+      }
+    ],
+    "source": null,
+    "annotations": []
+  },
+  "source": {
+    "symbol_id": "M:BatchProj.Foo.Bar|BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:BatchProj.Foo.Bar",
+    "assembly_identity": "BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::BatchProj.Foo.Bar",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void Bar()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "locations": [
+      {
+        "document_path": "src/BatchProj/Foo.cs",
+        "start_line": 5,
+        "start_column": 8,
+        "end_line": 5,
+        "end_column": 28,
+        "is_generated": false
+      }
+    ],
+    "source": "public void Bar() {}",
+    "annotations": []
+  },
+  "signature": {
+    "symbol_id": "M:BatchProj.Foo.Bar|BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:BatchProj.Foo.Bar",
+    "assembly_identity": "BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::BatchProj.Foo.Bar",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void Bar()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "locations": [
+      {
+        "document_path": "src/BatchProj/Foo.cs",
+        "start_line": 5,
+        "start_column": 8,
+        "end_line": 5,
+        "end_column": 28,
+        "is_generated": false
+      }
+    ],
+    "source": "public void Bar()",
+    "annotations": []
+  },
+  "body": {
+    "symbol_id": "M:BatchProj.Foo.Bar|BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:BatchProj.Foo.Bar",
+    "assembly_identity": "BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::BatchProj.Foo.Bar",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void Bar()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "locations": [
+      {
+        "document_path": "src/BatchProj/Foo.cs",
+        "start_line": 5,
+        "start_column": 8,
+        "end_line": 5,
+        "end_column": 28,
+        "is_generated": false
+      }
+    ],
+    "source": "{}",
+    "annotations": []
+  },
+  "declaration": {
+    "symbol_id": "M:BatchProj.Foo.Bar|BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:BatchProj.Foo.Bar",
+    "assembly_identity": "BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::BatchProj.Foo.Bar",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void Bar()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "locations": [
+      {
+        "document_path": "src/BatchProj/Foo.cs",
+        "start_line": 5,
+        "start_column": 8,
+        "end_line": 5,
+        "end_column": 28,
+        "is_generated": false
+      }
+    ],
+    "source": "public void Bar() {}",
+    "annotations": []
+  },
+  "surrounding": {
+    "symbol_id": "M:BatchProj.Foo.Bar|BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "doc_comment_id": "M:BatchProj.Foo.Bar",
+    "assembly_identity": "BatchProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "kind": "Method",
+    "fully_qualified_name": "global::BatchProj.Foo.Bar",
+    "metadata": {
+      "return_type": "void",
+      "is_abstract": false,
+      "is_virtual": false,
+      "is_override": false,
+      "is_static": false,
+      "is_async": false,
+      "accessibility": "Public",
+      "effective_accessibility": "Public",
+      "arity": 0,
+      "is_extension_method": false,
+      "signature": "void Bar()"
+    },
+    "declaration_count": 1,
+    "is_partial": false,
+    "locations": [
+      {
+        "document_path": "src/BatchProj/Foo.cs",
+        "start_line": 5,
+        "start_column": 8,
+        "end_line": 5,
+        "end_column": 28,
+        "is_generated": false
+      }
+    ],
+    "source": "{\n    public class Foo\n    {\n        public void Bar() {}\n        public void Small() {}\n        public void Large()\n        {\n",
+    "annotations": []
+  }
+}

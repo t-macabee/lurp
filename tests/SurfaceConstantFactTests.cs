@@ -41,7 +41,12 @@ public sealed class SurfaceConstantFactTests : IntegrationTestBase
             Check(McpToolText.StructuredOf(result));
         }
 
-        void Check(JsonElement payload) =>
-            Assert.Equal(expected, payload.GetProperty("metadata").GetProperty("constant_value").GetRawText());
+        void Check(JsonElement payload)
+        {
+            var metadata = payload.TryGetProperty("items", out var items)
+                ? items[0].GetProperty("metadata")
+                : payload.GetProperty("metadata");
+            Assert.Equal(expected, metadata.GetProperty("constant_value").GetRawText());
+        }
     }
 }

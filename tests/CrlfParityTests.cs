@@ -58,7 +58,7 @@ public sealed class CrlfParityTests
         var grepResults = grep.RootElement.GetProperty("results");
         var declaration = Assert.Single(grepResults.EnumerateArray(), match => match.GetProperty("start_line").GetInt32() == 4);
         Assert.Equal("    public void Target() { }", declaration.GetProperty("line_text").GetString());
-        Assert.Equal("public void Target() { }", symbolSource.RootElement.GetProperty("source").GetString()?.TrimStart());
+        Assert.Equal("public void Target() { }", symbolSource.RootElement.GetProperty("items")[0].GetProperty("source").GetString()?.TrimStart());
         var target = navigate.RootElement.GetProperty("target");
         Assert.Equal(4, target.GetProperty("start_line").GetInt32());
         Assert.Equal(4, target.GetProperty("end_line").GetInt32());
@@ -73,7 +73,7 @@ public sealed class CrlfParityTests
         return (document.ContentHash, symbols, edges,
             outline.RootElement.GetProperty("declarations").GetRawText(),
             string.Join("|", target.GetProperty("symbol_id").GetString(), target.GetProperty("start_line").GetInt32(), target.GetProperty("end_line").GetInt32()),
-            symbol.RootElement.GetProperty("locations").GetRawText(), search.RootElement.GetProperty("results").GetRawText(),
+            symbol.RootElement.GetProperty("items")[0].GetProperty("locations").GetRawText(), search.RootElement.GetProperty("results").GetRawText(),
             grepResults.GetRawText());
     }
 }

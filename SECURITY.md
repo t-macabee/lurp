@@ -107,6 +107,7 @@ payload, and a `lurp_refresh` ack rejected this way does not move the pin.
 | `max_depth` on `lurp_impact` | 20 |
 | `max_hops` on `lurp_context` | 20 |
 | `snippet_tokens` on `lurp_search` | 2000 |
+| `symbols` entries on `lurp_get_symbol` | 50 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
 | `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |
 <!-- /generated:mcp-limits -->

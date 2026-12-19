@@ -103,7 +103,6 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
             ["lurp_get_source"] = ["document"],
             ["lurp_outline"] = ["document"],
             ["lurp_navigate"] = ["file", "line"],
-            ["lurp_get_symbol"] = ["symbol"],
             ["lurp_impact"] = ["symbol"],
             ["lurp_search"] = ["query"],
             ["lurp_grep"] = ["query"],

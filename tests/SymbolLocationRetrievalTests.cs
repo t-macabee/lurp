@@ -478,7 +478,7 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
         var tool = new GetSymbolTool(session);
         var json = McpToolText.Of(tool.LurpGetSymbol(symbol: "Core.Split"));
         using var doc = JsonDocument.Parse(json);
-        AssertSplitLocations(doc.RootElement);
+        AssertSplitLocations(doc.RootElement.GetProperty("items")[0]);
     }
 
     [Fact]

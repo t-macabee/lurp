@@ -155,7 +155,7 @@ public sealed class CliMcpContractSnapshotTests
             "lurp_diff[ro=true,open=false](from_snapshot:string!,to_snapshot:string!,limit:int,cursor:string,max_bytes:int)",
             "lurp_get_annotations[ro=true,open=false](symbol:string,document:string,kind:string,limit:int,cursor:string,snapshot_id:string,max_bytes:int)",
             "lurp_get_source[ro=true,open=false](document:string!,start_line:int,end_line:int,context_lines:int,snapshot_id:string,outline:bool,max_bytes:int)",
-            "lurp_get_symbol[ro=true,open=false](symbol:string!,view:string,context_lines:int,include_generated:bool,snapshot_id:string,max_bytes:int)",
+            "lurp_get_symbol[ro=true,open=false](symbol:string,symbols:string[],view:string,context_lines:int,include_generated:bool,cursor:string,snapshot_id:string,max_bytes:int)",
             "lurp_grep[ro=true,open=false](query:string!,limit:int,cursor:string,ignore_case:bool,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_impact[ro=true,open=false](symbol:string!,direction:string,kinds:string[],provenance:string[],max_depth:int,limit:int,cursor:string,snapshot_id:string,max_bytes:int,exclude_generated:bool,include_groups:bool)",
             "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,skip_analyzers:bool,progress_offset:long)",

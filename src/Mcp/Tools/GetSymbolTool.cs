@@ -1,5 +1,11 @@
 using System.ComponentModel;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Lurp.Handlers;
+using Lurp.Storage;
+using Lurp.Workspace;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -18,12 +24,14 @@ internal sealed class GetSymbolTool
 
     [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpGetSymbolResponse))]
-    [Description("Get symbol metadata and optional source. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only.")]
+    [Description("Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only.")]
     public CallToolResult LurpGetSymbol(
-        [McpRequired] string? symbol = null,
+        string? symbol = null,
+        string[]? symbols = null,
         string? view = null,
         int? context_lines = null,
         bool? include_generated = null,
+        string? cursor = null,
         string? snapshot_id = null,
         [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,
         CancellationToken cancellationToken = default)
@@ -31,8 +39,18 @@ internal sealed class GetSymbolTool
         var ceiling = McpLimits.RequireOptionalPositiveAtMost(max_bytes, McpLimits.MaxPayloadBytes, "max_bytes");
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
-            if (string.IsNullOrEmpty(symbol))
-                throw new McpProtocolException("symbol is required.", McpErrorCode.InvalidParams);
+            var singleMode = !string.IsNullOrEmpty(symbol);
+            var batchMode = symbols is not null;
+            if (singleMode == batchMode)
+                throw new McpProtocolException("Provide exactly one of symbol or symbols.", McpErrorCode.InvalidParams);
+            if (batchMode)
+            {
+                if (symbols!.Length < 1)
+                    throw new McpProtocolException("symbols must contain at least 1 entry.", McpErrorCode.InvalidParams);
+                McpLimits.RequireAtMost(symbols.Length, McpLimits.MaxSymbols, "symbols");
+                if (symbols.Any(static entry => string.IsNullOrEmpty(entry)))
+                    throw new McpProtocolException("symbols entries must be non-empty strings.", McpErrorCode.InvalidParams);
+            }
 
             var viewArg = string.IsNullOrEmpty(view) ? "summary" : view.ToLowerInvariant();
             if (RetiredSurfaces.ParameterMessage("lurp_get_symbol", "view", viewArg) is { } retiredView)
@@ -45,26 +63,15 @@ internal sealed class GetSymbolTool
 
             var includeGenerated = include_generated ?? false;
             var contextLines = context_lines ?? GetSymbolHandler.DefaultContextLines;
+            var cursorObj = McpSessionContext.DecodeCursor(cursor, SymbolBatchCursor.TryDecode);
 
-            var info = HandlerBootstrap.ResolveSymbolInfo(store, symbol, snapshotId, includeGenerated);
-
-            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var locations = store.GetDeclarationLocations(info.SymbolId.Value, snapshotId, includeGenerated: true);
-            var annotations = store.GetAnnotations(snapshotId, info.SymbolId.Value);
-
-            string? source = null;
+            var isSurrounding = false;
+            var partsView = ViewKind.Declaration;
+            var effectiveContextLines = contextLines;
             if (viewArg == "source")
             {
                 if (context_lines.HasValue)
-                {
-                    source = store.GetSurroundingLines(info.SymbolId.Value, snapshotId, contextLines, includeGenerated);
-                    if (source == null)
-                        source = store.GetSymbolSource(info.SymbolId.Value, snapshotId, ViewKind.Declaration, includeGenerated);
-                }
-                else
-                {
-                    source = store.GetSymbolSource(info.SymbolId.Value, snapshotId, ViewKind.Declaration, includeGenerated);
-                }
+                    isSurrounding = true;
             }
             else if (viewArg != "summary")
             {
@@ -72,23 +79,346 @@ internal sealed class GetSymbolTool
                                 ?? throw new McpProtocolException($"view must be one of: {string.Join(", ", GetSymbolHandler.McpViewNames)}.", McpErrorCode.InvalidParams);
                 if (selection.IsSurrounding)
                 {
-                    source = store.GetSurroundingLines(info.SymbolId.Value, snapshotId, selection.ContextLines, includeGenerated);
-                    if (source == null)
-                        throw new McpProtocolException($"Surrounding lines not found for symbol '{info.SymbolId.Value}' with view '{viewArg}'.", McpErrorCode.InvalidParams);
+                    isSurrounding = true;
+                    effectiveContextLines = selection.ContextLines;
                 }
                 else
                 {
-                    source = store.GetSymbolSource(info.SymbolId.Value, snapshotId, selection.ViewKind, includeGenerated);
-                    if (source == null)
-                        throw new McpProtocolException($"Source not found for symbol '{info.SymbolId.Value}' with view '{viewArg}'.", McpErrorCode.InvalidParams);
+                    partsView = selection.ViewKind;
                 }
             }
 
-            var symbolResponse = McpSymbolEnvelope.Build(snapshotId, freshness, info, locations);
-            var envelope = new McpGetSymbolResponse(symbolResponse, source,
-                annotations.Select(SurfacePayloads.AnnotationRow).ToList());
+            var requests = singleMode ? [symbol!] : symbols!.ToList();
+            var entries = new List<BatchEntry>();
+            var byId = new Dictionary<string, BatchEntry>(StringComparer.Ordinal);
+            for (var index = 0; index < requests.Count; index++)
+            {
+                var requested = requests[index];
+                try
+                {
+                    var resolved = HandlerBootstrap.ResolveSymbolInfo(store, requested, snapshotId, includeGenerated);
+                    var id = resolved.SymbolId.Value;
+                    if (byId.TryGetValue(id, out var existing))
+                    {
+                        existing.Requested.Add(requested);
+                        continue;
+                    }
 
-            return McpToolResult.Success(envelope, ceiling);
+                    var entry = new BatchEntry(id, requested, resolved);
+                    byId[id] = entry;
+                    entries.Add(entry);
+                }
+                catch (CliExitException ex) when (batchMode)
+                {
+                    var message = ex.Message.StartsWith("ERROR: ", StringComparison.Ordinal) ? ex.Message["ERROR: ".Length..] : ex.Message;
+                    entries.Add(new BatchEntry($"~error:{index}:{requested}", requested, error: message));
+                }
+            }
+
+            var resolvedIds = entries.Where(static entry => entry.Info is not null).Select(static entry => entry.Key).ToList();
+            var cache = new DeclarationRequestCache(store, snapshotId, includeGenerated);
+            cache.PrepareSymbols(resolvedIds, cancellationToken);
+
+            var annotationsBySymbol = new Dictionary<string, List<SurfacePayloads.AnnotationPayload>>(StringComparer.Ordinal);
+            if (resolvedIds.Count > 0)
+            {
+                foreach (var annotation in store.GetAnnotations(snapshotId))
+                {
+                    if (!annotationsBySymbol.TryGetValue(annotation.SymbolId, out var list))
+                        annotationsBySymbol[annotation.SymbolId] = list = [];
+                    list.Add(SurfacePayloads.AnnotationRow(annotation));
+                }
+            }
+
+            var parts = resolvedIds.Count == 0
+                ? []
+                : store.GetDeclarationParts(snapshotId, resolvedIds, includeGenerated: true, partsView, includeContent: true, cancellationToken);
+
+            foreach (var entry in entries)
+            {
+                if (entry.Info is null)
+                    continue;
+                try
+                {
+                    var info = cache.GetLoadedSymbolInfo(entry.Key)
+                               ?? throw new McpProtocolException($"Symbol '{entry.Key}' not found in snapshot '{snapshotId}'.", McpErrorCode.InvalidParams);
+                    var symbolParts = parts.TryGetValue(entry.Key, out var list) ? list : [];
+                    entry.Locations = BuildLocations(symbolParts, entry.Key);
+                    entry.Annotations = annotationsBySymbol.TryGetValue(entry.Key, out var annotations) ? annotations : [];
+                    if (viewArg != "summary")
+                    {
+                        var sourceParts = includeGenerated ? symbolParts : symbolParts.Where(static part => !part.IsGenerated).ToList();
+                        var source = BuildSource(sourceParts, isSurrounding, effectiveContextLines);
+                        if (viewArg == "source")
+                        {
+                            if (source is null && isSurrounding)
+                            {
+                                var declared = BuildSource(sourceParts, isSurrounding: false, effectiveContextLines);
+                                source = declared;
+                            }
+                        }
+                        else if (source is null)
+                        {
+                            var message = isSurrounding
+                                ? $"Surrounding lines not found for symbol '{info.SymbolId.Value}' with view '{viewArg}'."
+                                : $"Source not found for symbol '{info.SymbolId.Value}' with view '{viewArg}'.";
+                            throw new McpProtocolException(message, McpErrorCode.InvalidParams);
+                        }
+
+                        entry.Source = source;
+                    }
+                }
+                catch (McpProtocolException ex) when (batchMode)
+                {
+                    entry.Error = ex.Message;
+                    entry.Info = null;
+                }
+            }
+
+            var keyList = entries.Select(static entry => entry.Key).ToList();
+            var listHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\u0001", keyList)))).ToLowerInvariant();
+            var fingerprint = SymbolBatchCursor.ComputeFingerprint(listHash, viewArg, contextLines, includeGenerated);
+            var start = 0;
+            if (cursorObj is not null)
+            {
+                try
+                {
+                    cursorObj.Validate(snapshotId, fingerprint);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
+                }
+
+                start = keyList.FindIndex(key => string.Equals(key, cursorObj.LastKey, StringComparison.Ordinal));
+                if (start < 0)
+                    throw new McpProtocolException("cursor is not a valid continuation token.", McpErrorCode.InvalidParams);
+                start++;
+            }
+
+            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var fullItems = entries.Select(BuildFullItem).ToArray();
+            var total = entries.Count;
+
+            JsonElement ComposeItems(int returned, JsonElement? cutItem = null)
+            {
+                if (returned == 0)
+                    return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, true, [], BuildPage(start, 0, total)), LurpJsonOptions.Compact);
+                var items = new List<JsonElement>(returned);
+                for (var i = start; i < start + returned - 1; i++)
+                    items.Add(fullItems[i]);
+                items.Add(cutItem ?? fullItems[start + returned - 1]);
+                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, true, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
+            }
+
+            PageEnvelope BuildPage(int startIndex, int returned, int count)
+            {
+                var hasMore = startIndex + returned < count && returned > 0;
+                var nextCursor = hasMore
+                    ? new SymbolBatchCursor(snapshotId, fingerprint, entries[startIndex + returned - 1].Key).Encode()
+                    : null;
+                return PageEnvelope.Keyset(returned, count, nextCursor, nextCursor is null ? null : PageEnds.Size, startIndex);
+            }
+
+            int Measure(JsonElement element) => PageByteCap.Utf8Bytes(element.GetRawText());
+            McpGetSymbolResponse Response(JsonElement element) => JsonSerializer.Deserialize<McpGetSymbolResponse>(element.GetRawText(), LurpJsonOptions.Compact)!;
+
+            if (ceiling is null || start >= total)
+            {
+                var response = Response(ComposeItems(start >= total ? 0 : total - start));
+                return McpToolResult.Success(response, ceiling);
+            }
+
+            var available = total - start;
+            bool FitsWhole(int n) => Measure(ComposeItems(n)) <= ceiling.Value;
+            var whole = PageByteCap.LargestFitting(0, available, FitsWhole);
+            if (whole == available)
+                return McpToolResult.Success(Response(ComposeItems(available)), ceiling);
+            if (whole is { } wholeCount && wholeCount > 0)
+            {
+                if (TryCutItem(start + wholeCount, wholeCount, out var cutElement))
+                    return McpToolResult.Success(Response(cutElement), ceiling);
+                return McpToolResult.Success(Response(ComposeItems(wholeCount)), ceiling);
+            }
+
+            if (TryCutItem(start, 0, out var firstCut))
+                return McpToolResult.Success(Response(firstCut), ceiling);
+
+            var firstResponse = ComposeItems(start < total ? 1 : 0);
+            var bytes = Measure(firstResponse);
+            throw new McpProtocolException(
+                $"max_bytes: the payload is {bytes} UTF-8 bytes, over the {ceiling.Value}-byte ceiling. Narrow the scope or raise max_bytes.",
+                McpErrorCode.InvalidParams);
+
+            bool TryCutItem(int entryIndex, int itemsBefore, out JsonElement composed)
+            {
+                composed = default;
+                if (entryIndex >= total)
+                    return false;
+                var entry = entries[entryIndex];
+                if (entry.Error is not null || entry.Source is null)
+                    return false;
+                var candidates = BuildCutCandidates(entry.Source);
+                var best = PageByteCap.LargestFitting(0, candidates.Count - 1,
+                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[candidateIndex]))) <= ceiling.Value);
+                if (best is null)
+                    return false;
+                composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, candidates[best.Value]));
+                return true;
+            }
+
+            JsonElement ComposeWithCut(int itemsBefore, JsonElement cutItem)
+            {
+                var returned = itemsBefore + 1;
+                var items = new List<JsonElement>(returned);
+                for (var i = start; i < start + itemsBefore; i++)
+                    items.Add(fullItems[i]);
+                items.Add(cutItem);
+                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, true, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
+            }
         }, cancellationToken);
     }
+
+    private static List<DeclarationLocation> BuildLocations(List<DeclarationPart> parts, string symbolId)
+    {
+        var locations = new List<DeclarationLocation>();
+        foreach (var part in parts)
+        {
+            var location = SourceLineMap.MapDeclaration(part.DocumentPath, part.FullStart, part.FullEnd,
+                part.LineStarts, part.Content, part.IsGenerated, part.DocumentVersionId, symbolId);
+            if (location is not null)
+                locations.Add(location);
+        }
+        return locations;
+    }
+
+    private static SymbolSource? BuildSource(List<DeclarationPart> parts, bool isSurrounding, int contextLines)
+    {
+        var segments = new List<SourceSegment>();
+        foreach (var part in parts)
+        {
+            if (part.Content is null || part.ViewStart is null || part.ViewEnd is null)
+                continue;
+
+            string text;
+            int startLine;
+            if (isSurrounding)
+            {
+                if (part.LineStarts is not { Length: > 0 })
+                    continue;
+                var startIndex = SourceLineMap.FindLineIndex(part.LineStarts, part.ViewStart.Value);
+                var endIndex = SourceLineMap.FindEndLineIndex(part.LineStarts, part.ViewStart.Value, part.ViewEnd.Value);
+                var (byteStart, byteEnd, firstLine, _) = SourceLineMap.ExpandLineWindow(
+                    part.LineStarts, startIndex, endIndex, contextLines, part.Content.Length);
+                text = SourceLineMap.SliceUtf8(part.Content, byteStart, byteEnd, part.DocumentVersionId);
+                startLine = LineNumbers.ToOneBased(firstLine);
+            }
+            else
+            {
+                text = SourceLineMap.SliceUtf8(part.Content, part.ViewStart.Value, part.ViewEnd.Value, part.DocumentVersionId);
+                startLine = part.LineStarts is { Length: > 0 }
+                    ? LineNumbers.ToOneBased(SourceLineMap.FindLineIndex(part.LineStarts, part.ViewStart.Value))
+                    : 1;
+            }
+
+            if (segments.Any(segment => string.Equals(segment.Text, text, StringComparison.Ordinal)))
+                continue;
+            segments.Add(new SourceSegment(text, part.DocumentPath, startLine));
+        }
+
+        return segments.Count == 0
+            ? null
+            : new SymbolSource(string.Join("\n\n", segments.Select(static segment => segment.Text)), segments);
+    }
+
+    private static List<CutCandidate> BuildCutCandidates(SymbolSource source)
+    {
+        var candidates = new List<CutCandidate>();
+        var first = source.Segments[0];
+        candidates.Add(new CutCandidate(string.Empty, first.DocumentPath, first.StartLine));
+        var prefix = new StringBuilder();
+        var fullLength = source.Text.Length;
+        for (var segmentIndex = 0; segmentIndex < source.Segments.Count; segmentIndex++)
+        {
+            var segment = source.Segments[segmentIndex];
+            if (segmentIndex > 0)
+                prefix.Append("\n\n");
+            var newlines = 0;
+            for (var index = 0; index < segment.Text.Length; index++)
+            {
+                if (segment.Text[index] != '\n')
+                    continue;
+                newlines++;
+                var text = prefix.ToString() + segment.Text[..(index + 1)];
+                if (text.Length == fullLength)
+                    continue;
+                var document = segment.DocumentPath;
+                var startLine = segment.StartLine + newlines;
+                if (index == segment.Text.Length - 1 && segmentIndex + 1 < source.Segments.Count)
+                {
+                    var next = source.Segments[segmentIndex + 1];
+                    document = next.DocumentPath;
+                    startLine = next.StartLine;
+                }
+                candidates.Add(new CutCandidate(text, document, startLine));
+            }
+            prefix.Append(segment.Text);
+        }
+        return candidates;
+    }
+
+    private static JsonElement BuildFullItem(BatchEntry entry) =>
+        entry.Error is not null
+            ? BuildErrorItem(entry.Requested, entry.Error)
+            : BuildSymbolItem(entry, entry.Source?.Text, null);
+
+    private static JsonElement BuildCutItem(BatchEntry entry, CutCandidate cut) =>
+        BuildSymbolItem(entry, cut.Text, cut);
+
+    private static JsonElement BuildErrorItem(IReadOnlyList<string> requested, string error)
+    {
+        var item = new JsonObject
+        {
+            ["requested"] = new JsonArray(requested.Select(static value => (JsonNode?)JsonValue.Create(value)).ToArray()),
+            ["error"] = error
+        };
+        return JsonSerializer.SerializeToElement(item);
+    }
+
+    private static JsonElement BuildSymbolItem(BatchEntry entry, string? source, CutCandidate? cut)
+    {
+        var data = McpSymbolEnvelope.Build(entry.Info!, entry.Locations);
+        var item = JsonSerializer.SerializeToNode(data, LurpJsonOptions.Compact)!.AsObject();
+        item["source"] = source is null ? null : JsonValue.Create(source);
+        item["annotations"] = JsonSerializer.SerializeToNode(entry.Annotations, LurpJsonOptions.Compact);
+        item["requested"] = new JsonArray(entry.Requested.Select(static value => (JsonNode?)JsonValue.Create(value)).ToArray());
+        if (cut is not null)
+        {
+            item["source_truncated"] = true;
+            item["continue_with"] = new JsonObject
+            {
+                ["tool"] = "lurp_get_source",
+                ["document"] = cut.DocumentPath,
+                ["start_line"] = cut.StartLine
+            };
+        }
+        return JsonSerializer.SerializeToElement(item);
+    }
+
+    private sealed class BatchEntry(string key, string requested, IndexedSymbolInfo? info = null, string? error = null)
+    {
+        public string Key { get; } = key;
+        public List<string> Requested { get; } = [requested];
+        public IndexedSymbolInfo? Info { get; set; } = info;
+        public string? Error { get; set; } = error;
+        public List<DeclarationLocation> Locations { get; set; } = [];
+        public List<SurfacePayloads.AnnotationPayload> Annotations { get; set; } = [];
+        public SymbolSource? Source { get; set; }
+    }
+
+    private sealed record SourceSegment(string Text, string DocumentPath, int StartLine);
+
+    private sealed record SymbolSource(string Text, IReadOnlyList<SourceSegment> Segments);
+
+    private sealed record CutCandidate(string Text, string DocumentPath, int StartLine);
 }

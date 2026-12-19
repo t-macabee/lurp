@@ -80,9 +80,10 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         return content.GetProperty("text").GetString()!;
     }
 
-    private static JsonNode Normalize(JsonElement payload)
+    private static JsonNode Normalize(JsonElement payload) => Normalize(JsonNode.Parse(payload.GetRawText())!);
+
+    private static JsonNode Normalize(JsonNode node)
     {
-        var node = JsonNode.Parse(payload.GetRawText())!;
         if (node["freshness"] is JsonObject freshness)
             freshness.Remove("checked_at_utc");
         return node;
@@ -188,7 +189,8 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             var mcpResult = await server.Client.CallToolAsync("lurp_get_symbol",
                 new { symbol = item.Name, view = "summary", include_generated = item.IncludeGenerated }, timeout);
             using var mcpDocument = JsonDocument.Parse(ContentText(mcpResult));
-            var mcpPayload = mcpDocument.RootElement;
+            var mcpRoot = mcpDocument.RootElement;
+            var mcpPayload = mcpRoot.GetProperty("items")[0];
 
             Assert.Equal(expectedId, cliPayload.GetProperty("symbol_id").GetString());
             Assert.Equal(expectedId, mcpPayload.GetProperty("symbol_id").GetString());
@@ -197,11 +199,15 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             Assert.Equal(item.DeclarationCount, cliPayload.GetProperty("declaration_count").GetInt32());
             Assert.Equal(item.IsPartial, cliPayload.GetProperty("is_partial").GetBoolean());
             Assert.Equal(snapshotId, cliPayload.GetProperty("snapshot_id").GetString());
-            Assert.Equal(snapshotId, mcpPayload.GetProperty("snapshot_id").GetString());
-            Assert.True(mcpPayload.GetProperty("pinned").GetBoolean());
+            Assert.Equal(snapshotId, mcpRoot.GetProperty("snapshot_id").GetString());
+            Assert.True(mcpRoot.GetProperty("pinned").GetBoolean());
 
             var cliNormalized = Normalize(cliPayload);
-            var mcpNormalized = Normalize(mcpPayload);
+            var mcpNode = JsonNode.Parse(mcpPayload.GetRawText())!.AsObject();
+            mcpNode["snapshot_id"] = mcpRoot.GetProperty("snapshot_id").GetString();
+            mcpNode["freshness"] = JsonNode.Parse(mcpRoot.GetProperty("freshness").GetRawText());
+            mcpNode["pinned"] = mcpRoot.GetProperty("pinned").GetBoolean();
+            var mcpNormalized = Normalize(mcpNode.DeepClone());
             foreach (var field in McpSymbolFields)
             {
                 Assert.True(mcpNormalized.AsObject().ContainsKey(field), $"MCP payload lacks '{field}'.");
@@ -256,7 +262,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         var sourceResult = sourceResponse.GetProperty("result");
         Assert.False(sourceResult.TryGetProperty("isError", out var sourceIsError) && sourceIsError.GetBoolean(), sourceResponse.GetRawText());
         using (var sourceDocument = JsonDocument.Parse(ContentText(sourceResult)))
-            Assert.Equal("public void TargetMethod() {}", sourceDocument.RootElement.GetProperty("source").GetString());
+            Assert.Equal("public void TargetMethod() {}", sourceDocument.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
 
         var plain = await server.Client.SendAsync("tools/call",
             new { name = "lurp_get_symbol", arguments = new { symbol = "RetiredProj.Caller.TargetMethod", view = "all" } }, timeout);

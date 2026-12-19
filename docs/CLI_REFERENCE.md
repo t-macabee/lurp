@@ -1095,7 +1095,7 @@ The `required` array in `inputSchema` lists the parameters each tool always need
 | `lurp_search` | read | `query` (string, required), `type` (string), `kind` (string), `limit` (int), `snippet_tokens` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens. |
 | `lurp_impact` | read | `symbol` (string, required), `direction` (string), `kinds` (string[]), `provenance` (string[]), `max_depth` (int), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int), `exclude_generated` (bool), `include_groups` (bool) | Trace impact downstream or upstream for a symbol: reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or at 40,000 bytes of text, whichever comes first; page carries the pagination envelope; page.page_end is limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default. Supply kinds to use a different set. Generated evidence is included by default; pass exclude_generated=true to exclude source-generated symbols and evidence. |
 | `lurp_diff` | read | `from_snapshot` (string, required), `to_snapshot` (string, required), `limit` (int), `cursor` (string), `max_bytes` (int) | Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass page.next_cursor to continue. |
-| `lurp_get_symbol` | read | `symbol` (string, required), `view` (string), `context_lines` (int), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Get symbol metadata and optional source. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. View summary\|source\|signature\|body\|declaration\|surrounding controls payload; metadata and containing-type are CLI-only. |
+| `lurp_get_symbol` | read | `symbol` (string), `symbols` (string[]), `view` (string), `context_lines` (int), `include_generated` (bool), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. View summary\|source\|signature\|body\|declaration\|surrounding controls payload; metadata and containing-type are CLI-only. |
 | `lurp_get_annotations` | read | `symbol` (string), `document` (string), `kind` (string), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Get annotations in the pinned snapshot. Supports three modes: by symbol (Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error.), by document (solution-relative forward-slashed path; returns annotations whose document_path is that document and annotations of every symbol declared in it, user annotations included), or whole-snapshot when neither is given. Optional kind filter and keyset pagination via limit/cursor (default 100, ordered by annotation_id). page carries the pagination envelope, with page.total as the total match count. |
 | `lurp_diagnostics` | read | `document` (string), `project` (string), `severity` (string), `id` (string), `limit` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Compiler and analyzer diagnostics captured at index time; analyzers_skipped marks --skip-analyzers runs. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated. |
 | `lurp_grep` | read | `query` (string, required), `limit` (int), `cursor` (string), `ignore_case` (bool), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Literal/exact-text search over source content in the pinned snapshot. Returns per-occurrence results with 1-based start_line/end_line and 0-based start_column/end_column plus the full line_text. Use this instead of lurp_search when you need the exact line where a string appears. Supports pagination via cursor and case-insensitive search via ignore_case. page carries the pagination envelope, with page.total as the total match count. |
@@ -1213,6 +1213,7 @@ Size-driving inputs are bounded. The bounds are the constants in `McpLimits`:
 | `max_depth` on `lurp_impact` | 20 |
 | `max_hops` on `lurp_context` | 20 |
 | `snippet_tokens` on `lurp_search` | 2000 |
+| `symbols` entries on `lurp_get_symbol` | 50 |
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
 | `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 400000 |
 <!-- /generated:mcp-limits -->
@@ -1227,6 +1228,18 @@ CLI-only. `source` keeps its existing behavior, including the
 another view. A negative `context_lines` is rejected on every view.
 `view="all"` was removed in contract 12 and returns an error naming
 `view="source"`.
+
+`lurp_get_symbol` takes exactly one of `symbol` or `symbols` (1 to 50
+entries). The response carries `snapshot_id`, `freshness` and `pinned` at the
+top level, plus `items` and `page`. Each item carries the symbol fields
+(`symbol_id` through `annotations`) and the `requested` strings that resolved
+to it. Unknown or ambiguous `symbols` entries become items with `requested` and
+`error` and no payload; the single `symbol` form keeps the call error. Items
+fill to `max_bytes`; an oversized item's source is cut at a line boundary with
+`source_truncated = true` and `continue_with` naming `lurp_get_source`, the
+document and the next line. `page.next_cursor` resumes the remaining items and
+is bound to the snapshot, the ordered request list, the view and
+`context_lines`. Single-symbol callers migrate by reading `items[0]`.
 
 Stdio transport is JSON-RPC pure: every non-empty stdout line parses as JSON
 and framework logs are routed to stderr.
