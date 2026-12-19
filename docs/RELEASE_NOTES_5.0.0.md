@@ -128,6 +128,14 @@ returned. CLI `--mode=find-symbol` is removed. Run
 The removed `find-symbol --output=jsonl` form and the text summary have no
 replacement: a single-record lookup gains nothing from them.
 
+### `lurp_get_symbol` drops `view="all"` (CLI/MCP contract version 12)
+
+`lurp_get_symbol` no longer accepts `view="all"`; it runs the same code as
+`view="source"`. A call with `view="all"` now returns an error naming
+`view="source"`. Send `view="source"`, with or without `context_lines`, for the
+same payload. The CLI already had no `all` view, and the other MCP views and
+CLI `get-symbol` views are unchanged.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
@@ -1082,9 +1090,9 @@ An unresolved registration stays on its service or registering member. It cannot
 `lurp_get_symbol` now accepts the four explicit source views `signature`,
 `body`, `declaration` and `surrounding`, matching the CLI's
 `--mode=get-symbol --view=` names. The CLI keeps `metadata` and
-`containing-type`; the MCP tool rejects them. `summary`, `source` and `all`
-behave as before, including the `context_lines` fallback of `source` and `all`
-to `declaration` when surrounding lines are unavailable. The explicit views
+`containing-type`; the MCP tool rejects them. `summary` and `source` behave as
+before, including the `context_lines` fallback of `source` to `declaration`
+when surrounding lines are unavailable; `view="all"` is removed below. The explicit views
 select only their own view regardless of `context_lines`; `surrounding`
 defaults to 3 lines and accepts zero, and every view rejects a negative
 `context_lines`. Missing requested text returns InvalidParams naming the symbol

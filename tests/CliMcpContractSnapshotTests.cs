@@ -87,14 +87,14 @@ public sealed class CliMcpContractSnapshotTests
     public void GetSymbolMcpViews_AcceptFourExplicitSourceViews()
     {
         var explicitViews = new[] { "signature", "body", "declaration", "surrounding" };
-        Assert.Equal(["summary", "source", "all", .. explicitViews], GetSymbolHandler.McpViewNames);
+        Assert.Equal(["summary", "source", .. explicitViews], GetSymbolHandler.McpViewNames);
         foreach (var view in explicitViews)
             Assert.Contains(view, GetSymbolHandler.ViewNames);
         Assert.DoesNotContain("metadata", GetSymbolHandler.McpViewNames);
         Assert.DoesNotContain("containing-type", GetSymbolHandler.McpViewNames);
         var description = typeof(GetSymbolTool).GetMethod(nameof(GetSymbolTool.LurpGetSymbol))!
             .GetCustomAttribute<DescriptionAttribute>()!.Description;
-        Assert.Contains("summary|source|all|signature|body|declaration|surrounding", description);
+        Assert.Contains("summary|source|signature|body|declaration|surrounding", description);
     }
 
     [Fact]

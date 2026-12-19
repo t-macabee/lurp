@@ -10,6 +10,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
 {
     private const string ToolMessage = "lurp_find_symbol was removed in contract 12; call lurp_get_symbol with view=\"summary\".";
     private const string ModeMessage = "find-symbol was removed in contract 12; run get-symbol --view=metadata.";
+    private const string ViewAllMessage = "view=\"all\" was removed in contract 12; use view=\"source\".";
     private const int BeforeToolsListBytes = 44434;
 
     private static readonly string[] McpSymbolFields =
@@ -73,7 +74,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
     {
         Assert.False(response.TryGetProperty("error", out var protocolError), $"Expected a tool result, got error: {protocolError}");
         var result = response.GetProperty("result");
-        Assert.True(result.GetProperty("isError").GetBoolean(), response.GetRawText());
+        Assert.True(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
         var content = Assert.Single(result.GetProperty("content").EnumerateArray());
         Assert.Equal("text", content.GetProperty("type").GetString());
         return content.GetProperty("text").GetString()!;
@@ -237,6 +238,37 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
                     $"get-symbol --view=metadata differs from the recorded find-symbol JSON for {item.Name}.");
             }
         }
+
+        Assert.Equal(0, server.Close(5000));
+    }
+
+    [Fact]
+    public async Task ViewAllIsRetired()
+    {
+        await SeedAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("retired-view", timeout);
+
+        var sourceResponse = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_get_symbol", arguments = new { symbol = "RetiredProj.Caller.TargetMethod", view = "source" } }, timeout);
+        Assert.False(sourceResponse.TryGetProperty("error", out var sourceError), $"Expected a tool result, got error: {sourceError}");
+        var sourceResult = sourceResponse.GetProperty("result");
+        Assert.False(sourceResult.TryGetProperty("isError", out var sourceIsError) && sourceIsError.GetBoolean(), sourceResponse.GetRawText());
+        using (var sourceDocument = JsonDocument.Parse(ContentText(sourceResult)))
+            Assert.Equal("public void TargetMethod() {}", sourceDocument.RootElement.GetProperty("source").GetString());
+
+        var plain = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_get_symbol", arguments = new { symbol = "RetiredProj.Caller.TargetMethod", view = "all" } }, timeout);
+        Assert.Equal(ViewAllMessage, ToolErrorText(plain));
+
+        var zero = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_get_symbol", arguments = new { symbol = "RetiredProj.Caller.TargetMethod", view = "all", context_lines = 0 } }, timeout);
+        Assert.Equal(ViewAllMessage, ToolErrorText(zero));
+
+        var two = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_get_symbol", arguments = new { symbol = "RetiredProj.Caller.TargetMethod", view = "all", context_lines = 2 } }, timeout);
+        Assert.Equal(ViewAllMessage, ToolErrorText(two));
 
         Assert.Equal(0, server.Close(5000));
     }

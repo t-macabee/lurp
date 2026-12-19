@@ -18,7 +18,7 @@ internal sealed class GetSymbolTool
 
     [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpGetSymbolResponse))]
-    [Description("Get symbol metadata and optional source. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|all|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only.")]
+    [Description("Get symbol metadata and optional source. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only.")]
     public CallToolResult LurpGetSymbol(
         [McpRequired] string? symbol = null,
         string? view = null,
@@ -35,6 +35,8 @@ internal sealed class GetSymbolTool
                 throw new McpProtocolException("symbol is required.", McpErrorCode.InvalidParams);
 
             var viewArg = string.IsNullOrEmpty(view) ? "summary" : view.ToLowerInvariant();
+            if (RetiredSurfaces.ParameterMessage("lurp_get_symbol", "view", viewArg) is { } retiredView)
+                throw new McpProtocolException(retiredView, McpErrorCode.InvalidParams);
             if (!GetSymbolHandler.McpViewNames.Contains(viewArg, StringComparer.Ordinal))
                 throw new McpProtocolException($"view must be one of: {string.Join(", ", GetSymbolHandler.McpViewNames)}.", McpErrorCode.InvalidParams);
 
@@ -51,7 +53,7 @@ internal sealed class GetSymbolTool
             var annotations = store.GetAnnotations(snapshotId, info.SymbolId.Value);
 
             string? source = null;
-            if (viewArg is "source" or "all")
+            if (viewArg == "source")
             {
                 if (context_lines.HasValue)
                 {

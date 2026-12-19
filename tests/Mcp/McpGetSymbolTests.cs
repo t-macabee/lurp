@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
@@ -73,11 +74,6 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         using var dSource = JsonDocument.Parse(jsonSource);
         Assert.True(dSource.RootElement.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(src.GetString()));
 
-        var jsonAll = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "all", context_lines: 2));
-        using var dAll = JsonDocument.Parse(jsonAll);
-        Assert.True(dAll.RootElement.TryGetProperty("source", out var srcAll) && srcAll.ValueKind == JsonValueKind.String);
-        Assert.True(dAll.RootElement.TryGetProperty("metadata", out var metadataAll) && metadataAll.ValueKind == JsonValueKind.Object);
-
         var jsonCtx = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: 5));
         using var dCtx = JsonDocument.Parse(jsonCtx);
         Assert.True(dCtx.RootElement.TryGetProperty("source", out _));
@@ -115,15 +111,50 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         var source = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source"));
         using var sourceDoc = JsonDocument.Parse(source);
         Assert.Equal("public void Bar() {}", sourceDoc.RootElement.GetProperty("source").GetString());
-        var all = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "all", context_lines: 0));
-        using var allDoc = JsonDocument.Parse(all);
-        Assert.Equal("        public void Bar() {}\n", allDoc.RootElement.GetProperty("source").GetString());
+        var sourceContext = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: 0));
+        using var sourceContextDoc = JsonDocument.Parse(sourceContext);
+        Assert.Equal("        public void Bar() {}\n", sourceContextDoc.RootElement.GetProperty("source").GetString());
+
+        var retired = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "all")));
+        Assert.Equal(McpErrorCode.InvalidParams, retired.ErrorCode);
+        Assert.Equal("view=\"all\" was removed in contract 12; use view=\"source\".", retired.Message);
 
         foreach (var view in new[] { "metadata", "containing-type" })
         {
             var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: view)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
-            Assert.Equal("view must be one of: summary, source, all, signature, body, declaration, surrounding.", ex.Message);
+            Assert.Equal("view must be one of: summary, source, signature, body, declaration, surrounding.", ex.Message);
+        }
+    }
+
+    [Fact]
+    public async Task GetSymbol_SourceViewMatchesBeforeAllPayload()
+    {
+        var snap = await IndexFixtureAsync();
+        string barId;
+        using (var store = OpenStore(DbPath))
+            barId = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("SymProj.Foo.Bar") == true);
+        await using var session = CreateSession();
+        var tool = new GetSymbolTool(session);
+
+        (int? Context, string Expected)[] cases =
+        [
+            (null, """{"pinned":true,"symbol_id":"M:SymProj.Foo.Bar|SymProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null","doc_comment_id":"M:SymProj.Foo.Bar","assembly_identity":"SymProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null","kind":"Method","fully_qualified_name":"global::SymProj.Foo.Bar","metadata":{"return_type":"void","is_abstract":false,"is_virtual":false,"is_override":false,"is_static":false,"is_async":false,"accessibility":"Public","effective_accessibility":"Public","arity":0,"is_extension_method":false,"signature":"void Bar()"},"declaration_count":1,"is_partial":false,"locations":[{"document_path":"src/SymProj/Models.cs","start_line":3,"start_column":8,"end_line":3,"end_column":28,"is_generated":false}],"source":"public void Bar() {}","annotations":[]}"""),
+            (0, """{"pinned":true,"symbol_id":"M:SymProj.Foo.Bar|SymProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null","doc_comment_id":"M:SymProj.Foo.Bar","assembly_identity":"SymProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null","kind":"Method","fully_qualified_name":"global::SymProj.Foo.Bar","metadata":{"return_type":"void","is_abstract":false,"is_virtual":false,"is_override":false,"is_static":false,"is_async":false,"accessibility":"Public","effective_accessibility":"Public","arity":0,"is_extension_method":false,"signature":"void Bar()"},"declaration_count":1,"is_partial":false,"locations":[{"document_path":"src/SymProj/Models.cs","start_line":3,"start_column":8,"end_line":3,"end_column":28,"is_generated":false}],"source":"        public void Bar() {}\n","annotations":[]}"""),
+            (2, """{"pinned":true,"symbol_id":"M:SymProj.Foo.Bar|SymProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null","doc_comment_id":"M:SymProj.Foo.Bar","assembly_identity":"SymProj, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null","kind":"Method","fully_qualified_name":"global::SymProj.Foo.Bar","metadata":{"return_type":"void","is_abstract":false,"is_virtual":false,"is_override":false,"is_static":false,"is_async":false,"accessibility":"Public","effective_accessibility":"Public","arity":0,"is_extension_method":false,"signature":"void Bar()"},"declaration_count":1,"is_partial":false,"locations":[{"document_path":"src/SymProj/Models.cs","start_line":3,"start_column":8,"end_line":3,"end_column":28,"is_generated":false}],"source":"namespace SymProj {\n    public class Foo {\n        public void Bar() {}\n        public void Caller() { Bar(); }\n    }\n","annotations":[]}""")
+        ];
+
+        foreach (var item in cases)
+        {
+            var text = McpToolText.Of(tool.LurpGetSymbol(symbol: barId, view: "source", context_lines: item.Context));
+            var actual = JsonNode.Parse(text)!.AsObject();
+            Assert.True(actual.ContainsKey("freshness"), "Missing freshness in source payload.");
+            Assert.True(actual.ContainsKey("snapshot_id"), "Missing snapshot_id in source payload.");
+            actual.Remove("freshness");
+            actual.Remove("snapshot_id");
+            var expected = JsonNode.Parse(item.Expected)!;
+            var contextText = item.Context is int context ? context.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null";
+            Assert.True(JsonNode.DeepEquals(expected, actual), $"Source payload differs from the before all payload for context {contextText}: {actual.ToJsonString()}");
         }
     }
 
@@ -150,7 +181,6 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
     [Theory]
     [InlineData("summary")]
     [InlineData("source")]
-    [InlineData("all")]
     [InlineData("signature")]
     [InlineData("body")]
     [InlineData("declaration")]

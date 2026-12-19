@@ -9,7 +9,7 @@ internal static class GetSymbolHandler
 
     internal static readonly string[] ViewNames = ["metadata", "signature", "body", "declaration", "containing-type", "surrounding"];
     internal static readonly string[] ExplicitSourceViews = [.. ViewNames.Where(static name => name is "signature" or "body" or "declaration" or "surrounding")];
-    internal static readonly string[] McpViewNames = ["summary", "source", "all", .. ExplicitSourceViews];
+    internal static readonly string[] McpViewNames = ["summary", "source", .. ExplicitSourceViews];
     public static void Run(string[] args, IOutputSink output)
     {
         var symbolArg = HandlerBootstrap.RequireFlag(args, FlagCatalog.Symbol, "get-symbol");

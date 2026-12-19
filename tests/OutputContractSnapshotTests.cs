@@ -408,7 +408,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         // lurp_get_symbol: every view the tool accepts.
         var getSymbolTool = new GetSymbolTool(session);
-        foreach (var view in new[] { "summary", "source", "all", "signature", "body", "declaration", "surrounding" })
+        foreach (var view in new[] { "summary", "source", "signature", "body", "declaration", "surrounding" })
             ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.CallerSymbolId, view: view));
 
         // Type anchor (T11), CLI/MCP parity.
@@ -525,7 +525,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ("lurp_impact", new { symbol = fixture.DiffSymbolId }),
             ("lurp_query", new { symbol = fixture.DiffSymbolId }),
             ("lurp_diff", new { from_snapshot = fixture.SnapshotA, to_snapshot = fixture.SnapshotB }),
-            ("lurp_get_symbol", new { symbol = fixture.CallerSymbolId, view = "all" }),
+            ("lurp_get_symbol", new { symbol = fixture.CallerSymbolId, view = "source" }),
             ("lurp_get_annotations", new { symbol = fixture.MethodGroupSymbolId }),
             ("lurp_diagnostics", new { document = fixture.DocPath }),
             ("lurp_grep", new { query = "CoreApi." }),

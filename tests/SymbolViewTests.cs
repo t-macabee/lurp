@@ -175,17 +175,13 @@ public sealed class SymbolViewTests : IntegrationTestBase
         using var legacySourceDoc = JsonDocument.Parse(legacySource);
         Assert.Equal(SumDeclaration, legacySourceDoc.RootElement.GetProperty("source").GetString());
 
-        var legacyAll = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "all"));
-        using var legacyAllDoc = JsonDocument.Parse(legacyAll);
-        Assert.Equal(SumDeclaration, legacyAllDoc.RootElement.GetProperty("source").GetString());
-
         var sourceCtx = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "source", context_lines: 0));
         using var sourceCtxDoc = JsonDocument.Parse(sourceCtx);
         Assert.Equal(ExpectedSurrounding(0), sourceCtxDoc.RootElement.GetProperty("source").GetString());
 
-        var allCtx = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "all", context_lines: 2));
-        using var allCtxDoc = JsonDocument.Parse(allCtx);
-        Assert.Equal(ExpectedSurrounding(2), allCtxDoc.RootElement.GetProperty("source").GetString());
+        var sourceCtxTwo = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "source", context_lines: 2));
+        using var sourceCtxTwoDoc = JsonDocument.Parse(sourceCtxTwo);
+        Assert.Equal(ExpectedSurrounding(2), sourceCtxTwoDoc.RootElement.GetProperty("source").GetString());
     }
 
     [Fact]
@@ -249,7 +245,7 @@ public sealed class SymbolViewTests : IntegrationTestBase
         Assert.Equal(ExpectedSurrounding(3), ReadSource(sumId, "surrounding"));
         Assert.Equal(ExpectedSurrounding(1), ReadSource(sumId, "surrounding", 1));
 
-        foreach (var view in new[] { "summary", "source", "all", "signature", "body", "declaration", "surrounding" })
+        foreach (var view in new[] { "summary", "source", "signature", "body", "declaration", "surrounding" })
         {
             var negative = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: view, context_lines: -1)));
             Assert.Equal(McpErrorCode.InvalidParams, negative.ErrorCode);
@@ -260,7 +256,7 @@ public sealed class SymbolViewTests : IntegrationTestBase
         using var mixedDoc = JsonDocument.Parse(mixedCase);
         Assert.Equal(SumBody, mixedDoc.RootElement.GetProperty("source").GetString());
 
-        var invalidMessage = "view must be one of: summary, source, all, signature, body, declaration, surrounding.";
+        var invalidMessage = "view must be one of: summary, source, signature, body, declaration, surrounding.";
         foreach (var view in new[] { "metadata", "containing-type", "banana" })
         {
             var invalid = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: view)));
