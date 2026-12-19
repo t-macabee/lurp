@@ -883,7 +883,7 @@ internal sealed class DeclarationReadStore
             // Last row is the lookahead; drop it and encode the cursor from the last returned row.
             rows.RemoveAt(rows.Count - 1);
             var last = rows[^1];
-            nextCursor = new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, lastFullEnd).Encode();
+            nextCursor = (new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, lastFullEnd) { Consumed = (cursor?.Consumed ?? 0) + rows.Count }).Encode();
         }
 
         return new DeclarationOutlinePage(rows, nextCursor, totalCount);

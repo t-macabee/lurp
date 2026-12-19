@@ -90,10 +90,10 @@ public sealed class PerfHarnessHelperTests
         => Assert.Equal(expected, Session.CrossCheck(polled, metric));
 
     [Theory]
-    [InlineData("{\"change_count\":3}", null)]
-    [InlineData("{\"change_count\":0}", "change_count was 0")]
-    [InlineData("{\"change_count\":-1}", "change_count was -1")]
-    [InlineData("{\"change_count\":1.5}", "change_count was 1.5")]
+    [InlineData("{\"page\":{\"total\":3}}", null)]
+    [InlineData("{\"page\":{\"total\":0}}", "page.total was 0")]
+    [InlineData("{\"page\":{\"total\":-1}}", "page.total was -1")]
+    [InlineData("{\"page\":{\"total\":1.5}}", "page.total was 1.5")]
     [InlineData("invalid", "not a readable JSON object")]
     public void DiffOutputRequiresPositiveChangeCount(string stdout, string? expected)
     {

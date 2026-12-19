@@ -395,7 +395,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
                 args.Add($"--cursor={cliCursor}");
             var json = await CliModeRunner.RunAsync("outline", [.. args]);
             using var doc = JsonDocument.Parse(json);
-            Assert.Equal(expected.Length, doc.RootElement.GetProperty("declaration_count").GetInt32());
+            Assert.Equal(expected.Length, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             foreach (var item in doc.RootElement.GetProperty("declarations").EnumerateArray())
             {
                 cliRows.Add((
@@ -404,7 +404,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
                     item.GetProperty("start_line").GetInt32(),
                     item.GetProperty("end_line").GetInt32()));
             }
-            var next = doc.RootElement.GetProperty("next_cursor");
+            var next = doc.RootElement.GetProperty("page").GetProperty("next_cursor");
             cliCursor = next.ValueKind == JsonValueKind.Null ? null : next.GetString();
             Assert.Equal(pageIndex == 2, cliCursor == null);
         }
@@ -420,7 +420,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
         {
             var json = McpToolText.Of(outlineTool.LurpOutline(document: ModelsPath, limit: 2, cursor: mcpCursor, snapshot_id: snapshot));
             using var doc = JsonDocument.Parse(json);
-            Assert.Equal(expected.Length, doc.RootElement.GetProperty("declaration_count").GetInt32());
+            Assert.Equal(expected.Length, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             foreach (var item in doc.RootElement.GetProperty("declarations").EnumerateArray())
             {
                 mcpRows.Add((
@@ -429,7 +429,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
                     item.GetProperty("start_line").GetInt32(),
                     item.GetProperty("end_line").GetInt32()));
             }
-            var next = doc.RootElement.GetProperty("next_cursor");
+            var next = doc.RootElement.GetProperty("page").GetProperty("next_cursor");
             mcpCursor = next.ValueKind == JsonValueKind.Null ? null : next.GetString();
             Assert.Equal(pageIndex == 2, mcpCursor == null);
         }
@@ -438,8 +438,8 @@ public sealed class OutlineOrderTests : IntegrationTestBase
         var getSource = new GetSourceTool(session);
         var sourceJson = McpToolText.Of(getSource.LurpGetSource(document: ModelsPath, outline: true, snapshot_id: snapshot));
         using var sourceDoc = JsonDocument.Parse(sourceJson);
-        Assert.Equal(expected.Length, sourceDoc.RootElement.GetProperty("outline_declaration_count").GetInt32());
-        Assert.Equal(JsonValueKind.Null, sourceDoc.RootElement.GetProperty("outline_next_cursor").ValueKind);
+        Assert.Equal(expected.Length, sourceDoc.RootElement.GetProperty("outline_page").GetProperty("total").GetInt32());
+        Assert.Equal(JsonValueKind.Null, sourceDoc.RootElement.GetProperty("outline_page").GetProperty("next_cursor").ValueKind);
         var fallbackRows = sourceDoc.RootElement.GetProperty("outline").EnumerateArray()
             .Select(item => (
                 item.GetProperty("fully_qualified_name").GetString()!,

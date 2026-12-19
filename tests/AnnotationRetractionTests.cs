@@ -162,7 +162,7 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
         var jsonAfter = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
         using var docAfter = JsonDocument.Parse(jsonAfter);
         Assert.Equal(1, docAfter.RootElement.GetProperty("annotations").GetArrayLength());
-        Assert.Equal(1, docAfter.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(1, docAfter.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.DoesNotContain(docAfter.RootElement.GetProperty("annotations").EnumerateArray(), e => e.GetProperty("annotation_id").GetInt64() == idToRetract);
         Assert.Contains(docAfter.RootElement.GetProperty("annotations").EnumerateArray(), e => e.GetProperty("annotation_id").GetInt64() == otherId);
 

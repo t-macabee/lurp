@@ -137,10 +137,11 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
             foreach (var symbol in pageRoot.GetProperty("symbols").EnumerateArray())
                 pagedList.Add(symbol.GetProperty("symbol_id").GetString()!);
 
-            if (pageRoot.TryGetProperty("truncated", out var truncProp) && truncProp.ValueKind != JsonValueKind.Null)
+            var pageEnvelope = pageRoot.GetProperty("page");
+            if (pageEnvelope.GetProperty("next_cursor").ValueKind != JsonValueKind.Null)
             {
-                Assert.Equal("limit", truncProp.GetProperty("reason").GetString());
-                cursor = truncProp.GetProperty("cursor").GetString();
+                Assert.Equal("limit", pageEnvelope.GetProperty("page_end").GetString());
+                cursor = pageEnvelope.GetProperty("next_cursor").GetString();
                 Assert.False(string.IsNullOrEmpty(cursor));
             }
             else
@@ -168,7 +169,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
         Assert.Equal(list1.Count, groups.Sum(g => g.GetProperty("symbol_count").GetInt32()));
 
         // 4. symbol_count_total equals the length of list 1.
-        Assert.Equal(list1.Count, fullRoot.GetProperty("symbol_count_total").GetInt32());
+        Assert.Equal(list1.Count, fullRoot.GetProperty("page").GetProperty("total").GetInt32());
 
         // 5. Tie-break upstream: equal-count groups sort by first_hop_source_symbol_id (ordinal).
         using var callerUpstream = RunImpactJson(callerId, "upstream", maxDepth: 1);
@@ -200,7 +201,7 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
         Assert.Null(first.Failure);
         using var doc = JsonDocument.Parse(first.Stdout);
         var current = SequenceCursor.TryDecode(
-            doc.RootElement.GetProperty("truncated").GetProperty("cursor").GetString()!)!;
+            doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString()!)!;
 
         // The 4.1.0 fingerprint had no sequence marker.
         var stale = current with
@@ -262,9 +263,9 @@ public sealed class ImpactHandlerPagingTests : ImpactIndexFixture
         using var metaDoc = JsonDocument.Parse(jsonlLines[0]);
         Assert.Equal("meta", metaDoc.RootElement.GetProperty("type").GetString());
         var meta = metaDoc.RootElement.GetProperty("meta");
-        Assert.True(meta.GetProperty("symbol_count_total").GetInt32() >= 2);
+        Assert.True(meta.GetProperty("page").GetProperty("total").GetInt32() >= 2);
         Assert.False(meta.TryGetProperty("symbols", out _));
-        Assert.Equal(meta.GetProperty("symbol_count_total").GetInt32(), jsonlLines.Length - 1);
+        Assert.Equal(meta.GetProperty("page").GetProperty("total").GetInt32(), jsonlLines.Length - 1);
 
         foreach (var line in jsonlLines.Skip(1))
         {

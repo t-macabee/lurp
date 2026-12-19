@@ -99,8 +99,8 @@ public sealed class QueryRouteTests : QueryFixture
 
         var counts = root.GetProperty("counts");
         AssertCount(counts.GetProperty("relationships"), rows.Count, 0, rows.Count, 0, true);
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("page_end").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("facets").ValueKind);
     }
 
@@ -170,8 +170,8 @@ public sealed class QueryRouteTests : QueryFixture
             AssertCount(counts.GetProperty("symbols"), 4052, 0, 10, 4042, true);
             AssertCount(counts.GetProperty("relationships"), 4052, 0, 10, 4042, true);
             AssertCount(counts.GetProperty("sites"), 4052, 0, 10, 4042, true);
-            Assert.Equal("limit", root.GetProperty("page_end").GetString());
-            Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal("limit", root.GetProperty("page").GetProperty("page_end").GetString());
+            Assert.Equal(JsonValueKind.String, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
         }
 
         using (var polymorphic = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
@@ -184,8 +184,8 @@ public sealed class QueryRouteTests : QueryFixture
             Assert.All(rows, row => Assert.Equal("via_contract", row.GetProperty("dispatch_route").GetString()));
             var counts = root.GetProperty("counts");
             AssertCount(counts.GetProperty("relationships"), 51, 4001, rows.Count, 51 - rows.Count, true);
-            Assert.Equal("size", root.GetProperty("page_end").GetString());
-            Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal("size", root.GetProperty("page").GetProperty("page_end").GetString());
+            Assert.Equal(JsonValueKind.String, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
         }
 
         using (var grouped = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",

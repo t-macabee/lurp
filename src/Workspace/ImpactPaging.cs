@@ -25,15 +25,13 @@ internal sealed record ImpactResponse(
     string direction,
     int max_depth,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? limit,
-    int symbol_count_total,
     int frontier_count,
-    int offset,
     int group_count_total,
     bool groups_truncated,
     IReadOnlyList<ImpactSymbolGroup> groups,
     IReadOnlyList<SemanticCauseJson> semantic_causes,
     bool semantic_causes_truncated,
-    object? truncated,
+    PageEnvelope page,
     IReadOnlyList<ImpactHopJson> hops,
     IReadOnlyList<ImpactSymbolJson> symbols);
 
@@ -119,15 +117,11 @@ internal static class ImpactPaging
         ImpactResponse Compose(int symbolCount, int groupCount, int causeCount, int siteCap)
         {
             var remaining = Math.Max(0, allSymbols.Count - (offset + symbolCount));
-            object? truncated = remaining > 0
-                ? new
-                {
-                    reason = symbolCount < window.Count ? PageEnds.Size : PageEnds.Limit,
-                    returned = symbolCount,
-                    total = allSymbols.Count,
-                    remaining,
-                    cursor = new SequenceCursor(snapshotId, fingerprint, cursorKind, offset + symbolCount).Encode()
-                }
+            var cursor = remaining > 0
+                ? new SequenceCursor(snapshotId, fingerprint, cursorKind, offset + symbolCount).Encode()
+                : null;
+            var pageEnd = remaining > 0
+                ? symbolCount < window.Count ? PageEnds.Size : PageEnds.Limit
                 : null;
 
             var (hops, symbols) = BuildHopTable(window.Take(symbolCount), windowPaths, siteCap);
@@ -139,16 +133,14 @@ internal static class ImpactPaging
                 direction: direction == ImpactDirection.Downstream ? "downstream" : "upstream",
                 max_depth: maxDepth,
                 limit: includeLimitEcho ? limit : null,
-                symbol_count_total: allSymbols.Count,
                 frontier_count: frontierCount,
-                offset: offset,
                 group_count_total: groupCountTotal,
                 // A later page carries no groups; the flag still describes the first page.
                 groups_truncated: groupCountTotal > (offset == 0 ? groupCount : MaxFirstPageGroups),
                 groups: firstPageGroups.Take(groupCount).ToList(),
                 semantic_causes: causes.Take(causeCount).ToList(),
                 semantic_causes_truncated: causeCount < causes.Count,
-                truncated: truncated,
+                page: PageEnvelope.Offset(symbolCount, allSymbols.Count, offset, cursor, pageEnd),
                 hops: hops,
                 symbols: symbols);
         }

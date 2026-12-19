@@ -162,7 +162,7 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
         static string CursorOf(ImpactResponse response)
         {
             using var document = JsonDocument.Parse(JsonSerializer.Serialize(response));
-            return document.RootElement.GetProperty("truncated").GetProperty("cursor").GetString()!;
+            return document.RootElement.GetProperty("page").GetProperty("next_cursor").GetString()!;
         }
     }
 

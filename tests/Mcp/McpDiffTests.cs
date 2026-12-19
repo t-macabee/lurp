@@ -66,7 +66,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         {
             using var page = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: limit, cursor: cursor)));
             var root = page.RootElement;
-            var count = root.GetProperty("change_count").GetInt32();
+            var count = root.GetProperty("page").GetProperty("total").GetInt32();
             var skip = root.GetProperty("skipped_comparisons").GetInt32();
             if (changeCount < 0)
             {
@@ -78,7 +78,7 @@ public sealed class McpDiffTests : IntegrationTestBase
             foreach (var row in root.GetProperty("changes").EnumerateArray())
                 rows.Add((row.GetProperty("change_id").GetString()!, row.GetProperty("change_type").GetString()!,
                     row.GetProperty("symbol_id").GetString()!, row.GetProperty("created_at_utc").GetString()!));
-            cursor = root.GetProperty("next_cursor").GetString();
+            cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
         } while (cursor != null);
         return rows;
     }
@@ -113,8 +113,8 @@ public sealed class McpDiffTests : IntegrationTestBase
                 var root = page.RootElement;
                 ids.AddRange(root.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("change_id").GetString()!));
                 Assert.True(root.GetProperty("changes").GetArrayLength() <= 2);
-                Assert.True(root.GetProperty("change_count").GetInt32() > 2);
-                cursor = root.GetProperty("next_cursor").GetString();
+                Assert.True(root.GetProperty("page").GetProperty("total").GetInt32() > 2);
+                cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
             } while (cursor != null);
             return ids;
         }
@@ -122,7 +122,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.Equal(first, ReadPages());
         Assert.Equal(first.Count, first.Distinct().Count());
         using var firstPage = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
-        var token = firstPage.RootElement.GetProperty("next_cursor").GetString();
+        var token = firstPage.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(from, from, limit: 2, cursor: token)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
@@ -220,7 +220,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.Equal(snap2, doc.RootElement.GetProperty("to_snapshot").GetString());
         Assert.True(doc.RootElement.TryGetProperty("changes", out var changes));
         Assert.True(changes.GetArrayLength() > 0);
-        Assert.True(doc.RootElement.TryGetProperty("change_count", out _));
+        Assert.True(doc.RootElement.TryGetProperty("page", out _));
         Assert.True(doc.RootElement.TryGetProperty("skipped_comparisons", out _));
         Assert.True(doc.RootElement.TryGetProperty("snapshot_id", out var sid) && sid.GetString() == snap2);
         Assert.True(doc.RootElement.TryGetProperty("freshness", out _));
@@ -527,7 +527,7 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.Equal(McpErrorCode.InvalidParams, badCursor.ErrorCode);
 
         using var firstPage = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
-        var token = firstPage.RootElement.GetProperty("next_cursor").GetString();
+        var token = firstPage.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         var wrongPair = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(to, from, limit: 2, cursor: token)));
         Assert.Equal(McpErrorCode.InvalidParams, wrongPair.ErrorCode);
 

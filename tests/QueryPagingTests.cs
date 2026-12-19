@@ -66,7 +66,7 @@ public sealed class QueryPagingTests : QueryFixture
 
     private static string CursorOf(JsonElement root)
     {
-        var cursor = root.GetProperty("next_cursor");
+        var cursor = root.GetProperty("page").GetProperty("next_cursor");
         Assert.Equal(JsonValueKind.String, cursor.ValueKind);
         return cursor.GetString()!;
     }
@@ -82,9 +82,9 @@ public sealed class QueryPagingTests : QueryFixture
                 args.Add($"--cursor={cursor}");
             var page = await FetchAsync([.. args]);
             pages.Add(page);
-            cursor = page.Root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = page.Root.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : page.Root.GetProperty("next_cursor").GetString();
+                : page.Root.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.True(pages.Count <= maxPages, "cursor does not advance");
         } while (cursor != null);
 
@@ -187,9 +187,9 @@ public sealed class QueryPagingTests : QueryFixture
                 args.Add($"--cursor={cursor}");
             var page = await FetchJsonlAsync([.. args]);
             pages.Add(page);
-            cursor = page.Meta.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = page.Meta.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : page.Meta.GetProperty("next_cursor").GetString();
+                : page.Meta.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.True(pages.Count <= 500, "cursor does not advance");
         } while (cursor != null);
         Assert.Equal(82, pages.Count);
@@ -219,13 +219,13 @@ public sealed class QueryPagingTests : QueryFixture
             Assert.Equal(4052 - consumed, counts.GetProperty("sites").GetProperty("remaining").GetInt32());
             if (index < pages.Count - 1)
             {
-                Assert.Equal(JsonValueKind.String, meta.GetProperty("next_cursor").ValueKind);
-                Assert.Equal("limit", meta.GetProperty("page_end").GetString());
+                Assert.Equal(JsonValueKind.String, meta.GetProperty("page").GetProperty("next_cursor").ValueKind);
+                Assert.Equal("limit", meta.GetProperty("page").GetProperty("page_end").GetString());
             }
             else
             {
-                Assert.Equal(JsonValueKind.Null, meta.GetProperty("next_cursor").ValueKind);
-                Assert.Equal(JsonValueKind.Null, meta.GetProperty("page_end").ValueKind);
+                Assert.Equal(JsonValueKind.Null, meta.GetProperty("page").GetProperty("next_cursor").ValueKind);
+                Assert.Equal(JsonValueKind.Null, meta.GetProperty("page").GetProperty("page_end").ValueKind);
             }
         }
 
@@ -275,16 +275,16 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.Equal(2, diamondRows.Count);
         Assert.Equal(diamondExpected.Order(StringComparer.Ordinal),
             diamondRows.Select(RowKey).Order(StringComparer.Ordinal));
-        Assert.Equal(JsonValueKind.String, diamondPages[0].Root.GetProperty("next_cursor").ValueKind);
-        Assert.Equal(JsonValueKind.Null, diamondPages[1].Root.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.String, diamondPages[0].Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, diamondPages[1].Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
 
         var (bindingSnapshot, bindingFingerprint) = CursorBinding(CursorOf(diamondPages[0].Root));
         var lastKey = RowKeyParts(diamondPages[1].Root.GetProperty("rows")[0]);
         var atLast = await FetchAsync($"--symbol={run}", "--direction=outgoing", "--relations=Calls", "--dispatch=polymorphic", "--limit=1",
             $"--cursor={ManualCursor(bindingSnapshot, bindingFingerprint, lastKey)}");
         Assert.Empty(RowsOf(atLast.Root));
-        Assert.Equal(JsonValueKind.Null, atLast.Root.GetProperty("next_cursor").ValueKind);
-        Assert.Equal(JsonValueKind.Null, atLast.Root.GetProperty("page_end").ValueKind);
+        Assert.Equal(JsonValueKind.Null, atLast.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, atLast.Root.GetProperty("page").GetProperty("page_end").ValueKind);
         Assert.Equal(0, atLast.Root.GetProperty("counts").GetProperty("relationships").GetProperty("shown").GetInt32());
         Assert.Equal(0, atLast.Root.GetProperty("counts").GetProperty("relationships").GetProperty("remaining").GetInt32());
 
@@ -365,7 +365,7 @@ public sealed class QueryPagingTests : QueryFixture
 
         var resumed = await FetchAsync([.. anchorArgs, $"--cursor={anchorCursor}"]);
         Assert.Single(RowsOf(resumed.Root));
-        Assert.Equal(JsonValueKind.Null, resumed.Root.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, resumed.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
 
         var alphaArgs = new[] { $"--symbol={anchor}", "--direction=incoming", "--relations=Calls", "--name-contains=Alpha", "--limit=1" };
         var alphaFirst = await FetchAsync(alphaArgs);
@@ -452,13 +452,13 @@ public sealed class QueryPagingTests : QueryFixture
             Assert.Equal(5 - (index + 1), counts.GetProperty("relationships").GetProperty("remaining").GetInt32());
             if (index < pages.Count - 1)
             {
-                Assert.Equal("size", root.GetProperty("page_end").GetString());
-                Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
+                Assert.Equal("size", root.GetProperty("page").GetProperty("page_end").GetString());
+                Assert.Equal(JsonValueKind.String, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
             }
             else
             {
-                Assert.Equal(JsonValueKind.Null, root.GetProperty("page_end").ValueKind);
-                Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+                Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
+                Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
             }
         }
 
@@ -504,7 +504,7 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.Equal(25, ungroupedSites.GetProperty("matched").GetInt32());
         Assert.Equal(25, ungroupedSites.GetProperty("shown").GetInt32());
         Assert.Equal(0, ungroupedSites.GetProperty("remaining").GetInt32());
-        Assert.Equal(JsonValueKind.Null, ungrouped.Root.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, ungrouped.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
 
         var grouped = await FetchAsync($"--symbol={anchor}", "--direction=incoming", "--relations=Calls",
             "--dispatch=direct", "--group-by=project", "--limit=50");
@@ -514,7 +514,7 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.Equal(25, groupedSites.GetProperty("matched").GetInt32());
         Assert.Equal(25, groupedSites.GetProperty("shown").GetInt32());
         Assert.Equal(0, groupedSites.GetProperty("remaining").GetInt32());
-        Assert.Equal(JsonValueKind.Null, grouped.Root.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, grouped.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
     }
 
     [Fact]
@@ -540,8 +540,8 @@ public sealed class QueryPagingTests : QueryFixture
         var rows = RowsOf(filtered.Root);
         var row = Assert.Single(rows);
         Assert.Contains("BetaGo", row.GetProperty("symbol").GetProperty("fqn").GetString(), StringComparison.Ordinal);
-        Assert.Equal(JsonValueKind.Null, filtered.Root.GetProperty("next_cursor").ValueKind);
-        Assert.Equal(JsonValueKind.Null, filtered.Root.GetProperty("page_end").ValueKind);
+        Assert.Equal(JsonValueKind.Null, filtered.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, filtered.Root.GetProperty("page").GetProperty("page_end").ValueKind);
         var baseCounts = basePage.Root.GetProperty("counts");
         var filteredCounts = filtered.Root.GetProperty("counts");
         foreach (var unit in new[] { "symbols", "relationships", "sites" })
@@ -577,9 +577,9 @@ public sealed class QueryPagingTests : QueryFixture
             Assert.Equal(3, pageCounts.GetProperty("matched").GetInt32());
             Assert.Equal(1, pageCounts.GetProperty("shown").GetInt32());
             Assert.Equal(2 - pages, pageCounts.GetProperty("remaining").GetInt32());
-            cursor = page.Root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = page.Root.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : page.Root.GetProperty("next_cursor").GetString();
+                : page.Root.GetProperty("page").GetProperty("next_cursor").GetString();
             pages++;
             Assert.True(pages <= 5, "cursor does not advance");
         } while (cursor != null);
@@ -621,9 +621,9 @@ public sealed class QueryPagingTests : QueryFixture
                 using var document = JsonDocument.Parse(raw.Stdout);
                 var root = document.RootElement.Clone();
                 pages.Add((root, raw.Stdout));
-                cursor = root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+                cursor = root.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                     ? null
-                    : root.GetProperty("next_cursor").GetString();
+                    : root.GetProperty("page").GetProperty("next_cursor").GetString();
                 Assert.True(pages.Count <= 100, "cursor does not advance");
             } while (cursor != null);
 

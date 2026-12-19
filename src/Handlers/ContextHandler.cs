@@ -82,6 +82,9 @@ internal static class ContextHandler
         // The tier is rebuilt in isolation, so no capsule token budget applies here.
         // budget_applied says so and keeps the page from being mistaken for a budgeted
         // capsule section.
+        PageEnvelope PageFor(CapsuleTierPage tierPage) => PageEnvelope.Offset(tierPage.Items.Count,
+            tierPage.TotalItems, tierPage.Offset, NextCursor(tierPage), tierPage.PageEnd);
+
         object Meta(CapsuleTierPage tierPage) => new
         {
             snapshot_id = snapshotId,
@@ -90,10 +93,7 @@ internal static class ContextHandler
             fully_qualified_name = tierPage.FullyQualifiedName,
             kind = tierPage.Kind,
             tier = tierPage.TierName,
-            total_items = tierPage.TotalItems,
-            offset = tierPage.Offset,
-            next_cursor = NextCursor(tierPage),
-            page_end = tierPage.PageEnd,
+            page = PageFor(tierPage),
             budget_applied = false
         };
 
@@ -105,10 +105,7 @@ internal static class ContextHandler
             fully_qualified_name = tierPage.FullyQualifiedName,
             kind = tierPage.Kind,
             tier = tierPage.TierName,
-            total_items = tierPage.TotalItems,
-            offset = tierPage.Offset,
-            next_cursor = NextCursor(tierPage),
-            page_end = tierPage.PageEnd,
+            page = PageFor(tierPage),
             budget_applied = false,
             items = tierPage.Items
         };
@@ -128,7 +125,7 @@ internal static class ContextHandler
                 output.WriteLine($"  {item.FullyQualifiedName}  [{item.EdgeKind}/{item.Provenance}]{location}");
             }
             if (nextCursor != null)
-                output.WriteLine("  more available: re-run with --cursor=<next_cursor from --output=json>.");
+                output.WriteLine("  more available: re-run with --cursor=<page.next_cursor from --output=json>.");
         },
         () => Json(page),
         () => Meta(page),

@@ -15,8 +15,7 @@ internal sealed record QueryResponse(
     IReadOnlyList<QueryGroup>? groups,
     IReadOnlyList<QueryRow>? rows,
     IReadOnlyList<QuerySource>? sources,
-    string? next_cursor,
-    string? page_end);
+    PageEnvelope page);
 
 internal sealed record QueryAnchor(
     string symbol_id,
@@ -375,6 +374,9 @@ internal static class QueryPaging
                     shortenedRows.Count, selection.MatchedRelationships - consumedRelationships, selection.Exact),
                 new QueryCount(selection.MatchedSites, selection.ExcludedSites, shownSites,
                     0, selection.MatchedSites - consumedSites, selection.SitesExact));
+            var pageTotal = selection.Exact ? ordered.Count : (int?)null;
+            var pageEnvelope = new PageEnvelope(pageRows.Count, pageTotal,
+                pageTotal is null ? null : Math.Max(0, pageTotal.Value - consumedRows.Count), nextCursor, pageEnd);
 
             return new QueryResponse(
                 request.SnapshotId,
@@ -389,8 +391,7 @@ internal static class QueryPaging
                 null,
                 pageRows,
                 evidence != null ? table.Sources : null,
-                nextCursor,
-                pageEnd);
+                pageEnvelope);
         }
 
         bool Fits(QueryResponse response) => measureBytes(response) <= budget;
@@ -690,6 +691,9 @@ internal static class QueryPaging
                     shortenedRelationships, selection.MatchedRelationships - consumedRelationships, selection.Exact),
                 new QueryCount(selection.MatchedSites, selection.ExcludedSites, shownSites,
                     0, selection.MatchedSites - consumedSites, selection.SitesExact));
+            var pageTotal = selection.Exact ? ordered.Count : (int?)null;
+            var pageEnvelope = new PageEnvelope(pageGroups.Count, pageTotal,
+                pageTotal is null ? null : Math.Max(0, pageTotal.Value - consumedCount), nextCursor, pageEnd);
 
             return new QueryResponse(
                 request.SnapshotId,
@@ -704,8 +708,7 @@ internal static class QueryPaging
                 pageGroups,
                 null,
                 evidence != null ? table.Sources : null,
-                nextCursor,
-                pageEnd);
+                pageEnvelope);
         }
 
         bool Fits(QueryResponse response) => measureBytes(response) <= budget;

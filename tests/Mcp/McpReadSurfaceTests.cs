@@ -282,7 +282,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
         {
             var jsonFirst = McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol", limit: 1));
             using var docFirst = JsonDocument.Parse(jsonFirst);
-            var nextCursor = docFirst.RootElement.GetProperty("next_cursor").GetString();
+            var nextCursor = docFirst.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             // The fixture declares both Foo and FooHelper, so a one-item page must hand back a cursor.
             var firstResults = docFirst.RootElement.GetProperty("results");
             Assert.Equal(1, firstResults.GetArrayLength());
@@ -317,7 +317,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
             Assert.Contains(results.EnumerateArray(),
                 r => r.TryGetProperty("fully_qualified_name", out var fqn)
                     && (fqn.GetString() ?? "").Contains("Foo", StringComparison.Ordinal));
-            Assert.True(doc.RootElement.TryGetProperty("next_cursor", out _));
+            Assert.True(doc.RootElement.TryGetProperty("page", out _));
         }
     }
 
@@ -558,8 +558,8 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
             Assert.True(doc.RootElement.TryGetProperty("outline", out var outline));
             Assert.Equal(JsonValueKind.Array, outline.ValueKind);
             Assert.True(outline.GetArrayLength() > 0);
-            Assert.True(doc.RootElement.TryGetProperty("outline_declaration_count", out var countEl));
-            var count = countEl.GetInt32();
+            Assert.True(doc.RootElement.TryGetProperty("outline_page", out var outlinePage));
+            var count = outlinePage.GetProperty("total").GetInt32();
             Assert.Equal(outline.GetArrayLength(), count);
 
             // Cross-check via direct store

@@ -47,17 +47,17 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
         {
             using var doc = await RunSearchAsync("--type=symbol", "--query=Zeta", "--kind=Type", $"--limit={limit}");
             Assert.Equal(["global::OrderProj.Zeta", "global::OrderProj.AZeta"], SymbolFqns(doc));
-            Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind);
         }
 
         using var page1 = await RunSearchAsync("--type=symbol", "--query=Zeta", "--kind=Type", "--limit=1");
         Assert.Equal(["global::OrderProj.Zeta"], SymbolFqns(page1));
-        var nextCursor = page1.RootElement.GetProperty("next_cursor").GetString();
+        var nextCursor = page1.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(nextCursor));
 
         using var page2 = await RunSearchAsync("--type=symbol", "--query=Zeta", "--kind=Type", "--limit=1", $"--cursor={nextCursor}");
         Assert.Equal(["global::OrderProj.AZeta"], SymbolFqns(page2));
-        Assert.Equal(JsonValueKind.Null, page2.RootElement.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, page2.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind);
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
                 using var page = await RunSearchAsync(args);
                 collected.AddRange(SymbolFqns(page));
                 Assert.True(collected.Count <= expected.Length);
-                cursor = page.RootElement.GetProperty("next_cursor").GetString();
+                cursor = page.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             } while (cursor != null);
             Assert.Equal(expected, collected);
         }
@@ -257,7 +257,7 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
                     using var page = await RunSearchAsync(args);
                     collected.AddRange(SymbolFqns(page));
                     Assert.True(collected.Count <= expected.Length);
-                    cursor = page.RootElement.GetProperty("next_cursor").GetString();
+                    cursor = page.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
                 } while (cursor != null);
 
                 Assert.Equal(expected, collected);
@@ -272,7 +272,7 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
 
         using var doc = await RunSearchAsync("--type=all", "--query=Zeta", "--kind=Type", "--limit=2");
         Assert.Equal(["global::OrderProj.Zeta", "global::OrderProj.AZeta"], SymbolFqns(doc));
-        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind);
     }
 
     [Fact]
@@ -334,7 +334,7 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
 
         using var exactLimit = await RunSearchAsync("--type=symbol", "--query=Alpha", "--limit=5");
         Assert.Equal(expected[..5], SymbolFqns(exactLimit));
-        Assert.False(string.IsNullOrEmpty(exactLimit.RootElement.GetProperty("next_cursor").GetString()));
+        Assert.False(string.IsNullOrEmpty(exactLimit.RootElement.GetProperty("page").GetProperty("next_cursor").GetString()));
 
         foreach (var limit in new[] { 2, 5 })
         {
@@ -347,7 +347,7 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
                 using var page = await RunSearchAsync(args);
                 collected.AddRange(SymbolFqns(page));
                 Assert.True(collected.Count <= expected.Length);
-                cursor = page.RootElement.GetProperty("next_cursor").GetString();
+                cursor = page.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             } while (cursor != null);
             Assert.Equal(expected, collected);
         }

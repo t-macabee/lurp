@@ -52,7 +52,9 @@ internal static class DeadCandidatePayload
         IReadOnlyList<object>? candidates) =>
         new(snapshotId, filters, DeadCandidateLiveness.LiveEdgeKinds, DeadCandidateLiveness.TypeUseEdgeKinds,
             DeadCandidateLiveness.StrongProvenance, DeadCandidateLiveness.UncertainProvenance,
-            page.CandidateCount, page.DeadCount, page.UncertainCount, page.UnresolvedCount, candidates, page.NextCursor, page.PageEnd);
+            page.DeadCount, page.UncertainCount, page.UnresolvedCount, candidates,
+            PageEnvelope.Keyset(page.Candidates.Count, page.DeadCount + page.UncertainCount + page.UnresolvedCount,
+                page.NextCursor, page.PageEnd, page.ConsumedBefore));
 
     internal record PageResponse(
         [property: JsonPropertyOrder(-2)] string snapshot_id,
@@ -61,10 +63,9 @@ internal static class DeadCandidatePayload
         IReadOnlyList<string> type_use_edge_kinds_checked,
         IReadOnlyList<string> live_provenance_rank,
         IReadOnlyList<string> uncertain_provenance,
-        int candidate_count, int dead_count, int uncertain_count, int unresolved_count,
+        int dead_count, int uncertain_count, int unresolved_count,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<object>? candidates,
-        string? next_cursor,
-        string? page_end);
+        PageEnvelope page);
 
     internal sealed record CliResponse : PageResponse
     {

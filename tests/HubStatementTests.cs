@@ -204,7 +204,7 @@ public sealed class HubStatementTests : IntegrationTestBase
                     var statements = trace.Statements.ToList();
                     using var document = JsonDocument.Parse(json);
                     var page = document.RootElement.GetProperty("tier_page");
-                    Assert.Equal(callerCount, page.GetProperty("total_items").GetInt32());
+                    Assert.Equal(callerCount, page.GetProperty("page").GetProperty("total").GetInt32());
                     var pageIds = page.GetProperty("items").EnumerateArray()
                         .Select(item => SymbolId.DocCommentIdOf(item.GetProperty("symbol_id").GetString()!))
                         .ToList();
@@ -234,7 +234,7 @@ public sealed class HubStatementTests : IntegrationTestBase
                     costByPage[(limit, pageIndex)] = counts;
                     totalStatements += counts.Total;
                     pageIndex++;
-                    cursor = page.GetProperty("next_cursor").GetString();
+                    cursor = page.GetProperty("page").GetProperty("next_cursor").GetString();
                     if (cursor == null)
                         break;
                 }

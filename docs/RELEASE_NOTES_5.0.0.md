@@ -136,6 +136,32 @@ replacement: a single-record lookup gains nothing from them.
 same payload. The CLI already had no `all` view, and the other MCP views and
 CLI `get-symbol` views are unchanged.
 
+### One page envelope on every paged response (CLI/MCP contract version 12)
+
+Every paged response now carries one nested `page` object with `returned`
+(units on this page), `total` (or `null` when not computed exactly), `remaining`
+(or `null` when `total` is `null`), `next_cursor` and `page_end` (`limit`,
+`size` or `source_cap`, or `null` on the last page). The get_source outline
+carries that object as `outline_page`, and a context tier page carries it as
+`tier_page.page`. The CLI JSON and JSONL payloads and the MCP responses use the
+same shape.
+
+To migrate, read `page.next_cursor` and `page.total`; the old fields are gone:
+grep `match_count`/`next_cursor`, diagnostics `diagnostic_count`/`next_cursor`,
+get-annotations `annotation_count`/`next_cursor`, outline
+`declaration_count`/`next_cursor`, diff `change_count`/`next_cursor`,
+dead-candidates `candidate_count`/`next_cursor`/`page_end`, search
+`next_cursor`/`truncated`/JSONL meta `result_count`, impact
+`offset`/`symbol_count_total`/`truncated`, query top-level
+`next_cursor`/`page_end`, get-source outline
+`outline_next_cursor`/`outline_declaration_count`, and context tier
+`total_items`/`offset`/`next_cursor`/`page_end`. Dead-candidate `page.total` is
+the sum of `dead_count`, `uncertain_count` and `unresolved_count`; search and
+query in a capped scan leave `total` and `remaining` null. A search
+`type=all` overflow reports `page.page_end = limit` with a null
+`next_cursor`. Cursor bodies keep their existing fields and old cursors still
+decode.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

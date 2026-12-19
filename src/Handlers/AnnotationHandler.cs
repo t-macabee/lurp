@@ -115,14 +115,16 @@ internal static class AnnotationHandler
 
             var annotations = page.Items.Select(SurfacePayloads.AnnotationRow).ToList();
 
+            var pageEnvelope = PageEnvelope.Keyset(annotations.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+
             var meta = new
             {
                 snapshot_id = snapshotId,
                 symbol_id = resolvedSymbol,
                 document = normalizedDocument,
                 kind = kindFilter,
-                annotation_count = page.TotalCount,
-                next_cursor = page.NextCursor,
+                page = pageEnvelope,
                 freshness = FreshnessJson.Cheap(freshness)
             };
 
@@ -132,7 +134,7 @@ internal static class AnnotationHandler
                     output.WriteLine($"{a.kind,-24} {a.symbol_id}  {a.value}  doc={a.document_path ?? "<null>"}");
                 output.WriteLine($"-- {annotations.Count}/{page.TotalCount} annotation(s){(page.NextCursor != null ? "; more available (--cursor)" : "")}");
             },
-            () => new { snapshot_id = snapshotId, symbol_id = resolvedSymbol, document = normalizedDocument, kind = kindFilter, annotations, annotation_count = page.TotalCount, next_cursor = page.NextCursor, freshness = FreshnessJson.Cheap(freshness) },
+            () => new { snapshot_id = snapshotId, symbol_id = resolvedSymbol, document = normalizedDocument, kind = kindFilter, annotations, page = pageEnvelope, freshness = FreshnessJson.Cheap(freshness) },
             () => meta,
             CliOutputWriter.JsonlItemTypes["get-annotations"],
             annotations);

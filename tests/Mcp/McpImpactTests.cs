@@ -36,7 +36,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         Assert.Equal(count, first.RootElement.GetProperty("group_count_total").GetInt32());
         Assert.Equal(count > 50, first.RootElement.GetProperty("groups_truncated").GetBoolean());
         Assert.Equal(50, first.RootElement.GetProperty("groups").GetArrayLength());
-        var cursor = first.RootElement.GetProperty("truncated").GetProperty("cursor").GetString();
+        var cursor = first.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         using var second = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, cursor: cursor)));
         Assert.Empty(second.RootElement.GetProperty("groups").EnumerateArray());
 
@@ -76,7 +76,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         Assert.Equal([barId], McpSymbolIds(docDown));
         Assert.True(docDown.RootElement.TryGetProperty("groups", out _));
         Assert.True(docDown.RootElement.TryGetProperty("semantic_causes", out _));
-        Assert.True(docDown.RootElement.TryGetProperty("symbol_count_total", out _));
+        Assert.True(docDown.RootElement.TryGetProperty("page", out _));
         Assert.True(docDown.RootElement.TryGetProperty("frontier_count", out _));
 
         // kinds filtering: Calls keeps Bar, Inherits filters to 0
@@ -122,10 +122,11 @@ public sealed class McpImpactTests : ImpactIndexFixture
                 Assert.Empty(pageRoot.GetProperty("groups").EnumerateArray());
             pagedSymbols.AddRange(pageRoot.GetProperty("symbols").EnumerateArray()
                 .Select(s => s.GetProperty("symbol_id").GetString()!));
-            if (pageRoot.TryGetProperty("truncated", out var trunc) && trunc.ValueKind != JsonValueKind.Null)
+            var pageEnvelope = pageRoot.GetProperty("page");
+            if (pageEnvelope.GetProperty("next_cursor").ValueKind != JsonValueKind.Null)
             {
-                Assert.Equal("limit", trunc.GetProperty("reason").GetString());
-                cursor = trunc.GetProperty("cursor").GetString();
+                Assert.Equal("limit", pageEnvelope.GetProperty("page_end").GetString());
+                cursor = pageEnvelope.GetProperty("next_cursor").GetString();
                 Assert.False(string.IsNullOrEmpty(cursor));
             }
             else
@@ -438,14 +439,14 @@ public sealed class McpImpactTests : ImpactIndexFixture
 
         using var lower = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: ["calls"])));
         using var upper = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: ["Calls"])));
-        var lowerTotal = lower.RootElement.GetProperty("symbol_count_total").GetInt32();
-        Assert.Equal(lowerTotal, upper.RootElement.GetProperty("symbol_count_total").GetInt32());
+        var lowerTotal = lower.RootElement.GetProperty("page").GetProperty("total").GetInt32();
+        Assert.Equal(lowerTotal, upper.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.True(lowerTotal > 0);
 
         using var provLower = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["compiler_proved"])));
         using var provUpper = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", provenance: ["COMPILER_PROVED"])));
-        var provLowerTotal = provLower.RootElement.GetProperty("symbol_count_total").GetInt32();
-        Assert.Equal(provLowerTotal, provUpper.RootElement.GetProperty("symbol_count_total").GetInt32());
+        var provLowerTotal = provLower.RootElement.GetProperty("page").GetProperty("total").GetInt32();
+        Assert.Equal(provLowerTotal, provUpper.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.True(provLowerTotal > 0);
     }
 }

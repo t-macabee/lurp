@@ -665,8 +665,8 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
             "--output=json", $"--output-dir={TestDir}"]);
         using (var doc = JsonDocument.Parse(json))
         {
-            Assert.True(doc.RootElement.TryGetProperty("next_cursor", out var nextCursor));
-            Assert.Equal(JsonValueKind.Null, nextCursor.ValueKind);
+            Assert.True(doc.RootElement.TryGetProperty("page", out var pageEnvelope));
+            Assert.Equal(JsonValueKind.Null, pageEnvelope.GetProperty("next_cursor").ValueKind);
         }
 
         var jsonl = await CliModeRunner.RunAsync("context", [
@@ -675,8 +675,8 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
         var metaLine = jsonl.Split('\n', StringSplitOptions.RemoveEmptyEntries)[0].TrimEnd('\r');
         using var metaDoc = JsonDocument.Parse(metaLine);
         var meta = metaDoc.RootElement.GetProperty("meta");
-        Assert.True(meta.TryGetProperty("next_cursor", out var metaCursor));
-        Assert.Equal(JsonValueKind.Null, metaCursor.ValueKind);
+        Assert.True(meta.TryGetProperty("page", out var metaPage));
+        Assert.Equal(JsonValueKind.Null, metaPage.GetProperty("next_cursor").ValueKind);
     }
 
     // The shape tests only pin the JSON keys, so this is the one place the CLI cursor is
@@ -713,12 +713,13 @@ public sealed class CapsuleCharacterizationTests : IntegrationTestBase
 
             using var doc = JsonDocument.Parse(await CliModeRunner.RunAsync("context", args.ToArray()));
             var root = doc.RootElement;
-            Assert.Equal(3, root.GetProperty("total_items").GetInt32());
-            offsets.Add(root.GetProperty("offset").GetInt32());
+            Assert.Equal(3, root.GetProperty("page").GetProperty("total").GetInt32());
+            var pageEnvelope = root.GetProperty("page");
+            offsets.Add(pageEnvelope.GetProperty("total").GetInt32() - pageEnvelope.GetProperty("returned").GetInt32() - pageEnvelope.GetProperty("remaining").GetInt32());
             var items = root.GetProperty("items");
             Assert.Equal(1, items.GetArrayLength());
             itemsSeen.Add(items[0].GetProperty("symbol_id").GetString()!);
-            cursor = root.GetProperty("next_cursor").GetString();
+            cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
         } while (cursor != null && offsets.Count < 10);
 
         Assert.Equal([0, 1, 2], offsets);

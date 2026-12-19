@@ -118,7 +118,7 @@ public sealed class McpParityTests : IntegrationTestBase
         var names = mcp.RootElement.GetProperty("results").EnumerateArray()
             .Select(row => row.GetProperty("fully_qualified_name").GetString());
         Assert.Equal(["global::ParityProj.Foo", BarFqn, "global::ParityProj.Foo.Caller"], names);
-        foreach (var key in new[] { "snapshot_id", "query", "type", "results", "next_cursor" })
+        foreach (var key in new[] { "snapshot_id", "query", "type", "results", "page" })
             AssertSameProperty(cli.RootElement, mcp.RootElement, key);
     }
 
@@ -135,7 +135,7 @@ public sealed class McpParityTests : IntegrationTestBase
             row => SymbolId.DocCommentIdOf(row.GetProperty("symbol_id").GetString()!) == BarId);
         Assert.Equal(1, target.GetProperty("depth").GetInt32());
         Assert.Equal(1, target.GetProperty("shortest_path_count").GetInt32());
-        foreach (var key in new[] { "snapshot_id", "symbol_id", "direction", "symbols", "symbol_count_total", "groups", "frontier_count" })
+        foreach (var key in new[] { "snapshot_id", "symbol_id", "direction", "symbols", "page", "groups", "frontier_count" })
             AssertSameProperty(cli.RootElement, mcp.RootElement, key);
     }
 
@@ -153,7 +153,7 @@ public sealed class McpParityTests : IntegrationTestBase
         using var mcp = JsonDocument.Parse(McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snap1, to_snapshot: snap2)));
         using var cli = RunCliJson(DiffHandler.Run, [$"--from-snapshot={snap1}", $"--to-snapshot={snap2}"]);
 
-        foreach (var key in new[] { "from_snapshot", "to_snapshot", "change_count", "skipped_comparisons" })
+        foreach (var key in new[] { "from_snapshot", "to_snapshot", "page", "skipped_comparisons" })
             AssertSameProperty(cli.RootElement, mcp.RootElement, key);
 
         static (string? Type, string? Symbol, JsonElement Detail)[] Changes(JsonElement root) =>
@@ -196,7 +196,7 @@ public sealed class McpParityTests : IntegrationTestBase
         Assert.Equal("parity", row.GetProperty("value").GetString());
         Assert.Equal(annotationId, row.GetProperty("annotation_id").GetInt64());
         Assert.Equal(JsonValueKind.Null, row.GetProperty("document_path").ValueKind);
-        foreach (var key in new[] { "snapshot_id", "symbol_id", "document", "kind", "annotations", "annotation_count", "next_cursor" })
+        foreach (var key in new[] { "snapshot_id", "symbol_id", "document", "kind", "annotations", "page" })
             AssertSameProperty(cli.RootElement, mcp.RootElement, key);
     }
 

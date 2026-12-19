@@ -50,14 +50,15 @@ internal static class GrepHandler
                 summaryLines.Add($"{r.DocumentPath}:{r.StartLine}:{r.StartColumn}  {r.LineText}");
             }
 
+            var pageEnvelope = PageEnvelope.Keyset(page.Items.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+
             var meta = new
             {
                 snapshot_id = snapshotId,
                 query = queryArg,
                 ignore_case = ignoreCase,
-                match_count = page.TotalCount,
-                result_count = page.Items.Count,
-                next_cursor = page.NextCursor,
+                page = pageEnvelope,
                 freshness = FreshnessJson.Cheap(freshness)
             };
 
@@ -76,8 +77,7 @@ internal static class GrepHandler
                 query = queryArg,
                 ignore_case = ignoreCase,
                 results,
-                match_count = page.TotalCount,
-                next_cursor = page.NextCursor,
+                page = pageEnvelope,
                 freshness = FreshnessJson.Cheap(freshness)
             },
             () => meta,

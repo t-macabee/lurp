@@ -9,6 +9,8 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record AnnotationCursor(string SnapshotId, string Fingerprint, long LastAnnotationId)
 {
+    public int Consumed { get; init; }
+
     public static string ComputeFingerprint(string? symbolId, string? documentPath, string? kind)
     {
         return CursorUtils.JoinFingerprint("workspace-annotations-v57", symbolId, documentPath, kind);

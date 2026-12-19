@@ -152,7 +152,7 @@ public sealed class QuerySelectionTests : QueryFixture
             Assert.Equal(0, counts.GetProperty("relationships").GetProperty("shown").GetInt32());
             Assert.Equal(0, counts.GetProperty("relationships").GetProperty("remaining").GetInt32());
             Assert.True(counts.GetProperty("relationships").GetProperty("exact").GetBoolean());
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("page_end").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
         }
     }
 

@@ -118,10 +118,11 @@ internal sealed class Session(
         var json = JsonTools.TryParseObject(stdout);
         if (json == null)
             return "diff output is not a readable JSON object.";
-        var count = JsonTools.GetInt(json, "change_count");
+        var page = json["page"] as JsonObject;
+        var count = page?["total"] is JsonValue value && value.TryGetValue<int>(out var total) ? total : (int?)null;
         return count > 0
             ? null
-            : $"diff change_count was {json["change_count"]?.ToJsonString() ?? "missing or null"}. Expected a positive integer.";
+            : $"diff page.total was {page?["total"]?.ToJsonString() ?? "missing or null"}. Expected a positive integer.";
     }
 
     public OperationRecord Freshness(string name, string mode, string symbolFqn, string dbDir, int? touchedFiles = null, (string State, int ChangedCount)? expected = null)

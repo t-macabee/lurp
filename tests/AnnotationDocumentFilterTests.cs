@@ -46,7 +46,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
 
         Assert.Null(result.Failure);
         using var doc = JsonDocument.Parse(result.Stdout);
-        Assert.Equal(3, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(3, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
             .ToList();
@@ -69,7 +69,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
         // D68: B.cs declares InB and Both, so it includes InB's user annotation (b),
         // Both's user annotation (both), and InB's extractor annotation (path-a),
         // while excluding InA's annotation (a).
-        Assert.Equal(3, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(3, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
             .ToList();
@@ -100,13 +100,13 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
             Assert.Null(result.Failure);
 
             using var doc = JsonDocument.Parse(result.Stdout);
-            Assert.Equal(3, doc.RootElement.GetProperty("annotation_count").GetInt32());
+            Assert.Equal(3, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             var item = Assert.Single(doc.RootElement.GetProperty("annotations").EnumerateArray());
             collected.Add(item.GetProperty("value").GetString()!);
 
-            cursor = doc.RootElement.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : doc.RootElement.GetProperty("next_cursor").GetString();
+                : doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
 
             if (page < 2)
                 Assert.NotNull(cursor);
@@ -127,7 +127,7 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
         var json = McpToolText.Of(tool.LurpGetAnnotations(document: DocA));
 
         using var doc = JsonDocument.Parse(json);
-        Assert.Equal(3, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(3, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
             .Select(e => e.GetProperty("value").GetString())
             .ToList();

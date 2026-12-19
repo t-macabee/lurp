@@ -60,7 +60,7 @@ public static class Program
                 FlagCatalog.Type, FlagCatalog.Kind,
                 FlagCatalog.Limit with { Description = $"Max results per scope (default: {SearchHandler.DefaultLimit})." },
                 FlagCatalog.SnippetTokens,
-                FlagCatalog.Cursor with { Description = "Continue from a previous page's `next_cursor` (`--type=symbol` only). The cursor continues across all symbol match tiers." },
+                FlagCatalog.Cursor with { Description = "Continue from a previous page's `page.next_cursor` (`--type=symbol` only). The cursor continues across all symbol match tiers." },
                 FlagCatalog.IncludeGenerated,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
@@ -82,8 +82,8 @@ public static class Program
             [
                 FlagCatalog.Symbol with { Requirement = FlagRequirement.Required },
                 FlagCatalog.Direction, FlagCatalog.Kinds, FlagCatalog.Provenance, FlagCatalog.MaxDepth,
-                FlagCatalog.Limit with { Description = $"Most symbols per page (default: {ImpactRequest.DefaultLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes. When more exist, the response carries `truncated.{{reason,returned,total,remaining,cursor}}`; `reason` is `limit` or `size`." },
-                FlagCatalog.Cursor with { Description = "Continue from a previous page's `truncated.cursor`." },
+                FlagCatalog.Limit with { Description = $"Most symbols per page (default: {ImpactRequest.DefaultLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes. The response carries `page` with `returned`, `total`, `remaining`, `next_cursor` and `page_end`; `page_end` is `limit` or `size`." },
+                FlagCatalog.Cursor with { Description = "Continue from a previous page's `page.next_cursor`." },
                 FlagCatalog.ExcludeGenerated,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
@@ -97,7 +97,7 @@ public static class Program
                 QueryRequest.DirectionFlag, FlagCatalog.Relations, FlagCatalog.Dispatch, FlagCatalog.Projects, FlagCatalog.ExcludeTests,
                 FlagCatalog.NameContains, FlagCatalog.GroupBy, FlagCatalog.Evidence, FlagCatalog.EvidenceNameContains,
                 FlagCatalog.Limit with { Description = $"Most rows per page, or groups per page with `--group-by=` (default: {QueryRequest.DefaultLimit}, max: {McpLimits.MaxLimit})." },
-                FlagCatalog.Cursor with { Description = "Continue from a previous page's `next_cursor`. The cursor is bound to the snapshot, anchor, filters and order." },
+                FlagCatalog.Cursor with { Description = "Continue from a previous page's `page.next_cursor`. The cursor is bound to the snapshot, anchor, filters and order." },
                 FlagCatalog.IncludeGenerated,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet
@@ -110,7 +110,7 @@ public static class Program
                 FlagCatalog.Line with { Description = "Line number in the source file.", Requirement = FlagRequirement.Conditional },
                 FlagCatalog.Intent, FlagCatalog.ContentBudget, FlagCatalog.MaxHops, FlagCatalog.Scope,
                 FlagCatalog.AffectedProject, FlagCatalog.Tier, FlagCatalog.TierLimit,
-                FlagCatalog.Cursor with { Description = "Continue a tier from its `next_cursor` (`--tier` only)." },
+                FlagCatalog.Cursor with { Description = "Continue a tier from its `page.next_cursor` (`--tier` only)." },
                 FlagCatalog.CompletenessDetail,
                 FlagCatalog.IncludeGenerated,
                 FlagCatalog.Snapshot,
@@ -189,7 +189,7 @@ public static class Program
                 FlagCatalog.Project with { Description = "Filter to this project (assembly simple name, e.g. `eNote.API`)." },
                 FlagCatalog.Document with { Description = "Filter to symbols declared in this document (forward-slash, relative to the solution root, not the repo root)." },
                 FlagCatalog.Kind with { Description = "Filter by symbol kind (case-insensitive)." },
-                FlagCatalog.Limit with { Description = $"Max dead candidates per page (default: {DeadCandidateLiveness.DefaultPageSize}, max: {DeadCandidateLiveness.MaxPageSize}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes; `page_end` says which bound ended it." },
+                FlagCatalog.Limit with { Description = $"Max dead candidates per page (default: {DeadCandidateLiveness.DefaultPageSize}, max: {DeadCandidateLiveness.MaxPageSize}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes; `page.page_end` says which bound ended it." },
                 FlagCatalog.Cursor,
                 FlagCatalog.Snapshot,
                 FlagCatalog.Output, FlagCatalog.Freshness, FlagCatalog.RequireFresh, FlagCatalog.Quiet,

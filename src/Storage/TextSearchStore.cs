@@ -143,7 +143,7 @@ internal sealed class TextSearchStore
         if (hasMore)
         {
             var last = results[^1];
-            nextCursor = new TextSearchCursor(snapshotId, fingerprint, last.DocumentPath, last.StartOffset).Encode();
+            nextCursor = (new TextSearchCursor(snapshotId, fingerprint, last.DocumentPath, last.StartOffset) { Consumed = (cursor?.Consumed ?? 0) + results.Count }).Encode();
         }
 
         return new TextSearchPage(results, nextCursor, totalCount);

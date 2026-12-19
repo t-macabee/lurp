@@ -477,7 +477,7 @@ $snapshot2 = $status2.latest_snapshot_id
 Assert-True ($snapshot2 -ne $snapshot1) 'incremental index did not produce a new snapshot id'
 
 $diff = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=diff', "--from-snapshot=$snapshot1", "--to-snapshot=$snapshot2", "--output-dir=$DbDir")).Text
-Assert-True ($null -ne $diff.change_count) 'diff did not return a change count'
+Assert-True ($null -ne $diff.page.total) 'diff did not return a page total'
 
 $freshness = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=status', "--solution=$solutionPath", "--output-dir=$DbDir", '--output=json')).Text
 Assert-True ($freshness.is_fresh -eq $true) 'status --solution after an incremental index reported stale'

@@ -64,9 +64,8 @@ internal sealed class GetSourceTool
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
-            IReadOnlyList<SurfacePayloads.OutlineDeclarationPayload>? outlinePayload = null;
-            string? outlineNextCursor = null;
-            int? outlineCount = null;
+            List<SurfacePayloads.OutlineDeclarationPayload>? outlinePayload = null;
+            PageEnvelope? outlinePageEnvelope = null;
             if (outline == true)
             {
                 try
@@ -75,8 +74,8 @@ internal sealed class GetSourceTool
                     if (outlinePage != null)
                     {
                         outlinePayload = outlinePage.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
-                        outlineNextCursor = outlinePage.NextCursor;
-                        outlineCount = outlinePage.TotalCount;
+                        outlinePageEnvelope = PageEnvelope.Offset(outlinePayload.Count, outlinePage.TotalCount, 0,
+                            outlinePage.NextCursor, outlinePage.NextCursor is null ? null : PageEnds.Limit);
                     }
                 }
                 catch (ArgumentException ex)
@@ -87,7 +86,7 @@ internal sealed class GetSourceTool
 
             var envelope = new GetSourceResponse(snapshotId, freshness, pinned: true,
                 slice.Source, normalized, slice.StartLine, slice.EndLine, slice.TotalLines, slice.Truncated,
-                outlinePayload, outlineNextCursor, outlineCount);
+                outlinePayload, outlinePageEnvelope);
 
             return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
@@ -98,4 +97,4 @@ internal sealed record GetSourceResponse(
     string snapshot_id, object freshness, bool pinned, string source, string document,
     int start_line, int end_line, int total_lines, bool truncated,
     IReadOnlyList<SurfacePayloads.OutlineDeclarationPayload>? outline,
-    string? outline_next_cursor, int? outline_declaration_count);
+    PageEnvelope? outline_page);

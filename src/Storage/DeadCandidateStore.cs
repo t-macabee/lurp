@@ -296,13 +296,19 @@ internal sealed class DeadCandidateStore
         {
             windowed = windowed.Where(e => string.Compare(e.Candidate.SymbolId, cursor.LastSymbolId, StringComparison.Ordinal) > 0);
         }
+        var consumedBefore = cursor == null
+            ? 0
+            : evaluated.Count(e => string.Compare(e.Candidate.SymbolId, cursor.LastSymbolId, StringComparison.Ordinal) <= 0);
         var pageItems = windowed.Take(limit + 1).ToList();
         string? nextCursor = null;
         if (pageItems.Count > limit)
         {
             pageItems.RemoveAt(pageItems.Count - 1);
             var last = pageItems[^1];
-            nextCursor = new DeadCandidateCursor(snapshotId, fingerprint, last.Candidate.SymbolId).Encode();
+            nextCursor = (new DeadCandidateCursor(snapshotId, fingerprint, last.Candidate.SymbolId)
+            {
+                Consumed = consumedBefore + pageItems.Count
+            }).Encode();
         }
 
         // Locations are built for the delivered page only: no classification step reads them.
@@ -324,7 +330,7 @@ internal sealed class DeadCandidateStore
                 item.Summary))
             .ToList();
 
-        return new DeadCandidatePage(entries, nextCursor, candidateCount, deadCount, uncertainCount, unresolvedCount, snapshotId, fingerprint);
+        return new DeadCandidatePage(entries, nextCursor, candidateCount, deadCount, uncertainCount, unresolvedCount, snapshotId, fingerprint, consumedBefore);
     }
 
     private sealed record EvaluatedCandidate(

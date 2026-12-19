@@ -623,14 +623,14 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             foreach (var tier in ContextAssembler.TierNames)
             {
                 var first = await RunMode("context", $"--symbol={symbol}", $"--tier={tier}", "--tier-limit=1", "--output=json");
-                var cursor = ReadStringProperty(first.Stdout, "next_cursor");
+                var cursor = ReadNestedStringProperty(first.Stdout, "page", "next_cursor");
                 if (cursor is null || !CliTierItemHasRelationship(first.Stdout))
                     continue;
 
                 // Require a further page so the cursor shape stays `next_cursor: string`
                 // on both pages instead of widening an existing line to `null|string`.
                 var second = await RunMode("context", $"--symbol={symbol}", $"--tier={tier}", "--tier-limit=1", $"--cursor={cursor}", "--output=json");
-                if (ReadStringProperty(second.Stdout, "next_cursor") is not null)
+                if (ReadNestedStringProperty(second.Stdout, "page", "next_cursor") is not null)
                     return (symbol, tier, cursor);
             }
 
@@ -691,8 +691,19 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
     private static string? ReadTierPageStringProperty(string json, string property)
     {
         using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty("tier_page", out var page)
+        return doc.RootElement.TryGetProperty("tier_page", out var tierPage)
+               && tierPage.TryGetProperty("page", out var page)
                && page.TryGetProperty(property, out var value)
+               && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+    }
+
+    private static string? ReadNestedStringProperty(string json, string outer, string property)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.TryGetProperty(outer, out var parent)
+               && parent.TryGetProperty(property, out var value)
                && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;

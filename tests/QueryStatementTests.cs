@@ -486,7 +486,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(2, bothCounts.GetProperty("relationships").GetProperty("matched").GetInt32());
         Assert.Equal(1, bothCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
         Assert.Equal(1, bothCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
-        Assert.Equal("limit", both.Root.GetProperty("page_end").GetString());
+        Assert.Equal("limit", both.Root.GetProperty("page").GetProperty("page_end").GetString());
         Assert.Equal(0, Classify(both.Statements).Unknown);
 
         SeedCalls(snapshotId,
@@ -503,8 +503,8 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.InRange(hubRows, 1, 49);
         Assert.Equal(hubRows, hubCounts.GetProperty("relationships").GetProperty("shown").GetInt32());
         Assert.Equal(4002 - hubRows, hubCounts.GetProperty("relationships").GetProperty("remaining").GetInt32());
-        Assert.Equal("size", hub.Root.GetProperty("page_end").GetString());
-        Assert.Equal(JsonValueKind.String, hub.Root.GetProperty("next_cursor").ValueKind);
+        Assert.Equal("size", hub.Root.GetProperty("page").GetProperty("page_end").GetString());
+        Assert.Equal(JsonValueKind.String, hub.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
         Assert.Equal(0, Classify(hub.Statements).Unknown);
     }
 
@@ -627,9 +627,9 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             Assert.Equal(rows.GetArrayLength(), counts.GetProperty("relationships").GetProperty("shown").GetInt32());
             Assert.Equal(5 - ((page + 1) * 2 < 5 ? (page + 1) * 2 : 5),
                 counts.GetProperty("relationships").GetProperty("remaining").GetInt32());
-            cursor = root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = root.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : root.GetProperty("next_cursor").GetString();
+                : root.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.Equal(page < 2, cursor != null);
             baseline.Add(NormalizeStatements(traced.Statements));
         }
@@ -658,9 +658,9 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             Assert.Equal(baseline[page], NormalizeStatements(traced.Statements));
             Assert.Equal(expected, Classify(traced.Statements));
             Assert.Equal(pageRows[page], traced.Root.GetProperty("rows").GetArrayLength());
-            cursor = traced.Root.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = traced.Root.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : traced.Root.GetProperty("next_cursor").GetString();
+                : traced.Root.GetProperty("page").GetProperty("next_cursor").GetString();
         }
     }
 

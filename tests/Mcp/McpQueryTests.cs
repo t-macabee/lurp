@@ -145,8 +145,9 @@ public sealed class McpQueryTests : IntegrationTestBase
         var counts = node["counts"]!.AsObject();
         counts["symbols"]!["shortened"] = 1;
         counts["relationships"]!["shortened"] = 1;
-        if (node["next_cursor"] != null)
-            node["page_end"] = "size";
+        var page = node["page"]!.AsObject();
+        if (page["next_cursor"] != null)
+            page["page_end"] = "size";
         return node;
     }
 
@@ -157,8 +158,9 @@ public sealed class McpQueryTests : IntegrationTestBase
         Assert.Equal(JsonValueKind.Object, payload.GetProperty("scan").ValueKind);
         Assert.Equal(JsonValueKind.Object, payload.GetProperty("unresolved").ValueKind);
         Assert.Equal(JsonValueKind.Array, payload.GetProperty("unmodeled").ValueKind);
-        Assert.True(payload.TryGetProperty("next_cursor", out _));
-        Assert.True(payload.TryGetProperty("page_end", out _));
+        Assert.True(payload.TryGetProperty("page", out var page));
+        Assert.True(page.TryGetProperty("next_cursor", out _));
+        Assert.True(page.TryGetProperty("page_end", out _));
         Assert.Equal(JsonValueKind.Object, payload.GetProperty("counts").GetProperty("relationships").ValueKind);
     }
 
@@ -264,7 +266,7 @@ public sealed class McpQueryTests : IntegrationTestBase
         Assert.Equal(1, fullPayload.GetProperty("rows").GetArrayLength());
         var fullRow = fullPayload.GetProperty("rows")[0];
         Assert.False(fullRow.TryGetProperty("shortened", out var fullShortened) && fullShortened.GetBoolean());
-        Assert.Equal(JsonValueKind.String, fullPayload.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.String, fullPayload.GetProperty("page").GetProperty("next_cursor").ValueKind);
         var fullBytes = Encoding.UTF8.GetByteCount(fullText);
         Assert.True(fullBytes < 40_000, $"Fixture full first row is {fullBytes} bytes, too large for this test.");
 
@@ -282,8 +284,8 @@ public sealed class McpQueryTests : IntegrationTestBase
         Assert.True(minimalRow.GetProperty("shortened").GetBoolean());
         Assert.Empty(minimalRow.GetProperty("evidence").EnumerateArray());
         Assert.Empty(minimalOutcome.Payload.GetProperty("sources").EnumerateArray());
-        Assert.Equal("size", minimalOutcome.Payload.GetProperty("page_end").GetString());
-        var minimalCursor = minimalOutcome.Payload.GetProperty("next_cursor").GetString();
+        Assert.Equal("size", minimalOutcome.Payload.GetProperty("page").GetProperty("page_end").GetString());
+        var minimalCursor = minimalOutcome.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.NotNull(minimalCursor);
         AssertCoverage(minimalOutcome.Payload);
 
@@ -308,7 +310,7 @@ public sealed class McpQueryTests : IntegrationTestBase
         var belowFull = await CallQueryAsync(server.Client, Arguments(fullBytes - 1), timeout);
         Assert.True(Encoding.UTF8.GetByteCount(belowFull.Text) <= fullBytes - 1);
         Assert.True(belowFull.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
-        var shortenedCursor = belowFull.Payload.GetProperty("next_cursor").GetString();
+        var shortenedCursor = belowFull.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.NotNull(shortenedCursor);
         AssertCoverage(belowFull.Payload);
 
@@ -316,9 +318,9 @@ public sealed class McpQueryTests : IntegrationTestBase
         if (!resumedShortened.IsError)
         {
             Assert.True(Encoding.UTF8.GetByteCount(resumedShortened.Text!) <= fullBytes - 1);
-            var resumedCursor = resumedShortened.Payload.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            var resumedCursor = resumedShortened.Payload.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : resumedShortened.Payload.GetProperty("next_cursor").GetString();
+                : resumedShortened.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.NotEqual(shortenedCursor, resumedCursor);
             AssertCoverage(resumedShortened.Payload);
         }
@@ -453,8 +455,8 @@ public sealed class McpQueryTests : IntegrationTestBase
         var budget = fullBytes - 1;
         var first = await CallQueryAsync(server.Client, Arguments(budget), timeout);
         Assert.True(first.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
-        Assert.Equal("size", first.Payload.GetProperty("page_end").GetString());
-        var cursor = first.Payload.GetProperty("next_cursor").GetString();
+        Assert.Equal("size", first.Payload.GetProperty("page").GetProperty("page_end").GetString());
+        var cursor = first.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.NotNull(cursor);
         var bodyEntry = EvidenceOf(first.Payload.GetProperty("rows")[0], "body");
         Assert.NotNull(bodyEntry);
@@ -468,9 +470,9 @@ public sealed class McpQueryTests : IntegrationTestBase
         var second = await SendQueryAsync(server.Client, Arguments(budget, cursor), timeout);
         if (!second.IsError)
         {
-            var secondCursor = second.Payload.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            var secondCursor = second.Payload.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : second.Payload.GetProperty("next_cursor").GetString();
+                : second.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.NotEqual(cursor, secondCursor);
         }
         else
@@ -532,15 +534,15 @@ public sealed class McpQueryTests : IntegrationTestBase
         var groups = outcome.Payload.GetProperty("groups").EnumerateArray().ToList();
         var onlyGroup = Assert.Single(groups);
         Assert.Equal("ProjA", onlyGroup.GetProperty("project").GetString());
-        Assert.Equal("size", outcome.Payload.GetProperty("page_end").GetString());
-        var cursor = outcome.Payload.GetProperty("next_cursor").GetString();
+        Assert.Equal("size", outcome.Payload.GetProperty("page").GetProperty("page_end").GetString());
+        var cursor = outcome.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.NotNull(cursor);
 
         var second = await CallQueryAsync(server.Client, Arguments(cursor: cursor), timeout);
         var secondGroup = Assert.Single(second.Payload.GetProperty("groups").EnumerateArray());
         Assert.Equal("ProjB", secondGroup.GetProperty("project").GetString());
-        Assert.Equal(JsonValueKind.Null, second.Payload.GetProperty("page_end").ValueKind);
-        Assert.Equal(JsonValueKind.Null, second.Payload.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, second.Payload.GetProperty("page").GetProperty("page_end").ValueKind);
+        Assert.Equal(JsonValueKind.Null, second.Payload.GetProperty("page").GetProperty("next_cursor").ValueKind);
 
         Assert.Equal(0, server.Close(120_000));
     }

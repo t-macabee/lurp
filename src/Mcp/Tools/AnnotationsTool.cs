@@ -18,7 +18,7 @@ internal sealed class AnnotationsTool
 
     [McpServerTool(Name = "lurp_get_annotations", Title = "Lurp Get Annotations", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(AnnotationsResponse))]
-    [Description("Get annotations in the pinned snapshot. Supports three modes: by symbol (" + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error.), by document (solution-relative forward-slashed path; returns annotations whose document_path is that document and annotations of every symbol declared in it, user annotations included), or whole-snapshot when neither is given. Optional kind filter and keyset pagination via limit/cursor (default 100, ordered by annotation_id). annotation_count is the total match count across all pages, not the page size — use next_cursor for pagination.")]
+    [Description("Get annotations in the pinned snapshot. Supports three modes: by symbol (" + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error.), by document (solution-relative forward-slashed path; returns annotations whose document_path is that document and annotations of every symbol declared in it, user annotations included), or whole-snapshot when neither is given. Optional kind filter and keyset pagination via limit/cursor (default 100, ordered by annotation_id). page carries the pagination envelope, with page.total as the total match count.")]
     public CallToolResult LurpGetAnnotations(
         string? symbol = null,
         string? document = null,
@@ -73,9 +73,12 @@ internal sealed class AnnotationsTool
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
+            var annotations = page.Items.Select(SurfacePayloads.AnnotationRow).ToList();
+            var pageEnvelope = PageEnvelope.Keyset(annotations.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
             var envelope = new AnnotationsResponse(snapshotId, freshness, pinned: true,
                 resolvedSymbol, normalizedDocument, kindFilter,
-                page.Items.Select(SurfacePayloads.AnnotationRow).ToList(), page.TotalCount, page.NextCursor);
+                annotations, pageEnvelope);
 
             return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
@@ -84,4 +87,4 @@ internal sealed class AnnotationsTool
 
 internal sealed record AnnotationsResponse(
     string snapshot_id, object freshness, bool pinned, string? symbol_id, string? document, string? kind,
-    IReadOnlyList<SurfacePayloads.AnnotationPayload> annotations, int annotation_count, string? next_cursor);
+    IReadOnlyList<SurfacePayloads.AnnotationPayload> annotations, PageEnvelope page);

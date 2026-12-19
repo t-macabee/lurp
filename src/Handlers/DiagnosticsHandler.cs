@@ -46,6 +46,9 @@ internal static class DiagnosticsHandler
 
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();
 
+            var pageEnvelope = PageEnvelope.Keyset(diagnostics.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+
             var meta = new
             {
                 snapshot_id = snapshotId,
@@ -55,8 +58,7 @@ internal static class DiagnosticsHandler
                 id = idFilter,
                 include_generated = includeGenerated,
                 analyzers_skipped = analyzersSkipped,
-                diagnostic_count = page.TotalCount,
-                next_cursor = page.NextCursor,
+                page = pageEnvelope,
                 freshness = FreshnessJson.Cheap(freshness)
             };
 
@@ -66,7 +68,7 @@ internal static class DiagnosticsHandler
                     output.WriteLine($"{d.severity,-10} {d.id,-10} {d.document_path ?? "<null>"}:{d.start_line}  {d.message}");
                 output.WriteLine($"-- {diagnostics.Count}/{page.TotalCount} diagnostic(s){(page.NextCursor != null ? "; more available (--cursor)" : "")}{(analyzersSkipped ? " (analyzers skipped at index time)" : "")}");
             },
-            () => new { snapshot_id = snapshotId, document = documentArg, project = projectFilter, severity = severityFilter, id = idFilter, include_generated = includeGenerated, analyzers_skipped = analyzersSkipped, diagnostics, diagnostic_count = page.TotalCount, next_cursor = page.NextCursor, freshness = FreshnessJson.Cheap(freshness) },
+            () => new { snapshot_id = snapshotId, document = documentArg, project = projectFilter, severity = severityFilter, id = idFilter, include_generated = includeGenerated, analyzers_skipped = analyzersSkipped, diagnostics, page = pageEnvelope, freshness = FreshnessJson.Cheap(freshness) },
             () => meta,
             CliOutputWriter.JsonlItemTypes["diagnostics"],
             diagnostics);

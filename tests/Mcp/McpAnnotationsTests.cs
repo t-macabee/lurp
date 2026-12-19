@@ -157,7 +157,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         using var doc = JsonDocument.Parse(json);
         var arr = doc.RootElement.GetProperty("annotations");
         Assert.Equal(0, arr.GetArrayLength());
-        Assert.Equal(0, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(0, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -200,14 +200,14 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var json = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snap1, doc.RootElement.GetProperty("snapshot_id").GetString());
-        Assert.Equal(1, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal("v1", doc.RootElement.GetProperty("annotations")[0].GetProperty("value").GetString());
 
         var jsonBackslash = McpToolText.Of(tool.LurpGetAnnotations(document: @"src\AnnoProj\Models.cs"));
         using var docBackslash = JsonDocument.Parse(jsonBackslash);
         Assert.Equal(snap1, docBackslash.RootElement.GetProperty("snapshot_id").GetString());
         Assert.Equal("src/AnnoProj/Models.cs", docBackslash.RootElement.GetProperty("document").GetString());
-        Assert.Equal(1, docBackslash.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(1, docBackslash.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal("v1", docBackslash.RootElement.GetProperty("annotations")[0].GetProperty("value").GetString());
 
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Second.cs")));
@@ -223,7 +223,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var jsonAll = McpToolText.Of(tool.LurpGetAnnotations());
         using var docAll = JsonDocument.Parse(jsonAll);
         Assert.Equal(snap1, docAll.RootElement.GetProperty("snapshot_id").GetString());
-        Assert.Equal(1, docAll.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(1, docAll.RootElement.GetProperty("page").GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -288,11 +288,11 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
 
         var warmupFiltered = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Models.cs"));
         using var warmupDoc = JsonDocument.Parse(warmupFiltered);
-        Assert.Equal(0, warmupDoc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(0, warmupDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
 
         var warmupBulk = McpToolText.Of(tool.LurpGetAnnotations(document: "src/AnnoProj/Bulk03999.cs"));
         using var warmupBulkDoc = JsonDocument.Parse(warmupBulk);
-        Assert.Equal(0, warmupBulkDoc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(0, warmupBulkDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
 
         _ = tool.LurpGetAnnotations();
 
@@ -344,7 +344,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         // Without the kind filter the todo comes back as well.
         var jsonAll = McpToolText.Of(tool.LurpGetAnnotations());
         using var docAll = JsonDocument.Parse(jsonAll);
-        Assert.Equal(3, docAll.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(3, docAll.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal(3, docAll.RootElement.GetProperty("annotations").GetArrayLength());
     }
 
@@ -364,7 +364,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var json = McpToolText.Of(tool.LurpGetAnnotations(limit: 10));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(5, doc.RootElement.GetProperty("annotations").GetArrayLength());
-        Assert.Equal(5, doc.RootElement.GetProperty("annotation_count").GetInt32());
+        Assert.Equal(5, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -384,7 +384,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var fullJson = McpToolText.Of(tool.LurpGetAnnotations(limit: 10));
         using var fullDoc = JsonDocument.Parse(fullJson);
         var fullValues = fullDoc.RootElement.GetProperty("annotations").EnumerateArray().Select(e => e.GetProperty("value").GetString()!).ToList();
-        var total = fullDoc.RootElement.GetProperty("annotation_count").GetInt32();
+        var total = fullDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32();
 
         var collected = new List<string>();
         string? cursor = null;
@@ -395,8 +395,8 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
             using var doc = JsonDocument.Parse(json);
             foreach (var el in doc.RootElement.GetProperty("annotations").EnumerateArray())
                 collected.Add(el.GetProperty("value").GetString()!);
-            cursor = doc.RootElement.GetProperty("next_cursor").GetString();
-            Assert.Equal(total, doc.RootElement.GetProperty("annotation_count").GetInt32());
+            cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+            Assert.Equal(total, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             pages++;
             if (pages > 10) break;
         } while (!string.IsNullOrEmpty(cursor));
@@ -422,7 +422,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
         var tool = new AnnotationsTool(session);
         var json = McpToolText.Of(tool.LurpGetAnnotations(limit: 1, kind: "note"));
         using var doc = JsonDocument.Parse(json);
-        var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
+        var cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         if (!string.IsNullOrEmpty(cursor))
         {
             var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(limit: 1, kind: "todo", cursor: cursor)));
@@ -434,7 +434,7 @@ public sealed class McpAnnotationsTests : IntegrationTestBase
             // If no cursor (not enough data), test symbol mismatch instead
             var json2 = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId, limit: 1));
             using var doc2 = JsonDocument.Parse(json2);
-            var cursor2 = doc2.RootElement.GetProperty("next_cursor").GetString();
+            var cursor2 = doc2.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             if (!string.IsNullOrEmpty(cursor2))
             {
                 var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetAnnotations(limit: 1, cursor: cursor2)));

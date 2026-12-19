@@ -223,9 +223,9 @@ public sealed class QueryGroupTests : QueryFixture
                 args.Add($"--cursor={cursor}");
             var page = await FetchAsync([.. args]);
             pages.Add(page);
-            cursor = page.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            cursor = page.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : page.GetProperty("next_cursor").GetString();
+                : page.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.True(pages.Count <= 10, "cursor does not advance");
         } while (cursor != null);
 
@@ -263,13 +263,13 @@ public sealed class QueryGroupTests : QueryFixture
             Assert.Equal(120 - consumed, counts.GetProperty("sites").GetProperty("remaining").GetInt32());
             if (index < pages.Count - 1)
             {
-                Assert.Equal("limit", root.GetProperty("page_end").GetString());
-                Assert.Equal(JsonValueKind.String, root.GetProperty("next_cursor").ValueKind);
+                Assert.Equal("limit", root.GetProperty("page").GetProperty("page_end").GetString());
+                Assert.Equal(JsonValueKind.String, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
             }
             else
             {
-                Assert.Equal(JsonValueKind.Null, root.GetProperty("page_end").ValueKind);
-                Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+                Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
+                Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
             }
         }
 
@@ -394,11 +394,11 @@ public sealed class QueryGroupTests : QueryFixture
         };
         string[] groupedArgs = [.. baseArgs, "--group-by=project,relation"];
         var first = await FetchAsync(groupedArgs);
-        Assert.Equal(JsonValueKind.String, first.GetProperty("next_cursor").ValueKind);
-        var cursor = first.GetProperty("next_cursor").GetString()!;
+        Assert.Equal(JsonValueKind.String, first.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        var cursor = first.GetProperty("page").GetProperty("next_cursor").GetString()!;
         var resumed = await FetchAsync([.. groupedArgs, $"--cursor={cursor}"]);
         Assert.Single(resumed.GetProperty("groups").EnumerateArray());
-        Assert.Equal(JsonValueKind.Null, resumed.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, resumed.GetProperty("page").GetProperty("next_cursor").ValueKind);
 
         await AssertFailureAsync([.. baseArgs, $"--cursor={cursor}", "--group-by=project,relation,dispatch_route"],
             FingerprintMismatch);

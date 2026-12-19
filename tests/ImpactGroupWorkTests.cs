@@ -130,17 +130,14 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             ImpactRequest.CursorKind,
             measure ?? (static _ => 0));
 
-    private static JsonElement Truncated(ImpactResponse response)
+    private static JsonElement PageEnvelopeJson(ImpactResponse response)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(response));
-        return document.RootElement.GetProperty("truncated").Clone();
+        return document.RootElement.GetProperty("page").Clone();
     }
 
-    private static string? NextCursor(ImpactResponse response)
-    {
-        var truncated = Truncated(response);
-        return truncated.ValueKind == JsonValueKind.Null ? null : truncated.GetProperty("cursor").GetString();
-    }
+    private static string? NextCursor(ImpactResponse response) =>
+        PageEnvelopeJson(response).GetProperty("next_cursor").GetString();
 
     private static List<(string Source, string Target, string Kind, string Provenance, int Count, int MaxDepth)> GroupTuples(
         ImpactResponse response) =>
@@ -206,9 +203,9 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
         while (true)
         {
             var page = Page(reachability, result, Anchor, direction, 3, offset, 50);
-            Assert.Equal(expectedSymbols.Count, page.symbol_count_total);
+            Assert.Equal(expectedSymbols.Count, page.page.total);
             Assert.Equal(expectedGroups.Count, page.group_count_total);
-            Assert.Equal(offset, page.offset);
+            Assert.Equal(offset, expectedSymbols.Count - page.page.returned - page.page.remaining);
             collectedSymbols.AddRange(page.symbols.Select(symbol => symbol.symbol_id));
             if (offset == 0)
             {
@@ -225,9 +222,8 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             var remaining = expectedSymbols.Count - (offset + page.symbols.Count);
             if (remaining > 0)
             {
-                Assert.NotEqual(JsonValueKind.Null, Truncated(page).ValueKind);
-                Assert.Equal("limit", Truncated(page).GetProperty("reason").GetString());
-                Assert.Equal(remaining, Truncated(page).GetProperty("remaining").GetInt32());
+                Assert.Equal("limit", PageEnvelopeJson(page).GetProperty("page_end").GetString());
+                Assert.Equal(remaining, PageEnvelopeJson(page).GetProperty("remaining").GetInt32());
                 Assert.NotNull(cursor);
                 var decoded = SequenceCursor.TryDecode(cursor!);
                 Assert.NotNull(decoded);
@@ -236,7 +232,8 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             }
             else
             {
-                Assert.Equal(JsonValueKind.Null, Truncated(page).ValueKind);
+                Assert.Equal(JsonValueKind.Null, PageEnvelopeJson(page).GetProperty("next_cursor").ValueKind);
+                Assert.Equal(JsonValueKind.Null, PageEnvelopeJson(page).GetProperty("page_end").ValueKind);
                 Assert.Null(cursor);
                 break;
             }
@@ -247,8 +244,9 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
         var pastEnd = Page(reachability, result, Anchor, direction, 3, expectedSymbols.Count + 5, 50);
         Assert.Empty(pastEnd.symbols);
         Assert.Empty(pastEnd.hops);
-        Assert.Equal(JsonValueKind.Null, Truncated(pastEnd).ValueKind);
-        Assert.Equal(expectedSymbols.Count, pastEnd.symbol_count_total);
+        Assert.Equal(JsonValueKind.Null, PageEnvelopeJson(pastEnd).GetProperty("next_cursor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, PageEnvelopeJson(pastEnd).GetProperty("page_end").ValueKind);
+        Assert.Equal(expectedSymbols.Count, pastEnd.page.total);
         Assert.Equal(expectedGroups.Count, pastEnd.group_count_total);
         Assert.Equal(expectedGroups.Count > ImpactPaging.MaxFirstPageGroups, pastEnd.groups_truncated);
     }
@@ -426,7 +424,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             Assert.Equal(10, first.groups.Count);
             Assert.Equal(count, first.group_count_total);
             Assert.True(first.groups_truncated);
-            Assert.Equal("size", Truncated(first).GetProperty("reason").GetString());
+            Assert.Equal("size", PageEnvelopeJson(first).GetProperty("page_end").GetString());
             Assert.True(measures > 1);
             Assert.Equal(1, store.SiteLoads);
             var cursor = NextCursor(first);
@@ -620,13 +618,13 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             var statements = trace.Statements.ToList();
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            Assert.Equal(count, root.GetProperty("symbol_count_total").GetInt32());
+            Assert.Equal(count, root.GetProperty("page").GetProperty("total").GetInt32());
             Assert.Equal(count, root.GetProperty("group_count_total").GetInt32());
             if (pageIndex == 0)
             {
                 Assert.Equal(Math.Min(count, ImpactPaging.MaxFirstPageGroups), root.GetProperty("groups").GetArrayLength());
                 Assert.Equal(count > ImpactPaging.MaxFirstPageGroups, root.GetProperty("groups_truncated").GetBoolean());
-                cursor = root.GetProperty("truncated").GetProperty("cursor").GetString();
+                cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
                 Assert.NotNull(cursor);
             }
             else

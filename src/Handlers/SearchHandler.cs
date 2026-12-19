@@ -58,8 +58,10 @@ internal static class SearchHandler
 
             var nextCursor = combined.NextCursor;
             var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
+            var pageEnvelope = PageEnvelope.Keyset(results.Count, null, nextCursor,
+                nextCursor != null || combined.Truncated == true ? PageEnds.Limit : null);
 
-            var meta = new SearchMetaPayload(snapshotId, queryArg, typeArg, results.Count, nextCursor, combined.Truncated, FreshnessJson.Cheap(freshness));
+            var meta = new SearchMetaPayload(snapshotId, queryArg, typeArg, pageEnvelope, FreshnessJson.Cheap(freshness));
 
             CliOutputWriter.Write(outputMode, output, () =>
             {
@@ -70,7 +72,7 @@ internal static class SearchHandler
                     : combined.Truncated == true ? "; truncated (more results exist)" : "";
                 output.WriteLine($"-- {results.Count} result(s){suffix}");
             },
-            () => new SearchJsonPayload(snapshotId, queryArg, typeArg, results, nextCursor, combined.Truncated, FreshnessJson.Cheap(freshness)),
+            () => new SearchJsonPayload(snapshotId, queryArg, typeArg, results, pageEnvelope, FreshnessJson.Cheap(freshness)),
             () => meta,
             CliOutputWriter.JsonlItemTypes["search"],
             results);
@@ -146,16 +148,13 @@ internal static class SearchHandler
         string query,
         string type,
         IReadOnlyList<object> results,
-        string? next_cursor,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated,
+        PageEnvelope page,
         object freshness);
 
     private sealed record SearchMetaPayload(
         string snapshot_id,
         string query,
         string type,
-        int result_count,
-        string? next_cursor,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated,
+        PageEnvelope page,
         object freshness);
 }

@@ -11,6 +11,8 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record OutlineCursor(string SnapshotId, string Fingerprint, int LastFullStart, string LastSymbolId, int LastFullEnd)
 {
+    public int Consumed { get; init; }
+
     public static string ComputeFingerprint(string document, bool includeGenerated)
     {
         return CursorUtils.JoinFingerprint("span", document, includeGenerated);

@@ -38,12 +38,14 @@ internal static class OutlineHandler
 
             var declarations = page.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
 
+            var pageEnvelope = PageEnvelope.Keyset(declarations.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+
             var meta = new
             {
                 snapshot_id = snapshotId,
                 document = documentArg,
-                declaration_count = page.TotalCount,
-                next_cursor = page.NextCursor,
+                page = pageEnvelope,
                 freshness = FreshnessJson.Cheap(freshness)
             };
 
@@ -53,7 +55,7 @@ internal static class OutlineHandler
                     output.WriteLine($"{d.kind,-12} {d.symbol_id}  {d.fully_qualified_name}  [{d.start_line}:{d.end_line}]  partial={d.is_partial} gen={d.is_generated}");
                 output.WriteLine($"-- {declarations.Count}/{page.TotalCount} declaration(s){(page.NextCursor != null ? "; more available (--cursor)" : "")}");
             },
-            () => new { snapshot_id = snapshotId, document = documentArg, declarations, declaration_count = page.TotalCount, next_cursor = page.NextCursor, freshness = FreshnessJson.Cheap(freshness) },
+            () => new { snapshot_id = snapshotId, document = documentArg, declarations, page = pageEnvelope, freshness = FreshnessJson.Cheap(freshness) },
             () => meta,
             CliOutputWriter.JsonlItemTypes["outline"],
             declarations);

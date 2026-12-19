@@ -62,10 +62,10 @@ public sealed class McpSearchTests : IntegrationTestBase
 
     private static void AssertTruncated(JsonElement root, bool expected)
     {
-        Assert.True(root.TryGetProperty("truncated", out var truncated),
-            "type=all response must carry a truncated property.");
-        Assert.Equal(expected, truncated.GetBoolean());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+        Assert.False(root.TryGetProperty("truncated", out _));
+        var page = root.GetProperty("page");
+        Assert.Equal(expected ? "limit" : null, page.GetProperty("page_end").GetString());
+        Assert.Equal(JsonValueKind.Null, page.GetProperty("next_cursor").ValueKind);
     }
 
     [Fact]
@@ -117,7 +117,8 @@ public sealed class McpSearchTests : IntegrationTestBase
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
         }
 
         string cursor;
@@ -127,7 +128,8 @@ public sealed class McpSearchTests : IntegrationTestBase
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
-            cursor = root.GetProperty("next_cursor").GetString()!;
+            Assert.Equal("limit", root.GetProperty("page").GetProperty("page_end").GetString());
+            cursor = root.GetProperty("page").GetProperty("next_cursor").GetString()!;
             Assert.False(string.IsNullOrEmpty(cursor));
             fqns.AddRange(root.GetProperty("results").EnumerateArray()
                 .Select(r => r.GetProperty("fully_qualified_name").GetString()!));
@@ -138,7 +140,8 @@ public sealed class McpSearchTests : IntegrationTestBase
             var root = doc.RootElement;
             Assert.Equal(2, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
             fqns.AddRange(root.GetProperty("results").EnumerateArray()
                 .Select(r => r.GetProperty("fully_qualified_name").GetString()!));
         }

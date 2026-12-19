@@ -96,10 +96,10 @@ public sealed class SearchKindTests : IntegrationTestBase
 
     private static void AssertTruncated(JsonElement root, bool expected)
     {
-        Assert.True(root.TryGetProperty("truncated", out var truncated),
-            "type=all response must carry a truncated property.");
-        Assert.Equal(expected, truncated.GetBoolean());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+        Assert.False(root.TryGetProperty("truncated", out _));
+        var page = root.GetProperty("page");
+        Assert.Equal(expected ? "limit" : null, page.GetProperty("page_end").GetString());
+        Assert.Equal(JsonValueKind.Null, page.GetProperty("next_cursor").ValueKind);
     }
 
     [Fact]
@@ -120,10 +120,9 @@ public sealed class SearchKindTests : IntegrationTestBase
         var lines = jsonl.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         using var metaDoc = JsonDocument.Parse(lines[0]);
         var meta = metaDoc.RootElement.GetProperty("meta");
-        Assert.Equal(10, meta.GetProperty("result_count").GetInt32());
-        Assert.True(meta.TryGetProperty("truncated", out var metaTruncated), "JSONL meta must carry truncated for type=all.");
-        Assert.True(metaTruncated.GetBoolean());
-        Assert.Equal(JsonValueKind.Null, meta.GetProperty("next_cursor").ValueKind);
+        Assert.Equal(10, meta.GetProperty("page").GetProperty("returned").GetInt32());
+        Assert.Equal("limit", meta.GetProperty("page").GetProperty("page_end").GetString());
+        Assert.Equal(JsonValueKind.Null, meta.GetProperty("page").GetProperty("next_cursor").ValueKind);
         Assert.Equal(11, lines.Length);
 
         var summary = await CliModeRunner.RunAsync("search", [
@@ -182,7 +181,8 @@ public sealed class SearchKindTests : IntegrationTestBase
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
         }
 
         string cursor;
@@ -192,7 +192,8 @@ public sealed class SearchKindTests : IntegrationTestBase
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
-            cursor = root.GetProperty("next_cursor").GetString()!;
+            Assert.Equal("limit", root.GetProperty("page").GetProperty("page_end").GetString());
+            cursor = root.GetProperty("page").GetProperty("next_cursor").GetString()!;
             Assert.False(string.IsNullOrEmpty(cursor));
             firstPageFqns.AddRange(root.GetProperty("results").EnumerateArray()
                 .Select(r => r.GetProperty("fully_qualified_name").GetString()!));
@@ -203,7 +204,8 @@ public sealed class SearchKindTests : IntegrationTestBase
             var root = doc.RootElement;
             Assert.Equal(2, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
             firstPageFqns.AddRange(root.GetProperty("results").EnumerateArray()
                 .Select(r => r.GetProperty("fully_qualified_name").GetString()!));
         }

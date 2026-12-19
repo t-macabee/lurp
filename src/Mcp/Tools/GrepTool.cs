@@ -17,7 +17,7 @@ internal sealed class GrepTool
 
     [McpServerTool(Name = "lurp_grep", Title = "Lurp Grep", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(GrepResponse))]
-    [Description("Literal/exact-text search over source content in the pinned snapshot. Returns per-occurrence results with 1-based start_line/end_line and 0-based start_column/end_column plus the full line_text. Use this instead of lurp_search when you need the exact line where a string appears. Supports pagination via cursor and case-insensitive search via ignore_case. match_count is the total match count across all pages, not the page size — use next_cursor for pagination.")]
+    [Description("Literal/exact-text search over source content in the pinned snapshot. Returns per-occurrence results with 1-based start_line/end_line and 0-based start_column/end_column plus the full line_text. Use this instead of lurp_search when you need the exact line where a string appears. Supports pagination via cursor and case-insensitive search via ignore_case. page carries the pagination envelope, with page.total as the total match count.")]
     public CallToolResult LurpGrep(
         [McpRequired] string? query = null,
         int? limit = null,
@@ -55,8 +55,10 @@ internal sealed class GrepTool
 
             var results = page.Items.Select(r => new GrepMatch(
                 r.DocumentPath, r.StartLine, r.StartColumn, r.EndLine, r.EndColumn, r.LineText)).ToList();
+            var pageEnvelope = PageEnvelope.Keyset(results.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
             var envelope = new GrepResponse(snapshotId, freshness, pinned: true, query, ignoreCase,
-                results, page.TotalCount, page.NextCursor);
+                results, pageEnvelope);
 
             return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
@@ -65,7 +67,7 @@ internal sealed class GrepTool
 
 internal sealed record GrepResponse(
     string snapshot_id, object freshness, bool pinned, string query, bool ignore_case,
-    IReadOnlyList<GrepMatch> results, int match_count, string? next_cursor);
+    IReadOnlyList<GrepMatch> results, PageEnvelope page);
 
 internal sealed record GrepMatch(
     string document_path, int start_line, int start_column, int end_line, int end_column, string line_text);

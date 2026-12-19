@@ -131,24 +131,24 @@ public sealed class TraversalDepthTests : IntegrationTestBase
                     tier_limit: 1, max_hops: maxHops));
                 using var first = JsonDocument.Parse(firstJson);
                 var firstPage = first.RootElement.GetProperty("tier_page");
-                Assert.Equal(2, firstPage.GetProperty("total_items").GetInt32());
+                Assert.Equal(2, firstPage.GetProperty("page").GetProperty("total").GetInt32());
                 Assert.Equal([expectedPair[0]], PageItemIds(firstPage));
-                var cursor = firstPage.GetProperty("next_cursor").GetString();
+                var cursor = firstPage.GetProperty("page").GetProperty("next_cursor").GetString();
                 Assert.False(string.IsNullOrEmpty(cursor));
 
                 var secondJson = McpToolText.Of(tool.LurpContext(symbol: "Depth.Pair.A", tier: "direct_callers",
                     tier_limit: 1, max_hops: maxHops, cursor: cursor));
                 using var second = JsonDocument.Parse(secondJson);
                 var secondPage = second.RootElement.GetProperty("tier_page");
-                Assert.Equal(1, secondPage.GetProperty("offset").GetInt32());
+                Assert.Equal(1, secondPage.GetProperty("page").GetProperty("total").GetInt32() - secondPage.GetProperty("page").GetProperty("returned").GetInt32() - secondPage.GetProperty("page").GetProperty("remaining").GetInt32());
                 Assert.Equal([expectedPair[1]], PageItemIds(secondPage));
-                Assert.Equal(JsonValueKind.Null, secondPage.GetProperty("next_cursor").ValueKind);
+                Assert.Equal(JsonValueKind.Null, secondPage.GetProperty("page").GetProperty("next_cursor").ValueKind);
             }
 
             var chainJson = McpToolText.Of(tool.LurpContext(symbol: "Depth.Chain.A", tier: "direct_callers", max_hops: 3));
             using var chainDoc = JsonDocument.Parse(chainJson);
             var chainPage = chainDoc.RootElement.GetProperty("tier_page");
-            Assert.Equal(1, chainPage.GetProperty("total_items").GetInt32());
+            Assert.Equal(1, chainPage.GetProperty("page").GetProperty("total").GetInt32());
             Assert.Equal([b], PageItemIds(chainPage));
         }
     }

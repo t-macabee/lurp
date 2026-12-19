@@ -9,6 +9,8 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record TextSearchCursor(string SnapshotId, string Fingerprint, string LastDocumentPath, int LastOffset)
 {
+    public int Consumed { get; init; }
+
     public static string ComputeFingerprint(string query, bool includeGenerated, bool ignoreCase)
     {
         return CursorUtils.JoinFingerprint(query, includeGenerated, ignoreCase);

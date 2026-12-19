@@ -94,9 +94,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
     }
 
     private static string? NextCursor(JsonElement meta, string cursorPath) =>
-        cursorPath == "truncated"
-            ? meta.GetProperty("truncated").ValueKind == JsonValueKind.Null ? null : meta.GetProperty("truncated").GetProperty("cursor").GetString()
-            : meta.GetProperty("next_cursor").GetString();
+        meta.GetProperty("page").GetProperty("next_cursor").GetString();
 
     private static List<Page> Follow(Func<string?, Page> fetch, string cursorPath)
     {
@@ -208,11 +206,11 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
         foreach (var surface in Enum.GetValues<Surface>())
         {
-            var pages = Follow(cursor => FetchImpact(surface, tool, anchor, cursor, 50), "truncated");
+            var pages = Follow(cursor => FetchImpact(surface, tool, anchor, cursor, 50), "page");
 
             // The first page of 50 symbols passes the cap, so the cap ends it early.
-            var first = pages[0].Meta.GetProperty("truncated");
-            Assert.Equal("size", first.GetProperty("reason").GetString());
+            var first = pages[0].Meta.GetProperty("page");
+            Assert.Equal("size", first.GetProperty("page_end").GetString());
             Assert.True(pages[0].Items.Count < 50, $"{surface}: the first page holds {pages[0].Items.Count} symbols");
             Assert.Equal(pages[0].Items.Count, first.GetProperty("returned").GetInt32());
 
@@ -240,7 +238,8 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
                 Assert.Equal(Enumerable.Range(0, keys.Count), used.Order());
             }
 
-            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("truncated").ValueKind);
+            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("next_cursor").ValueKind);
+            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("page_end").ValueKind);
         }
     }
 
@@ -266,14 +265,14 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
         foreach (var surface in Enum.GetValues<Surface>())
         {
-            var pages = Follow(cursor => FetchImpact(surface, tool, target, cursor, 50), "truncated");
+            var pages = Follow(cursor => FetchImpact(surface, tool, target, cursor, 50), "page");
             var first = pages[0];
             Assert.Single(first.Items);
             Assert.Equal(60, first.Meta.GetProperty("group_count_total").GetInt32());
             Assert.True(first.Meta.GetProperty("groups_truncated").GetBoolean());
             var groups = first.Meta.GetProperty("groups").GetArrayLength();
             Assert.InRange(groups, 1, 49);
-            Assert.Equal("size", first.Meta.GetProperty("truncated").GetProperty("reason").GetString());
+            Assert.Equal("size", first.Meta.GetProperty("page").GetProperty("page_end").GetString());
             Assert.Equal(60, pages.Sum(page => page.Items.Count));
         }
     }
@@ -375,14 +374,14 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
         var pages = Follow(cursor => FetchDead(surface, tool, cursor, limit), "next_cursor");
 
-        Assert.Equal("size", pages[0].Meta.GetProperty("page_end").GetString());
+        Assert.Equal("size", pages[0].Meta.GetProperty("page").GetProperty("page_end").GetString());
         Assert.True(pages[0].Items.Count < limit);
-        Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page_end").ValueKind);
-        Assert.All(pages.SkipLast(1), page => Assert.Equal("size", page.Meta.GetProperty("page_end").GetString()));
+        Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("page_end").ValueKind);
+        Assert.All(pages.SkipLast(1), page => Assert.Equal("size", page.Meta.GetProperty("page").GetProperty("page_end").GetString()));
 
         foreach (var page in pages)
         {
-            Assert.Equal(121, page.Meta.GetProperty("candidate_count").GetInt32());
+            Assert.Equal(121, page.Meta.GetProperty("page").GetProperty("total").GetInt32());
             Assert.Equal(121, page.Meta.GetProperty("dead_count").GetInt32());
             Assert.Equal(0, page.Meta.GetProperty("uncertain_count").GetInt32());
             Assert.Equal(0, page.Meta.GetProperty("unresolved_count").GetInt32());
@@ -460,11 +459,11 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
             Assert.True(pages.Count > 1, $"{surface}: the tier came in one page");
             Assert.All(pages.SkipLast(1), page =>
             {
-                Assert.Equal("size", page.Meta.GetProperty("page_end").GetString());
+                Assert.Equal("size", page.Meta.GetProperty("page").GetProperty("page_end").GetString());
                 Assert.True(page.Bytes > Cap - maxItemBytes, $"{surface}: a page ends at {page.Bytes} bytes, with room for another item");
             });
-            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page_end").ValueKind);
-            Assert.All(pages, page => Assert.Equal(callers, page.Meta.GetProperty("total_items").GetInt32()));
+            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("page_end").ValueKind);
+            Assert.All(pages, page => Assert.Equal(callers, page.Meta.GetProperty("page").GetProperty("total").GetInt32()));
 
             var items = pages.SelectMany(page => page.Items).ToList();
             Assert.Equal(expected, items.Select(item => item.GetProperty("symbol_id").GetString()!).ToList());
@@ -506,7 +505,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
             Assert.Equal(2, pages.Count);
             var first = Assert.Single(pages[0].Items);
             Assert.Equal(big, first.GetProperty("symbol_id").GetString());
-            Assert.Equal("size", pages[0].Meta.GetProperty("page_end").GetString());
+            Assert.Equal("size", pages[0].Meta.GetProperty("page").GetProperty("page_end").GetString());
             var source = first.GetProperty("source").GetString()!;
             Assert.EndsWith(ContextAssembler.PageSourceTruncationMarker, source, StringComparison.Ordinal);
             Assert.StartsWith("public string A_Big", source, StringComparison.Ordinal);
@@ -516,7 +515,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
             var second = Assert.Single(pages[1].Items);
             Assert.Equal(small, second.GetProperty("symbol_id").GetString());
-            Assert.Equal(JsonValueKind.Null, pages[1].Meta.GetProperty("page_end").ValueKind);
+            Assert.Equal(JsonValueKind.Null, pages[1].Meta.GetProperty("page").GetProperty("page_end").ValueKind);
         }
     }
 }

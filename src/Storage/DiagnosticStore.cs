@@ -224,7 +224,7 @@ internal sealed class DiagnosticStore
         {
             rows.RemoveAt(rows.Count - 1);
             var last = rows[^1];
-            nextCursor = new DiagnosticsCursor(snapshotId, fingerprint, last.Id).Encode();
+            nextCursor = (new DiagnosticsCursor(snapshotId, fingerprint, last.Id) { Consumed = (cursor?.Consumed ?? 0) + rows.Count }).Encode();
         }
 
         var items = rows.Select(r => r.Entry).ToList();

@@ -99,7 +99,7 @@ internal static class QueryHandler
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);
             response = new QueryResponse(snapshotId, freshness,
                 pinned ? true : null, anchor, facets.Facets, counts.Unresolved, counts.Unmodeled, facets.Scan,
-                null, null, null, null, null, null);
+                null, null, null, null, new PageEnvelope(0, null, null, null, null));
         }
         else
         {
@@ -170,8 +170,8 @@ internal static class QueryHandler
             output.WriteLine($"  unmodeled {entry.source} {entry.scope}: {entry.sites} site(s){(entry.exact ? "" : " (lower bound)")}");
         if (response.scan.stop_reason != null)
             output.WriteLine($"  scan stopped: {response.scan.stop_reason}, {response.scan.pending_edges} edge(s) pending");
-        if (response.page_end != null)
-            output.WriteLine($"  page ended at {response.page_end}");
+        if (response.page.page_end != null)
+            output.WriteLine($"  page ended at {response.page.page_end}");
     }
 
     private static JsonObject BuildJsonlMeta(QueryResponse response)

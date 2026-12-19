@@ -218,7 +218,7 @@ internal static partial class EvalProber
     private static string[] ExpectedCoverage(EvalArm arm) => arm switch
     {
         EvalArm.A => ["capsule.anchor", "capsule.budget", "capsule.completeness"],
-        EvalArm.B => ["groups", "symbol_count_total", "truncated"],
+        EvalArm.B => ["groups", "page"],
         EvalArm.C => ["groups", "counts"],
         _ => []
     };

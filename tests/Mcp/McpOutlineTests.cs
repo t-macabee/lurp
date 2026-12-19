@@ -123,7 +123,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
             row.GetProperty("name_start_line").GetInt32(),
             row.GetProperty("end_line").GetInt32()));
         Assert.Equal(expected, actual);
-        Assert.Equal(expected.Length, doc.RootElement.GetProperty("declaration_count").GetInt32());
+        Assert.Equal(expected.Length, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -155,11 +155,11 @@ public sealed class McpOutlineTests : IntegrationTestBase
 
         var jsonFalse = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: false));
         using var docFalse = JsonDocument.Parse(jsonFalse);
-        var countFalse = docFalse.RootElement.GetProperty("declaration_count").GetInt32();
+        var countFalse = docFalse.RootElement.GetProperty("page").GetProperty("total").GetInt32();
 
         var jsonTrue = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: true));
         using var docTrue = JsonDocument.Parse(jsonTrue);
-        var countTrue = docTrue.RootElement.GetProperty("declaration_count").GetInt32();
+        var countTrue = docTrue.RootElement.GetProperty("page").GetProperty("total").GetInt32();
         // True should be >= false (if no generated, equal; if generated, greater)
         Assert.True(countTrue >= countFalse);
     }
@@ -174,7 +174,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
         var fullJson = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 100));
         using var fullDoc = JsonDocument.Parse(fullJson);
         var fullDecls = fullDoc.RootElement.GetProperty("declarations").EnumerateArray().Select(e => e.GetProperty("symbol_id").GetString()!).ToList();
-        var total = fullDoc.RootElement.GetProperty("declaration_count").GetInt32();
+        var total = fullDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32();
 
         // Walk with limit=1
         var collected = new List<string>();
@@ -186,9 +186,9 @@ public sealed class McpOutlineTests : IntegrationTestBase
             using var doc = JsonDocument.Parse(json);
             foreach (var el in doc.RootElement.GetProperty("declarations").EnumerateArray())
                 collected.Add(el.GetProperty("symbol_id").GetString()!);
-            cursor = doc.RootElement.GetProperty("next_cursor").GetString();
+            cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             // declaration_count should stay constant across pages
-            Assert.Equal(total, doc.RootElement.GetProperty("declaration_count").GetInt32());
+            Assert.Equal(total, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             pages++;
             if (pages > 20) break; // safety
         } while (!string.IsNullOrEmpty(cursor));
@@ -219,7 +219,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
 
         var json = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1));
         using var doc = JsonDocument.Parse(json);
-        var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
+        var cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         if (!string.IsNullOrEmpty(cursor))
         {
             var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: otherPath, limit: 1, cursor: cursor)));
@@ -231,7 +231,7 @@ public sealed class McpOutlineTests : IntegrationTestBase
             // If only one declaration, test the include_generated mismatch instead
             var json2 = McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: false, limit: 1));
             using var doc2 = JsonDocument.Parse(json2);
-            var cursor2 = doc2.RootElement.GetProperty("next_cursor").GetString();
+            var cursor2 = doc2.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             if (!string.IsNullOrEmpty(cursor2))
             {
                 var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: docPath, include_generated: true, limit: 1, cursor: cursor2)));
@@ -350,19 +350,19 @@ public sealed class McpOutlineTests : IntegrationTestBase
 
         var json1 = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1));
         using var doc1 = JsonDocument.Parse(json1);
-        var total1 = doc1.RootElement.GetProperty("declaration_count").GetInt32();
-        var cursor = doc1.RootElement.GetProperty("next_cursor").GetString();
+        var total1 = doc1.RootElement.GetProperty("page").GetProperty("total").GetInt32();
+        var cursor = doc1.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         if (!string.IsNullOrEmpty(cursor))
         {
             var json2 = McpToolText.Of(tool.LurpOutline(document: docPath, limit: 1, cursor: cursor));
             using var doc2 = JsonDocument.Parse(json2);
-            var total2 = doc2.RootElement.GetProperty("declaration_count").GetInt32();
+            var total2 = doc2.RootElement.GetProperty("page").GetProperty("total").GetInt32();
             Assert.Equal(total1, total2);
         }
         // Also check that total equals full count
         var fullJson = McpToolText.Of(tool.LurpOutline(document: docPath));
         using var fullDoc = JsonDocument.Parse(fullJson);
-        Assert.Equal(total1, fullDoc.RootElement.GetProperty("declaration_count").GetInt32());
+        Assert.Equal(total1, fullDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal(total1, fullDoc.RootElement.GetProperty("declarations").GetArrayLength());
     }
 }

@@ -605,7 +605,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
             using var page = JsonDocument.Parse(result.Stdout);
             cliIds.AddRange(page.RootElement.GetProperty("items").EnumerateArray()
                 .Select(item => item.GetProperty("symbol_id").GetString()!));
-            cursor = page.RootElement.GetProperty("next_cursor").GetString();
+            cursor = page.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
             Assert.True(cliIds.Count < 20, "the cursor does not advance");
         } while (cursor != null);
 
@@ -621,7 +621,7 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
                 var page = response.RootElement.GetProperty("tier_page");
                 mcpIds.AddRange(page.GetProperty("items").EnumerateArray()
                     .Select(item => item.GetProperty("symbol_id").GetString()!));
-                cursor = page.GetProperty("next_cursor").GetString();
+                cursor = page.GetProperty("page").GetProperty("next_cursor").GetString();
                 Assert.True(mcpIds.Count < 20, "the cursor does not advance");
             } while (cursor != null);
         }

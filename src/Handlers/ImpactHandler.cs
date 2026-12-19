@@ -134,10 +134,12 @@ internal static class ImpactHandler
                 // docCommentId|assemblyIdentity strings stay in --output=json, which is
                 // what a consumer feeds back into --symbol=.
                 var displayName = MakeNameResolver(store, snapshotId);
-                WriteSummary(displayName(response.symbol_id), response.direction, response.symbol_count_total, response.symbols.Count, binding.Offset,
+                var total = response.page.total ?? response.symbols.Count;
+                var offset = Math.Max(0, total - response.symbols.Count - (response.page.remaining ?? 0));
+                WriteSummary(displayName(response.symbol_id), response.direction, total, response.symbols.Count, offset,
                     response.group_count_total, response.frontier_count,
                     response.groups.Select(group => ($"{displayName(group.first_hop_source_symbol_id)} → {displayName(group.first_hop_target_symbol_id)} [{group.edge_kind}]", group.symbol_count)),
-                    response.truncated, output);
+                    response.page.next_cursor, output);
             },
             () => response,
             () => BuildJsonlMeta(response),
@@ -178,7 +180,7 @@ internal static class ImpactHandler
         => SymbolId.DocCommentIdOf(symbolId);
 
     private static void WriteSummary(string symbolName, string direction, int total, int returned, int offset, int groupCount, int frontierCount,
-        IEnumerable<(string Label, int Count)> groupLines, object? truncated, IOutputSink output)
+        IEnumerable<(string Label, int Count)> groupLines, string? nextCursor, IOutputSink output)
     {
         output.WriteLine($"impact {direction} of {symbolName}");
         output.WriteLine($"  symbols: {total} total, {returned} in this page (offset {offset}); {groupCount} distinct first hop(s); {frontierCount} at max depth");
@@ -192,7 +194,7 @@ internal static class ImpactHandler
         if (shown < groupCount && offset == 0)
             output.WriteLine($"  ({groupCount - shown} more first hop(s) not listed)");
 
-        if (truncated is not null)
+        if (nextCursor is not null)
             output.WriteLine("  truncated: pass --cursor=<token from --output=json> to continue.");
     }
 

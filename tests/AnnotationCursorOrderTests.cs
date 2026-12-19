@@ -334,19 +334,19 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
             using var cliDoc = JsonDocument.Parse(cli.Stdout);
             foreach (var item in cliDoc.RootElement.GetProperty("annotations").EnumerateArray())
                 cliCollected.Add(item.GetProperty("annotation_id").GetInt64());
-            Assert.Equal(AllRows.Length, cliDoc.RootElement.GetProperty("annotation_count").GetInt32());
-            cliCursor = cliDoc.RootElement.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            Assert.Equal(AllRows.Length, cliDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+            cliCursor = cliDoc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : cliDoc.RootElement.GetProperty("next_cursor").GetString();
+                : cliDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
 
             var mcpJson = McpToolText.Of(tool.LurpGetAnnotations(limit: 3, cursor: mcpCursor, snapshot_id: seeded.SnapshotId));
             using var mcpDoc = JsonDocument.Parse(mcpJson);
             foreach (var item in mcpDoc.RootElement.GetProperty("annotations").EnumerateArray())
                 mcpCollected.Add(item.GetProperty("annotation_id").GetInt64());
-            Assert.Equal(AllRows.Length, mcpDoc.RootElement.GetProperty("annotation_count").GetInt32());
-            mcpCursor = mcpDoc.RootElement.GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            Assert.Equal(AllRows.Length, mcpDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+            mcpCursor = mcpDoc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
-                : mcpDoc.RootElement.GetProperty("next_cursor").GetString();
+                : mcpDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
 
             Assert.Equal(cliCursor == null, mcpCursor == null);
             if (pageIndex == 3)

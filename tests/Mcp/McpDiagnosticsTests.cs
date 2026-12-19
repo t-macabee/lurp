@@ -67,21 +67,21 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         // Default view (no severity arg) should exclude Hidden
         var jsonDefault = McpToolText.Of(tool.LurpDiagnostics());
         using var docDefault = JsonDocument.Parse(jsonDefault);
-        var defaultCount = docDefault.RootElement.GetProperty("diagnostic_count").GetInt32();
+        var defaultCount = docDefault.RootElement.GetProperty("page").GetProperty("total").GetInt32();
 
         // Explicit severity=Hidden should include them
         var jsonHidden = McpToolText.Of(tool.LurpDiagnostics(severity: "Hidden"));
         using var docHidden = JsonDocument.Parse(jsonHidden);
-        var hiddenCount = docHidden.RootElement.GetProperty("diagnostic_count").GetInt32();
+        var hiddenCount = docHidden.RootElement.GetProperty("page").GetProperty("total").GetInt32();
 
         // severity=all returns every row, so it must be exactly default + hidden.
         var jsonAll = McpToolText.Of(tool.LurpDiagnostics(severity: "all"));
         using var docAll = JsonDocument.Parse(jsonAll);
-        var allCount = docAll.RootElement.GetProperty("diagnostic_count").GetInt32();
+        var allCount = docAll.RootElement.GetProperty("page").GetProperty("total").GetInt32();
 
         // The fixture's five unused locals each produce a CS0219 warning.
         using var warningsDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219")));
-        Assert.Equal(5, warningsDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(5, warningsDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         var warnings = warningsDoc.RootElement.GetProperty("diagnostics").EnumerateArray().ToArray();
         Assert.All(warnings, row =>
         {
@@ -262,7 +262,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         // Get all diagnostics at once (unpaginated)
         var jsonAll = McpToolText.Of(tool.LurpDiagnostics(limit: 500));
         using var docAll = JsonDocument.Parse(jsonAll);
-        var totalCount = docAll.RootElement.GetProperty("diagnostic_count").GetInt32();
+        var totalCount = docAll.RootElement.GetProperty("page").GetProperty("total").GetInt32();
         var allDiags = docAll.RootElement.GetProperty("diagnostics").EnumerateArray().ToList();
 
         // Fixture must produce enough diagnostics to exercise pagination
@@ -283,8 +283,8 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
             var pageJson = McpToolText.Of(tool.LurpDiagnostics(limit: 2, cursor: cursor));
             using var pageDoc = JsonDocument.Parse(pageJson);
             var pageDiags = pageDoc.RootElement.GetProperty("diagnostics");
-            var pageCount = pageDoc.RootElement.GetProperty("diagnostic_count").GetInt32();
-            var nextCursor = pageDoc.RootElement.GetProperty("next_cursor").GetString();
+            var pageCount = pageDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32();
+            var nextCursor = pageDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
 
             // diagnostic_count must be stable across pages (total, not page size)
             Assert.Equal(totalCount, pageCount);
@@ -318,13 +318,13 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         // Ensure fixture has enough diagnostics for a cursor (limit=2 over 5 => 3 pages)
         var jsonAll = McpToolText.Of(tool.LurpDiagnostics(limit: 500));
         using var docAll = JsonDocument.Parse(jsonAll);
-        var total = docAll.RootElement.GetProperty("diagnostic_count").GetInt32();
+        var total = docAll.RootElement.GetProperty("page").GetProperty("total").GetInt32();
         Assert.True(total >= 3, $"Need >=3 diagnostics for cursor test, got {total}");
 
         // Get a cursor with one set of filters (project=DiagProj)
         var json = McpToolText.Of(tool.LurpDiagnostics(project: "DiagProj", limit: 2));
         using var doc = JsonDocument.Parse(json);
-        var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
+        var cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor), "Expected next_cursor for pagination with limit=2");
         Assert.NotNull(cursor);
 
@@ -577,7 +577,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
 
         var json = McpToolText.Of(tool.LurpDiagnostics(limit: 2));
         using var doc = JsonDocument.Parse(json);
-        var cursor = doc.RootElement.GetProperty("next_cursor").GetString();
+        var cursor = doc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor));
 
         var ex = Assert.Throws<McpProtocolException>(
@@ -597,15 +597,15 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
         using var nullDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: null)));
         using var falseDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, include_generated: false)));
 
-        Assert.Equal(5, absentDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
-        Assert.Equal(5, nullDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
-        Assert.Equal(5, falseDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(5, absentDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(5, nullDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(5, falseDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.False(nullDoc.RootElement.GetProperty("include_generated").GetBoolean());
 
-        var cursor = absentDoc.RootElement.GetProperty("next_cursor").GetString();
+        var cursor = absentDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor));
-        Assert.Equal(cursor, nullDoc.RootElement.GetProperty("next_cursor").GetString());
-        Assert.Equal(cursor, falseDoc.RootElement.GetProperty("next_cursor").GetString());
+        Assert.Equal(cursor, nullDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString());
+        Assert.Equal(cursor, falseDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString());
 
         using var continuedAbsentDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor)));
         using var continuedNullDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(id: "CS0219", limit: 2, cursor: cursor, include_generated: null)));
@@ -614,7 +614,7 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
             continuedNullDoc.RootElement.GetProperty("diagnostics").GetRawText());
 
         using var emptyDocumentDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(document: "", id: "CS0219")));
-        Assert.Equal(5, emptyDocumentDoc.RootElement.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(5, emptyDocumentDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal(JsonValueKind.Null, emptyDocumentDoc.RootElement.GetProperty("document").ValueKind);
     }
 

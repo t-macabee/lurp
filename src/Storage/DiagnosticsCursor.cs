@@ -10,6 +10,8 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record DiagnosticsCursor(string SnapshotId, string Fingerprint, long LastDiagnosticId)
 {
+    public int Consumed { get; init; }
+
     public static string ComputeFingerprint(string? projectName, string? documentPath, string? severity, bool excludeHidden, bool includeGenerated, string? id)
     {
         return CursorUtils.JoinFingerprint(projectName, documentPath, severity, excludeHidden, includeGenerated, id);

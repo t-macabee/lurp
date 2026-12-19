@@ -130,9 +130,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         [.. root.GetProperty("symbols").EnumerateArray().Select(symbol => symbol.GetProperty("depth").GetInt32())];
 
     private static string? NextCursor(JsonElement root) =>
-        root.TryGetProperty("truncated", out var truncated) && truncated.ValueKind != JsonValueKind.Null
-            ? truncated.GetProperty("cursor").GetString()
-            : null;
+        root.GetProperty("page").GetProperty("next_cursor").GetString();
 
     private static JsonObject ImpactArguments(string symbol, ExcludedMode excluded, string? cursor = null, int? limit = null, string? snapshot = null)
     {
@@ -199,7 +197,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         {
             Assert.Equal(new[] { ids.Visible, ids.VisibleTwo }.OrderBy(id => id, StringComparer.Ordinal).ToArray(), SymbolIds(excluded.RootElement));
             Assert.Equal([1, 1], Depths(excluded.RootElement));
-            Assert.Equal(2, excluded.RootElement.GetProperty("symbol_count_total").GetInt32());
+            Assert.Equal(2, excluded.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             Assert.DoesNotContain(SymbolIds(excluded.RootElement), id => id == ids.Generated || id == ids.Hand);
         }
 
@@ -210,7 +208,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
                 SymbolIds(included.RootElement).Take(3).OrderBy(id => id, StringComparer.Ordinal).ToArray());
             Assert.Equal(ids.Hand, SymbolIds(included.RootElement)[3]);
             Assert.Equal([1, 1, 1, 2], Depths(included.RootElement));
-            Assert.Equal(4, included.RootElement.GetProperty("symbol_count_total").GetInt32());
+            Assert.Equal(4, included.RootElement.GetProperty("page").GetProperty("total").GetInt32());
         }
 
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
@@ -226,12 +224,12 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
 
         var mcpExcluded = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.True));
         Assert.Equal(new[] { ids.Visible, ids.VisibleTwo }.OrderBy(id => id, StringComparer.Ordinal).ToArray(), SymbolIds(mcpExcluded));
-        Assert.Equal(2, mcpExcluded.GetProperty("symbol_count_total").GetInt32());
+        Assert.Equal(2, mcpExcluded.GetProperty("page").GetProperty("total").GetInt32());
 
         foreach (var mode in new[] { ExcludedMode.Omit, ExcludedMode.Null, ExcludedMode.False })
         {
             var mcpIncluded = await McpImpactAsync(server, ImpactArguments(ids.Anchor, mode));
-            Assert.Equal(4, mcpIncluded.GetProperty("symbol_count_total").GetInt32());
+            Assert.Equal(4, mcpIncluded.GetProperty("page").GetProperty("total").GetInt32());
             Assert.Contains(ids.Generated, SymbolIds(mcpIncluded));
             Assert.Contains(ids.Hand, SymbolIds(mcpIncluded));
         }
@@ -281,8 +279,8 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         {
             using var page = CliImpactOk(ids.Anchor, excluded: true, cursor: cursor, limit: 1);
             var root = page.RootElement;
-            Assert.Equal(2, root.GetProperty("symbol_count_total").GetInt32());
-            Assert.Equal(pageIndex, root.GetProperty("offset").GetInt32());
+            Assert.Equal(2, root.GetProperty("page").GetProperty("total").GetInt32());
+            Assert.Equal(pageIndex, root.GetProperty("page").GetProperty("total").GetInt32() - root.GetProperty("page").GetProperty("returned").GetInt32() - root.GetProperty("page").GetProperty("remaining").GetInt32());
             Assert.Equal(pageIndex == 0, root.GetProperty("groups").GetArrayLength() > 0);
             foreach (var hop in root.GetProperty("hops").EnumerateArray())
             {
@@ -336,7 +334,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         while (true)
         {
             var page = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.True, cursor: mcpCursor, limit: 1));
-            Assert.Equal(2, page.GetProperty("symbol_count_total").GetInt32());
+            Assert.Equal(2, page.GetProperty("page").GetProperty("total").GetInt32());
             mcpExcluded.AddRange(SymbolIds(page));
             mcpCursor = NextCursor(page);
             if (mcpCursor is null)
@@ -350,7 +348,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         while (true)
         {
             var page = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.Omit, cursor: mcpCursor, limit: 1));
-            Assert.Equal(4, page.GetProperty("symbol_count_total").GetInt32());
+            Assert.Equal(4, page.GetProperty("page").GetProperty("total").GetInt32());
             mcpIncluded.AddRange(SymbolIds(page));
             mcpCursor = NextCursor(page);
             if (mcpCursor is null)
@@ -450,7 +448,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         Assert.True(lines.Length >= 3, jsonl.Stdout);
         using var meta = JsonDocument.Parse(lines[0]);
         Assert.Equal("meta", meta.RootElement.GetProperty("type").GetString());
-        Assert.Equal(2, meta.RootElement.GetProperty("meta").GetProperty("symbol_count_total").GetInt32());
+        Assert.Equal(2, meta.RootElement.GetProperty("meta").GetProperty("page").GetProperty("total").GetInt32());
         var jsonlIds = new List<string>();
         foreach (var line in lines.Skip(1))
         {
@@ -488,8 +486,8 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         var expectedKeys = new[]
         {
             "snapshot_id", "freshness", "pinned", "symbol_id", "direction", "max_depth", "limit",
-            "symbol_count_total", "frontier_count", "offset", "group_count_total", "groups_truncated",
-            "groups", "semantic_causes", "semantic_causes_truncated", "truncated", "hops", "symbols"
+            "frontier_count", "group_count_total", "groups_truncated",
+            "groups", "semantic_causes", "semantic_causes_truncated", "page", "hops", "symbols"
         };
         Assert.Equal(expectedKeys.OrderBy(key => key, StringComparer.Ordinal).ToArray(),
             structured.EnumerateObject().Select(property => property.Name).OrderBy(key => key, StringComparer.Ordinal).ToArray());

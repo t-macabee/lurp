@@ -207,7 +207,7 @@ internal sealed class AnnotationStore
         {
             rows.RemoveAt(rows.Count - 1);
             var last = rows[^1];
-            nextCursor = new AnnotationCursor(snapshotId, fingerprint, last.Id).Encode();
+            nextCursor = (new AnnotationCursor(snapshotId, fingerprint, last.Id) { Consumed = (cursor?.Consumed ?? 0) + rows.Count }).Encode();
         }
 
         var items = rows.Select(r => r.Rec).ToList();

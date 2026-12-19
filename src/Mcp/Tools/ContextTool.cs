@@ -21,7 +21,7 @@ internal sealed class ContextTool
 
     [McpServerTool(Name = "lurp_context", Title = "Lurp Context Capsule", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ContextToolResponse))]
-    [Description("Assemble a context capsule for a symbol or file location. Exactly one of symbol or file+line is required. Intent: inspect | modify | diagnose (default: inspect). Supports tier continuation via tier/cursor; a tier page ends at tier_limit items or at 40,000 bytes of text, whichever comes first, and page_end is limit or size. Passing file without line, or line without file, is an error, also when symbol is given. Combining tier with intent, content_budget or a nonempty affected_project is an error, as is a nonempty cursor without tier.")]
+    [Description("Assemble a context capsule for a symbol or file location. Exactly one of symbol or file+line is required. Intent: inspect | modify | diagnose (default: inspect). Supports tier continuation via tier/cursor; a tier page ends at tier_limit items or at 40,000 bytes of text, whichever comes first, and tier_page.page.page_end says which bound ended it. Passing file without line, or line without file, is an error, also when symbol is given. Combining tier with intent, content_budget or a nonempty affected_project is an error, as is a nonempty cursor without tier.")]
     public CallToolResult LurpContext(
         string? symbol = null,
         string? file = null,
@@ -79,24 +79,26 @@ internal sealed class ContextTool
 
                 var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
-                ContextToolResponse Envelope(CapsuleTierPage tierPage) => new(snapshotId, freshness, true, null, new
+                ContextToolResponse Envelope(CapsuleTierPage tierPage)
                 {
-                    tier = tierPage.TierName,
-                    symbol_id = tierPage.SymbolId,
-                    fully_qualified_name = tierPage.FullyQualifiedName,
-                    kind = tierPage.Kind,
-                    total_items = tierPage.TotalItems,
-                    offset = tierPage.Offset,
-                    next_cursor = tierPage.HasMore
+                    var nextCursor = tierPage.HasMore
                         ? new SequenceCursor(snapshotId, binding.Fingerprint!, ContextRequest.CursorKind, binding.Offset + tierPage.Items.Count).Encode()
-                        : null,
-                    page_end = tierPage.PageEnd,
-                    // The tier is rebuilt in isolation, so no capsule token budget applies here.
-                    // Mirrors ContextHandler.RunTierContinuation: keep false so the page
-                    // is not mistaken for a budgeted capsule section.
-                    budget_applied = false,
-                    items = tierPage.Items
-                });
+                        : null;
+                    return new(snapshotId, freshness, true, null, new
+                    {
+                        tier = tierPage.TierName,
+                        symbol_id = tierPage.SymbolId,
+                        fully_qualified_name = tierPage.FullyQualifiedName,
+                        kind = tierPage.Kind,
+                        page = PageEnvelope.Offset(tierPage.Items.Count, tierPage.TotalItems, tierPage.Offset,
+                            nextCursor, tierPage.PageEnd),
+                        // The tier is rebuilt in isolation, so no capsule token budget applies here.
+                        // Mirrors ContextHandler.RunTierContinuation: keep false so the page
+                        // is not mistaken for a budgeted capsule section.
+                        budget_applied = false,
+                        items = tierPage.Items
+                    });
+                }
 
                 var page = ContextAssembler.FitTierPage(fullPage,
                     candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Envelope(candidate), LurpJsonOptions.Compact)));

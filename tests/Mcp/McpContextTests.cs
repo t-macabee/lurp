@@ -217,13 +217,14 @@ public sealed class McpContextTests : IntegrationTestBase
             Assert.Equal(snapshotId, docFirst.RootElement.GetProperty("snapshot_id").GetString());
             var tierPage = docFirst.RootElement.GetProperty("tier_page");
             Assert.Equal("direct_callers", tierPage.GetProperty("tier").GetString());
-            Assert.Equal(2, tierPage.GetProperty("total_items").GetInt32());
-            var nextCursor = tierPage.GetProperty("next_cursor").GetString();
+            Assert.Equal(2, tierPage.GetProperty("page").GetProperty("total").GetInt32());
+            var nextCursor = tierPage.GetProperty("page").GetProperty("next_cursor").GetString();
 
             Assert.False(string.IsNullOrEmpty(nextCursor));
             var jsonSecond = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar", tier: "direct_callers", tier_limit: 1, cursor: nextCursor));
             using var docSecond = JsonDocument.Parse(jsonSecond);
-            Assert.Equal(1, docSecond.RootElement.GetProperty("tier_page").GetProperty("offset").GetInt32());
+            var secondPage = docSecond.RootElement.GetProperty("tier_page").GetProperty("page");
+            Assert.Equal(1, secondPage.GetProperty("total").GetInt32() - secondPage.GetProperty("returned").GetInt32() - secondPage.GetProperty("remaining").GetInt32());
         }
     }
 
@@ -238,7 +239,7 @@ public sealed class McpContextTests : IntegrationTestBase
             using var docFirst = JsonDocument.Parse(jsonFirst);
             var tierPage = docFirst.RootElement.GetProperty("tier_page");
             var symbolId = tierPage.GetProperty("symbol_id").GetString()!;
-            var current = SequenceCursor.TryDecode(tierPage.GetProperty("next_cursor").GetString()!)!;
+            var current = SequenceCursor.TryDecode(tierPage.GetProperty("page").GetProperty("next_cursor").GetString()!)!;
 
             // The 4.1.0 fingerprint had no sequence marker.
             var stale = current with { Fingerprint = SequenceCursor.ComputeFingerprint(symbolId, "direct_callers", "3", "False") };

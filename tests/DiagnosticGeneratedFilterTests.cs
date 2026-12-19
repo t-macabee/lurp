@@ -214,22 +214,22 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         var omitted = RunDiagnosticsCli();
         var empty = RunDiagnosticsCli("--document=");
 
-        Assert.Equal(12, omitted.GetProperty("diagnostic_count").GetInt32());
-        Assert.Equal(12, empty.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(12, omitted.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(12, empty.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal(JsonValueKind.Null, omitted.GetProperty("document").ValueKind);
         Assert.Equal(JsonValueKind.Null, empty.GetProperty("document").ValueKind);
         Assert.False(omitted.GetProperty("include_generated").GetBoolean());
         Assert.False(empty.GetProperty("include_generated").GetBoolean());
 
         var specified = RunDiagnosticsCli("--document=src\\A.cs");
-        Assert.Equal(11, specified.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(11, specified.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal("src/A.cs", specified.GetProperty("document").GetString());
 
         var allSeverities = RunDiagnosticsCli("--severity=all");
-        Assert.Equal(13, allSeverities.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(13, allSeverities.GetProperty("page").GetProperty("total").GetInt32());
 
         var withGenerated = RunDiagnosticsCli("--include-generated");
-        Assert.Equal(14, withGenerated.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(14, withGenerated.GetProperty("page").GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -238,14 +238,14 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         SeedExtraVisibleAndHiddenDiagnostics();
 
         var first = RunDiagnosticsCli("--limit=5");
-        var cursor = first.GetProperty("next_cursor").GetString();
+        var cursor = first.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor));
 
         var continuedOmitted = RunDiagnosticsCli("--limit=5", $"--cursor={cursor}");
         var continuedEmpty = RunDiagnosticsCli("--limit=5", "--document=", $"--cursor={cursor}");
 
-        Assert.Equal(12, continuedOmitted.GetProperty("diagnostic_count").GetInt32());
-        Assert.Equal(12, continuedEmpty.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(12, continuedOmitted.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(12, continuedEmpty.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal(5, continuedEmpty.GetProperty("diagnostics").GetArrayLength());
         Assert.Equal(
             continuedOmitted.GetProperty("diagnostics").GetRawText(),

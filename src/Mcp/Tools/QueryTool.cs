@@ -36,7 +36,7 @@ internal sealed class QueryTool
         [Description("Evidence for listed rows: none, signature, site_line or member_body (default none).")] string? evidence = null,
         [Description("List only rows whose far symbol simple name contains this text and attach their evidence. Requires evidence other than none; never changes a count.")] string? evidence_name_contains = null,
         [Description("Most rows per page, or groups per page with group_by (default 50, max 500).")] int? limit = null,
-        [Description("Continue from a previous page's next_cursor. The cursor is bound to the snapshot, anchor, filters and order.")] string? cursor = null,
+        [Description("Continue from a previous page's page.next_cursor. The cursor is bound to the snapshot, anchor, filters and order.")] string? cursor = null,
         [Description("Include source-generated symbols.")] bool? include_generated = null,
         string? snapshot_id = null,
         [Description("Ceiling in UTF-8 bytes for the compact JSON payload. Omitted or null means no ceiling; at most 400000. Over the ceiling the call fails naming the actual and allowed bytes.")] int? max_bytes = null,

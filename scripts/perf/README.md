@@ -323,7 +323,7 @@ shape (`PerfEditB<n>`), with `n` continuing from the methods already in the file
 therefore never returns to a state that was already indexed, and every edit run produces a new
 snapshot and a step-1 metric.
 
-A fixture `diff` must report a positive `change_count`.
+A fixture `diff` must report a positive `page.total`.
 
 Before `symbol_metadata.freshness_auto_touched` and `symbol_metadata.freshness_hash_touched`, the harness
 selects every 10th fixture document (`.cs` files outside `obj`/`bin`, sorted by relative path,

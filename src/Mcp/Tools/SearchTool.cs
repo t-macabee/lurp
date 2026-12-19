@@ -78,7 +78,9 @@ internal sealed class SearchTool
                 results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
             }
 
-            var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, combined.NextCursor, combined.Truncated);
+            var pageEnvelope = PageEnvelope.Keyset(results.Count, null, combined.NextCursor,
+                combined.NextCursor != null || combined.Truncated == true ? PageEnds.Limit : null);
+            var envelope = new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg, results, pageEnvelope);
 
             return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
@@ -87,5 +89,4 @@ internal sealed class SearchTool
 
 internal sealed record SearchResponse(
     string snapshot_id, object freshness, bool pinned, string query, string type,
-    IReadOnlyList<object> results, string? next_cursor,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated);
+    IReadOnlyList<object> results, PageEnvelope page);

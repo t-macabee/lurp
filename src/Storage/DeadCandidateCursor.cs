@@ -6,6 +6,8 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record DeadCandidateCursor(string SnapshotId, string Fingerprint, string LastSymbolId)
 {
+    public int Consumed { get; init; }
+
     public static string ComputeFingerprint(string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests)
     {
         return CursorUtils.JoinFingerprint(project, document, kind, includePublic, includeGenerated, includeTests);
@@ -34,14 +36,14 @@ public sealed class DeadCandidatePage
     private readonly string _fingerprint;
 
     public DeadCandidatePage(List<DeadCandidateEntry> candidates, string? nextCursor, int candidateCount, int deadCount, int uncertainCount, int unresolvedCount,
-        string snapshotId, string fingerprint)
+        string snapshotId, string fingerprint, int consumedBefore = 0)
         : this(candidates, nextCursor, nextCursor is null ? null : PageEnds.Limit, null, candidateCount, deadCount, uncertainCount, unresolvedCount,
-            snapshotId, fingerprint)
+            snapshotId, fingerprint, consumedBefore)
     {
     }
 
     private DeadCandidatePage(List<DeadCandidateEntry> candidates, string? nextCursor, string? pageEnd, int? locationCap,
-        int candidateCount, int deadCount, int uncertainCount, int unresolvedCount, string snapshotId, string fingerprint)
+        int candidateCount, int deadCount, int uncertainCount, int unresolvedCount, string snapshotId, string fingerprint, int consumedBefore = 0)
     {
         Candidates = candidates;
         NextCursor = nextCursor;
@@ -53,6 +55,7 @@ public sealed class DeadCandidatePage
         UnresolvedCount = unresolvedCount;
         _snapshotId = snapshotId;
         _fingerprint = fingerprint;
+        ConsumedBefore = consumedBefore;
     }
 
     public List<DeadCandidateEntry> Candidates { get; }
@@ -71,6 +74,7 @@ public sealed class DeadCandidatePage
     public int DeadCount { get; }
     public int UncertainCount { get; }
     public int UnresolvedCount { get; }
+    public int ConsumedBefore { get; }
 
     /// <summary>
     ///     The first <paramref name="count" /> candidates, with the cursor after the last of
@@ -85,10 +89,10 @@ public sealed class DeadCandidatePage
         var kept = Candidates.Take(count).ToList();
         var cursor = new DeadCandidateCursor(_snapshotId, _fingerprint, kept[^1].SymbolId).Encode();
         return new DeadCandidatePage(kept, cursor, PageEnds.Size, LocationCap, CandidateCount, DeadCount, UncertainCount, UnresolvedCount,
-            _snapshotId, _fingerprint);
+            _snapshotId, _fingerprint, ConsumedBefore);
     }
 
     /// <summary>The same page with at most <paramref name="cap" /> locations for each candidate.</summary>
     public DeadCandidatePage WithLocationCap(int cap) =>
-        new(Candidates, NextCursor, PageEnd, cap, CandidateCount, DeadCount, UncertainCount, UnresolvedCount, _snapshotId, _fingerprint);
+        new(Candidates, NextCursor, PageEnd, cap, CandidateCount, DeadCount, UncertainCount, UnresolvedCount, _snapshotId, _fingerprint, ConsumedBefore);
 }

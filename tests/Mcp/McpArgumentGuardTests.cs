@@ -138,16 +138,16 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var nullFirst = await CallDiagnostics(new { limit = 2, include_generated = (bool?)null });
         var falseFirst = await CallDiagnostics(new { limit = 2, include_generated = false });
 
-        var absentCount = absentFirst.GetProperty("diagnostic_count").GetInt32();
+        var absentCount = absentFirst.GetProperty("page").GetProperty("total").GetInt32();
         Assert.True(absentCount >= 3, $"Fixture needs at least 3 default diagnostics, got {absentCount}.");
-        Assert.Equal(absentCount, nullFirst.GetProperty("diagnostic_count").GetInt32());
-        Assert.Equal(absentCount, falseFirst.GetProperty("diagnostic_count").GetInt32());
+        Assert.Equal(absentCount, nullFirst.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(absentCount, falseFirst.GetProperty("page").GetProperty("total").GetInt32());
         Assert.False(nullFirst.GetProperty("include_generated").GetBoolean());
 
-        var absentCursor = absentFirst.GetProperty("next_cursor").GetString();
+        var absentCursor = absentFirst.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.False(string.IsNullOrEmpty(absentCursor));
-        Assert.Equal(absentCursor, nullFirst.GetProperty("next_cursor").GetString());
-        Assert.Equal(absentCursor, falseFirst.GetProperty("next_cursor").GetString());
+        Assert.Equal(absentCursor, nullFirst.GetProperty("page").GetProperty("next_cursor").GetString());
+        Assert.Equal(absentCursor, falseFirst.GetProperty("page").GetProperty("next_cursor").GetString());
 
         var continuedWithFalse = await CallDiagnostics(new { limit = 2, include_generated = false, cursor = absentCursor });
         var continuedAbsent = await CallDiagnostics(new { limit = 2, cursor = absentCursor });

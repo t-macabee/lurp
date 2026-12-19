@@ -23,7 +23,7 @@ internal static class FlagCatalog
 
     public static readonly FlagSpec IncludeTests = new("--include-tests", $"Include test-project symbols (a project that references a test framework: {TestFrameworks.FrameworkAssembliesText}) with no LIVE incoming edge as `uncertain` (reason: `test_harness`). Default excludes them. Without it, test helpers reached only by a test framework would all appear dead.");
 
-    public static readonly FlagSpec Cursor = new("--cursor=", "Continue from a previous page's `next_cursor`.", "token");
+    public static readonly FlagSpec Cursor = new("--cursor=", "Continue from a previous page's `page.next_cursor`.", "token");
 
     public static readonly FlagSpec Json = new("--json", "Emit structured JSON instead of plain text.");
 
@@ -90,7 +90,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec Scope = new("--scope=", "Logical scope label recorded on the anchor (default: the symbol ID).", "label");
     public static readonly FlagSpec AffectedProject = new("--affected-project=", "Repeatable. A project affected by the change.", "name", Repeatable: true);
     public static readonly FlagSpec Tier = new("--tier=", "Fetch ONE tier on its own instead of a capsule, with no token budget applied: this is how a capsule's `omitted_tiers` `budget_exhausted` entry is acted on. `--tier=` cannot be combined with `--intent=`, `--content-budget=` or `--affected-project=`; `--cursor=` requires `--tier=`.", AllowedValues: ContextAssembler.TierNames);
-    public static readonly FlagSpec TierLimit = new("--tier-limit=", $"Most items per tier page (default: {ContextRequest.DefaultTierLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes; `page_end` says which bound ended it.", "n");
+    public static readonly FlagSpec TierLimit = new("--tier-limit=", $"Most items per tier page (default: {ContextRequest.DefaultTierLimit}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes; `page.page_end` says which bound ended it.", "n");
     public static readonly FlagSpec CompletenessDetail = new("--completeness-detail", "Emit per-document `binding_incompleteness` rows. Without it, completeness carries a deterministic reason/project rollup (`binding_incompleteness_summary`) plus the total.");
 
     public static readonly FlagSpec Detail = new("--detail=", "Comma-separated sections to expand in `--json` output: `documents` restores the per-document version map and the per-project document paths, `references` the full metadata reference identities, `completeness` the per-document binding-incompleteness rows. Each is summarized by default; `all` expands every section. Unknown values are an error.", "list", AllowedValues: ["documents", "references", "completeness", "all"]);

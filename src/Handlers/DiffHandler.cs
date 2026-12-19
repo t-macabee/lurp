@@ -29,7 +29,7 @@ internal static class DiffHandler
             {
                 from_snapshot = fromSnapshot,
                 to_snapshot = toSnapshot,
-                change_count = changes.Count,
+                page = PageEnvelope.Offset(changes.Count, changes.Count, 0, null, null),
                 skipped_comparisons = skippedComparisons,
                 changes = changes.Select(c => new
                 {

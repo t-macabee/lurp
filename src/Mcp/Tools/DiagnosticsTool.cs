@@ -18,7 +18,7 @@ internal sealed class DiagnosticsTool
 
     [McpServerTool(Name = "lurp_diagnostics", Title = "Lurp Diagnostics", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(DiagnosticsResponse))]
-    [Description("Compiler and analyzer diagnostics captured at index time; analyzers_skipped marks --skip-analyzers runs. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; diagnostic_count is the total across pages. Not re-evaluated.")]
+    [Description("Compiler and analyzer diagnostics captured at index time; analyzers_skipped marks --skip-analyzers runs. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated.")]
     public CallToolResult LurpDiagnostics(
         string? document = null,
         string? project = null,
@@ -69,9 +69,11 @@ internal sealed class DiagnosticsTool
 
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();
 
+            var pageEnvelope = PageEnvelope.Keyset(diagnostics.Count, page.TotalCount, page.NextCursor,
+                page.NextCursor is null ? null : PageEnds.Limit, cursorObj?.Consumed ?? 0);
             var envelope = new DiagnosticsResponse(snapshotId, freshness, pinned: true,
                 normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
-                analyzersSkipped, diagnostics, page.TotalCount, page.NextCursor);
+                analyzersSkipped, diagnostics, pageEnvelope);
 
             return McpToolResult.Success(envelope, ceiling);
         }, cancellationToken);
@@ -81,4 +83,4 @@ internal sealed class DiagnosticsTool
 internal sealed record DiagnosticsResponse(
     string snapshot_id, object freshness, bool pinned, string? document, string? project, string? severity,
     string? id, bool? include_generated, bool analyzers_skipped, IReadOnlyList<SurfacePayloads.DiagnosticPayload> diagnostics,
-    int diagnostic_count, string? next_cursor);
+    PageEnvelope page);
