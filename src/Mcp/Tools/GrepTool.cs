@@ -60,7 +60,7 @@ internal sealed class GrepTool
             string? CursorAfter(int kept) => kept < page.Items.Count
                 ? new TextSearchCursor(snapshotId, fingerprint, page.Items[kept - 1].DocumentPath, page.Items[kept - 1].StartOffset)
                 {
-                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                    Consumed = page.ConsumedBefore + kept
                 }.Encode()
                 : page.NextCursor;
 
@@ -69,7 +69,7 @@ internal sealed class GrepTool
                 var next = CursorAfter(kept);
                 var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
                 return new GrepResponse(snapshotId, freshness, pinned: true, query, ignoreCase,
-                    results.Take(kept).ToList(), PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+                    results.Take(kept).ToList(), PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
             var fitting = page.Items.Count == 0

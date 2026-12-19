@@ -354,6 +354,9 @@ public sealed class QueryStructureTests : IntegrationTestBase
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) =>
             inner.GetAnnotations(snapshotId, symbolId);
 
+        public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds) =>
+            inner.GetAnnotations(snapshotId, symbolIds);
+
         public ScopedEvidence ReadScopedEvidence(string snapshotId, string anchorSymbolId, IEnumerable<string> rootSymbolIds,
             bool includeGenerated, CancellationToken cancellationToken = default) =>
             inner.ReadScopedEvidence(snapshotId, anchorSymbolId, rootSymbolIds, includeGenerated, cancellationToken);

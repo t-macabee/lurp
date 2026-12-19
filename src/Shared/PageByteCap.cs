@@ -7,7 +7,7 @@ namespace Lurp.Shared;
 ///     pages and dead-candidate pages, on the CLI (<c>--output=json</c> and
 ///     <c>--output=jsonl</c>) and over MCP (<c>content[0].text</c>). Each surface
 ///     measures the bytes that it emits, so a page holds the items that fit in that
-///     surface's format. Item limits (<c>limit</c>, <c>tier_limit</c>) still apply: a
+///     surface's format. Item limits (<c>limit</c>) still apply: a
 ///     page ends at the first of the two bounds.
 /// </summary>
 internal static class PageByteCap

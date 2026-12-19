@@ -188,6 +188,23 @@ internal sealed class DiagnosticStore
             totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
+        var consumedBefore = 0;
+        if (cursor != null)
+        {
+            if (cursor.Consumed is { } consumed)
+            {
+                consumedBefore = consumed;
+            }
+            else
+            {
+                using var beforeCmd = _connection.CreateCommand();
+                beforeCmd.CommandText = DiagnosticsCountBeforeCursorSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId, hasDocument, includeGenerated);
+                BindDiagnosticParameters(beforeCmd, snapshotId, normalizedGitRoot, gitRootInvalid, projectName, hasSeverityFilter, severity, hasId, id, documentPath);
+                beforeCmd.Parameters.AddWithValue("@cursorLast", cursor.LastDiagnosticId);
+                consumedBefore = Convert.ToInt32(beforeCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+        }
+
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = DiagnosticsPageSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId, hasDocument, includeGenerated, cursor != null);
         BindDiagnosticParameters(cmd, snapshotId, normalizedGitRoot, gitRootInvalid, projectName, hasSeverityFilter, severity, hasId, id, documentPath);
@@ -224,11 +241,11 @@ internal sealed class DiagnosticStore
         {
             rows.RemoveAt(rows.Count - 1);
             var last = rows[^1];
-            nextCursor = (new DiagnosticsCursor(snapshotId, fingerprint, last.Id) { Consumed = (cursor?.Consumed ?? 0) + rows.Count }).Encode();
+            nextCursor = (new DiagnosticsCursor(snapshotId, fingerprint, last.Id) { Consumed = consumedBefore + rows.Count }).Encode();
         }
 
         var items = rows.Select(r => r.Entry).ToList();
-        return new DiagnosticsPage(items, nextCursor, totalCount);
+        return new DiagnosticsPage(items, nextCursor, totalCount, consumedBefore);
     }
 
     private static void BindDiagnosticParameters(
@@ -370,7 +387,22 @@ internal sealed class DiagnosticStore
             """;
     }
 
-    private static string DiagnosticsOuterWhereSql(bool hasDocument, bool includeGenerated, bool hasCursor)
+    internal static string DiagnosticsCountBeforeCursorSql(
+        bool hasProject,
+        bool hasSeverityFilter,
+        bool severityIsWildcard,
+        bool excludeHidden,
+        bool hasId,
+        bool hasDocument,
+        bool includeGenerated) => $"""
+        SELECT COUNT(*)
+        FROM (
+            {DiagnosticsInnerSql(hasProject, hasSeverityFilter, severityIsWildcard, excludeHidden, hasId)}
+        )
+        {DiagnosticsOuterWhereSql(hasDocument, includeGenerated, hasCursor: true, cursorInclusive: true)};
+        """;
+
+    private static string DiagnosticsOuterWhereSql(bool hasDocument, bool includeGenerated, bool hasCursor, bool cursorInclusive = false)
     {
         var parts = new List<string>();
         if (hasDocument)
@@ -378,7 +410,7 @@ internal sealed class DiagnosticStore
         if (!includeGenerated)
             parts.Add($"({GeneratedCaseSql}) = 0");
         if (hasCursor)
-            parts.Add("diagnostic_id > @cursorLast");
+            parts.Add(cursorInclusive ? "diagnostic_id <= @cursorLast" : "diagnostic_id > @cursorLast");
         return parts.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", parts);
     }
 

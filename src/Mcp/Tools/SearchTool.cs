@@ -93,8 +93,9 @@ internal sealed class SearchTool
             SearchResponse Compose(int kept)
             {
                 var next = CursorAfter(kept);
-                var pageEnd = kept < results.Count
-                    ? PageEnds.Size
+                var cut = kept < results.Count;
+                var pageEnd = cut
+                    ? next != null ? PageEnds.Size : PageEnds.Truncated
                     : next != null || combined.Truncated == true ? PageEnds.Limit : null;
                 return new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg,
                     results.Take(kept).ToList(), PageEnvelope.Keyset(kept, null, next, pageEnd));

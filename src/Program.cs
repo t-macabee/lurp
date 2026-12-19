@@ -96,7 +96,7 @@ public static class Program
                 FlagCatalog.File with { Description = "Source file path (use with `--line`).", Requirement = FlagRequirement.Conditional },
                 FlagCatalog.Line with { Description = "Line number in the source file.", Requirement = FlagRequirement.Conditional },
                 QueryRequest.DirectionFlag, FlagCatalog.Relations, FlagCatalog.Dispatch, FlagCatalog.Projects, FlagCatalog.ExcludeTests,
-                FlagCatalog.NameContains, FlagCatalog.GroupBy, FlagCatalog.Evidence, FlagCatalog.EvidenceNameContains,
+                FlagCatalog.NameContains, FlagCatalog.Scope, FlagCatalog.GroupBy, FlagCatalog.Evidence, FlagCatalog.EvidenceNameContains,
                 FlagCatalog.Limit with { Description = $"Most rows per page, or groups per page with `--group-by=` (default: {QueryRequest.DefaultLimit}, max: {McpLimits.MaxLimit})." },
                 FlagCatalog.Cursor with { Description = "Continue from a previous page's `page.next_cursor`. The cursor is bound to the snapshot, anchor, filters and order." },
                 FlagCatalog.IncludeGenerated,
@@ -204,7 +204,7 @@ public static class Program
                 FlagCatalog.Solution with { Description = "The solution the session was started with. `lurp_index` indexes it, and `lurp_status` with `full:true` compares it to the snapshot." },
                 FlagCatalog.EnableWriteTools
             ],
-            (args, _) => McpServeHandler.Run(args))
+            (args, _) => McpServeHandler.Run(args, Console.OpenStandardInput(), Console.OpenStandardOutput()))
     ];
 
     /// <summary>Finds a mode by exact name, or null. The single mode lookup for dispatch and tests.</summary>
@@ -253,7 +253,7 @@ public static class Program
                 HelpText.PrintModeHelp(helpEntry, output);
             else
             {
-                if (RetiredSurfaces.Message(requestedMode["--mode=".Length..]) is { } retiredHelp)
+                if (RetiredSurfaces.ModeMessage(requestedMode["--mode=".Length..]) is { } retiredHelp)
                 {
                     output.WriteErrorLine(retiredHelp);
                     Environment.Exit(1);
@@ -341,7 +341,7 @@ public static class Program
         }
         else
         {
-            if (RetiredSurfaces.Message(mode) is { } retiredMode)
+            if (RetiredSurfaces.ModeMessage(mode) is { } retiredMode)
             {
                 output.WriteErrorLine(retiredMode);
                 Environment.Exit(1);

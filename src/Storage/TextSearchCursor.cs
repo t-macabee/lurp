@@ -9,7 +9,7 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record TextSearchCursor(string SnapshotId, string Fingerprint, string LastDocumentPath, int LastOffset)
 {
-    public int Consumed { get; init; }
+    public int? Consumed { get; init; }
 
     public static string ComputeFingerprint(string query, bool includeGenerated, bool ignoreCase)
     {
@@ -33,9 +33,10 @@ public sealed record TextSearchCursor(string SnapshotId, string Fingerprint, str
     }
 }
 
-public sealed class TextSearchPage(List<TextSearchResult> items, string? nextCursor, int totalCount)
+public sealed class TextSearchPage(List<TextSearchResult> items, string? nextCursor, int totalCount, int consumedBefore = 0)
 {
     public List<TextSearchResult> Items { get; } = items;
     public string? NextCursor { get; } = nextCursor;
     public int TotalCount { get; } = totalCount;
+    public int ConsumedBefore { get; } = consumedBefore;
 }

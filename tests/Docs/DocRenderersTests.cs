@@ -129,7 +129,7 @@ public sealed class DocRenderersTests
             .Where(field => field.IsLiteral)
             .ToList();
 
-        Assert.Equal(12, fields.Count);
+        Assert.Equal(11, fields.Count);
         Assert.All(fields, field =>
             Assert.False(string.IsNullOrWhiteSpace(field.GetCustomAttribute<DescriptionAttribute>()?.Description), field.Name));
     }
@@ -140,8 +140,7 @@ public sealed class DocRenderersTests
         var expected =
             "\n| Parameter | Maximum |\n|---|---|\n" +
             "| First-page groups on `lurp_impact` | 50 |\n" +
-            "| UTF-8 bytes of `content[0].text` on a `lurp_impact` page, a `lurp_context` tier page, a `lurp_dead_candidates` page and a `lurp_query` page | 40000 |\n" +
-            "| `limit` and `tier_limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |\n" +
+            "| `limit` on every tool except `lurp_dead_candidates`; `max_documents`, `max_mismatches` and the length of `documents` on `lurp_status` | 500 |\n" +
             "| `limit` on `lurp_dead_candidates` | 200 |\n" +
             "| `max_depth` on `lurp_impact` | 20 |\n" +
             "| `max_hops` on `lurp_context` | 20 |\n" +

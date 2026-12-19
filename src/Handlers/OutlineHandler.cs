@@ -39,7 +39,7 @@ internal static class OutlineHandler
             var declarations = page.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
 
             var pageEnvelope = PageEnvelope.Keyset(declarations.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+                page.NextCursor is null ? null : PageEnds.Limit, page.ConsumedBefore);
 
             var meta = new
             {

@@ -56,6 +56,29 @@ public sealed class ContextPresetTests : IntegrationTestBase
             ResolveSymbolId(snapshot, "global::Core.IService.Run"));
     }
 
+    private void SeedBridgeEdges(string snapshotId, params (string Source, string Target, string Kind)[] edges)
+    {
+        using var store = OpenStore(DbPath);
+        var records = new List<EdgeRecord>();
+        for (var index = 0; index < edges.Length; index++)
+        {
+            records.Add(new EdgeRecord
+            {
+                SourceSymbolId = edges[index].Source,
+                TargetSymbolId = edges[index].Target,
+                Kind = edges[index].Kind,
+                Provenance = edges[index].Kind is "Handles" or "RoutesTo" ? "framework_derived" : "compiler_proved",
+                ExtractorVersion = "1.0.0",
+                SourceDocumentPath = "src/Core/Core.cs",
+                SourceStartLine = index + 1,
+                SourceStartColumn = 1,
+                SourceEndLine = index + 1,
+                SourceEndColumn = 5
+            });
+        }
+        store.SaveEdges(snapshotId, records);
+    }
+
     private async Task<McpServeProcess> StartAsync()
     {
         var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--solution={SolutionPath}", $"--output-dir={TestDir}"));
@@ -141,6 +164,204 @@ public sealed class ContextPresetTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task DirectCallersKeepFrameworkKindsBridgeOnly()
+    {
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = """
+                namespace Core;
+                public class Sender { public void Send() { } }
+                public class Request { }
+                public class Handler { public void Handle() { } }
+                public class Client { public void Call() { } }
+                public class Route { }
+                public class Endpoint { public void Run() { } }
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var sender = ResolveSymbolId(snapshot, "global::Core.Sender.Send");
+        var request = ResolveSymbolId(snapshot, "global::Core.Request");
+        var handler = ResolveSymbolId(snapshot, "global::Core.Handler.Handle");
+        var client = ResolveSymbolId(snapshot, "global::Core.Client.Call");
+        var route = ResolveSymbolId(snapshot, "global::Core.Route");
+        var endpoint = ResolveSymbolId(snapshot, "global::Core.Endpoint.Run");
+        SeedBridgeEdges(snapshot,
+            (sender, request, "Calls"),
+            (request, handler, "Handles"),
+            (client, route, "Calls"),
+            (route, endpoint, "RoutesTo"));
+
+        using var server = await StartAsync();
+        var handlerCapsule = (await CallAsync(server, "lurp_context",
+            new { symbol = handler, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule");
+        var handlerCallers = handlerCapsule.GetProperty("direct_callers").GetProperty("rows").EnumerateArray().ToList();
+        Assert.DoesNotContain(handlerCallers, row => row.GetProperty("relation").GetString() is "Handles" or "RoutesTo");
+        var bridgedHandle = Assert.Single(handlerCallers);
+        Assert.Equal(sender, bridgedHandle.GetProperty("symbol").GetProperty("symbol_id").GetString());
+        Assert.Equal("Calls", bridgedHandle.GetProperty("relation").GetString());
+        var registered = handlerCapsule.GetProperty("registered_implementations").GetProperty("rows").EnumerateArray().ToList();
+        Assert.Contains(registered, row => row.GetProperty("symbol").GetProperty("symbol_id").GetString() == request);
+
+        var endpointCapsule = (await CallAsync(server, "lurp_context",
+            new { symbol = endpoint, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule");
+        var endpointCallers = endpointCapsule.GetProperty("direct_callers").GetProperty("rows").EnumerateArray().ToList();
+        Assert.DoesNotContain(endpointCallers, row => row.GetProperty("relation").GetString() is "Handles" or "RoutesTo");
+        var bridgedRoute = Assert.Single(endpointCallers);
+        Assert.Equal(client, bridgedRoute.GetProperty("symbol").GetProperty("symbol_id").GetString());
+        Assert.Equal("Calls", bridgedRoute.GetProperty("relation").GetString());
+
+        var relations = new[] { "Calls", "Constructs", "MethodGroupRef", "Reads", "Writes" };
+        var dispatch = new[] { "direct", "polymorphic" };
+        var queryRows = await WalkQueryAsync(server, new Dictionary<string, object?>
+        {
+            ["symbol"] = handler,
+            ["direction"] = "incoming",
+            ["relations"] = relations,
+            ["dispatch"] = dispatch,
+            ["evidence"] = "member_body",
+            ["limit"] = 50
+        });
+        Assert.Equal([sender], queryRows.Select(row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList());
+    }
+
+    [Fact]
+    public async Task ScopeFiltersQueryAndContinueWith()
+    {
+        var coreCallers = string.Join('\n', Enumerable.Range(0, 60).Select(i => $"    public void C{i:D2}(Target t) => t.Hit();"));
+        var otherCallers = string.Join('\n', Enumerable.Range(0, 60).Select(i => $"    public void O{i:D2}(Target t) => t.Hit();"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Target { public void Hit() { } }
+                public class CoreCallers
+                {
+                {{coreCallers}}
+                }
+                """,
+            ["Other.cs"] = $$"""
+                namespace Core;
+                public class OtherCallers
+                {
+                {{otherCallers}}
+                }
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
+        const string scope = "src/Core/Core.cs";
+
+        using var server = await StartAsync();
+        var capsule = (await CallAsync(server, "lurp_context",
+            new { symbol = anchor, intent = "diagnose", scope, content_budget = 12_000, max_bytes = 40_000 })).GetProperty("capsule");
+        var callers = capsule.GetProperty("direct_callers");
+        Assert.Equal(60, callers.GetProperty("total").GetInt32());
+        Assert.True(callers.GetProperty("returned").GetInt32() < 60);
+        Assert.All(callers.GetProperty("rows").EnumerateArray(),
+            row => Assert.StartsWith("global::Core.CoreCallers.", row.GetProperty("symbol").GetProperty("fqn").GetString()!));
+        var continuation = Assert.Single(callers.GetProperty("continue_with").EnumerateArray());
+        Assert.Equal(scope, continuation.GetProperty("arguments").GetProperty("scope").GetString());
+        var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
+        Assert.Equal(60 - callers.GetProperty("returned").GetInt32(), continued.Count);
+        Assert.All(continued,
+            row => Assert.StartsWith("global::Core.CoreCallers.", row.GetProperty("symbol").GetProperty("fqn").GetString()!));
+
+        var relations = new[] { "Calls" };
+        var dispatch = new[] { "direct" };
+        var queryRows = await WalkQueryAsync(server, new Dictionary<string, object?>
+        {
+            ["symbol"] = anchor,
+            ["direction"] = "incoming",
+            ["relations"] = relations,
+            ["dispatch"] = dispatch,
+            ["scope"] = scope
+        });
+        Assert.Equal(60, queryRows.Count);
+        Assert.All(queryRows,
+            row => Assert.StartsWith("global::Core.CoreCallers.", row.GetProperty("symbol").GetProperty("fqn").GetString()!));
+    }
+
+    [Fact]
+    public async Task ScopedQueryBatchesDeclarationLookups()
+    {
+        var coreCallers = string.Join('\n', Enumerable.Range(0, 60).Select(i => $"    public void C{i:D2}(Target t) => t.Hit();"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Target { public void Hit() { } }
+                public class Callers
+                {
+                {{coreCallers}}
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
+        var tool = new QueryTool(session);
+        var prewarmed = session.OpenReadStore();
+        var connection = WriteObserver.GetStoreConnection(prewarmed);
+        using var trace = new StatementTrace(connection);
+        trace.Start();
+        prewarmed.Dispose();
+
+        session.InvalidateFreshnessCache();
+        trace.Clear();
+        var json = McpToolText.Of(tool.LurpQuery(
+            symbol: anchor,
+            direction: "incoming",
+            relations: ["Calls"],
+            dispatch: ["direct", "polymorphic"],
+            scope: "nonexistent/scope"));
+        using var document = JsonDocument.Parse(json);
+        Assert.Empty(document.RootElement.GetProperty("rows").EnumerateArray());
+        var statements = trace.Statements;
+        var partsReads = statements.Count(sql => sql.Contains("SELECT d.symbol_id, d.document_version_id, doc.relative_path", StringComparison.Ordinal));
+        var documentReads = statements.Count(sql => sql.Contains("WITH requested AS (", StringComparison.Ordinal));
+        Assert.Equal(2, partsReads);
+        Assert.Equal(1, documentReads);
+    }
+
+    [Fact]
+    public async Task ContractsIncomingUsesPolymorphicDispatch()
+    {
+        var methods = string.Join('\n', Enumerable.Range(0, 40).Select(i => $"    public void S{i:D2}() {{ }}"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Handler { public void Handle() { } }
+                public class Sources
+                {
+                {{methods}}
+                }
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var handler = ResolveSymbolId(snapshot, "global::Core.Handler.Handle");
+        var edges = Enumerable.Range(0, 40)
+            .Select(i => (ResolveSymbolId(snapshot, $"global::Core.Sources.S{i:D2}"), handler, "MayDispatchTo"))
+            .ToArray();
+        SeedBridgeEdges(snapshot, edges);
+
+        using var server = await StartAsync();
+        var capsule = (await CallAsync(server, "lurp_context",
+            new { symbol = handler, intent = "modify", content_budget = 12_000, max_bytes = 40_000 })).GetProperty("capsule");
+        var contracts = capsule.GetProperty("contracts");
+        Assert.True(contracts.GetProperty("returned").GetInt32() < contracts.GetProperty("total").GetInt32());
+        var continuation = Assert.Single(contracts.GetProperty("continue_with").EnumerateArray(),
+            entry => entry.GetProperty("arguments").GetProperty("relations").EnumerateArray()
+                .Any(relation => relation.GetString() == "MayDispatchTo"));
+        var dispatch = continuation.GetProperty("arguments").GetProperty("dispatch").EnumerateArray()
+            .Select(static item => item.GetString()!).ToArray();
+        Assert.Equal(["polymorphic"], dispatch);
+    }
+
+    [Fact]
     public async Task SectionsContinueWithQuery()
     {
         var (snapshot, anchor, interfaceMethod) = await IndexAsync();
@@ -174,7 +395,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var mappings = new (string Section, string Direction, string[] Relations, string[] Dispatch, string Evidence, string? QueryAnchor)[]
         {
             ("contracts", "outgoing", ["Overrides", "Inherits", "Implements"], ["direct"], "signature", null),
-            ("contracts", "incoming", ["MayDispatchTo"], ["direct", "polymorphic"], "signature", null),
+            ("contracts", "incoming", ["MayDispatchTo"], ["polymorphic"], "signature", null),
             ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "member_body", null),
             ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "StaticallyCalls", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
             ("registered_implementations", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
@@ -195,8 +416,6 @@ public sealed class ContextPresetTests : IntegrationTestBase
             arguments["symbol"] = queryAnchor;
             var queryRows = await WalkQueryAsync(server, arguments);
             var queryIds = queryRows.Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
-            if (mapping.Section == "surrounding_source")
-                queryIds.RemoveAll(id => id == anchor);
             if (!expectedBySection.TryGetValue(mapping.Section, out var list))
                 expectedBySection[mapping.Section] = list = [];
             list.AddRange(queryIds);
@@ -205,8 +424,6 @@ public sealed class ContextPresetTests : IntegrationTestBase
         {
             var sectionRows = capsule.GetProperty(sectionName).GetProperty("rows").EnumerateArray()
                 .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
-            if (sectionName == "surrounding_source")
-                sectionRows.RemoveAll(id => id == anchor);
             Assert.Equal(expectedIds.Order(StringComparer.Ordinal).ToList(), sectionRows.Order(StringComparer.Ordinal).ToList());
         }
     }

@@ -2,10 +2,15 @@ namespace Lurp.Mcp;
 
 internal static class RetiredSurfaces
 {
-    internal static readonly IReadOnlyDictionary<string, string> Messages =
+    internal static readonly IReadOnlyDictionary<string, string> ToolMessages =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["lurp_find_symbol"] = "lurp_find_symbol was removed in contract 12; call lurp_get_symbol with view=\"summary\".",
+            ["lurp_find_symbol"] = "lurp_find_symbol was removed in contract 12; call lurp_get_symbol with view=\"summary\"."
+        };
+
+    internal static readonly IReadOnlyDictionary<string, string> ModeMessages =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
             ["find-symbol"] = "find-symbol was removed in contract 12; run get-symbol --view=metadata."
         };
 
@@ -25,11 +30,14 @@ internal static class RetiredSurfaces
 
     internal static readonly IReadOnlySet<string> ContextRetiredFlags = new HashSet<string>(StringComparer.Ordinal)
     {
-        "--tier=", "--tier-limit=", "--cursor="
+        "--tier", "--tier-limit", "--cursor"
     };
 
-    internal static string? Message(string? name) =>
-        name is not null && Messages.TryGetValue(name, out var message) ? message : null;
+    internal static string? ToolMessage(string? name) =>
+        name is not null && ToolMessages.TryGetValue(name, out var message) ? message : null;
+
+    internal static string? ModeMessage(string? name) =>
+        name is not null && ModeMessages.TryGetValue(name, out var message) ? message : null;
 
     internal static string? ParameterMessage(string? tool, string parameter) =>
         tool == "lurp_context" && ContextRetiredParameters.Contains(parameter)
@@ -37,7 +45,9 @@ internal static class RetiredSurfaces
             : tool is null ? null : ParameterMessage(tool, parameter, string.Empty);
 
     internal static string? CliFlagMessage(string mode, string arg) =>
-        mode == "context" && ContextRetiredFlags.Any(prefix => arg.StartsWith(prefix, StringComparison.Ordinal))
+        mode == "context" && ContextRetiredFlags.Any(flag =>
+            string.Equals(arg, flag, StringComparison.Ordinal) ||
+            arg.StartsWith(flag + "=", StringComparison.Ordinal))
             ? ContextContinuationMessage
             : null;
 

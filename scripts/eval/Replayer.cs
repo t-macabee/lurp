@@ -31,10 +31,13 @@ internal static class EvalReplayer
         var totalStatements = 0;
         var totalRows = 0L;
         var peakRss = 0L;
+        var errors = 0;
         foreach (var call in calls)
         {
             if (File.Exists(traceFile))
                 File.Delete(traceFile);
+            if (File.Exists(timeFile))
+                File.Delete(timeFile);
             var psi = new ProcessStartInfo
             {
                 FileName = "/usr/bin/time",
@@ -54,17 +57,22 @@ internal static class EvalReplayer
             psi.ArgumentList.Add($"--output-dir={indexDirectory}");
             psi.Environment["LURP_TRACE_COUNT_FILE"] = traceFile;
             using var process = Process.Start(psi) ?? throw new EvalException("failed to start replay server");
-            var stderr = process.StandardError.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
             var client = new McpStdioClient(process);
             await client.InitializeAsync("eval-replay");
-            await client.SendAsync("tools/call", new { name = call.Name, arguments = call.Arguments }, TimeSpan.FromMinutes(2));
-            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
+            var response = await client.SendAsync("tools/call", new { name = call.Name, arguments = call.Arguments }, TimeSpan.FromMinutes(2));
+            if (response.TryGetProperty("error", out _) ||
+                (response.TryGetProperty("result", out var callResult) && callResult.ValueKind == JsonValueKind.Object &&
+                 callResult.TryGetProperty("isError", out var isError) && isError.ValueKind == JsonValueKind.True))
+                errors++;
+            try { process.StandardInput.Close(); } catch (InvalidOperationException) { } catch (IOException) { }
             try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)
             {
                 try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             }
-            _ = stderr;
+            try { await stderrTask.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { }
             if (File.Exists(traceFile))
             {
                 var (statements, rows) = ReadTraceCounts(traceFile);
@@ -86,6 +94,7 @@ internal static class EvalReplayer
             calls = calls.Count,
             statements = totalStatements,
             rows = totalRows,
+            errors,
             peak_rss_kb = peakRss
         };
         EvalSecrets.WriteAllText(Path.Combine(runDirectory, "replay.json"),

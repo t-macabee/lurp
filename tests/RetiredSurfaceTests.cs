@@ -296,6 +296,13 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         Assert.True(unknown.TryGetProperty("error", out _));
         Assert.False(unknown.TryGetProperty("result", out _));
 
+        var cliNameOnMcp = await server.Client.SendAsync("tools/call",
+            new { name = "find-symbol", arguments = new { } }, timeout);
+        Assert.False(cliNameOnMcp.TryGetProperty("result", out _), cliNameOnMcp.GetRawText());
+        Assert.True(cliNameOnMcp.TryGetProperty("error", out var cliNameError), cliNameOnMcp.GetRawText());
+        Assert.Equal(-32602, cliNameError.GetProperty("code").GetInt32());
+        Assert.Contains("find-symbol", cliNameError.GetProperty("message").GetString(), StringComparison.Ordinal);
+
         Assert.Equal(0, server.Close(5000));
     }
 
@@ -309,6 +316,18 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         Assert.Equal(1, unknown.ExitCode);
         Assert.Equal(string.Empty, unknown.Stdout);
         Assert.Contains("ERROR: Unknown mode.", unknown.Stderr, StringComparison.Ordinal);
+
+        foreach (var invocation in new[]
+                 {
+                     new[] { "--mode=lurp_find_symbol" },
+                     new[] { "--mode=lurp_find_symbol", "--help" }
+                 })
+        {
+            var toolName = RunCli(invocation);
+            Assert.Equal(1, toolName.ExitCode);
+            Assert.Equal(string.Empty, toolName.Stdout);
+            Assert.Contains("ERROR: Unknown mode.", toolName.Stderr, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -364,11 +383,14 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             Assert.Contains("continue_with", ToolErrorText(response), StringComparison.Ordinal);
         }
 
-        var argv = LurpTool.Argv(["--mode=context", "--symbol=RetiredProj.Caller.TargetMethod",
-            "--tier=direct_callers", $"--output-dir={TestDir}"]);
-        var cli = TestProcess.Run(argv[0], argv[1..], TimeSpan.FromMinutes(2));
-        Assert.Equal(1, cli.ExitCode);
-        Assert.Contains("continue_with", cli.Stderr, StringComparison.Ordinal);
+        foreach (var retiredFlag in new[] { "--tier=direct_callers", "--tier", "--tier-limit", "--cursor" })
+        {
+            var argv = LurpTool.Argv(["--mode=context", "--symbol=RetiredProj.Caller.TargetMethod",
+                retiredFlag, $"--output-dir={TestDir}"]);
+            var cli = TestProcess.Run(argv[0], argv[1..], TimeSpan.FromMinutes(2));
+            Assert.Equal(1, cli.ExitCode);
+            Assert.Contains("continue_with", cli.Stderr, StringComparison.Ordinal);
+        }
         Assert.Equal(0, server.Close(5000));
     }
 

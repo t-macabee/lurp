@@ -778,6 +778,15 @@ internal sealed class DeclarationReadStore
         var whereCursor = cursor != null
             ? "WHERE (full_start, symbol_id, full_end) > (@lastFullStart, @lastSymbolId, @lastFullEnd)"
             : string.Empty;
+        var hasConsumedCount = cursor is not null && cursor.Consumed is null;
+        var whereConsumed = hasConsumedCount
+            ? "WHERE (full_start, symbol_id, full_end) <= (@lastFullStart, @lastSymbolId, @lastFullEnd)"
+            : string.Empty;
+        var consumedCte = hasConsumedCount
+            ? $"consumed AS (SELECT COUNT(*) AS consumed_count FROM winners {whereConsumed}),"
+            : string.Empty;
+        var consumedSelect = hasConsumedCount ? "c.consumed_count" : "0";
+        var consumedJoin = hasConsumedCount ? "CROSS JOIN consumed c" : string.Empty;
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = $"""
             WITH winners AS MATERIALIZED (
@@ -806,6 +815,7 @@ internal sealed class DeclarationReadStore
             total AS (
                 SELECT COUNT(*) AS total_count FROM winners
             ),
+            {consumedCte}
             bounded AS (
                 SELECT symbol_id, kind, fqn, full_start, full_end, signature_start, name_start, is_partial, is_generated
                 FROM winners
@@ -813,9 +823,10 @@ internal sealed class DeclarationReadStore
                 ORDER BY full_start, symbol_id, full_end
                 LIMIT @limitPlusOne
             )
-            SELECT t.total_count, b.symbol_id, b.kind, b.fqn, b.full_start, b.full_end,
+            SELECT t.total_count, {consumedSelect}, b.symbol_id, b.kind, b.fqn, b.full_start, b.full_end,
                    b.signature_start, b.name_start, b.is_partial, b.is_generated
             FROM total t
+            {consumedJoin}
             LEFT JOIN bounded b ON 1 = 1
             ORDER BY b.full_start, b.symbol_id, b.full_end;
             """;
@@ -833,24 +844,26 @@ internal sealed class DeclarationReadStore
         var rows = new List<DeclarationOutlineEntry>();
         var lastFullEnd = 0;
         var totalCount = 0;
+        var consumedCount = 0;
         using (var reader = cmd.ExecuteReader())
         {
             while (reader.Read())
             {
                 totalCount = Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture);
-                if (reader.IsDBNull(1))
+                consumedCount = Convert.ToInt32(reader.GetValue(1), CultureInfo.InvariantCulture);
+                if (reader.IsDBNull(2))
                     continue;
-                var symbolId = reader.GetString(1);
-                var kind = reader.GetString(2);
-                var fqn = reader.IsDBNull(3) ? null : reader.GetString(3);
-                var fullStart = reader.GetInt32(4);
-                var fullEnd = reader.GetInt32(5);
+                var symbolId = reader.GetString(2);
+                var kind = reader.GetString(3);
+                var fqn = reader.IsDBNull(4) ? null : reader.GetString(4);
+                var fullStart = reader.GetInt32(5);
+                var fullEnd = reader.GetInt32(6);
                 if (rows.Count < limit)
                     lastFullEnd = fullEnd;
-                var sigStart = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
-                var nameStart = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7);
-                var isPartial = reader.GetInt32(8) == 1;
-                var isGenerated = reader.GetInt32(9) == 1;
+                var sigStart = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7);
+                var nameStart = reader.IsDBNull(8) ? (int?)null : reader.GetInt32(8);
+                var isPartial = reader.GetInt32(9) == 1;
+                var isGenerated = reader.GetInt32(10) == 1;
 
                 int startLine, endLine;
                 int? sigStartLine = null, nameStartLine = null;
@@ -877,16 +890,17 @@ internal sealed class DeclarationReadStore
             }
         }
 
+        var consumedBefore = cursor is null ? 0 : cursor.Consumed ?? consumedCount;
         string? nextCursor = null;
         if (rows.Count > limit)
         {
             // Last row is the lookahead; drop it and encode the cursor from the last returned row.
             rows.RemoveAt(rows.Count - 1);
             var last = rows[^1];
-            nextCursor = (new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, lastFullEnd) { Consumed = (cursor?.Consumed ?? 0) + rows.Count }).Encode();
+            nextCursor = (new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, lastFullEnd) { Consumed = consumedBefore + rows.Count }).Encode();
         }
 
-        return new DeclarationOutlinePage(rows, nextCursor, totalCount);
+        return new DeclarationOutlinePage(rows, nextCursor, totalCount, consumedBefore);
     }
 
     private static string? DeriveParentTypeDocCommentId(string docCommentId)

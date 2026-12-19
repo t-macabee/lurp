@@ -39,7 +39,7 @@ internal static class McpServeHandler
     /// <summary>Write tools registered only behind <c>--enable-write-tools</c>.</summary>
     internal static readonly Type[] WriteToolTypes = [typeof(IndexTool), typeof(RetractAnnotationTool)];
 
-    public static async Task Run(string[] args)
+    public static async Task Run(string[] args, Stream input, Stream output)
     {
         var enableWriteTools = args.Contains("--enable-write-tools");
 
@@ -61,9 +61,9 @@ internal static class McpServeHandler
         builder.Services.AddSingleton(session);
         builder.Services.AddSingleton<McpIndexSessionState>();
         using var inputGate = new InputDrainGate();
-        var input = new EofObservingStream(Console.OpenStandardInput(), inputGate);
+        var observingInput = new EofObservingStream(input, inputGate);
         var mcp = builder.Services.AddMcpServer()
-            .WithStreamServerTransport(input, Console.OpenStandardOutput())
+            .WithStreamServerTransport(observingInput, output)
             .WithMessageFilters(filters => filters
                 .AddIncomingFilter(next =>
                     async (context, cancellationToken) =>
@@ -93,8 +93,8 @@ internal static class McpServeHandler
                         }
                         finally
                         {
-                            if (context.JsonRpcMessage is JsonRpcMessageWithId)
-                                inputGate.EndResponse();
+                            if (context.JsonRpcMessage is JsonRpcResponse or JsonRpcError)
+                                inputGate.EndResponse((JsonRpcMessageWithId)context.JsonRpcMessage);
                         }
                     }))
             .WithRequestFilters(filters => filters
@@ -173,7 +173,7 @@ internal static class McpServeHandler
                 return 1;
             }
             if (read == 0)
-                _gate.EndOfInputAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                _gate.EndOfInput();
             return read;
         }
 
@@ -192,7 +192,7 @@ internal static class McpServeHandler
                 return 1;
             }
             if (read == 0)
-                _gate.EndOfInputAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                _gate.EndOfInput();
             return read;
         }
 
@@ -231,7 +231,7 @@ internal static class McpServeHandler
                 _gate.Observe([(byte)'\n']);
                 return (byte)'\n';
             }
-            _gate.EndOfInputAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            _gate.EndOfInput();
             return value;
         }
 
@@ -247,13 +247,15 @@ internal static class McpServeHandler
         }
     }
 
-    private sealed class InputDrainGate : IDisposable
+    internal sealed class InputDrainGate : IDisposable
     {
+        private const int MaxObservedLineBytes = 1024 * 1024;
         private static readonly TimeSpan IdleFallback = TimeSpan.FromSeconds(1);
         private readonly Lock _lock = new();
         private readonly CancellationTokenSource _inputClosed = new();
         private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly SemaphoreSlim _stateChanged = new(0);
+        private readonly HashSet<RequestId> _pendingResponseIds = [];
         private readonly List<byte> _line = [];
         private int _expectedMessages;
         private int _handledMessages;
@@ -261,6 +263,7 @@ internal static class McpServeHandler
         private int _expectedResponses;
         private int _sentResponses;
         private bool _hasNonWhitespace;
+        private bool _lineOverflow;
         private bool _endOfInput;
         private bool _completed;
 
@@ -279,22 +282,59 @@ internal static class McpServeHandler
         {
             if (bytes.IsEmpty)
                 return;
+            List<byte[]>? lines = null;
             lock (_lock)
             {
                 foreach (var value in bytes)
                 {
                     if (value == (byte)'\n')
                     {
-                        CompleteLine();
+                        var line = TakeLineLocked();
+                        if (line is not null)
+                            (lines ??= []).Add(line);
                     }
-                    else
+                    else if (!_lineOverflow)
                     {
-                        _line.Add(value);
+                        if (_line.Count >= MaxObservedLineBytes)
+                        {
+                            _lineOverflow = true;
+                            _line.Clear();
+                        }
+                        else
+                        {
+                            _line.Add(value);
+                        }
                         if (value is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\v' or (byte)'\f'))
                             _hasNonWhitespace = true;
                     }
                 }
             }
+            if (lines is not null)
+                foreach (var line in lines)
+                    RecordLine(line);
+        }
+
+        private byte[]? TakeLineLocked()
+        {
+            byte[]? line = null;
+            if (_hasNonWhitespace && !_lineOverflow)
+                line = _line.ToArray();
+            _line.Clear();
+            _hasNonWhitespace = false;
+            _lineOverflow = false;
+            return line;
+        }
+
+        private void RecordLine(byte[] line)
+        {
+            if (!IsJsonRpcMessage(Encoding.UTF8.GetString(line)))
+                return;
+            lock (_lock)
+            {
+                _expectedMessages++;
+                TryComplete();
+            }
+            _stateChanged.Release();
         }
 
         internal void BeginMessage(JsonRpcMessage message)
@@ -302,7 +342,8 @@ internal static class McpServeHandler
             lock (_lock)
             {
                 _activeMessages++;
-                if (message is JsonRpcRequest { Method: not "subscriptions/listen" })
+                if (message is JsonRpcRequest request && request.Method != "subscriptions/listen" &&
+                    _pendingResponseIds.Add(request.Id))
                     _expectedResponses++;
             }
             _stateChanged.Release();
@@ -319,25 +360,86 @@ internal static class McpServeHandler
             _stateChanged.Release();
         }
 
-        internal void EndResponse()
+        internal void EndResponse(JsonRpcMessageWithId message)
         {
             lock (_lock)
             {
-                _sentResponses++;
-                TryComplete();
+                if (_pendingResponseIds.Remove(message.Id))
+                {
+                    _sentResponses++;
+                    TryComplete();
+                }
             }
             _stateChanged.Release();
         }
 
-        internal async ValueTask EndOfInputAsync(CancellationToken cancellationToken)
+        internal void EndOfInput()
         {
+            byte[]? line = null;
+            lock (_lock)
+            {
+                if (!_endOfInput)
+                    line = TakeLineLocked();
+            }
+            if (line is not null)
+                RecordLine(line);
             var cancel = false;
             lock (_lock)
             {
                 if (!_endOfInput)
                 {
                     _endOfInput = true;
-                    CompleteLine();
+                    cancel = true;
+                    TryComplete();
+                }
+            }
+            if (cancel)
+                _inputClosed.Cancel();
+            while (true)
+            {
+                bool waitIdle;
+                lock (_lock)
+                {
+                    if (_completed)
+                        return;
+                    waitIdle = _activeMessages == 0;
+                }
+                if (waitIdle)
+                {
+                    if (_stateChanged.Wait(IdleFallback))
+                        continue;
+                    lock (_lock)
+                    {
+                        if (_completed)
+                            return;
+                        if (_activeMessages > 0)
+                            continue;
+                        _completed = true;
+                        _drained.TrySetResult();
+                        return;
+                    }
+                }
+                _drained.Task.Wait();
+                return;
+            }
+        }
+
+        internal async ValueTask EndOfInputAsync(CancellationToken cancellationToken)
+        {
+            byte[]? line = null;
+            lock (_lock)
+            {
+                if (!_endOfInput)
+                    line = TakeLineLocked();
+            }
+            if (line is not null)
+                RecordLine(line);
+            var cancel = false;
+            lock (_lock)
+            {
+                if (!_endOfInput)
+                {
+                    _endOfInput = true;
                     cancel = true;
                     TryComplete();
                 }
@@ -371,14 +473,6 @@ internal static class McpServeHandler
                 await _drained.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                 return;
             }
-        }
-
-        private void CompleteLine()
-        {
-            if (_hasNonWhitespace && IsJsonRpcMessage(Encoding.UTF8.GetString(_line.ToArray())))
-                _expectedMessages++;
-            _line.Clear();
-            _hasNonWhitespace = false;
         }
 
         private static bool IsJsonRpcMessage(string line)

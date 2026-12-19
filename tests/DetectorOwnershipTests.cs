@@ -64,6 +64,9 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) =>
             inner.GetAnnotations(snapshotId, symbolId);
 
+        public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds) =>
+            inner.GetAnnotations(snapshotId, symbolIds);
+
         public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default) =>
             inner.GetEdgesTouchingSymbols(snapshotId, symbolIds, cancellationToken);
     }

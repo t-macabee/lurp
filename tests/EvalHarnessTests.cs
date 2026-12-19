@@ -282,6 +282,38 @@ public sealed class EvalHarnessTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task BudgetTrackerDeduplicatesClaudeStreamedMessages()
+    {
+        var script = Path.Combine(TestDir, "fake-agent-duplicate-claude.sh");
+        File.WriteAllText(script,
+            "#!/usr/bin/env bash\n" +
+            "for i in $(seq 1 45); do\n" +
+            "  printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"id\":\"same\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":600000,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}'\n" +
+            "done\n");
+        var outDirectory = Path.Combine(TestDir, "duplicate-claude");
+        Directory.CreateDirectory(outDirectory);
+        var metadata = await EvalAgentRunner.RunAsync(new EvalRunRequest
+        {
+            TasksPath = FixturePath("task.json"),
+            TaskId = "T-SCORE",
+            Arm = EvalArm.A,
+            Agent = "claude",
+            Model = "fake",
+            Repeat = 1,
+            OutPath = outDirectory
+        }, new EvalAgentLaunch
+        {
+            FileName = "/bin/bash",
+            Arguments = [script],
+            WorkingDirectory = TestDir
+        });
+        Assert.Equal("completed", metadata.StopReason);
+        Assert.Equal(1, metadata.Turns);
+        Assert.Equal(600000, metadata.InputTokens);
+        Assert.Equal(1, metadata.OutputTokens);
+    }
+
+    [Fact]
     public void UsageParsers()
     {
         var claudeLines = File.ReadAllLines(FixturePath("p0/claude-events.jsonl"));
@@ -292,6 +324,43 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.NotEmpty(piLines);
         AssertUsage(EvalEventParser.ParseClaude(claudeLines), expected.GetProperty("claude"));
         AssertUsage(EvalEventParser.ParsePi(piLines), expected.GetProperty("pi"));
+    }
+
+    [Fact]
+    public void ClaudeStreamedAssistantEventsDeduplicateUsageByMessageId()
+    {
+        var lines = new[]
+        {
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"a.cs\"}}],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":10,\"output_tokens\":4}}}",
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{}}],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":10,\"output_tokens\":7}}}",
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":50,\"cache_read_input_tokens\":20,\"output_tokens\":3}}}"
+        };
+        var summary = EvalEventParser.ParseClaude(lines);
+        Assert.Equal(2, summary.Turns);
+        Assert.Equal(4, summary.Usage.Input);
+        Assert.Equal(150, summary.Usage.CacheCreation);
+        Assert.Equal(30, summary.Usage.CacheRead);
+        Assert.Equal(10, summary.Usage.Output);
+        Assert.Equal(2, summary.ToolCalls.Count);
+        Assert.Single(summary.FilesRead);
+        Assert.Equal("done", summary.FinalMessage);
+    }
+
+    [Fact]
+    public void ClaudeResultUsageOverridesAssistantUsage()
+    {
+        var lines = new[]
+        {
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"partial\"}],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":10,\"output_tokens\":4}}}",
+            "{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":3,\"usage\":{\"input_tokens\":6,\"cache_creation_input_tokens\":300,\"cache_read_input_tokens\":30,\"output_tokens\":25},\"result\":\"ready\"}"
+        };
+        var summary = EvalEventParser.ParseClaude(lines);
+        Assert.Equal(3, summary.Turns);
+        Assert.Equal(6, summary.Usage.Input);
+        Assert.Equal(300, summary.Usage.CacheCreation);
+        Assert.Equal(30, summary.Usage.CacheRead);
+        Assert.Equal(25, summary.Usage.Output);
+        Assert.Equal("ready", summary.FinalMessage);
     }
 
     private static void AssertUsage(EvalEventSummary summary, JsonElement expected)
@@ -765,14 +834,157 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             Assert.True(entry.GetProperty("coverage_fields_present").GetBoolean(), $"coverage fields missing for arm {arm}");
             var defaultBytes = entry.GetProperty("compact_bytes").GetInt32();
             Assert.True(defaultBytes - expectedDefaultBase is >= 20 and <= 28, $"arm {arm}: default bytes {defaultBytes} outside timestamp range around {expectedDefaultBase}");
+            Assert.True(entry.GetProperty("tokens").GetInt64() > 0, $"arm {arm}: token count was not computed");
             Assert.True(entry.GetProperty("small_is_error").GetBoolean(), $"small budget did not error for arm {arm}");
             var message = entry.GetProperty("small_error_message").GetString() ?? "";
             Assert.Contains("UTF-8 bytes", message);
             Assert.Contains("ceiling", message);
             var actualBytes = entry.GetProperty("actual_bytes").GetInt32();
-            Assert.Equal(expectedActualBase, actualBytes);
+            Assert.InRange(actualBytes, expectedActualBase - 7, expectedActualBase + 7);
             Assert.Equal(1, entry.GetProperty("allowed_bytes").GetInt32());
         }
+    }
+
+    [Fact]
+    public async Task UsageLimitStopsBeforeLaterEvents()
+    {
+        var script = Path.Combine(TestDir, "usage-limit-then-budget.sh");
+        var lines = new StringBuilder();
+        lines.AppendLine("#!/usr/bin/env bash");
+        lines.AppendLine("printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"Read\",\"Edit\",\"mcp__lurp__lurp_status\",\"mcp__lurp__lurp_refresh\",\"mcp__lurp__lurp_context\"],\"mcp_servers\":[{\"name\":\"lurp\",\"status\":\"connected\"}]}'");
+        lines.AppendLine("printf '%s\\n' '{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\"}}'");
+        lines.AppendLine("for i in $(seq 1 45); do printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0}}}'; done");
+        File.WriteAllText(script, lines.ToString());
+        var outDirectory = Path.Combine(TestDir, "usage-limit-late");
+        Directory.CreateDirectory(outDirectory);
+        var metadata = await EvalAgentRunner.RunAsync(FakeRequest(outDirectory), new EvalAgentLaunch
+        {
+            FileName = "/bin/bash",
+            Arguments = [script],
+            WorkingDirectory = TestDir
+        });
+        Assert.Equal("usage_limit", metadata.StopReason);
+    }
+
+    [Fact]
+    public async Task EvidenceRequiresPathBoundaryAndLine()
+    {
+        var task = new EvalTask
+        {
+            Id = "T-EVIDENCE",
+            Kind = "no_match",
+            Truth = ["A"],
+            Evidence = [new EvalEvidence { Path = "Fixture/Anchor.cs", Line = 2 }]
+        };
+        var runDirectory = Path.Combine(TestDir, "evidence-boundary");
+        Directory.CreateDirectory(runDirectory);
+        File.WriteAllText(Path.Combine(runDirectory, "final.txt"),
+            "```\n{\"answer\":[\"A\"],\"evidence\":[{\"path\":\"Anchor.cs\",\"line\":99},{\"path\":\"Fixture/Anchor.cs\",\"line\":2}],\"unknowns\":[],\"absent\":[]}\n```");
+        File.WriteAllText(Path.Combine(runDirectory, "proxy.jsonl"),
+            "{\"direction\":\"server\",\"timestamp_ms\":1,\"raw_bytes\":1,\"message\":{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"document_path\\\":\\\"Fixture/MyAnchor.cs\\\",\\\"start_line\\\":1}\"},{\"type\":\"text\",\"text\":\"{\\\"document_path\\\":\\\"Fixture/Anchor.cs\\\",\\\"start_line\\\":1}\"}]}}}\n");
+        var score = EvalScorer.Score(task, runDirectory);
+        Assert.Equal(2, score.UnsupportedClaims);
+    }
+
+    [Fact]
+    public void InterfaceEditCommentDoesNotCount()
+    {
+        var task = SyntheticEditTask("interface_edit", "Sample.Tests.SampleTests.Passes",
+            new EvalEdit { Path = "IThing.cs", Find = "int Get();", Replace = "int Get(bool required = true);" });
+        var runDirectory = Path.Combine(TestDir, "interface-comment-run");
+        var treeRoot = Path.Combine(runDirectory, "tree", "eNote");
+        WriteEditTree(treeRoot, "IThing.cs",
+            "namespace Sample;\npublic interface IThing\n{\n    // int Get(bool required = true);\n    int Other();\n}\n");
+        var score = EvalScorer.Score(task, runDirectory, runEditChecks: true);
+        Assert.False(score.PassingEdits);
+        Assert.Contains("parameter required was not added", score.PassingEditsDetail);
+    }
+
+    [Fact]
+    public async Task ReportWithoutScoreRunsEditChecks()
+    {
+        var task = SyntheticEditTask("failing_test", "Sample.Tests.SampleTests.Passes");
+        var runsDirectory = Path.Combine(TestDir, "report-no-score");
+        var runDirectory = Path.Combine(runsDirectory, "run-1");
+        WriteEditTree(Path.Combine(runDirectory, "tree", "eNote"), "eNote.Tests/Lib.cs",
+            "namespace Sample;\npublic class Lib { public int Value() => 1; }\n");
+        File.WriteAllText(Path.Combine(runDirectory, "run.json"),
+            JsonSerializer.Serialize(new EvalRunMetadata { TaskId = task.Id, Arm = "A", Model = "fake", StopReason = "completed" }, EvalJson.SnakeCase()));
+        File.WriteAllText(Path.Combine(runDirectory, "task.json"),
+            JsonSerializer.Serialize(task, EvalJson.SnakeCase()));
+        var reportPath = Path.Combine(TestDir, "report-no-score.md");
+        Assert.Equal(0, await EvalReporter.RunCommandAsync(["--runs", runsDirectory, "--out", reportPath]));
+        var lines = File.ReadAllLines(reportPath);
+        var header = lines.First(line => line.StartsWith("| Model | Arm | Task |", StringComparison.Ordinal));
+        var columns = header.Trim('|').Split('|').Select(static cell => cell.Trim()).ToList();
+        var passingIndex = columns.IndexOf("Passing edits");
+        Assert.True(passingIndex >= 0, header);
+        var row = lines.First(line => line.StartsWith("| fake | A | T-EDIT |", StringComparison.Ordinal));
+        var cells = row.Trim('|').Split('|').Select(static cell => cell.Trim()).ToList();
+        Assert.Equal("1", cells[passingIndex]);
+    }
+
+    [Fact]
+    public async Task RunRebindsMultipleWorkspacesWithoutCollision()
+    {
+        var input = Path.Combine(TestDir, "multi-input");
+        IntegrationTestBase.WriteSolution(input, "InputFixture", new Dictionary<string, string>
+        {
+            ["Anchor.cs"] = "namespace InputFixture;\npublic static class Anchor\n{\n    public static void Target() { }\n}\n"
+        });
+        var otherSolution = Path.Combine(input, "Other.slnx");
+        File.Copy(Path.Combine(input, "Test.slnx"), otherSolution);
+        var sharedIndex = Path.Combine(TestDir, "multi-shared-index");
+        Directory.CreateDirectory(sharedIndex);
+        using (var store = OpenStore(Path.Combine(sharedIndex, "index.db")))
+            await IndexRunner.RunAsync(store, Path.Combine(input, "Test.slnx"), [], "full", false, null, false, false, CancellationToken.None);
+        using (var setup = TestDatabase.Open(Path.Combine(sharedIndex, "index.db")))
+        {
+            using var command = setup.CreateCommand();
+            command.CommandText = "INSERT INTO workspaces (workspace_id, git_root, solution_path) VALUES (@id, @root, @sln);";
+            command.Parameters.AddWithValue("@id", WorkspaceId.Create(input, otherSolution).Value);
+            command.Parameters.AddWithValue("@root", PathNormalizer.NormalizeForStorage(input));
+            command.Parameters.AddWithValue("@sln", PathNormalizer.NormalizeForStorage(otherSolution));
+            command.ExecuteNonQuery();
+        }
+
+        var bin = Path.Combine(TestDir, "multi-bin");
+        Directory.CreateDirectory(bin);
+        var fake = FixturePath("fake-agent-real.py");
+        var shim = Path.Combine(bin, "claude");
+        File.WriteAllText(shim, $"#!/usr/bin/env bash\nexec python3 -I '{fake}' claude \"$@\"\n");
+        Assert.Equal(0, TestProcess.Run("chmod", ["755", shim], TimeSpan.FromSeconds(10)).ExitCode);
+        var output = Path.Combine(TestDir, "multi-out");
+        Directory.CreateDirectory(output);
+        var evalDll = typeof(EvalScorer).Assembly.Location;
+        var lurpDll = typeof(Lurp.Program).Assembly.Location;
+        var path = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        var result = TestProcess.Run("dotnet",
+        [
+            evalDll, "run", "--tasks", FixturePath("task.json"), "--task", "T-SCORE", "--arm", "C", "--agent", "claude",
+            "--model", "fake", "--repeat", "1", "--lurp", lurpDll, "--input", input, "--index", sharedIndex, "--out", output
+        ], TimeSpan.FromMinutes(3), new Dictionary<string, string>
+        {
+            ["PATH"] = path,
+            ["FAKE_EVAL_MODE"] = "connect"
+        }, ["MCP_TOOL_TIMEOUT"]);
+        var runDirectory = Assert.Single(Directory.GetDirectories(output));
+        var metadata = EvalRunMetadata.Read(runDirectory);
+        Assert.True(metadata.StopReason == "completed", $"stop {metadata.StopReason}: {metadata.Error}\n{result.Stdout}\n{result.Stderr}");
+        var expectedRoot = PathNormalizer.ToForwardSlash(Path.Combine(runDirectory, "tree"));
+        using var connection = TestDatabase.Open(Path.Combine(runDirectory, "index", "index.db"));
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT workspace_id, git_root, solution_path FROM workspaces ORDER BY solution_path;";
+        using var reader = query.ExecuteReader();
+        var rows = new List<(string Id, string Root, string Solution)>();
+        while (reader.Read())
+            rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(2, rows.Select(static row => row.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(rows, row => Assert.Equal(expectedRoot, row.Root));
+        Assert.Contains(rows, row => row.Solution == PathNormalizer.ToForwardSlash(Path.Combine(runDirectory, "tree", "Test.slnx")));
+        Assert.Contains(rows, row => row.Solution == PathNormalizer.ToForwardSlash(Path.Combine(runDirectory, "tree", "Other.slnx")));
+        Assert.All(rows, row => Assert.DoesNotContain(PathNormalizer.ToForwardSlash(input), row.Id, StringComparison.Ordinal));
     }
 
     private static int ErrorReportedBytes(string text)

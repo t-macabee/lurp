@@ -39,9 +39,24 @@ internal static class EvalProxy
             Directory.CreateDirectory(directory);
         await using var log = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
         var logLock = new object();
+        var consoleOut = new SemaphoreSlim(1, 1);
         var stopwatch = Stopwatch.StartNew();
 
         double Timestamp() => stopwatch.Elapsed.TotalMilliseconds;
+
+        async Task WriteConsoleOutAsync(string line)
+        {
+            await consoleOut.WaitAsync();
+            try
+            {
+                await Console.Out.WriteLineAsync(line);
+                await Console.Out.FlushAsync();
+            }
+            finally
+            {
+                consoleOut.Release();
+            }
+        }
 
         void WriteLog(string direction, string rawLine, double timestamp, bool hasResult = false, int? contentTextBytes = null, int? structuredBytes = null, string? text = null)
         {
@@ -161,8 +176,7 @@ internal static class EvalProxy
                     WriteLog("server", outgoing, timestamp, true, contentTextBytes, structuredBytes);
                 else
                     WriteLog("server", outgoing, timestamp);
-                await Console.Out.WriteLineAsync(outgoing);
-                await Console.Out.FlushAsync();
+                await WriteConsoleOutAsync(outgoing);
             }
         });
 
@@ -212,17 +226,36 @@ internal static class EvalProxy
                         }
                     }.ToJsonString(EvalJson.Compact);
                     WriteLog("server", response, Timestamp());
-                    await Console.Out.WriteLineAsync(response);
-                    await Console.Out.FlushAsync();
+                    await WriteConsoleOutAsync(response);
                     continue;
                 }
 
                 if (requestId is not null && method is not null)
                     pending[requestId.ToJsonString()] = method;
-                await child.StandardInput.WriteLineAsync(line);
-                await child.StandardInput.FlushAsync();
+                try
+                {
+                    await child.StandardInput.WriteLineAsync(line);
+                    await child.StandardInput.FlushAsync();
+                }
+                catch (IOException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
             }
-            child.StandardInput.Close();
+            try
+            {
+                child.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         });
 
         try
@@ -244,11 +277,11 @@ internal static class EvalProxy
                 KillChild(child);
                 try { await exitTask.WaitAsync(ChildExitGrace); } catch (TimeoutException) { }
                 await WaitForChildOutputAsync(child, childStdout, childStderr);
-                return signalNumber != 0 ? 128 + signalNumber : child.ExitCode;
+                return signalNumber != 0 ? 128 + signalNumber : SafeExitCode(child);
             }
             await childStdout;
             await childStderr;
-            return child.ExitCode;
+            return SafeExitCode(child);
         }
         finally
         {
@@ -266,6 +299,18 @@ internal static class EvalProxy
         PosixSignal.SIGINT => 2,
         _ => throw new ArgumentOutOfRangeException(nameof(signal))
     };
+
+    private static int SafeExitCode(Process child)
+    {
+        try
+        {
+            return child.HasExited ? child.ExitCode : 1;
+        }
+        catch (InvalidOperationException)
+        {
+            return 1;
+        }
+    }
 
     private static void KillChild(Process child)
     {

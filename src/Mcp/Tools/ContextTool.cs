@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using Lurp.Handlers;
+using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -81,7 +82,9 @@ internal sealed class ContextTool
                 ContextCapsuleJson.SerializeToElement(value, assemblyOptions.DeliveryFormat));
 
             var targetBudget = Math.Min(configuredBudget, budget);
-            var effectiveBudget = configuredBudget;
+            var reportedBudget = request.ContentBudget ?? Math.Min(configuredBudget, budget);
+            capsule.Budget = reportedBudget;
+            var effectiveBudget = targetBudget;
             var capsuleEnvelope = BuildEnvelope(capsule);
             var envelopeBytes = PageByteCap.Utf8Bytes(JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Compact));
             for (var attempt = 0; envelopeBytes > targetBudget && attempt < 8; attempt++)
@@ -94,7 +97,7 @@ internal sealed class ContextTool
                 effectiveBudget = target;
                 var retryOptions = assemblyOptions with { Budget = target };
                 var retried = ContextAssembler.ResolveAndAssemble(store, store, lookup, retryOptions, store, store, store, cancellationToken);
-                retried.Budget = configuredBudget;
+                retried.Budget = reportedBudget;
                 capsule = retried;
                 capsuleEnvelope = BuildEnvelope(capsule);
                 envelopeBytes = PageByteCap.Utf8Bytes(JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Compact));

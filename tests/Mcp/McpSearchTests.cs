@@ -147,4 +147,30 @@ public sealed class McpSearchTests : IntegrationTestBase
         }
         Assert.Equal(7, fqns.Distinct(StringComparer.Ordinal).Count());
     }
+
+    [Fact]
+    public async Task Search_NonResumableByteCut_HasDistinctPageEnd()
+    {
+        var fixture = await IndexTruncationFixtureAsync();
+        await using var session = fixture.Session;
+        var search = fixture.Search;
+
+        foreach (var (query, type) in new[] { ("Bothflow", "all"), ("Srconly", "source") })
+        {
+            using var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: query, type: type, limit: 5, max_bytes: 1200)));
+            var root = doc.RootElement;
+            var returned = root.GetProperty("results").GetArrayLength();
+            Assert.InRange(returned, 1, 4);
+            var page = root.GetProperty("page");
+            Assert.Equal(JsonValueKind.Null, page.GetProperty("next_cursor").ValueKind);
+            Assert.Equal("truncated", page.GetProperty("page_end").GetString());
+        }
+
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Symonly", type: "symbol", limit: 5, max_bytes: 1200))))
+        {
+            var page = doc.RootElement.GetProperty("page");
+            Assert.Equal("size", page.GetProperty("page_end").GetString());
+            Assert.False(string.IsNullOrEmpty(page.GetProperty("next_cursor").GetString()));
+        }
+    }
 }

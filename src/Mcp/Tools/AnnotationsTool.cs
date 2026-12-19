@@ -79,7 +79,7 @@ internal sealed class AnnotationsTool
             string? CursorAfter(int kept) => kept < page.Items.Count
                 ? new AnnotationCursor(snapshotId, fingerprint, page.Items[kept - 1].AnnotationId)
                 {
-                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                    Consumed = page.ConsumedBefore + kept
                 }.Encode()
                 : page.NextCursor;
 
@@ -90,7 +90,7 @@ internal sealed class AnnotationsTool
                 return new AnnotationsResponse(snapshotId, freshness, pinned: true,
                     resolvedSymbol, normalizedDocument, kindFilter,
                     annotations.Take(kept).ToList(),
-                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
             var fitting = page.Items.Count == 0

@@ -342,6 +342,10 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         var empty = Assert.Throws<McpProtocolException>(() => McpToolText.Of(CallDirect(session, new() { ["symbols"] = Array.Empty<string>() })));
         Assert.Equal(McpErrorCode.InvalidParams, empty.ErrorCode);
 
+        var emptySymbol = Assert.Throws<McpProtocolException>(() => McpToolText.Of(CallDirect(session, new() { ["symbol"] = "", ["symbols"] = singleId })));
+        Assert.Equal(McpErrorCode.InvalidParams, emptySymbol.ErrorCode);
+        Assert.Contains("symbol", emptySymbol.Message, StringComparison.Ordinal);
+
         var tooMany = Assert.Throws<McpProtocolException>(() => McpToolText.Of(CallDirect(session, new() { ["symbols"] = Enumerable.Repeat("BatchProj.Foo.Bar", 51).ToArray() })));
         Assert.Equal(McpErrorCode.InvalidParams, tooMany.ErrorCode);
         Assert.Contains("50", tooMany.Message, StringComparison.Ordinal);
@@ -396,10 +400,36 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         {
             Assert.Single(statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
             Assert.Single(statements, sql => sql.Contains(partsSql, StringComparison.Ordinal) && sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
-            Assert.Single(statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal));
+            Assert.Single(statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal) && sql.Contains("symbol_id IN (SELECT value FROM json_each(", StringComparison.Ordinal));
         }
         Assert.Equal(smallOne.Count, largeOne.Count);
         Assert.Equal(smallMany.Count, largeMany.Count);
         Assert.Equal(smallOne.Count + 19, smallMany.Count);
     }
+    [Fact]
+    public async Task StaleCursorSkipsBatchReads()
+    {
+        using var fixture = new ManyFixture();
+        var snapshot = await fixture.IndexAsync(noise: false);
+        string[] ids;
+        using (var store = IntegrationTestBase.OpenStore(fixture.DbPath))
+            ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();
+        await using var session = McpSessionContext.Create([$"--solution={fixture.SolutionPath}", $"--output-dir={fixture.TestDir}"]);
+        var first = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 2000 })));
+        var cursor = first.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        Assert.False(string.IsNullOrEmpty(cursor));
+
+        var lease = session.OpenReadStore();
+        using var trace = new StatementTrace(WriteObserver.GetStoreConnection(lease));
+        trace.Start();
+        lease.Dispose();
+        var ex = Assert.Throws<McpProtocolException>(() =>
+            McpToolText.Of(CallDirect(session, new() { ["symbols"] = ids, ["view"] = "signature", ["max_bytes"] = 2000, ["cursor"] = cursor })));
+        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+        var statements = trace.Statements.ToList();
+        Assert.DoesNotContain(statements, sql => sql.Contains("FROM annotations", StringComparison.Ordinal));
+        Assert.DoesNotContain(statements, sql => sql.Contains("COUNT(sdecl.declaration_id) AS decl_count", StringComparison.Ordinal));
+        Assert.DoesNotContain(statements, sql => sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
+    }
+
 }

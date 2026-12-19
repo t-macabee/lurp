@@ -515,6 +515,11 @@ public sealed class ImpactReachabilityTests
             throw new NotSupportedException();
         }
 
+        public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds)
+        {
+            throw new NotSupportedException();
+        }
+
         public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
@@ -572,6 +577,11 @@ public sealed class ImpactReachabilityTests
         }
 
         public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null)
+        {
+            throw new NotSupportedException();
+        }
+
+        public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds)
         {
             throw new NotSupportedException();
         }

@@ -13,4 +13,6 @@ public static class PageEnds
     public const string Size = "size";
 
     public const string SourceCap = "source_cap";
+
+    public const string Truncated = "truncated";
 }

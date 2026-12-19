@@ -753,6 +753,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _annotations!.GetAnnotations(snapshotId, symbolId);
     }
 
+    public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds)
+    {
+        EnsureOpen();
+        return _annotations!.GetAnnotations(snapshotId, symbolIds);
+    }
+
     public AnnotationPage GetAnnotationsPage(string snapshotId, string? symbolId, string? documentPath, string? kind, int limit, AnnotationCursor? cursor)
     {
         EnsureOpen();

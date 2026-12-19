@@ -70,7 +70,7 @@ internal static class EvalReporter
             if (File.Exists(scorePath))
                 score = JsonSerializer.Deserialize<EvalScore>(File.ReadAllText(scorePath), EvalJson.SnakeCase()) ?? new EvalScore();
             else
-                score = EvalScorer.Score(task, directory);
+                score = EvalScorer.Score(task, directory, runEditChecks: true);
             rows.Add(new RunRow
             {
                 Metadata = metadata,
@@ -96,8 +96,8 @@ internal static class EvalReporter
         var arms = rows.Select(r => r.Metadata.Arm).Distinct(StringComparer.Ordinal).OrderBy(static a => a, StringComparer.Ordinal).ToList();
         builder.AppendLine("## Per model, arm and task means");
         builder.AppendLine();
-        builder.AppendLine("| Model | Arm | Task | Hub | Runs | Correct | Recall | Precision | Missed | Passing edits | Unsupported | Unknown/absent ok | Tokens | Turns | Tool calls | Statements | Rows | Time to evidence ms | P95 latency ms |");
-        builder.AppendLine("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        builder.AppendLine("| Model | Arm | Task | Hub | Runs | Correct | Recall | Precision | Missed | Passing edits | Unsupported | Unknown/absent ok | Tokens | Turns | Tool calls | Statements | Rows | Peak RSS KB | Time to evidence ms | P95 latency ms |");
+        builder.AppendLine("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
         foreach (var group in rows.GroupBy(r => (r.Metadata.Model, r.Metadata.Arm, r.Metadata.TaskId)).OrderBy(static g => g.Key.Model, StringComparer.Ordinal).ThenBy(static g => g.Key.Arm, StringComparer.Ordinal).ThenBy(static g => g.Key.TaskId, StringComparer.Ordinal))
         {
             var list = group.ToList();
@@ -106,7 +106,7 @@ internal static class EvalReporter
             var passing = passingValues.Count == 0 ? "-" : Mean(passingValues).ToString("0.###", CultureInfo.InvariantCulture);
             var evidence = list.Where(r => r.Measurements.TimeToFirstDecisiveMs.HasValue).Select(r => r.Measurements.TimeToFirstDecisiveMs!.Value).ToList();
             var latency = list.Where(r => r.Measurements.ToolLatencyP95Ms.HasValue).Select(r => r.Measurements.ToolLatencyP95Ms!.Value).ToList();
-            builder.AppendLine(CultureInfo.InvariantCulture, $"| {Escape(first.Metadata.Model)} | {first.Metadata.Arm} | {Escape(first.Metadata.TaskId)} | {(first.Task.Hub ? "yes" : "no")} | {list.Count} | {Mean(list.Select(r => (double)r.Score.CorrectCount)):0.###} | {Mean(list.Select(r => r.Score.Recall)):0.###} | {Mean(list.Select(r => r.Score.Precision)):0.###} | {Mean(list.Select(r => (double)r.Score.MissedConsumers.Count)):0.###} | {passing} | {Mean(list.Select(r => (double)r.Score.UnsupportedClaims)):0.###} | {Mean(list.Select(r => r.Score.UnknownOk && r.Score.AbsentOk ? 1.0 : 0.0)):0.###} | {Mean(list.Select(r => (double)r.Measurements.TotalTokens)):0.###} | {Mean(list.Select(r => (double)r.Measurements.Turns)):0.###} | {Mean(list.Select(r => (double)r.Measurements.ToolCalls)):0.###} | {Mean(list.Select(r => (double)r.Measurements.Statements)):0.###} | {Mean(list.Select(r => (double)r.Measurements.Rows)):0.###} | {(evidence.Count == 0 ? "-" : Mean(evidence).ToString("0.###", CultureInfo.InvariantCulture))} | {(latency.Count == 0 ? "-" : Mean(latency).ToString("0.###", CultureInfo.InvariantCulture))} |");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"| {Escape(first.Metadata.Model)} | {first.Metadata.Arm} | {Escape(first.Metadata.TaskId)} | {(first.Task.Hub ? "yes" : "no")} | {list.Count} | {Mean(list.Select(r => (double)r.Score.CorrectCount)):0.###} | {Mean(list.Select(r => r.Score.Recall)):0.###} | {Mean(list.Select(r => r.Score.Precision)):0.###} | {Mean(list.Select(r => (double)r.Score.MissedConsumers.Count)):0.###} | {passing} | {Mean(list.Select(r => (double)r.Score.UnsupportedClaims)):0.###} | {Mean(list.Select(r => r.Score.UnknownOk && r.Score.AbsentOk ? 1.0 : 0.0)):0.###} | {Mean(list.Select(r => (double)r.Measurements.TotalTokens)):0.###} | {Mean(list.Select(r => (double)r.Measurements.Turns)):0.###} | {Mean(list.Select(r => (double)r.Measurements.ToolCalls)):0.###} | {Mean(list.Select(r => (double)r.Measurements.Statements)):0.###} | {Mean(list.Select(r => (double)r.Measurements.Rows)):0.###} | {Mean(list.Select(r => (double)r.Measurements.PeakRssKb)):0.###} | {(evidence.Count == 0 ? "-" : Mean(evidence).ToString("0.###", CultureInfo.InvariantCulture))} | {(latency.Count == 0 ? "-" : Mean(latency).ToString("0.###", CultureInfo.InvariantCulture))} |");
         }
         builder.AppendLine();
         builder.AppendLine("## Overall and hub subset by model and arm");

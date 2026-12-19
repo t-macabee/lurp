@@ -110,6 +110,7 @@ cli:context:json[capsule] $.direct_callees.continue_with[].arguments.direction s
 cli:context:json[capsule] $.direct_callees.continue_with[].arguments.dispatch array
 cli:context:json[capsule] $.direct_callees.continue_with[].arguments.dispatch[] string
 cli:context:json[capsule] $.direct_callees.continue_with[].arguments.evidence string
+cli:context:json[capsule] $.direct_callees.continue_with[].arguments.exclude_tests boolean
 cli:context:json[capsule] $.direct_callees.continue_with[].arguments.relations array
 cli:context:json[capsule] $.direct_callees.continue_with[].arguments.relations[] string
 cli:context:json[capsule] $.direct_callees.continue_with[].arguments.symbol string
@@ -1992,6 +1993,7 @@ mcp:context $.capsule.direct_callees.continue_with[].arguments.direction string
 mcp:context $.capsule.direct_callees.continue_with[].arguments.dispatch array
 mcp:context $.capsule.direct_callees.continue_with[].arguments.dispatch[] string
 mcp:context $.capsule.direct_callees.continue_with[].arguments.evidence string
+mcp:context $.capsule.direct_callees.continue_with[].arguments.exclude_tests boolean
 mcp:context $.capsule.direct_callees.continue_with[].arguments.relations array
 mcp:context $.capsule.direct_callees.continue_with[].arguments.relations[] string
 mcp:context $.capsule.direct_callees.continue_with[].arguments.symbol string

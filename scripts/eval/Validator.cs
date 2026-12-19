@@ -330,6 +330,8 @@ internal static class EvalValidator
                 if (build.ExitCode != 0)
                     return "setup tree does not build: " + build.Output;
                 var failing = Run("dotnet", ["test", testProject, "--no-build", "--filter", filter], temp);
+                if (IsNoTestMatched(failing.Output))
+                    return "setup named test matches no test in the filter";
                 if (failing.ExitCode == 0)
                     return "setup does not make the named test fail";
             }
@@ -340,6 +342,8 @@ internal static class EvalValidator
             if (buildFix.ExitCode != 0)
                 return "reference fix does not build: " + buildFix.Output;
             var passing = Run("dotnet", ["test", testProject, "--no-build", "--filter", filter], temp);
+            if (IsNoTestMatched(passing.Output))
+                return "reference fix named test matches no test in the filter";
             if (passing.ExitCode != 0)
                 return "reference fix does not pass the named test";
             return null;
@@ -349,6 +353,10 @@ internal static class EvalValidator
             try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
         }
     }
+
+    private static bool IsNoTestMatched(string output) =>
+        output.Contains("No test matches the given testcase filter", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("No tests matched", StringComparison.OrdinalIgnoreCase);
 
     private static void ApplyEdits(string root, EvalSetup setup)
     {

@@ -12,6 +12,7 @@ public interface IEdgeStore
         IEnumerable<EdgeRecord> edges,
         bool includeGenerated);
     List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null);
+    List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds);
     IncomingEdgePage ReadIncomingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, IncomingEdgeContinuation? after = null, CancellationToken cancellationToken = default);
     OutgoingEdgePage ReadOutgoingPage(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, OutgoingEdgeContinuation? after = null, CancellationToken cancellationToken = default);
     long CountIncomingEdges(string snapshotId, IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken cancellationToken = default);

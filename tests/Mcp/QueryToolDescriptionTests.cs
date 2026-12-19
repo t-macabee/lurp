@@ -36,7 +36,7 @@ public sealed class QueryToolDescriptionTests
         foreach (var expected in new[]
                  {
                      "direction", "anchor-only", "direct", "via_contract", "via_override", "via_framework",
-                     "20,000", "10,000", "40,000", "max_bytes", "compact"
+                     "20,000", "10,000", "max_bytes", "compact", "UTF-8"
                  })
             Assert.Contains(expected, description, StringComparison.Ordinal);
 

@@ -161,6 +161,7 @@ internal static class EvalAgentRunner
         using var processGroupCleanup = new ProcessGroupCleanup(processGroupId);
         process.StandardInput.Close();
 
+        var tracker = new EvalEventAccumulator(request.Agent);
         var turns = 0;
         var usage = new EvalTokenUsage(0, 0, 0, 0);
         var toolCalls = 0;
@@ -177,9 +178,11 @@ internal static class EvalAgentRunner
             while (await process.StandardError.ReadLineAsync() is { } line)
             {
                 lock (eventLock)
+                {
                     EvalSecrets.AppendLine(stderrPath, line);
-                if (error is null)
-                    error = line;
+                    if (error is null)
+                        error = line;
+                }
             }
         });
 
@@ -196,36 +199,50 @@ internal static class EvalAgentRunner
                     var problem = IsolationProblem(request.Arm, init.Tools, init.Servers);
                     if (problem is not null)
                     {
-                        stopReason = "isolation_error";
-                        error = problem;
+                        lock (eventLock)
+                        {
+                            stopReason = "isolation_error";
+                            error = problem;
+                        }
                         Kill(process, processGroupId);
                         break;
                     }
                 }
                 if (request.Agent == "pi" && PiToolProblem(request.Arm, EvalEventParser.ReadPiToolEvent(line), piDeclared, ref piAssistantSeen) is { } piProblem)
                 {
-                    stopReason = "isolation_error";
-                    error = piProblem;
+                    lock (eventLock)
+                    {
+                        stopReason = "isolation_error";
+                        error = piProblem;
+                    }
                     Kill(process, processGroupId);
                     break;
                 }
                 if (EvalEventParser.IsUsageLimit(request.Agent, line))
-                    stopReason = "usage_limit";
-                var single = EvalEventParser.ParseAgent(request.Agent, [line]);
-                turns += single.Turns;
-                usage = EvalTokenUsage.Add(usage, single.Usage);
-                toolCalls += single.ToolCalls.Count;
-                if (single.FinalMessage is not null)
-                    finalMessage = single.FinalMessage;
+                {
+                    lock (eventLock)
+                        stopReason = "usage_limit";
+                    Kill(process, processGroupId);
+                    break;
+                }
+                tracker.AddLine(line);
+                var summary = tracker.Summary;
+                turns = summary.Turns;
+                usage = summary.Usage;
+                toolCalls = summary.ToolCalls.Count;
+                if (summary.FinalMessage is not null)
+                    finalMessage = summary.FinalMessage;
                 if (turns > MaxTurns)
                 {
-                    stopReason = "budget_turns";
+                    lock (eventLock)
+                        stopReason = "budget_turns";
                     Kill(process, processGroupId);
                     break;
                 }
                 if (usage.InputTotal >= MaxInputTokens)
                 {
-                    stopReason = "budget_tokens";
+                    lock (eventLock)
+                        stopReason = "budget_tokens";
                     Kill(process, processGroupId);
                     break;
                 }
@@ -555,59 +572,103 @@ internal static class EvalAgentRunner
             pragma.CommandText = "PRAGMA foreign_keys = OFF;";
             pragma.ExecuteNonQuery();
         }
-        var rows = new List<(string WorkspaceId, string SolutionPath)>();
+        var rows = new List<(string WorkspaceId, string GitRoot, string SolutionPath)>();
         using (var read = connection.CreateCommand())
         {
-            read.CommandText = "SELECT workspace_id, solution_path FROM workspaces;";
+            read.CommandText = "SELECT workspace_id, git_root, solution_path FROM workspaces;";
             using var reader = read.ExecuteReader();
             while (reader.Read())
-                rows.Add((reader.GetString(0), reader.GetString(1)));
+                rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
         }
         if (rows.Count == 0)
             return;
-        using var transaction = connection.BeginTransaction();
+        var targets = new List<(string OldId, string NewId, string Root, string Solution)>();
         foreach (var row in rows)
         {
-            var newSolution = solutionPath is not null
-                ? Path.GetFullPath(solutionPath)
-                : Path.Combine(treeRoot, Path.GetFileName(PathNormalizer.ToForwardSlash(row.SolutionPath)));
+            string newSolution;
+            if (rows.Count == 1 && solutionPath is not null)
+            {
+                newSolution = Path.GetFullPath(solutionPath);
+            }
+            else
+            {
+                var oldRoot = PathNormalizer.ToForwardSlash(row.GitRoot).TrimEnd('/');
+                var oldSolution = PathNormalizer.ToForwardSlash(row.SolutionPath);
+                var relative = oldSolution.StartsWith(oldRoot + "/", StringComparison.OrdinalIgnoreCase)
+                    ? oldSolution[(oldRoot.Length + 1)..]
+                    : Path.IsPathRooted(row.SolutionPath) ? Path.GetFileName(oldSolution) : oldSolution;
+                var candidate = solutionPath is null && rows.Count == 1
+                    ? Path.Combine(treeRoot, Path.GetFileName(oldSolution))
+                    : Path.Combine(treeRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (solutionPath is not null && !File.Exists(candidate))
+                {
+                    var nested = Path.Combine(treeRoot, "eNote", relative.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(nested))
+                        candidate = nested;
+                }
+                if (solutionPath is not null && !File.Exists(candidate))
+                    throw new EvalException($"copied index workspace solution not found in run tree: {row.SolutionPath}");
+                newSolution = Path.GetFullPath(candidate);
+            }
             var newRoot = solutionPath is not null ? Path.GetDirectoryName(newSolution)! : treeRoot;
             var root = PathNormalizer.NormalizeForStorage(newRoot).TrimEnd('/');
             var solution = PathNormalizer.NormalizeForStorage(newSolution);
-            var relative = solution.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase)
+            var relativeSolution = solution.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase)
                 ? solution[(root.Length + 1)..]
                 : solution;
-            var workspaceId = $"workspace://{root}/{relative}";
+            var workspaceId = $"workspace://{root}/{relativeSolution}";
             if (PathNormalizer.TryGetRelativePathInside(Path.GetFullPath(root), treeRoot) is null ||
                 PathNormalizer.TryGetRelativePathInside(Path.GetFullPath(solution), treeRoot) is null)
                 throw new EvalException($"copied index workspace is outside the run tree: {root}");
-            UpdateWorkspace(connection, transaction, row.WorkspaceId, workspaceId, root, solution);
+            targets.Add((row.WorkspaceId, workspaceId, root, solution));
         }
-        transaction.Commit();
-    }
-
-    private static void UpdateWorkspace(SqliteConnection connection, SqliteTransaction transaction, string oldId, string newId, string gitRoot, string solutionPath)
-    {
-        if (newId != oldId)
+        using var transaction = connection.BeginTransaction();
+        foreach (var target in targets)
         {
-            foreach (var table in new[] { "snapshots", "snapshot_pins", "workspace_annotations" })
+            if (target.OldId == target.NewId)
+                continue;
+            using (var snapshots = connection.CreateCommand())
             {
-                using var update = connection.CreateCommand();
-                update.Transaction = transaction;
-                update.CommandText = $"UPDATE {table} SET workspace_id = @new WHERE workspace_id = @old;";
-                update.Parameters.AddWithValue("@new", newId);
-                update.Parameters.AddWithValue("@old", oldId);
-                update.ExecuteNonQuery();
+                snapshots.Transaction = transaction;
+                snapshots.CommandText = "UPDATE snapshots SET workspace_id = @new WHERE workspace_id = @old;";
+                snapshots.Parameters.AddWithValue("@new", target.NewId);
+                snapshots.Parameters.AddWithValue("@old", target.OldId);
+                snapshots.ExecuteNonQuery();
+            }
+            foreach (var table in new[] { "snapshot_pins", "workspace_annotations" })
+            {
+                using var move = connection.CreateCommand();
+                move.Transaction = transaction;
+                move.CommandText = $"UPDATE OR IGNORE {table} SET workspace_id = @new WHERE workspace_id = @old;";
+                move.Parameters.AddWithValue("@new", target.NewId);
+                move.Parameters.AddWithValue("@old", target.OldId);
+                move.ExecuteNonQuery();
+                using var remove = connection.CreateCommand();
+                remove.Transaction = transaction;
+                remove.CommandText = $"DELETE FROM {table} WHERE workspace_id = @old;";
+                remove.Parameters.AddWithValue("@old", target.OldId);
+                remove.ExecuteNonQuery();
             }
         }
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "UPDATE workspaces SET workspace_id = @new, git_root = @gitRoot, solution_path = @solutionPath WHERE workspace_id = @old;";
-        command.Parameters.AddWithValue("@new", newId);
-        command.Parameters.AddWithValue("@gitRoot", gitRoot);
-        command.Parameters.AddWithValue("@solutionPath", solutionPath);
-        command.Parameters.AddWithValue("@old", oldId);
-        command.ExecuteNonQuery();
+        foreach (var oldId in rows.Select(static row => row.WorkspaceId).Distinct(StringComparer.Ordinal))
+        {
+            using var delete = connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM workspaces WHERE workspace_id = @old;";
+            delete.Parameters.AddWithValue("@old", oldId);
+            delete.ExecuteNonQuery();
+        }
+        foreach (var target in targets.GroupBy(static t => t.NewId, StringComparer.Ordinal).Select(static group => group.First()))
+        {
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = "INSERT INTO workspaces (workspace_id, git_root, solution_path) VALUES (@new, @gitRoot, @solutionPath);";
+            insert.Parameters.AddWithValue("@new", target.NewId);
+            insert.Parameters.AddWithValue("@gitRoot", target.Root);
+            insert.Parameters.AddWithValue("@solutionPath", target.Solution);
+            insert.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     private static void ApplySetup(string treeDirectory, EvalSetup setup, EvalTask task)

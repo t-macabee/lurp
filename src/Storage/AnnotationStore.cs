@@ -97,6 +97,17 @@ internal sealed class AnnotationStore
         return ReadAnnotations(command);
     }
 
+    public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds)
+    {
+        if (symbolIds.Count == 0)
+            return [];
+        using var command = _connection.CreateCommand();
+        command.CommandText = $"SELECT annotation_id, symbol_id, kind, value, document_path FROM ({BuildAnnotationRowsSql(false)}) WHERE snapshot_id = @snapshotId AND symbol_id IN (SELECT value FROM json_each(@symbolIds)) ORDER BY annotation_id;";
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", symbolIds);
+        return ReadAnnotations(command);
+    }
+
     private static List<AnnotationRecord> ReadAnnotations(SqliteCommand command)
     {
         var results = new List<AnnotationRecord>();
@@ -167,6 +178,7 @@ internal sealed class AnnotationStore
             totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
+        var consumedBefore = cursor is null ? 0 : cursor.Consumed ?? CountAnnotationsBefore(snapshotId, symbolId, documentPath, kind, cursor.LastAnnotationId);
         var includeRawCursorBounds = cursor != null && cursor.LastAnnotationId >= 0;
         using var cmd = _connection.CreateCommand();
         var whereClause = BuildAnnotationsFilterWhereClause(cmd, snapshotId, symbolId, documentPath, kind, cursor);
@@ -207,11 +219,20 @@ internal sealed class AnnotationStore
         {
             rows.RemoveAt(rows.Count - 1);
             var last = rows[^1];
-            nextCursor = (new AnnotationCursor(snapshotId, fingerprint, last.Id) { Consumed = (cursor?.Consumed ?? 0) + rows.Count }).Encode();
+            nextCursor = (new AnnotationCursor(snapshotId, fingerprint, last.Id) { Consumed = consumedBefore + rows.Count }).Encode();
         }
 
         var items = rows.Select(r => r.Rec).ToList();
-        return new AnnotationPage(items, nextCursor, totalCount);
+        return new AnnotationPage(items, nextCursor, totalCount, consumedBefore);
+    }
+
+    private int CountAnnotationsBefore(string snapshotId, string? symbolId, string? documentPath, string? kind, long lastAnnotationId)
+    {
+        using var command = _connection.CreateCommand();
+        var where = BuildAnnotationsFilterWhereClause(command, snapshotId, symbolId, documentPath, kind, cursor: null);
+        command.CommandText = $"SELECT COUNT(*) FROM ({BuildAnnotationRowsSql(false)}) {where} AND annotation_id <= @lastAnnotationId;";
+        command.Parameters.AddWithValue("@lastAnnotationId", lastAnnotationId);
+        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
     private static string BuildAnnotationsFilterWhereClause(

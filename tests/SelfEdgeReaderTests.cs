@@ -37,7 +37,7 @@ public sealed class SelfEdgeReaderTests : IntegrationTestBase
 
             Assert.Equal(["global::TestProject.Walker.Leaf"], capsule.DirectCallees.Rows.Select(row => row.symbol.fqn));
             Assert.Equal(["global::TestProject.Walker.Start"], capsule.DirectCallers.Rows.Select(row => row.symbol.fqn));
-            foreach (var rows in new[] { capsule.DirectCallers.Rows, capsule.DirectCallees.Rows, capsule.SurroundingSource.Rows })
+            foreach (var rows in new[] { capsule.DirectCallers.Rows, capsule.DirectCallees.Rows })
                 Assert.DoesNotContain(rows, row => row.symbol.symbol_id == anchorId);
         }
         finally

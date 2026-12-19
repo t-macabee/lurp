@@ -338,6 +338,51 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
             group => group.GetProperty("kind").GetString() == "generated_excluded");
     }
     [Fact]
+    public async Task BudgetKeepsReserveSplitBetweenUncertaintiesAndVerification()
+    {
+        CreateProject("Fixture", new Dictionary<string, string>
+        {
+            ["Reflection.cs"] = ManyReflectionSource(30) + """
+
+                public static class ReflectionChecks
+                {
+                    public static void Check() => ReflectionHost.M01("");
+                }
+                """
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = ResolveSymbolId(snapshotId, "global::Fixture.ReflectionHost.All");
+        var checkId = ResolveSymbolId(snapshotId, "global::Fixture.ReflectionChecks.Check");
+        using (var store = OpenStore(DbPath))
+        {
+            store.SaveEdges(snapshotId,
+            [
+                new EdgeRecord
+                {
+                    SourceSymbolId = anchorId,
+                    TargetSymbolId = checkId,
+                    Kind = nameof(EdgeKind.TestedBy),
+                    Provenance = Provenance.CompilerProved,
+                    ExtractorVersion = "1.0.0",
+                    SourceDocumentPath = "src/Fixture/Reflection.cs",
+                    SourceStartLine = 1,
+                    SourceStartColumn = 1,
+                    SourceEndLine = 1,
+                    SourceEndColumn = 5
+                }
+            ]);
+        }
+
+        using var server = await StartServerAsync();
+        var capsule = await CallCapsuleAsync(server, "Fixture.ReflectionHost.All", 8000, maxHops: 1);
+        Assert.NotEmpty(capsule.GetProperty("suggested_verification").EnumerateArray());
+        Assert.Contains(capsule.GetProperty("uncertainties").EnumerateArray(),
+            static group => group.GetProperty("items").GetArrayLength() > 0);
+        Assert.Contains(capsule.GetProperty("uncertainties").EnumerateArray(),
+            static group => group.GetProperty("items").GetArrayLength() < group.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
     public async Task AllItemsShownWhenTheyFit()
     {
         CreateProject("Fixture", new Dictionary<string, string>

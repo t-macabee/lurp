@@ -9,7 +9,7 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record AnnotationCursor(string SnapshotId, string Fingerprint, long LastAnnotationId)
 {
-    public int Consumed { get; init; }
+    public int? Consumed { get; init; }
 
     public static string ComputeFingerprint(string? symbolId, string? documentPath, string? kind)
     {
@@ -33,9 +33,10 @@ public sealed record AnnotationCursor(string SnapshotId, string Fingerprint, lon
     }
 }
 
-public sealed class AnnotationPage(List<AnnotationRecord> items, string? nextCursor, int totalCount)
+public sealed class AnnotationPage(List<AnnotationRecord> items, string? nextCursor, int totalCount, int consumedBefore = 0)
 {
     public List<AnnotationRecord> Items { get; } = items;
     public string? NextCursor { get; } = nextCursor;
     public int TotalCount { get; } = totalCount;
+    public int ConsumedBefore { get; } = consumedBefore;
 }

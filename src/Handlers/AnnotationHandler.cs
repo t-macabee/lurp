@@ -116,7 +116,7 @@ internal static class AnnotationHandler
             var annotations = page.Items.Select(SurfacePayloads.AnnotationRow).ToList();
 
             var pageEnvelope = PageEnvelope.Keyset(annotations.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+                page.NextCursor is null ? null : PageEnds.Limit, page.ConsumedBefore);
 
             var meta = new
             {

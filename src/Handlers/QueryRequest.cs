@@ -20,6 +20,7 @@ internal sealed record QueryRequest(
     string? Projects,
     bool ExcludeTests,
     string? NameContains,
+    string? Scope,
     IReadOnlyList<string> GroupBy,
     string Evidence,
     string? EvidenceNameContains,
@@ -49,6 +50,7 @@ internal sealed record QueryRequest(
         string? projects,
         bool excludeTests,
         string? nameContains,
+        string? scope,
         string? groupBy,
         string? evidence,
         string? evidenceNameContains,
@@ -60,6 +62,7 @@ internal sealed record QueryRequest(
         var hasSymbol = !string.IsNullOrEmpty(symbol);
         var hasFileArg = !string.IsNullOrEmpty(normalizedFile);
         var hasLineArg = !string.IsNullOrEmpty(line);
+        var normalizedScope = GraphQueryEngine.NormalizeScope(scope);
 
         if (hasFileArg != hasLineArg)
             return (null, new RequestError(
@@ -106,6 +109,8 @@ internal sealed record QueryRequest(
                 return (null, RequiresDirection(FlagCatalog.ExcludeTests));
             if (nameContains != null)
                 return (null, RequiresDirection(FlagCatalog.NameContains));
+            if (normalizedScope != null)
+                return (null, RequiresDirection(FlagCatalog.Scope));
             if (groupBy != null)
                 return (null, RequiresDirection(FlagCatalog.GroupBy));
             if (evidence != null)
@@ -246,6 +251,7 @@ internal sealed record QueryRequest(
             projects,
             excludeTests,
             nameContains,
+            normalizedScope,
             canonicalGroupBy,
             canonicalEvidence,
             evidenceNameContains,
@@ -331,7 +337,8 @@ internal sealed record QueryRequest(
             NameContains,
             EvidenceNameContains,
             GroupBy,
-            IncludeGenerated);
+            IncludeGenerated,
+            Scope);
 
         QueryCursor? queryCursor = null;
         if (!string.IsNullOrEmpty(Cursor))
@@ -364,7 +371,8 @@ internal sealed record QueryRequest(
         string? nameContains,
         string? evidenceNameContains,
         IReadOnlyList<string>? groupBy,
-        bool includeGenerated)
+        bool includeGenerated,
+        string? scope = null)
     {
         var dispatch = string.Join(",", new[] { includeDirect ? "direct" : null, includePolymorphic ? "polymorphic" : null }
             .Where(static value => value != null)
@@ -382,6 +390,7 @@ internal sealed record QueryRequest(
             nameContains,
             evidenceNameContains,
             groups,
-            includeGenerated);
+            includeGenerated,
+            scope);
     }
 }

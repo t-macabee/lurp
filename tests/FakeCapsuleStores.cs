@@ -88,6 +88,14 @@ internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<Annotati
 
     public List<AnnotationRecord> GetAnnotations(string snapshotId, string? symbolId = null) => annotations ?? [];
 
+    public List<AnnotationRecord> GetAnnotations(string snapshotId, IReadOnlyList<string> symbolIds)
+    {
+        if (annotations is null)
+            return [];
+        var wanted = symbolIds.ToHashSet(StringComparer.Ordinal);
+        return annotations.Where(annotation => wanted.Contains(annotation.SymbolId)).ToList();
+    }
+
     public List<EdgeRecord> GetEdgesTouchingSymbols(string snapshotId, IEnumerable<string> symbolIds, CancellationToken cancellationToken = default)
     {
         var wanted = symbolIds.ToHashSet(StringComparer.Ordinal);

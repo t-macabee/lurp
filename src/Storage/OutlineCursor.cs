@@ -11,7 +11,7 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record OutlineCursor(string SnapshotId, string Fingerprint, int LastFullStart, string LastSymbolId, int LastFullEnd)
 {
-    public int Consumed { get; init; }
+    public int? Consumed { get; init; }
 
     public static string ComputeFingerprint(string document, bool includeGenerated)
     {
@@ -35,11 +35,12 @@ public sealed record OutlineCursor(string SnapshotId, string Fingerprint, int La
     }
 }
 
-public sealed class DeclarationOutlinePage(List<DeclarationOutlineEntry> items, string? nextCursor, int totalCount)
+public sealed class DeclarationOutlinePage(List<DeclarationOutlineEntry> items, string? nextCursor, int totalCount, int consumedBefore = 0)
 {
     public List<DeclarationOutlineEntry> Items { get; } = items;
     public string? NextCursor { get; } = nextCursor;
     public int TotalCount { get; } = totalCount;
+    public int ConsumedBefore { get; } = consumedBefore;
 }
 
 public sealed record DeclarationOutlineEntry(

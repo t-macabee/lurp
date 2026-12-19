@@ -72,6 +72,9 @@ internal sealed class TextSearchStore
 
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var totalCount = CountMatches(snapshotId, query, includeGenerated, ignoreCase);
+        var consumedBefore = cursor is null
+            ? 0
+            : cursor.Consumed ?? CountMatchesBeforeCursor(snapshotId, query, includeGenerated, ignoreCase, cursor, comparison);
         var keys = ReadCandidateKeys(snapshotId, query, includeGenerated, ignoreCase, cursor);
 
         var results = new List<TextSearchResult>();
@@ -143,10 +146,34 @@ internal sealed class TextSearchStore
         if (hasMore)
         {
             var last = results[^1];
-            nextCursor = (new TextSearchCursor(snapshotId, fingerprint, last.DocumentPath, last.StartOffset) { Consumed = (cursor?.Consumed ?? 0) + results.Count }).Encode();
+            nextCursor = (new TextSearchCursor(snapshotId, fingerprint, last.DocumentPath, last.StartOffset) { Consumed = consumedBefore + results.Count }).Encode();
         }
 
-        return new TextSearchPage(results, nextCursor, totalCount);
+        return new TextSearchPage(results, nextCursor, totalCount, consumedBefore);
+    }
+
+    private int CountMatchesBeforeCursor(string snapshotId, string query, bool includeGenerated, bool ignoreCase,
+        TextSearchCursor cursor, StringComparison comparison)
+    {
+        var count = 0;
+        foreach (var (path, documentVersionId) in ReadCandidateKeys(snapshotId, query, includeGenerated, ignoreCase, null))
+        {
+            var pathComparison = string.CompareOrdinal(path, cursor.LastDocumentPath);
+            if (pathComparison > 0)
+                break;
+            var (bytes, _) = ReadContent(documentVersionId);
+            if (bytes is null)
+                continue;
+            var content = Encoding.UTF8.GetString(bytes);
+            var enumerator = new OccurrenceEnumerator(content.AsSpan(), query.AsSpan(), comparison);
+            while (enumerator.MoveNext())
+            {
+                if (pathComparison == 0 && enumerator.Current > cursor.LastOffset)
+                    return count;
+                count++;
+            }
+        }
+        return count;
     }
 
     private int CountMatches(string snapshotId, string query, bool includeGenerated, bool ignoreCase)

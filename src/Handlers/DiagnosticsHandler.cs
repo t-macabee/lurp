@@ -47,7 +47,7 @@ internal static class DiagnosticsHandler
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();
 
             var pageEnvelope = PageEnvelope.Keyset(diagnostics.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+                page.NextCursor is null ? null : PageEnds.Limit, page.ConsumedBefore);
 
             var meta = new
             {

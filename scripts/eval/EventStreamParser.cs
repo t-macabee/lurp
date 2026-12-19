@@ -31,79 +31,140 @@ internal sealed class EvalPiToolEvent
     public bool AssistantStart { get; set; }
 }
 
+internal sealed class EvalEventAccumulator
+{
+    private readonly bool _claude;
+    private readonly EvalEventSummary _summary = new();
+    private readonly Dictionary<string, EvalTokenUsage> _claudeUsageById = new(StringComparer.Ordinal);
+    private EvalTokenUsage _claudeUnnamedUsage = new(0, 0, 0, 0);
+    private int _claudeUnnamedTurns;
+    private EvalTokenUsage? _resultUsage;
+    private int? _resultTurns;
+
+    internal EvalEventAccumulator(string agent) => _claude = agent == "claude";
+
+    internal EvalEventSummary Summary
+    {
+        get
+        {
+            if (!_claude)
+                return _summary;
+            _summary.Turns = _resultTurns ?? (_claudeUnnamedTurns + _claudeUsageById.Count);
+            if (_resultUsage is not null)
+            {
+                _summary.Usage = _resultUsage;
+            }
+            else
+            {
+                var usage = _claudeUnnamedUsage;
+                foreach (var entry in _claudeUsageById.Values)
+                    usage = EvalTokenUsage.Add(usage, entry);
+                _summary.Usage = usage;
+            }
+            return _summary;
+        }
+    }
+
+    internal void AddLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+        using var document = EvalEventParser.ParseLine(line);
+        if (document is null)
+            return;
+        var root = document.RootElement;
+        if (!root.TryGetProperty("type", out var typeElement))
+            return;
+        var type = typeElement.GetString();
+        if (_claude)
+            AddClaudeLine(root, type);
+        else
+            AddPiLine(root, type);
+    }
+
+    private void AddClaudeLine(JsonElement root, string? type)
+    {
+        if (type == "assistant")
+        {
+            var message = root.TryGetProperty("message", out var messageElement) ? messageElement : root;
+            var usage = message.TryGetProperty("usage", out var usageElement) && usageElement.ValueKind == JsonValueKind.Object
+                ? EvalEventParser.ReadClaudeUsage(usageElement)
+                : (EvalTokenUsage?)null;
+            var messageId = message.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
+                ? idElement.GetString()
+                : null;
+            if (!string.IsNullOrEmpty(messageId))
+            {
+                if (usage is not null)
+                    _claudeUsageById[messageId] = usage;
+                else
+                    _claudeUsageById.TryAdd(messageId, new EvalTokenUsage(0, 0, 0, 0));
+            }
+            else
+            {
+                _claudeUnnamedTurns++;
+                if (usage is not null)
+                    _claudeUnnamedUsage = EvalTokenUsage.Add(_claudeUnnamedUsage, usage);
+            }
+            if (message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+                EvalEventParser.ReadContentBlocks(content, _summary, "Read");
+            _summary.FinalMessage = EvalEventParser.ExtractClaudeText(message) ?? _summary.FinalMessage;
+        }
+        else if (type == "result")
+        {
+            if (root.TryGetProperty("usage", out var resultUsage) && resultUsage.ValueKind == JsonValueKind.Object)
+                _resultUsage = EvalEventParser.ReadClaudeUsage(resultUsage);
+            if (root.TryGetProperty("num_turns", out var numTurns) && numTurns.TryGetInt32(out var turns))
+                _resultTurns = turns;
+            if (root.TryGetProperty("result", out var resultElement) && resultElement.ValueKind == JsonValueKind.String)
+                _summary.FinalMessage = resultElement.GetString();
+        }
+    }
+
+    private void AddPiLine(JsonElement root, string? type)
+    {
+        if (type == "message_end" && root.TryGetProperty("message", out var message))
+        {
+            var role = message.TryGetProperty("role", out var roleElement) ? roleElement.GetString() : null;
+            if (role == "assistant")
+            {
+                _summary.Turns++;
+                if (message.TryGetProperty("usage", out var usage))
+                    _summary.Usage = EvalTokenUsage.Add(_summary.Usage, EvalEventParser.ReadPiUsage(usage));
+                var text = EvalEventParser.ExtractPiText(message);
+                if (text is not null)
+                    _summary.FinalMessage = text;
+            }
+        }
+        else if (type == "tool_execution_start" && root.TryGetProperty("toolName", out var toolNameElement))
+        {
+            var toolName = toolNameElement.GetString();
+            if (toolName is not null)
+            {
+                _summary.ToolCalls.Add(toolName);
+                if (root.TryGetProperty("args", out var args))
+                    EvalEventParser.ReadFileArg(args, _summary);
+            }
+        }
+    }
+}
+
 internal static class EvalEventParser
 {
     internal static EvalEventSummary ParseClaude(IEnumerable<string> lines)
     {
-        var summary = new EvalEventSummary();
+        var tracker = new EvalEventAccumulator("claude");
         foreach (var line in lines)
-        {
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-            using var document = ParseLine(line);
-            if (document is null)
-                continue;
-            var root = document.RootElement;
-            if (!root.TryGetProperty("type", out var typeElement))
-                continue;
-            var type = typeElement.GetString();
-            if (type == "assistant")
-            {
-                var message = root.TryGetProperty("message", out var messageElement) ? messageElement : root;
-                summary.Turns++;
-                if (message.TryGetProperty("usage", out var usage))
-                    summary.Usage = EvalTokenUsage.Add(summary.Usage, ReadClaudeUsage(usage));
-                if (message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
-                    ReadContentBlocks(content, summary, "Read");
-                summary.FinalMessage = ExtractClaudeText(message) ?? summary.FinalMessage;
-            }
-            else if (type == "result" && root.TryGetProperty("result", out var resultElement) && resultElement.ValueKind == JsonValueKind.String)
-            {
-                summary.FinalMessage = resultElement.GetString();
-            }
-        }
-        return summary;
+            tracker.AddLine(line);
+        return tracker.Summary;
     }
 
     internal static EvalEventSummary ParsePi(IEnumerable<string> lines)
     {
-        var summary = new EvalEventSummary();
+        var tracker = new EvalEventAccumulator("pi");
         foreach (var line in lines)
-        {
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-            using var document = ParseLine(line);
-            if (document is null)
-                continue;
-            var root = document.RootElement;
-            if (!root.TryGetProperty("type", out var typeElement))
-                continue;
-            var type = typeElement.GetString();
-            if (type == "message_end" && root.TryGetProperty("message", out var message))
-            {
-                var role = message.TryGetProperty("role", out var roleElement) ? roleElement.GetString() : null;
-                if (role == "assistant")
-                {
-                    summary.Turns++;
-                    if (message.TryGetProperty("usage", out var usage))
-                        summary.Usage = EvalTokenUsage.Add(summary.Usage, ReadPiUsage(usage));
-                    var text = ExtractPiText(message);
-                    if (text is not null)
-                        summary.FinalMessage = text;
-                }
-            }
-            else if (type == "tool_execution_start" && root.TryGetProperty("toolName", out var toolNameElement))
-            {
-                var toolName = toolNameElement.GetString();
-                if (toolName is not null)
-                {
-                    summary.ToolCalls.Add(toolName);
-                    if (root.TryGetProperty("args", out var args))
-                        ReadFileArg(args, summary);
-                }
-            }
-        }
-        return summary;
+            tracker.AddLine(line);
+        return tracker.Summary;
     }
 
     internal static EvalEventSummary ParseAgent(string agent, IEnumerable<string> lines) =>
@@ -192,7 +253,7 @@ internal static class EvalEventParser
                result.GetString()!.Contains("limit", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static JsonDocument? ParseLine(string line)
+    internal static JsonDocument? ParseLine(string line)
     {
         try
         {
@@ -204,7 +265,7 @@ internal static class EvalEventParser
         }
     }
 
-    private static EvalTokenUsage ReadClaudeUsage(JsonElement usage)
+    internal static EvalTokenUsage ReadClaudeUsage(JsonElement usage)
     {
         var input = Long(usage, "input_tokens");
         var cacheCreation = Long(usage, "cache_creation_input_tokens");
@@ -213,7 +274,7 @@ internal static class EvalEventParser
         return new(input, cacheCreation, cacheRead, output);
     }
 
-    private static EvalTokenUsage ReadPiUsage(JsonElement usage)
+    internal static EvalTokenUsage ReadPiUsage(JsonElement usage)
     {
         var input = Long(usage, "input");
         if (input == 0)
@@ -239,7 +300,7 @@ internal static class EvalEventParser
         return 0;
     }
 
-    private static void ReadContentBlocks(JsonElement content, EvalEventSummary summary, string readToolName)
+    internal static void ReadContentBlocks(JsonElement content, EvalEventSummary summary, string readToolName)
     {
         foreach (var block in content.EnumerateArray())
         {
@@ -262,7 +323,7 @@ internal static class EvalEventParser
 
     private static bool stringsEqual(string? left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
-    private static void ReadFileArg(JsonElement input, EvalEventSummary summary)
+    internal static void ReadFileArg(JsonElement input, EvalEventSummary summary)
     {
         try
         {
@@ -285,7 +346,7 @@ internal static class EvalEventParser
         }
     }
 
-    private static string? ExtractClaudeText(JsonElement message)
+    internal static string? ExtractClaudeText(JsonElement message)
     {
         if (!message.TryGetProperty("content", out var content))
             return null;
@@ -304,7 +365,7 @@ internal static class EvalEventParser
         return builder.Length == 0 ? null : builder.ToString();
     }
 
-    private static string? ExtractPiText(JsonElement message)
+    internal static string? ExtractPiText(JsonElement message)
     {
         if (!message.TryGetProperty("content", out var content))
             return null;

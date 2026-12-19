@@ -23,7 +23,7 @@ internal static class McpArgumentGuard
         {
             if (context.MatchedPrimitive is not McpServerTool tool)
             {
-                if (RetiredSurfaces.Message(context.Params?.Name) is { } retired)
+                if (RetiredSurfaces.ToolMessage(context.Params?.Name) is { } retired)
                     return McpErrorMapper.ToToolResult(new McpProtocolException(retired, McpErrorCode.InvalidParams));
                 return await next(context, cancellationToken);
             }

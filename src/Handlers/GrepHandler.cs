@@ -51,7 +51,7 @@ internal static class GrepHandler
             }
 
             var pageEnvelope = PageEnvelope.Keyset(page.Items.Count, page.TotalCount, page.NextCursor,
-                page.NextCursor is null ? null : PageEnds.Limit, cursor?.Consumed ?? 0);
+                page.NextCursor is null ? null : PageEnds.Limit, page.ConsumedBefore);
 
             var meta = new
             {

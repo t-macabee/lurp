@@ -227,31 +227,47 @@ internal static partial class EvalProber
     {
         if (string.IsNullOrEmpty(text))
             return 0;
-        try
+        const string script = "import sys\ntry:\n import tiktoken\nexcept Exception:\n sys.exit(3)\nenc=tiktoken.get_encoding('o200k_base')\nprint(len(enc.encode(sys.stdin.read())))";
+        var candidates = new[]
         {
-            var psi = new ProcessStartInfo
+            new[] { "python3", "-c", script },
+            new[] { "uv", "run", "--no-project", "--with", "tiktoken==0.12.0", "python", "-c", script }
+        };
+        foreach (var candidate in candidates)
+        {
+            try
             {
-                FileName = "python3",
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add("import sys\ntry:\n import tiktoken\nexcept Exception:\n sys.exit(3)\nenc=tiktoken.get_encoding('o200k_base')\nprint(len(enc.encode(sys.stdin.read())))");
-            using var process = Process.Start(psi);
-            if (process is null)
-                return -1;
-            process.StandardInput.Write(text);
-            process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(30000);
-            if (process.ExitCode == 0 && long.TryParse(output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
-                return count;
-        }
-        catch (Exception)
-        {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = candidate[0],
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                foreach (var argument in candidate.Skip(1))
+                    psi.ArgumentList.Add(argument);
+                using var process = Process.Start(psi);
+                if (process is null)
+                    continue;
+                process.StandardInput.Write(text);
+                process.StandardInput.Close();
+                var outputTask = process.StandardOutput.ReadToEndAsync();
+                var errorTask = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(30000))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                    continue;
+                }
+                var output = outputTask.GetAwaiter().GetResult();
+                _ = errorTask.GetAwaiter().GetResult();
+                if (process.ExitCode == 0 && long.TryParse(output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
+                    return count;
+            }
+            catch (Exception)
+            {
+            }
         }
         return -1;
     }

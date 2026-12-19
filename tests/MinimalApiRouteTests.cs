@@ -129,9 +129,12 @@ public sealed class MinimalApiRouteTests
         AssertImpactRoute(books.RootElement, bookRows, "route://GET /v2/books/{id:int}");
 
         using var context = index.Json("context", "--symbol=M:PhaseService.FromLambda(System.Int32)" + Web);
-        var route = Assert.Single(context.RootElement.GetProperty("direct_callers").GetProperty("rows").EnumerateArray(),
-            row => row.GetProperty("symbol").GetProperty("symbol_id").GetString() == "route://GET /get/{id:int}");
-        Assert.Equal("Route", route.GetProperty("symbol").GetProperty("kind").GetString());
+        var contextCallers = context.RootElement.GetProperty("direct_callers").GetProperty("rows").EnumerateArray().ToList();
+        Assert.DoesNotContain(contextCallers,
+            row => row.GetProperty("relation").GetString() is "Handles" or "RoutesTo");
+        var mainCaller = Assert.Single(contextCallers,
+            row => row.GetProperty("symbol").GetProperty("symbol_id").GetString() == Main);
+        Assert.Equal("Calls", mainCaller.GetProperty("relation").GetString());
 
         using var anonymous = Impact(index, "M:PhaseService.FromAnonymous" + Web);
         var anonymousRows = anonymous.RootElement.GetProperty("symbols").EnumerateArray().ToArray();

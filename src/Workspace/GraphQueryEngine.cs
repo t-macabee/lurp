@@ -38,7 +38,17 @@ internal sealed class GraphQueryEngine
 
     internal sealed record Row(string Direction, string Route, string Relation, string FarSymbolId, EdgeRecord Relationship);
 
-    internal sealed record QueryNodeFilter(IReadOnlySet<string>? Projects, bool ExcludeTests, string? NameContains);
+    internal sealed record QueryNodeFilter(IReadOnlySet<string>? Projects, bool ExcludeTests, string? NameContains, string? Scope = null);
+
+    internal static string? NormalizeScope(string? scope) =>
+        string.IsNullOrWhiteSpace(scope) ? null : scope.Replace('\\', '/').TrimEnd('/');
+
+    internal static bool PathMatchesScope(string path, string scope)
+    {
+        var normalized = path.Replace('\\', '/');
+        return normalized.Equals(scope, StringComparison.Ordinal) ||
+               normalized.StartsWith(scope + "/", StringComparison.Ordinal);
+    }
 
     internal sealed record SelectionResult(
         IReadOnlyList<QueryRow> Rows,
@@ -620,6 +630,15 @@ internal sealed class GraphQueryEngine
                 edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind, edge.Provenance, edge.SourceDocumentPath))
             .ToList();
         var sitesByTriple = EdgeSiteSelection.Read(_edges, _snapshotId, _graph.IncludeGenerated, relationships);
+        if (filter.Scope is { } batchScope)
+        {
+            var unmatchedFarIds = observed
+                .Where(row => !SitesMatchScope(row, sitesByTriple, batchScope))
+                .Select(static row => row.FarSymbolId)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            _graph.RequestCache.PrepareParts(unmatchedFarIds, token);
+        }
 
         bool DispatchPasses(Row row) => row.Route == QueryRoutes.Direct ? options.IncludeDirect : options.IncludePolymorphic;
 
@@ -639,6 +658,13 @@ internal sealed class GraphQueryEngine
                     SymbolId.DocCommentIdOf(row.FarSymbolId),
                     info?.FullyQualifiedName ?? row.FarSymbolId);
                 if (!simpleName.Contains(nameContains, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            if (filter.Scope is { } scope)
+            {
+                if (!SitesMatchScope(row, sitesByTriple, scope) &&
+                    !_graph.RequestCache.GetParts(row.FarSymbolId, token)
+                        .Any(part => PathMatchesScope(part.DocumentPath, scope)))
                     return false;
             }
             return true;
@@ -824,6 +850,13 @@ internal sealed class GraphQueryEngine
             scanExact,
             scanExact && !matchedUnlocated,
             scan);
+    }
+
+    private static bool SitesMatchScope(Row row, Dictionary<(string Source, string Target, string Kind), IReadOnlyList<EdgeSite>> sitesByTriple, string scope)
+    {
+        var triple = (row.Relationship.SourceSymbolId, row.Relationship.TargetSymbolId, row.Relationship.Kind);
+        return sitesByTriple.TryGetValue(triple, out var rowSites) &&
+               rowSites.Any(site => PathMatchesScope(site.DocumentPath, scope));
     }
 
     private static (string? AssemblyName, string DocCommentId) SymbolKey(string symbolId)

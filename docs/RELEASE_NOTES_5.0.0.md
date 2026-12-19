@@ -122,10 +122,11 @@ a flat list, and use the group counts instead of `uncertainties_omitted`.
 
 `lurp_find_symbol` is removed. Call `lurp_get_symbol` with `view="summary"`;
 its payload adds `source` and `annotations` to the fields the removed tool
-returned. CLI `--mode=find-symbol` is removed. Run
-`--mode=get-symbol --view=metadata`, which produces the same metadata JSON.
-The removed `find-symbol --output=jsonl` form and the text summary have no
-replacement: a single-record lookup gains nothing from them.
+returned. On MCP a retired tool or parameter returns a tool error with
+`isError: true` whose text names the replacement. CLI `--mode=find-symbol` is
+removed. Run `--mode=get-symbol --view=metadata`, which produces the same
+metadata JSON. The removed `find-symbol --output=jsonl` form and the text
+summary have no replacement: a single-record lookup gains nothing from them.
 
 ### `lurp_get_symbol` drops `view="all"` (CLI/MCP contract version 12)
 
@@ -209,7 +210,9 @@ measured, and 3 sat below every measured value so the old hint erred large for
 sizing a context window. Capsule section content and order are unchanged when
 the budget fits everything. The `--content-budget` and `content_budget`
 descriptions and the `mcp-limits` row now state the byte unit, defaults and
-maximum.
+maximum. When `content_budget` is omitted and the reply would exceed
+`max_bytes`, the default is clamped to `max_bytes`, and `capsule.budget`
+reports that effective budget.
 
 ### Default byte caps and a `context_lines` cap (CLI/MCP contract version 12)
 
@@ -223,15 +226,18 @@ naming the actual and allowed bytes. Previously an omitted or null `max_bytes`
 meant no ceiling. To migrate, pass a larger `max_bytes` for larger replies and
 continue cut source with `lurp_get_source` `start_line`; CLI output has no byte
 cap. `context_lines` (MCP) and `--context-lines=` (CLI) are now at most 475;
-larger values are rejected with the cap in the message. Replies under 40000
-bytes stay byte-identical.
+larger values are rejected with the cap in the message. A resumed
+`lurp_query` evidence row whose next source line is larger than the budget
+drops that row's evidence rather than returning an oversized payload.
+Replies under 40000 bytes stay byte-identical.
 
 ### Context tier continuation is removed (CLI/MCP contract version 12)
 
 The offset-based tier continuation on `lurp_context` and `--mode=context`
 (`tier`, `tier_limit`, `cursor` on MCP; `--tier=`, `--tier-limit=`,
 `--cursor=` on the CLI) is removed. An old call returns an error naming
-`continue_with` and `lurp_query`. Each mapped section now carries
+`continue_with` and `lurp_query`; on MCP a retired parameter returns a tool
+error with `isError: true`. Each mapped section now carries
 `continue_with`, a ready `lurp_query` request with a real cursor; send that
 request to fetch the remaining rows. Context `--output=jsonl` is removed with
 the tier page, and the `tier_page` response field and `context` JSONL record
@@ -255,7 +261,14 @@ the referenced spans. `continue_with` is an array of `{tool, arguments}`
 entries; each `lurp_query` argument carries a real `QueryCursor`. Rows fill to
 `content_budget` within `max_bytes` in intent order. The capsule-only parts
 (`topology`, `uncertainties`, `suggested_verification`, `relevant_tests`,
-paths and the rest) stay as before. To migrate, read `section.rows` instead of
+paths and the rest) stay as before. Each section uses its `lurp_query`
+dispatch contract: `contracts` incoming `MayDispatchTo` uses dispatch
+`polymorphic`, `direct_callers` uses dispatch `direct,polymorphic` with
+`Handles` and `RoutesTo` as bridges only, and `direct_callees` uses dispatch
+`direct,polymorphic`. `scope` filters mapped rows and `lurp_query` rows by
+document-path prefix, is bound into the query cursor fingerprint, and is
+carried in `continue_with`; query cursors issued before this change are
+rejected, so request a fresh page. To migrate, read `section.rows` instead of
 a flat item array and follow `continue_with` for omitted rows.
 
 ### New read tool `lurp_query`

@@ -10,7 +10,7 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record DiagnosticsCursor(string SnapshotId, string Fingerprint, long LastDiagnosticId)
 {
-    public int Consumed { get; init; }
+    public int? Consumed { get; init; }
 
     public static string ComputeFingerprint(string? projectName, string? documentPath, string? severity, bool excludeHidden, bool includeGenerated, string? id)
     {
@@ -34,9 +34,10 @@ public sealed record DiagnosticsCursor(string SnapshotId, string Fingerprint, lo
     }
 }
 
-public sealed class DiagnosticsPage(List<DiagnosticEntry> items, string? nextCursor, int totalCount)
+public sealed class DiagnosticsPage(List<DiagnosticEntry> items, string? nextCursor, int totalCount, int consumedBefore = 0)
 {
     public List<DiagnosticEntry> Items { get; } = items;
     public string? NextCursor { get; } = nextCursor;
     public int TotalCount { get; } = totalCount;
+    public int ConsumedBefore { get; } = consumedBefore;
 }

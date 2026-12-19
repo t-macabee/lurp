@@ -39,6 +39,7 @@ internal static class QueryHandler
             HandlerBootstrap.GetArgValue(args, "--projects="),
             args.Contains("--exclude-tests"),
             HandlerBootstrap.GetArgValue(args, "--name-contains="),
+            HandlerBootstrap.GetArgValue(args, "--scope="),
             HandlerBootstrap.GetArgValue(args, "--group-by="),
             HandlerBootstrap.GetArgValue(args, "--evidence="),
             HandlerBootstrap.GetArgValue(args, "--evidence-name-contains="),
@@ -110,7 +111,7 @@ internal static class QueryHandler
             };
             var selection = engine.Select(binding.ResolvedSymbolId, directions,
                 relations, request.IncludeDirect, request.IncludePolymorphic,
-                new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains),
+                new GraphQueryEngine.QueryNodeFilter(binding.ProjectAssemblies, request.ExcludeTests, request.NameContains, request.Scope),
                 request.GroupBy, token);
             var counts = engine.ComputeCounts(binding.ResolvedSymbolId, token);
             var pageRequest = new QueryPageRequest(snapshotId, binding.Fingerprint, anchor, freshness,

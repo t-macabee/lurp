@@ -89,7 +89,7 @@ internal static class FlagCatalog
         $"Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: {ContextRequest.DefaultBudget}, or {ContextRequest.DefaultTypeAnchorBudget} when the anchor resolves to a type (from `--symbol=` or `--file=`/`--line=`) and `--content-budget=` is omitted; at most {McpLimits.MaxPayloadBytes}). An explicit `--content-budget=` is always honored as-is unless the mandatory capsule metadata is larger, which is a size error naming the measured bytes and the budget. Mapped sections fill to the budget in intent order; a cut section keeps its header, counts and a `continue_with` `lurp_query` request with a real cursor. The anchor is never dropped.",
         "n");
     public static readonly FlagSpec MaxHops = new("--max-hops=", $"Maximum graph hops to expand (default: {ContextRequest.DefaultMaxHops}).", "n");
-    public static readonly FlagSpec Scope = new("--scope=", "Logical scope label recorded on the anchor (default: the symbol ID).", "label");
+    public static readonly FlagSpec Scope = new("--scope=", "Document-path prefix filter for mapped context rows and query rows, also recorded on the anchor as its logical scope label (default: the symbol ID on the anchor; no row filter when omitted).", "label");
     public static readonly FlagSpec AffectedProject = new("--affected-project=", "Repeatable. A project affected by the change.", "name", Repeatable: true);
     public static readonly FlagSpec CompletenessDetail = new("--completeness-detail", "Emit per-document `binding_incompleteness` rows. Without it, completeness carries a deterministic reason/project rollup (`binding_incompleteness_summary`) plus the total.");
 

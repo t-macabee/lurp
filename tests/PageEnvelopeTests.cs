@@ -413,7 +413,22 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                 CursorCore(item.Page(oldSecond).GetProperty("next_cursor").GetString()));
             Assert.Equal(item.Page(newSecond).GetProperty("page_end").GetRawText(),
                 item.Page(oldSecond).GetProperty("page_end").GetRawText());
+            Assert.Equal(item.Page(newSecond).GetProperty("remaining").GetRawText(),
+                item.Page(oldSecond).GetProperty("remaining").GetRawText());
+            Assert.Equal(CursorConsumed(item.Page(newSecond).GetProperty("next_cursor").GetString()),
+                CursorConsumed(item.Page(oldSecond).GetProperty("next_cursor").GetString()));
         }
+    }
+
+    private static int? CursorConsumed(string? cursor)
+    {
+        if (cursor is null)
+            return null;
+        var json = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("Consumed", out var consumed) && consumed.ValueKind == JsonValueKind.Number
+            ? consumed.GetInt32()
+            : null;
     }
 
     private static string? CursorCore(string? cursor)

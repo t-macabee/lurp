@@ -39,10 +39,12 @@ internal sealed class GetSymbolTool
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
         return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
         {
-            var singleMode = !string.IsNullOrEmpty(symbol);
+            var singleMode = symbol is not null;
             var batchMode = symbols is not null;
             if (singleMode == batchMode)
                 throw new McpProtocolException("Provide exactly one of symbol or symbols.", McpErrorCode.InvalidParams);
+            if (singleMode && string.IsNullOrEmpty(symbol))
+                throw new McpProtocolException("symbol must be a non-empty string.", McpErrorCode.InvalidParams);
             if (batchMode)
             {
                 if (symbols!.Length < 1)
@@ -65,6 +67,9 @@ internal sealed class GetSymbolTool
             var includeGenerated = include_generated ?? false;
             var contextLines = context_lines ?? GetSymbolHandler.DefaultContextLines;
             var cursorObj = McpSessionContext.DecodeCursor(cursor, SymbolBatchCursor.TryDecode);
+            if (cursorObj is not null && !string.Equals(cursorObj.SnapshotId, snapshotId, StringComparison.Ordinal))
+                throw new McpProtocolException(
+                    $"Cursor was issued for snapshot '{cursorObj.SnapshotId}', not '{snapshotId}'.", McpErrorCode.InvalidParams);
 
             var isSurrounding = false;
             var partsView = ViewKind.Declaration;
@@ -116,6 +121,27 @@ internal sealed class GetSymbolTool
                 }
             }
 
+            var keyList = entries.Select(static entry => entry.Key).ToList();
+            var listHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\u0001", keyList)))).ToLowerInvariant();
+            var fingerprint = SymbolBatchCursor.ComputeFingerprint(listHash, viewArg, contextLines, includeGenerated);
+            var start = 0;
+            if (cursorObj is not null)
+            {
+                try
+                {
+                    cursorObj.Validate(snapshotId, fingerprint);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
+                }
+
+                start = keyList.FindIndex(key => string.Equals(key, cursorObj.LastKey, StringComparison.Ordinal));
+                if (start < 0)
+                    throw new McpProtocolException("cursor is not a valid continuation token.", McpErrorCode.InvalidParams);
+                start++;
+            }
+
             var resolvedIds = entries.Where(static entry => entry.Info is not null).Select(static entry => entry.Key).ToList();
             var cache = new DeclarationRequestCache(store, snapshotId, includeGenerated);
             cache.PrepareSymbols(resolvedIds, cancellationToken);
@@ -123,7 +149,7 @@ internal sealed class GetSymbolTool
             var annotationsBySymbol = new Dictionary<string, List<SurfacePayloads.AnnotationPayload>>(StringComparer.Ordinal);
             if (resolvedIds.Count > 0)
             {
-                foreach (var annotation in store.GetAnnotations(snapshotId))
+                foreach (var annotation in store.GetAnnotations(snapshotId, resolvedIds))
                 {
                     if (!annotationsBySymbol.TryGetValue(annotation.SymbolId, out var list))
                         annotationsBySymbol[annotation.SymbolId] = list = [];
@@ -174,27 +200,6 @@ internal sealed class GetSymbolTool
                     entry.Error = ex.Message;
                     entry.Info = null;
                 }
-            }
-
-            var keyList = entries.Select(static entry => entry.Key).ToList();
-            var listHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\u0001", keyList)))).ToLowerInvariant();
-            var fingerprint = SymbolBatchCursor.ComputeFingerprint(listHash, viewArg, contextLines, includeGenerated);
-            var start = 0;
-            if (cursorObj is not null)
-            {
-                try
-                {
-                    cursorObj.Validate(snapshotId, fingerprint);
-                }
-                catch (ArgumentException ex)
-                {
-                    throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
-                }
-
-                start = keyList.FindIndex(key => string.Equals(key, cursorObj.LastKey, StringComparison.Ordinal));
-                if (start < 0)
-                    throw new McpProtocolException("cursor is not a valid continuation token.", McpErrorCode.InvalidParams);
-                start++;
             }
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);

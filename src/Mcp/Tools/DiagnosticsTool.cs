@@ -74,7 +74,7 @@ internal sealed class DiagnosticsTool
             string? CursorAfter(int kept) => kept < page.Items.Count
                 ? new DiagnosticsCursor(snapshotId, fingerprint, page.Items[kept - 1].DiagnosticId)
                 {
-                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                    Consumed = page.ConsumedBefore + kept
                 }.Encode()
                 : page.NextCursor;
 
@@ -85,7 +85,7 @@ internal sealed class DiagnosticsTool
                 return new DiagnosticsResponse(snapshotId, freshness, pinned: true,
                     normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
                     analyzersSkipped, diagnostics.Take(kept).ToList(),
-                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
             var fitting = page.Items.Count == 0

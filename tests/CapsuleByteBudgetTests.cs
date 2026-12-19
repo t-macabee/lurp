@@ -98,6 +98,42 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task UnderCapAndFileLineTypeBudgetsAreReported()
+    {
+        var (_, type) = await IndexFixtureAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-file-line-budget", Timeout);
+
+        var fileLine = Capsule(await SendAsync(server,
+            new { file = "src/BudgetProj/Models.cs", line = 2, max_bytes = 30_000 }));
+        Assert.Equal(30_000, fileLine.GetProperty("budget").GetInt32());
+        var fileLineBytes = Encoding.UTF8.GetByteCount(fileLine.GetRawText());
+        Assert.True(fileLineBytes <= 30_000, $"capsule compact bytes {fileLineBytes} exceed 30000");
+
+        var symbolUnderCap = Capsule(await SendAsync(server,
+            new { symbol = type, scope = "nonexistent", max_bytes = 35_000 }));
+        Assert.Equal(35_000, symbolUnderCap.GetProperty("budget").GetInt32());
+        Assert.False(symbolUnderCap.GetProperty("truncated").GetBoolean());
+
+        var fileLineDefault = Capsule(await SendAsync(server,
+            new { file = "src/BudgetProj/Models.cs", line = 2 }));
+        Assert.Equal(40_000, fileLineDefault.GetProperty("budget").GetInt32());
+    }
+
+    [Fact]
+    public async Task TypeAnchorDefaultBudgetClampsToMaxBytes()
+    {
+        var (_, type) = await IndexFixtureAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-type-clamp", Timeout);
+
+        var bounded = Capsule(await SendAsync(server, new { symbol = type, max_bytes = 12_000 }));
+        Assert.Equal(12_000, bounded.GetProperty("budget").GetInt32());
+        var bytes = Encoding.UTF8.GetByteCount(bounded.GetRawText());
+        Assert.True(bytes <= 12_000, $"capsule compact bytes {bytes} exceed 12000");
+    }
+
+    [Fact]
     public async Task TooSmall()
     {
         var (method, _) = await IndexFixtureAsync();

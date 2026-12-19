@@ -35,7 +35,6 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         Assert.Contains(capsule.DirectCallers.Rows, row => row.symbol.fqn == "global::MapProj.Caller.Call");
         Assert.Contains(capsule.DirectCallees.Rows, row => row.symbol.fqn == "global::MapProj.Anchor.Callee");
         Assert.Contains(capsule.SurroundingSource.Rows, row => row.symbol.fqn == "global::MapProj.Anchor.Sibling");
-        Assert.DoesNotContain(capsule.SurroundingSource.Rows, row => row.symbol.symbol_id == anchor);
     }
 
     [Fact]

@@ -35,6 +35,9 @@ internal static partial class EvalScorer
     [GeneratedRegex("```(?:json)?\\s*(\\{.*?\\})\\s*```", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex FencedBlockPattern();
 
+    [GeneratedRegex(@"/\*.*?\*/|//[^\r\n]*", RegexOptions.Singleline)]
+    private static partial Regex CSharpCommentPattern();
+
     internal static EvalScore Score(EvalTask task, string runDirectory, bool runEditChecks = false)
     {
         runDirectory = Path.GetFullPath(runDirectory);
@@ -260,12 +263,36 @@ internal static partial class EvalScorer
                 return true;
             return false;
         }
-        if (string.IsNullOrEmpty(item.Path))
+        if (string.IsNullOrEmpty(item.Path) || item.Line <= 0)
             return false;
-        if (filesRead.Any(path => path.EndsWith(item.Path, StringComparison.Ordinal) || item.Path.EndsWith(path, StringComparison.Ordinal)))
+        var evidencePath = NormalizePath(item.Path).TrimStart('/');
+        if (toolText.Split('\n').Any(line =>
+                ContainsPathToken(line, evidencePath) &&
+                Regex.IsMatch(line, $"(?<![0-9.]){item.Line}(?![0-9.])")))
             return true;
-        return toolText.Contains(item.Path, StringComparison.Ordinal);
+        return filesRead.Any(path => PathsMatch(NormalizePath(path).TrimStart('/'), evidencePath));
     }
+
+    private static bool ContainsPathToken(string text, string path)
+    {
+        var index = 0;
+        while ((index = text.IndexOf(path, index, StringComparison.Ordinal)) >= 0)
+        {
+            var before = index == 0 || !IsPathWord(text[index - 1]);
+            var after = index + path.Length == text.Length || !IsPathWord(text[index + path.Length]);
+            if (before && after)
+                return true;
+            index++;
+        }
+        return false;
+    }
+
+    private static bool IsPathWord(char value) => char.IsLetterOrDigit(value) || value is '_' or '-' or '.';
+
+    private static bool PathsMatch(string left, string right) =>
+        left.Equals(right, StringComparison.Ordinal) ||
+        left.EndsWith("/" + right, StringComparison.Ordinal) ||
+        right.EndsWith("/" + left, StringComparison.Ordinal);
 
     internal static string NormalizePath(string path) => path.Replace('\\', '/');
 
@@ -321,7 +348,7 @@ internal static partial class EvalScorer
         var targetPath = Path.Combine(treeRoot, edit.Path);
         if (!File.Exists(targetPath))
             return $"edited target not found: {edit.Path}";
-        var text = File.ReadAllText(targetPath);
+        var text = CSharpCommentPattern().Replace(File.ReadAllText(targetPath), " ");
         if (edit.Find is not null && text.Contains(edit.Find, StringComparison.Ordinal))
             return $"interface declaration was not changed in {edit.Path}";
         foreach (var name in parameterNames)

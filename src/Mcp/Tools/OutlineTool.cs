@@ -65,7 +65,7 @@ internal sealed class OutlineTool
                 var last = page.Items[kept - 1];
                 return new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd)
                 {
-                    Consumed = (cursorObj?.Consumed ?? 0) + kept
+                    Consumed = page.ConsumedBefore + kept
                 }.Encode();
             }
 
@@ -75,7 +75,7 @@ internal sealed class OutlineTool
                 var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
                 return new OutlineResponse(snapshotId, freshness, pinned: true, normalized,
                     declarations.Take(kept).ToList(),
-                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, cursorObj?.Consumed ?? 0));
+                    PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
             var fitting = page.Items.Count == 0

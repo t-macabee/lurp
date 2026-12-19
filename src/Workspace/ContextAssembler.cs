@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Storage;
 
@@ -40,7 +41,7 @@ internal sealed class ContextAssembler
         ["direct_callers"] = "Direct callers and framework entry points that can reach the anchor.",
         ["registered_implementations"] = "Persisted dispatch, registration, or handler targets relevant at runtime.",
         ["relevant_tests"] = "Persisted TestedBy evidence connected to the anchor or its upstream callers.",
-        ["surrounding_source"] = "Sibling declarations sharing the anchor's containing declaration."
+        ["surrounding_source"] = "Declarations sharing the anchor's containing declaration."
     };
 
     private static readonly HashSet<string> PublicSurfaceFeederTiers = new(StringComparer.Ordinal)
@@ -96,12 +97,13 @@ internal sealed class ContextAssembler
         public required bool IncludeDirect { get; init; }
         public required bool IncludePolymorphic { get; init; }
         public required string Evidence { get; init; }
+        public required string? Scope { get; init; }
+        public required bool ExcludeTests { get; init; }
         public required List<QueryRow> Rows { get; init; }
         public required bool Exact { get; init; }
         public required QueryEvidence EvidenceSource { get; init; }
         public required string Fingerprint { get; init; }
         public int ShownCount { get; set; }
-        public int MaxRows { get; init; } = QueryRequest.DefaultLimit;
     }
 
     private sealed class SectionState
@@ -167,6 +169,8 @@ internal sealed class ContextAssembler
 
         var relevant = MaterializeItems(context, context.Upstream.BuildTests());
         capsule.RelevantTests.AddRange(relevant);
+        var pendingRelevantTests = capsule.RelevantTests.ToList();
+        capsule.RelevantTests.Clear();
 
         ApplyPreviewSections(capsule, plans);
         annotations.AddConstraints(capsule);
@@ -174,13 +178,14 @@ internal sealed class ContextAssembler
         detector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
         PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
             observation, annotations, cancellationToken);
+        BoundReserveLists(capsule);
 
         capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
         capsule.TruncatedCategories.RemoveAll(static category => category == "affected_public_surfaces");
         capsule.Truncated = capsule.TruncatedCategories.Count > 0;
         foreach (var plan in plans)
             plan.Requests.ForEach(static request => request.ShownCount = 0);
-        ApplySections(capsule, plans, context, cancellationToken, includeEmptyContinuations: false);
+        ApplySections(capsule, plans, context, cancellationToken);
         FitCapsuleOnly(capsule, cancellationToken);
 
         var ordered = OrderedSections(Intent, SymbolId.IsType, plans);
@@ -191,7 +196,7 @@ internal sealed class ContextAssembler
         {
             RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
                 observation, annotations, detector, cancellationToken);
-            if (plans.Any(plan => plan.Requests.Any(request => request.ShownCount < Math.Min(request.Rows.Count, request.MaxRows))))
+            if (plans.Any(plan => plan.Requests.Any(request => request.ShownCount < request.Rows.Count)))
             {
                 FillSections(capsule, plans, ordered, context, cancellationToken);
                 ApplySections(capsule, plans, context, cancellationToken);
@@ -226,10 +231,15 @@ internal sealed class ContextAssembler
             if (!removed)
                 break;
             ApplySections(capsule, plans, context, cancellationToken);
+            RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+                observation, annotations, detector, cancellationToken);
             RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
         }
-        FitCapsuleOnly(capsule, cancellationToken);
+        capsule.RelevantTests.AddRange(pendingRelevantTests);
+        capsule.OmittedTiers.RemoveAll(static entry =>
+            entry.Category == "relevant_tests" && entry.Reason is "empty" or "unresolved");
         RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+        FitCapsuleOnly(capsule, cancellationToken);
 
         return capsule;
     }
@@ -253,13 +263,12 @@ internal sealed class ContextAssembler
                         true, false, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
                     AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
                         [nameof(EdgeKind.MayDispatchTo)],
-                        true, true, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
+                        false, true, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
                     break;
                 case "direct_callers":
                     AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
                         [nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs), nameof(EdgeKind.MethodGroupRef),
-                            nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.Handles),
-                            nameof(EdgeKind.RoutesTo)],
+                            nameof(EdgeKind.Reads), nameof(EdgeKind.Writes)],
                         true, true, QueryEvidenceLevels.MemberBody, context, engine, NormalizeCallerRow, cancellationToken);
                     break;
                 case "direct_callees":
@@ -279,8 +288,7 @@ internal sealed class ContextAssembler
                     if (containingType != null)
                         AddRequest(requests, name, containingType, QueryDirections.Outgoing,
                             [nameof(EdgeKind.Declares)],
-                            true, false, QueryEvidenceLevels.Signature, context, engine,
-                            row => row.symbol.symbol_id == SymbolId.Value ? null : row, cancellationToken);
+                            true, false, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
                     break;
             }
             plans.Add(new SectionState { Name = name, Requests = requests });
@@ -313,26 +321,22 @@ internal sealed class ContextAssembler
         var directions = direction == QueryDirections.Incoming
             ? new[] { ImpactDirection.Upstream }
             : new[] { ImpactDirection.Downstream };
-        var selection = engine.Select(anchorId, directions, relationSet, includeDirect, includePolymorphic,
-            new GraphQueryEngine.QueryNodeFilter(null, false, null), null, cancellationToken);
-        var rows = new List<QueryRow>();
-        var excludeTestTargets = section == "direct_callees" && context.ProjectFacts is { } facts &&
+        var normalizedScope = GraphQueryEngine.NormalizeScope(Scope);
+        var excludeTests = section == "direct_callees" && context.ProjectFacts is { } facts &&
             !facts.IsTestProject(MetadataReferenceIdentity.SimpleName(context.SymbolId.AssemblyIdentity));
+        var selection = engine.Select(anchorId, directions, relationSet, includeDirect, includePolymorphic,
+            new GraphQueryEngine.QueryNodeFilter(null, excludeTests, null, normalizedScope), null, cancellationToken);
+        var rows = new List<QueryRow>();
         foreach (var row in selection.Rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!MatchesScope(row, context))
-                continue;
-            if (excludeTestTargets && SymbolId.TryParse(row.symbol.symbol_id, out var parsed) &&
-                context.ProjectFacts!.IsTestProject(MetadataReferenceIdentity.SimpleName(parsed.AssemblyIdentity)))
-                continue;
             var transformed = transform == null ? row : transform(row);
             if (transformed != null)
                 rows.Add(transformed);
         }
 
         var fingerprint = QueryRequest.ComputeFingerprint(anchorId, direction, canonicalRelations,
-            includeDirect, includePolymorphic, null, false, null, null, [], IncludeGenerated);
+            includeDirect, includePolymorphic, null, excludeTests, null, null, [], IncludeGenerated, normalizedScope);
         requests.Add(new SectionRequestState
         {
             Section = section,
@@ -342,32 +346,13 @@ internal sealed class ContextAssembler
             IncludeDirect = includeDirect,
             IncludePolymorphic = includePolymorphic,
             Evidence = evidence,
+            Scope = normalizedScope,
+            ExcludeTests = excludeTests,
             Rows = rows,
             Exact = selection.Exact,
             EvidenceSource = new QueryEvidence(context.Cache, evidence),
             Fingerprint = fingerprint
         });
-    }
-
-    private bool MatchesScope(QueryRow row, ContextTierContext context)
-    {
-        if (string.IsNullOrWhiteSpace(Scope))
-            return true;
-        var scope = Scope.Replace('\\', '/').TrimEnd('/');
-        foreach (var site in row.sites)
-            if (PathMatches(site.document, scope))
-                return true;
-        foreach (var location in context.Cache.GetLocations(row.symbol.symbol_id, context.CancellationToken))
-            if (PathMatches(location.DocumentPath, scope))
-                return true;
-        return false;
-    }
-
-    private static bool PathMatches(string path, string scope)
-    {
-        var normalized = path.Replace('\\', '/');
-        return normalized.Equals(scope, StringComparison.Ordinal) ||
-               normalized.StartsWith(scope + "/", StringComparison.Ordinal);
     }
 
     private string? ContainingType(ContextTierContext context, CancellationToken cancellationToken)
@@ -391,32 +376,25 @@ internal sealed class ContextAssembler
     private void FillSections(ContextCapsule capsule, List<SectionState> plans, List<SectionState> ordered,
         ContextTierContext context, CancellationToken cancellationToken)
     {
-        var roundOneStopped = false;
         foreach (var plan in ordered)
         {
             foreach (var request in plan.Requests)
             {
-                if (request.Rows.Count == 0 || request.ShownCount >= Math.Min(request.Rows.Count, request.MaxRows))
+                if (request.Rows.Count == 0 || request.ShownCount >= request.Rows.Count)
                     continue;
                 var trial = request.ShownCount + 1;
                 request.ShownCount = trial;
                 ApplySections(capsule, plans, context, cancellationToken);
                 if (ContextCapsuleJson.Measure(capsule) > Budget)
-                {
                     request.ShownCount--;
-                    roundOneStopped = true;
-                    break;
-                }
             }
-            if (roundOneStopped)
-                break;
         }
 
         foreach (var plan in ordered)
         {
             foreach (var request in plan.Requests)
             {
-                var ceiling = Math.Min(request.Rows.Count, request.MaxRows);
+                var ceiling = request.Rows.Count;
                 if (request.ShownCount >= ceiling)
                     continue;
                 var current = request.ShownCount;
@@ -447,6 +425,7 @@ internal sealed class ContextAssembler
         capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
         PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
             observation, annotations, cancellationToken);
+        BoundReserveLists(capsule);
     }
 
     private static void ApplyPreviewSections(ContextCapsule capsule, List<SectionState> plans)
@@ -468,7 +447,7 @@ internal sealed class ContextAssembler
     }
 
     private void ApplySections(ContextCapsule capsule, List<SectionState> plans, ContextTierContext context,
-        CancellationToken cancellationToken, bool includeEmptyContinuations = true)
+        CancellationToken cancellationToken)
     {
         foreach (var plan in plans)
         {
@@ -482,9 +461,10 @@ internal sealed class ContextAssembler
             foreach (var request in plan.Requests)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var limit = Math.Min(request.ShownCount, Math.Min(request.Rows.Count, request.MaxRows));
+                var limit = Math.Min(request.ShownCount, request.Rows.Count);
                 total += request.Rows.Count;
                 totalExact &= request.Exact;
+                var shownForCursor = 0;
                 if (limit > 0)
                 {
                     var toRender = request.Rows.Take(limit).ToList();
@@ -512,10 +492,10 @@ internal sealed class ContextAssembler
                     for (var index = 0; index < table.Sources.Count; index++)
                         sources.Add(table.Sources[index] with { id = $"s{offset + index + 1}" });
                     shown += shownRows.Count;
+                    shownForCursor = shownRows.Count;
                 }
 
-                var shownForCursor = Math.Min(limit, request.Rows.Count);
-                if (shownForCursor < request.Rows.Count && (includeEmptyContinuations || limit > 0))
+                if (shownForCursor < request.Rows.Count)
                 {
                     var key = shownForCursor == 0 ? Array.Empty<string>() : QueryPaging.RowKey(request.Rows[shownForCursor - 1]);
                     var cursor = new QueryCursor(SnapshotId, request.Fingerprint, key, null, null).Encode();
@@ -528,6 +508,10 @@ internal sealed class ContextAssembler
                         ["evidence"] = request.Evidence,
                         ["cursor"] = cursor
                     };
+                    if (request.Scope is not null)
+                        arguments["scope"] = request.Scope;
+                    if (request.ExcludeTests)
+                        arguments["exclude_tests"] = true;
                     if (IncludeGenerated)
                         arguments["include_generated"] = true;
                     continuations.Add(new CapsuleContinuation("lurp_query", arguments));
@@ -742,12 +726,7 @@ internal sealed class ContextAssembler
             }
             var cut = section.ContinueWith.Count > 0;
             if (cut)
-            {
-                var capped = plan.Requests.All(request =>
-                    request.Rows.Count > request.MaxRows && request.ShownCount >= request.MaxRows);
-                var reason = capped ? "summarized" : "budget_exhausted";
-                RecordTruncation(capsule, new TruncationEntry(plan.Name, reason));
-            }
+                RecordTruncation(capsule, new TruncationEntry(plan.Name, "budget_exhausted"));
         }
 
         if (capsule.RelevantTests.Count == 0)
@@ -771,6 +750,143 @@ internal sealed class ContextAssembler
             capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
 
+    private const int MaxReserveBytes = 1500;
+
+    private static int ReserveFor(int budget) => Math.Min(Math.Max(0, budget) / 4, MaxReserveBytes);
+
+    private static readonly JsonSerializerOptions ReserveOptions = LurpJsonOptions.CompactIgnoreNull;
+
+    private static long SerializedBytes<T>(T value) =>
+        PageByteCap.Utf8Bytes(JsonSerializer.Serialize(value, ReserveOptions));
+
+    private static List<UncertaintyGroup> CopyGroups(IReadOnlyList<UncertaintyGroup> groups) =>
+        groups.Select(static group => new UncertaintyGroup(group.Kind, group.Count, group.Items.ToList())).ToList();
+
+    private static long[] EntryMarginals(List<VerificationSuggestion> entries)
+    {
+        var marginals = new long[entries.Count];
+        for (var index = 0; index < entries.Count; index++)
+            marginals[index] = SerializedBytes(entries[index]) + (index == 0 ? 0 : 1);
+        return marginals;
+    }
+
+    private static (long Used, List<RemovedUncertainty> Removed) TrimUncertaintyGroups(
+        List<UncertaintyGroup> groups, long allowance)
+    {
+        var used = SerializedBytes(groups);
+        var removed = new List<RemovedUncertainty>();
+        while (used > allowance)
+        {
+            var index = -1;
+            var largest = 0;
+            for (var candidate = 0; candidate < groups.Count; candidate++)
+            {
+                if (string.Equals(groups[candidate].Kind, "location_gap", StringComparison.Ordinal))
+                    continue;
+                var count = groups[candidate].Items.Count;
+                if (count <= largest)
+                    continue;
+                largest = count;
+                index = candidate;
+            }
+            if (index < 0)
+                break;
+            var group = groups[index];
+            var item = group.Items[^1];
+            var chars = SerializedBytes(item) + (group.Items.Count > 1 ? 1 : 0);
+            group.Items.RemoveAt(group.Items.Count - 1);
+            used -= chars;
+            removed.Add(new RemovedUncertainty(index, item, chars));
+        }
+        return (used, removed);
+    }
+
+    private static void ExtendUncertaintyGroups(List<UncertaintyGroup> groups,
+        List<RemovedUncertainty> removed, ref long unused)
+    {
+        for (var index = removed.Count - 1; index >= 0; index--)
+        {
+            var entry = removed[index];
+            if (entry.Chars > unused)
+                break;
+            unused -= entry.Chars;
+            groups[entry.GroupIndex].Items.Add(entry.Item);
+        }
+    }
+
+    private static (int Kept, long Used) Prefix(long[] marginals, long allowance)
+    {
+        var kept = 0;
+        long used = 0;
+        while (kept < marginals.Length && used + marginals[kept] <= allowance)
+        {
+            used += marginals[kept];
+            kept++;
+        }
+        return (kept, used);
+    }
+
+    private static (int Kept, long Used) Extend(long[] marginals, (int Kept, long Used) prefix, ref long unused)
+    {
+        var (kept, used) = prefix;
+        while (kept < marginals.Length && marginals[kept] <= unused)
+        {
+            unused -= marginals[kept];
+            used += marginals[kept];
+            kept++;
+        }
+        return (kept, used);
+    }
+
+    private sealed record RemovedUncertainty(int GroupIndex, UncertaintyEntry Item, long Chars);
+
+    private static void BoundReserveLists(ContextCapsule capsule)
+    {
+        var reserveBytes = ReserveFor(capsule.Budget);
+        var groups = CopyGroups(capsule.Uncertainties);
+        var verificationCandidates = capsule.SuggestedVerification.ToList();
+        var eligibleVerification = verificationCandidates.Count;
+        var totalAllowance = (long)Math.Max(0, reserveBytes);
+        var verificationMarginals = EntryMarginals(verificationCandidates);
+
+        var (warningsUsed, removed) = TrimUncertaintyGroups(groups, (totalAllowance + 1) / 2);
+        var verification = Prefix(verificationMarginals, totalAllowance / 2);
+        var unused = Math.Max(0, totalAllowance - warningsUsed - verification.Used);
+        ExtendUncertaintyGroups(groups, removed, ref unused);
+        verification = Extend(verificationMarginals, verification, ref unused);
+
+        capsule.Uncertainties.Clear();
+        capsule.Uncertainties.AddRange(groups);
+        SyncReserveRecord(capsule, "uncertainties",
+            capsule.Uncertainties.Any(static group => group.Count > group.Items.Count));
+
+        capsule.SuggestedVerification.Clear();
+        capsule.SuggestedVerification.AddRange(verificationCandidates.Take(verification.Kept));
+        SyncReserveRecord(capsule, "suggested_verification", verification.Kept < eligibleVerification);
+    }
+
+    private static void SyncReserveRecord(ContextCapsule capsule, string category, bool cut)
+    {
+        var index = capsule.OmittedTiers.FindIndex(record =>
+            string.Equals(record.Category, category, StringComparison.Ordinal));
+        if (cut)
+        {
+            if (index < 0 || capsule.OmittedTiers[index].Reason != "budget_exhausted")
+                RecordTruncation(capsule, new TruncationEntry(category, "budget_exhausted"));
+            return;
+        }
+
+        if (index >= 0 && capsule.OmittedTiers[index].Reason == "budget_exhausted")
+        {
+            capsule.OmittedTiers.RemoveAt(index);
+            capsule.TruncatedCategories.RemoveAll(record =>
+                string.Equals(record, category, StringComparison.Ordinal));
+            if (capsule.TruncatedCategories.Count == 0
+                && !capsule.OmittedTiers.Any(record => record.Reason is "budget_exhausted" or "summarized"))
+                capsule.Truncated = false;
+        }
+    }
+
     private void FitCapsuleOnly(ContextCapsule capsule, CancellationToken cancellationToken)
     {
         bool Over() => ContextCapsuleJson.Measure(capsule) > Budget;
@@ -784,54 +900,16 @@ internal sealed class ContextAssembler
         }
         if (!Over()) return;
 
-        while (capsule.SuggestedVerification.Count > 0 && Over())
+        if (capsule.IncomingPaths.Count > 3)
         {
-            capsule.SuggestedVerification.RemoveAt(capsule.SuggestedVerification.Count - 1);
-            RecordTruncation(capsule, new TruncationEntry("suggested_verification", "budget_exhausted"));
-        }
-        if (!Over()) return;
-
-        while (Over())
-        {
-            var index = -1;
-            var largest = 0;
-            for (var candidate = 0; candidate < capsule.Uncertainties.Count; candidate++)
-            {
-                var group = capsule.Uncertainties[candidate];
-                if (string.Equals(group.Kind, "location_gap", StringComparison.Ordinal))
-                    continue;
-                if (group.Items.Count <= largest)
-                    continue;
-                largest = group.Items.Count;
-                index = candidate;
-            }
-            if (index < 0)
-                break;
-            capsule.Uncertainties[index].Items.RemoveAt(capsule.Uncertainties[index].Items.Count - 1);
-            RecordTruncation(capsule, new TruncationEntry("uncertainties", "budget_exhausted"));
-        }
-        if (!Over()) return;
-
-        var removedIncoming = false;
-        for (var index = capsule.IncomingPaths.Count - 1; index >= 3; index--)
-        {
-            capsule.IncomingPaths.RemoveAt(index);
-            removedIncoming = true;
-        }
-        if (removedIncoming)
-        {
+            capsule.IncomingPaths.RemoveRange(3, capsule.IncomingPaths.Count - 3);
             RecordTruncation(capsule, new TruncationEntry("incoming_paths", "summarized"));
             if (!Over()) return;
         }
 
-        var removedOutgoing = false;
-        for (var index = capsule.OutgoingPaths.Count - 1; index >= 3; index--)
+        if (capsule.OutgoingPaths.Count > 3)
         {
-            capsule.OutgoingPaths.RemoveAt(index);
-            removedOutgoing = true;
-        }
-        if (removedOutgoing)
-        {
+            capsule.OutgoingPaths.RemoveRange(3, capsule.OutgoingPaths.Count - 3);
             RecordTruncation(capsule, new TruncationEntry("outgoing_paths", "summarized"));
             if (!Over()) return;
         }
@@ -914,6 +992,34 @@ internal sealed class ContextAssembler
             if (!Over()) return;
         }
 
+        while (capsule.SuggestedVerification.Count > 0 && Over())
+        {
+            capsule.SuggestedVerification.RemoveAt(capsule.SuggestedVerification.Count - 1);
+            RecordTruncation(capsule, new TruncationEntry("suggested_verification", "budget_exhausted"));
+        }
+        if (!Over()) return;
+
+        while (Over())
+        {
+            var index = -1;
+            var largest = 0;
+            for (var candidate = 0; candidate < capsule.Uncertainties.Count; candidate++)
+            {
+                var group = capsule.Uncertainties[candidate];
+                if (string.Equals(group.Kind, "location_gap", StringComparison.Ordinal))
+                    continue;
+                if (group.Items.Count <= largest)
+                    continue;
+                largest = group.Items.Count;
+                index = candidate;
+            }
+            if (index < 0)
+                break;
+            capsule.Uncertainties[index].Items.RemoveAt(capsule.Uncertainties[index].Items.Count - 1);
+            RecordTruncation(capsule, new TruncationEntry("uncertainties", "budget_exhausted"));
+        }
+        if (!Over()) return;
+
         if (capsule.Anchor.Source.Length > 0)
         {
             var source = capsule.Anchor.Source;
@@ -939,6 +1045,20 @@ internal sealed class ContextAssembler
         cancellationToken.ThrowIfCancellationRequested();
         if (Over())
             RecordTruncation(capsule, new TruncationEntry("anchor", "budget_exhausted"));
+        if (!Over()) return;
+        foreach (var key in capsule.InclusionReasons.Keys
+                     .Where(static key => key.StartsWith("omitted_tiers_", StringComparison.Ordinal))
+                     .ToList())
+            capsule.InclusionReasons.Remove(key);
+        while (Over())
+        {
+            var index = capsule.OmittedTiers.FindIndex(static entry => entry.Category is not ("anchor" or "uncertainties"));
+            if (index < 0)
+                index = capsule.OmittedTiers.FindIndex(static entry => entry.Category != "anchor");
+            if (index < 0)
+                break;
+            capsule.OmittedTiers.RemoveAt(index);
+        }
     }
 
     internal static void RecordOmission(ContextCapsule capsule, TruncationEntry entry) => RecordTerminal(capsule, entry);
