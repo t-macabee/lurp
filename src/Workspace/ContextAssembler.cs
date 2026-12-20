@@ -98,7 +98,7 @@ internal sealed class ContextAssembler
     public IReadOnlyList<string> AffectedProjects { get; init; } = [];
     public bool IncludeCompletenessDetail { get; init; }
 
-    private sealed class SectionRequestState
+    internal sealed class SectionRequestState
     {
         public required string Section { get; init; }
         public required string AnchorId { get; init; }
@@ -116,7 +116,7 @@ internal sealed class ContextAssembler
         public int ShownCount { get; set; }
     }
 
-    private sealed class SectionState
+    internal sealed class SectionState
     {
         public required string Name { get; init; }
         public required List<SectionRequestState> Requests { get; init; }
@@ -631,7 +631,7 @@ internal sealed class ContextAssembler
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, null)
     };
 
-    private static List<SectionState> OrderedSections(ContextIntent intent, bool isType, List<SectionState> plans)
+    internal static List<SectionState> OrderedSections(ContextIntent intent, bool isType, List<SectionState> plans)
     {
         string[] order = (intent, isType) switch
         {

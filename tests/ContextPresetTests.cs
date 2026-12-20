@@ -537,9 +537,6 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         Assert.True(thresholds[(method, "diagnose", "direct_callers")] < thresholds[(method, "inspect", "direct_callers")],
             "direct_callers first under diagnose does not show earlier than third under inspect.");
-        Assert.True(thresholds[(type, "modify", "surrounding_source")] <= thresholds[(type, "inspect", "surrounding_source")] + step,
-            $"type anchors do not move surrounding_source ahead of direct_callees under modify ({thresholds[(type, "modify", "surrounding_source")]} > {thresholds[(type, "inspect", "surrounding_source")]}).");
-
         foreach (var intent in new[] { "inspect", "modify", "diagnose" })
         {
             var unscoped = await TryCapsuleAsync(server, new { symbol = method, intent, content_budget = 40_000 });
@@ -551,6 +548,26 @@ public sealed class ContextPresetTests : IntegrationTestBase
             Assert.Contains("global::Core.OtherCallers.O01", unscopedRows);
             Assert.DoesNotContain(scopedRows, static fqn => fqn.StartsWith("global::Core.OtherCallers.", StringComparison.Ordinal));
             Assert.Contains("global::Core.Callers.C01", scopedRows);
+        }
+    }
+
+    [Fact]
+    public void OrderedSections_MatchesDocumentedOrder()
+    {
+        var cases = new (ContextIntent Intent, bool IsType, string[] Expected)[]
+        {
+            (ContextIntent.Inspect, false, ["contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source"]),
+            (ContextIntent.Inspect, true, ["contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source"]),
+            (ContextIntent.Modify, false, ["contracts", "direct_callers", "registered_implementations", "direct_callees", "surrounding_source"]),
+            (ContextIntent.Modify, true, ["contracts", "direct_callers", "registered_implementations", "surrounding_source", "direct_callees"]),
+            (ContextIntent.Diagnose, false, ["direct_callers", "registered_implementations", "contracts", "direct_callees", "surrounding_source"]),
+            (ContextIntent.Diagnose, true, ["direct_callers", "registered_implementations", "contracts", "direct_callees", "surrounding_source"])
+        };
+        foreach (var (intent, isType, expected) in cases)
+        {
+            var plans = expected.Select(static name => new ContextAssembler.SectionState { Name = name, Requests = [] }).ToList();
+            var actual = ContextAssembler.OrderedSections(intent, isType, plans).Select(static section => section.Name).ToArray();
+            Assert.Equal(expected, actual);
         }
     }
 

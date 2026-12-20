@@ -391,6 +391,72 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task RejectedTrialRestoresFullIncomingPaths()
+    {
+        const int largeBody = 200_000;
+        var smallCallers = string.Join('\n', Enumerable.Range(0, 10).Select(i =>
+            $"    public static void C{i:D2}(Target t) => t.Hit();"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Target { public void Hit() { } }
+                public static class BigCaller
+                {
+                    public static void Run(Target t)
+                    {
+                        var text = "{{new string('x', largeBody)}}";
+                        t.Hit();
+                    }
+                }
+                """,
+            ["Callers.cs"] = $$"""
+                namespace Core;
+                public static class SmallCallers
+                {
+                {{smallCallers}}
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
+        using var server = await StartAsync();
+        var scope = "src/Core/Core.cs";
+        var high = Capsule(await SendAsync(server, "lurp_context",
+            new { symbol = anchor, scope, content_budget = 400_000, max_bytes = 400_000 }));
+        var fullPaths = high.GetProperty("incoming_paths").GetArrayLength();
+        Assert.True(fullPaths > 3, $"expected more than 3 incoming paths, got {fullPaths}");
+        Assert.Equal(1, high.GetProperty("direct_callers").GetProperty("returned").GetInt32());
+        async Task<bool> HasFullPathsAt(int budget)
+        {
+            var response = await SendAsync(server, "lurp_context",
+                new { symbol = anchor, scope, content_budget = budget, max_bytes = 400_000 });
+            if (!IsSuccess(response))
+                return false;
+            return Capsule(response).GetProperty("incoming_paths").GetArrayLength() == fullPaths;
+        }
+        var low = 1;
+        var upper = 400_000;
+        Assert.False(await HasFullPathsAt(low));
+        Assert.True(await HasFullPathsAt(upper));
+        while (upper - low > 1)
+        {
+            var middle = low + ((upper - low) / 2);
+            if (await HasFullPathsAt(middle))
+                upper = middle;
+            else
+                low = middle;
+        }
+        var capsule = Capsule(await SendAsync(server, "lurp_context",
+            new { symbol = anchor, scope, content_budget = upper, max_bytes = 400_000 }));
+        Assert.Equal(0, capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32());
+        Assert.Equal(fullPaths, capsule.GetProperty("incoming_paths").GetArrayLength());
+        Assert.DoesNotContain(capsule.GetProperty("omitted_tiers").EnumerateArray(), static entry =>
+            entry.GetProperty("category").GetString() == "incoming_paths"
+            && entry.GetProperty("reason").GetString() == "summarized");
+    }
+
+    [Fact]
     public async Task CutSectionAlwaysRecordsBudgetExhausted()
     {
         var anchor = await BuildStarvationFixtureAsync();

@@ -57,12 +57,7 @@ internal sealed class ExtractorRegistryStore
     public bool HasStaleExtractorVersions(string snapshotId, IReadOnlyCollection<string> currentVersions)
     {
         if (currentVersions.Count == 0)
-        {
-            using var emptyCommand = _connection.CreateCommand();
-            emptyCommand.CommandText = "SELECT EXISTS (SELECT 1 FROM edges WHERE snapshot_id = @sid);";
-            emptyCommand.Parameters.AddWithValue("@sid", snapshotId);
-            return (long)emptyCommand.ExecuteScalar()! == 1;
-        }
+            throw new ArgumentException("currentVersions must not be empty.", nameof(currentVersions));
 
         using var command = _connection.CreateCommand();
         command.Parameters.AddWithValue("@sid", snapshotId);

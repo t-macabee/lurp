@@ -37,7 +37,7 @@ internal sealed class DispatchEligibility
     private readonly Dictionary<(string SourceId, string TargetId, string Kind), List<EdgeRecord>> _siteRows = [];
     private readonly HashSet<(string SourceId, string TargetId, string Kind)> _loadedSiteTriples = [];
     private readonly Dictionary<(string CandidateTypeId, string ReceiverTypeId), bool> _assignabilityCache = [];
-    private readonly Dictionary<string, (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId)> _receiverCompatibilityCache =
+    private readonly Dictionary<string, bool> _receiverCompatibilityCache =
         new(StringComparer.Ordinal);
 
     internal DispatchEligibility(TraversalGraph graph, CancellationToken token)
@@ -209,9 +209,8 @@ internal sealed class DispatchEligibility
                 continue;
             if (site.ConstraintsSupplied)
             {
-                var receiver = EvaluateReceiverCompatibility(
+                receiverAccepted = EvaluateReceiverCompatibility(
                     _graph.GetDeclaringTypeIds(implementationId, _token), site.Constraints, allowSubtypeWitness);
-                receiverAccepted = receiver.Accepted;
             }
             else if (edgeKind == nameof(EdgeKind.Calls) && !anyKnownCallConstraints)
             {
@@ -363,7 +362,7 @@ internal sealed class DispatchEligibility
         return result.All(static item => item.Length > 0) ? result : [];
     }
 
-    internal (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibility(
+    internal bool EvaluateReceiverCompatibility(
         IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
     {
         var cacheKey = BuildReceiverCompatibilityKey(declaringTypeIds, receiverAlternatives, allowSubtypeWitness);
@@ -375,7 +374,7 @@ internal sealed class DispatchEligibility
         return result;
     }
 
-    private (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId) EvaluateReceiverCompatibilityUncached(
+    private bool EvaluateReceiverCompatibilityUncached(
         IReadOnlyList<string> declaringTypeIds, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives, bool allowSubtypeWitness)
     {
         var orderedDeclaringTypeIds = declaringTypeIds
@@ -386,11 +385,11 @@ internal sealed class DispatchEligibility
         foreach (var declaringTypeId in orderedDeclaringTypeIds)
         {
             if (IsReceiverCompatible(declaringTypeId, receiverAlternatives))
-                return (true, null, declaringTypeId);
+                return true;
         }
 
         if (!allowSubtypeWitness)
-            return (false, null, null);
+            return false;
 
         var visited = new HashSet<string>(orderedDeclaringTypeIds, StringComparer.Ordinal);
         var currentLevel = orderedDeclaringTypeIds
@@ -417,13 +416,13 @@ internal sealed class DispatchEligibility
                         continue;
                     nextLevel.Add((subtypeId, declaringTypeId));
                     if (IsReceiverCompatible(subtypeId, receiverAlternatives))
-                        return (true, subtypeId, declaringTypeId);
+                        return true;
                 }
             }
             currentLevel = nextLevel;
         }
 
-        return (false, null, null);
+        return false;
     }
 
     private bool RoleMatches(string staticTargetId, MemberAccess role, string implementationId)

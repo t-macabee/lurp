@@ -64,7 +64,7 @@ request for the rest.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.0.0, run from the root of the eNoteV2 copy:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.0.0 at `354ae54`, run from the root of the eNoteV2 copy:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out

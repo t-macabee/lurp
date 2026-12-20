@@ -1197,7 +1197,7 @@ reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4 and
 test-v6 to v7. Structural shares the aggregate label. The database schema move
 to 61 is separate from this extractor change; this change does not move the
 CLI/MCP contract or output schema.
-OperationShapes stays at operation-shapes-v4 in the draft while its rows gain
+OperationShapes stays at operation-shapes-v4 while its rows gain
 `Catches` and the external exception boundary; the extractor gate records the
 changed rows without a version bump.
 The next index run rebuilds once; old snapshots
