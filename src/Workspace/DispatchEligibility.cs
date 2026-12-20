@@ -29,16 +29,10 @@ internal sealed class DispatchEligibility
         IReadOnlyList<AccessSiteEvidence> ReadSites,
         IReadOnlyList<AccessSiteEvidence> WriteSites);
 
-    internal readonly record struct DispatchDecision(
-        bool Accepted,
-        string? WitnessTypeId,
-        string? DeclaringTypeId,
-        bool ReceiverFiltered);
+    internal readonly record struct DispatchDecision(bool Accepted);
 
     private readonly TraversalGraph _graph;
     private readonly CancellationToken _token;
-    private readonly ProjectFacts? _projects;
-    private readonly string? _anchorAssemblyIdentity;
     private readonly Dictionary<(string SourceId, string TargetId), AccessEvidence> _evidence = [];
     private readonly Dictionary<(string SourceId, string TargetId, string Kind), List<EdgeRecord>> _siteRows = [];
     private readonly HashSet<(string SourceId, string TargetId, string Kind)> _loadedSiteTriples = [];
@@ -46,13 +40,10 @@ internal sealed class DispatchEligibility
     private readonly Dictionary<string, (bool Accepted, string? WitnessTypeId, string? DeclaringTypeId)> _receiverCompatibilityCache =
         new(StringComparer.Ordinal);
 
-    internal DispatchEligibility(TraversalGraph graph, CancellationToken token,
-        ProjectFacts? projects = null, string? anchorAssemblyIdentity = null)
+    internal DispatchEligibility(TraversalGraph graph, CancellationToken token)
     {
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
         _token = token;
-        _projects = projects;
-        _anchorAssemblyIdentity = anchorAssemblyIdentity;
     }
 
     internal void PrepareAccessEvidence(IEnumerable<EdgeRecord> edges)
@@ -160,18 +151,6 @@ internal sealed class DispatchEligibility
         return new AccessSiteEvidence(constraintsSupplied, constraints, typeArgumentsSupplied, typeArguments);
     }
 
-    internal static bool HasUsableAccess(AccessEvidence evidence, string edgeKind)
-    {
-        var sites = SitesFor(evidence, edgeKind);
-        if (edgeKind == nameof(EdgeKind.Calls))
-            return evidence.HasCalls && sites.Any(static site => site.ConstraintsSupplied && site.Constraints.Count > 0);
-        if (edgeKind == nameof(EdgeKind.Reads))
-            return evidence.HasReads && sites.Any(static site => !site.ConstraintsSupplied || site.Constraints.Count > 0);
-        if (edgeKind == nameof(EdgeKind.Writes))
-            return evidence.HasWrites && sites.Any(static site => !site.ConstraintsSupplied || site.Constraints.Count > 0);
-        return false;
-    }
-
     private static IReadOnlyList<AccessSiteEvidence> SitesFor(AccessEvidence evidence, string edgeKind) => edgeKind switch
     {
         nameof(EdgeKind.Calls) => evidence.CallSites,
@@ -185,7 +164,7 @@ internal sealed class DispatchEligibility
         bool allowSubtypeWitness, string? mappingSourceId, string? mappingTypeArgumentsJson)
     {
         if (edgeKind == nameof(EdgeKind.MethodGroupRef))
-            return new DispatchDecision(evidence.HasMethodGroupRef, null, null, false);
+            return new DispatchDecision(evidence.HasMethodGroupRef);
         if (edgeKind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes) &&
             !evidence.HasMarker)
             return default;
@@ -225,20 +204,14 @@ internal sealed class DispatchEligibility
         foreach (var site in sites)
         {
             _token.ThrowIfCancellationRequested();
-            bool receiverFiltered;
             bool receiverAccepted;
-            string? witnessTypeId;
-            string? declaringTypeId;
             if (site.ConstraintsSupplied && site.Constraints.Count == 0)
                 continue;
             if (site.ConstraintsSupplied)
             {
-                receiverFiltered = true;
                 var receiver = EvaluateReceiverCompatibility(
                     _graph.GetDeclaringTypeIds(implementationId, _token), site.Constraints, allowSubtypeWitness);
                 receiverAccepted = receiver.Accepted;
-                witnessTypeId = receiver.WitnessTypeId;
-                declaringTypeId = receiver.DeclaringTypeId;
             }
             else if (edgeKind == nameof(EdgeKind.Calls) && !anyKnownCallConstraints)
             {
@@ -246,17 +219,14 @@ internal sealed class DispatchEligibility
             }
             else
             {
-                receiverFiltered = false;
                 receiverAccepted = true;
-                witnessTypeId = null;
-                declaringTypeId = null;
             }
 
             if (!receiverAccepted)
                 continue;
             if (guardApplies && !TupleGuardAllows(site.TypeArguments, mappingTuples))
                 continue;
-            return new DispatchDecision(true, witnessTypeId, declaringTypeId, receiverFiltered);
+            return new DispatchDecision(true);
         }
 
         return default;
@@ -446,8 +416,6 @@ internal sealed class DispatchEligibility
                     if (!visited.Add(subtypeId))
                         continue;
                     nextLevel.Add((subtypeId, declaringTypeId));
-                    if (IsExcludedTestWitness(subtypeId))
-                        continue;
                     if (IsReceiverCompatible(subtypeId, receiverAlternatives))
                         return (true, subtypeId, declaringTypeId);
                 }
@@ -477,14 +445,6 @@ internal sealed class DispatchEligibility
 
         var accessorInfo = _graph.GetAccessorInfo(implementationId, _token);
         return accessorInfo == null || AccessorEdges.Inherits(accessorInfo.Value.Role, kind);
-    }
-
-    private bool IsExcludedTestWitness(string witnessTypeId)
-    {
-        return _projects is { } projects && _anchorAssemblyIdentity != null &&
-            SymbolId.TryParse(witnessTypeId, out var witness) &&
-            !projects.IsTestProject(MetadataReferenceIdentity.SimpleName(_anchorAssemblyIdentity)) &&
-            projects.IsTestProject(MetadataReferenceIdentity.SimpleName(witness.AssemblyIdentity));
     }
 
     private bool IsReceiverCompatible(string candidateTypeId, IReadOnlyList<IReadOnlyList<string>> receiverAlternatives)

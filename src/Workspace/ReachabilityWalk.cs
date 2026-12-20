@@ -128,6 +128,7 @@ internal sealed class ReachabilityWalk
     private List<State> _lastLevel = [];
     private bool _initialized;
     private bool _exhausted;
+    private int _preparedFrontierDepth = -1;
 
     internal ReachabilityWalk(TraversalGraph graph, string anchorId, ImpactDirection direction,
         IReadOnlySet<string>? kinds, HashSet<string>? provenance, Policy policy, CancellationToken token,
@@ -226,6 +227,30 @@ internal sealed class ReachabilityWalk
     internal bool HasLegalContinuation(State state, IReadOnlySet<string> witnessSymbols)
     {
         var expansions = LegalExpansions(state);
+        if (_direction == ImpactDirection.Upstream && state.PendingImplementationId.Length > 0)
+        {
+            var supportSourceIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var expansion in expansions)
+                if (IsAccessKind(expansion.Edge.Kind))
+                    supportSourceIds.Add(expansion.Edge.SourceSymbolId);
+            if (_preparedFrontierDepth != CompletedDepth)
+            {
+                _preparedFrontierDepth = CompletedDepth;
+                foreach (var frontierState in _lastLevel)
+                {
+                    if (frontierState.PendingImplementationId.Length == 0 || frontierState.Equals(state))
+                        continue;
+                    foreach (var expansion in LegalExpansions(frontierState))
+                        if (IsAccessKind(expansion.Edge.Kind))
+                            supportSourceIds.Add(expansion.Edge.SourceSymbolId);
+                }
+            }
+            if (supportSourceIds.Count > 0)
+            {
+                var supportEdges = _graph.ReadOutgoing(supportSourceIds, DispatchEligibility.AccessEvidenceKinds, _token);
+                _eligibility.PrepareAccessEvidence(supportEdges.Values.SelectMany(static rows => rows));
+            }
+        }
         _eligibility.PrepareAccessEvidence(expansions.Select(static expansion => expansion.Edge));
         return expansions
             .GroupBy(expansion => NeighborOf(expansion.Edge), StringComparer.Ordinal)
@@ -339,6 +364,10 @@ internal sealed class ReachabilityWalk
                     supportSourceIds.Add(expansion.Edge.SourceSymbolId);
                 if (SymbolId.DocCommentIdOf(expansion.Edge.TargetSymbolId) is [('P' or 'E'), ':', ..])
                     accessorOwners.Add(expansion.Edge.TargetSymbolId);
+                if (_direction == ImpactDirection.Downstream &&
+                    expansion.Edge.Kind == nameof(EdgeKind.MayDispatchTo) &&
+                    parent.GuardSourceId.Length > 0)
+                    declaringIds.Add(expansion.Edge.TargetSymbolId);
             }
             if (parent.PendingImplementationId.Length > 0)
             {

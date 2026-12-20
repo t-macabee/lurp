@@ -24,23 +24,12 @@ internal sealed class ContextUpstreamProjection
             TierKinds, null, ReachabilityWalk.Policy.CallerTier, context.CancellationToken);
     }
 
-    internal ReachabilityWalk Walk => _walk;
-
     internal IReadOnlyDictionary<string, int> Coverage
     {
         get
         {
             EnsureAdvancedTo(_context.MaxHops);
             return _walk.Coverage;
-        }
-    }
-
-    internal IReadOnlyList<string> Seeds
-    {
-        get
-        {
-            EnsureAdvancedTo(Math.Min(1, _context.MaxHops));
-            return _walk.Seeds;
         }
     }
 

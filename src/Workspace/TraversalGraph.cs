@@ -285,17 +285,8 @@ internal sealed class TraversalGraph
         rows.Add(row);
     }
 
-    internal Dictionary<string, List<EdgeRecord>> ReadRawIncoming(IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken token) =>
-        ReadRawEdges(ownerIds, ImpactDirection.Upstream, kinds, token);
-
     internal Dictionary<string, List<EdgeRecord>> ReadRawOutgoing(IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken token) =>
         ReadRawEdges(ownerIds, ImpactDirection.Downstream, kinds, token);
-
-    internal List<EdgeRecord> ReadRawIncoming(string ownerId, IReadOnlyCollection<string>? kinds, CancellationToken token) =>
-        ReadRawEdges([ownerId], ImpactDirection.Upstream, kinds, token)[ownerId];
-
-    internal List<EdgeRecord> ReadRawOutgoing(string ownerId, IReadOnlyCollection<string>? kinds, CancellationToken token) =>
-        ReadRawEdges([ownerId], ImpactDirection.Downstream, kinds, token)[ownerId];
 
     private void EnsureRaw(ImpactDirection direction, List<string> owners, List<string>? kinds, CancellationToken token)
     {
@@ -523,11 +514,6 @@ internal sealed class TraversalGraph
         ReadEdges(typeIds, ImpactDirection.Upstream, [nameof(EdgeKind.Inherits)], token);
     }
 
-    internal void PrepareAssignability(IEnumerable<string> typeIds, CancellationToken token)
-    {
-        ReadEdges(typeIds, ImpactDirection.Downstream, [nameof(EdgeKind.Implements), nameof(EdgeKind.Inherits)], token);
-    }
-
     internal void PrepareDeclaringTypes(IEnumerable<string> memberIds, CancellationToken token)
     {
         ReadEdges(memberIds, ImpactDirection.Upstream, [nameof(EdgeKind.Declares)], token);
@@ -717,9 +703,6 @@ internal sealed class TraversalGraph
             SymbolMetadata.GetString(GetMetadata(owner, token), SymbolMetadataKeys.TypeKind) == "Interface");
     }
 
-    internal List<EdgeRecord> GetMayDispatchEdges(string symbolId, CancellationToken token) =>
-        ReadEdges(symbolId, ImpactDirection.Downstream, [nameof(EdgeKind.MayDispatchTo)], token);
-
     internal IEnumerable<ReachabilityWalk.Expansion> Expand(string symbolId, ReachabilityWalk.State state,
         ImpactDirection direction, ReachabilityWalk.Policy policy, CancellationToken token)
     {
@@ -793,8 +776,4 @@ internal sealed class TraversalGraph
             return MemberAccess.Write;
         return MemberAccess.None;
     }
-
-    internal static bool IsAccess(EdgeRecord edge) =>
-        edge.Kind is nameof(EdgeKind.Calls) or nameof(EdgeKind.Constructs) or nameof(EdgeKind.MethodGroupRef) or
-            nameof(EdgeKind.Reads) or nameof(EdgeKind.Writes);
 }
