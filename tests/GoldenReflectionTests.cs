@@ -1206,6 +1206,50 @@ public sealed class GoldenReflectionTests : InMemoryTestBase
     }
 
     [Fact]
+    public async Task MemberDataEscapedNamedArgument()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using Xunit;
+                                                namespace N;
+                                                public class Tests
+                                                {
+                                                    public static object[] Cases() { return new object[] { 1 }; }
+
+                                                    [MemberData(@memberName: "Cases")]
+                                                    public void UseLocalData() { }
+                                                }
+                                                """));
+
+        var sourceId = extraction.ResolveId("global::N.Tests.UseLocalData");
+        var edge = Assert.Single(extraction.Result.Edges,
+            e => e.Kind == "ReflectionNameCandidate" && e.SourceSymbolId == sourceId);
+        Assert.Equal(extraction.ResolveId("global::N.Tests.Cases"), edge.TargetSymbolId);
+    }
+
+    [Fact]
+    public async Task MemberDataEscapedMemberType()
+    {
+        var extraction = await ExtractAsync(One("""
+                                                using Xunit;
+                                                namespace N;
+                                                public class DataSource
+                                                {
+                                                    public static object[] Cases() { return new object[] { 1 }; }
+                                                }
+                                                public class Tests
+                                                {
+                                                    [MemberData("Cases", @MemberType = typeof(DataSource))]
+                                                    public void UseExternalData() { }
+                                                }
+                                                """));
+
+        var sourceId = extraction.ResolveId("global::N.Tests.UseExternalData");
+        var edge = Assert.Single(extraction.Result.Edges,
+            e => e.Kind == "ReflectionNameCandidate" && e.SourceSymbolId == sourceId);
+        Assert.Equal(extraction.ResolveId("global::N.DataSource.Cases"), edge.TargetSymbolId);
+    }
+
+    [Fact]
     public async Task FrameworkNames_BindInheritedMembersOfTheirKind()
     {
         var extraction = await ExtractAsync(One("""

@@ -548,8 +548,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 
     /// <summary>
     ///     The thrown type of a <c>throw</c>: the static type of the thrown expression before the
-    ///     implicit conversion to <see cref="Exception" />. The filtered-external site is the
-    ///     thrown expression, the edge location is the <c>throw</c>.
+    ///     implicit conversion to <see cref="Exception" />.
     /// </summary>
     private void AddThrows(
         string ownerId,

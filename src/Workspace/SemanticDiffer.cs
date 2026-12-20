@@ -564,8 +564,9 @@ public class SemanticDiffer
             IndexedSymbolKind.Method or IndexedSymbolKind.Property))
             return true;
 
-        if (kind == IndexedSymbolKind.Method && source.StartsWith('('))
-            return !SyntaxFactory.ParseParameterList(source).ContainsDiagnostics;
+        if (kind == IndexedSymbolKind.Method && source.StartsWith('(') &&
+            !SyntaxFactory.ParseParameterList(source).ContainsDiagnostics)
+            return true;
 
         var member = ParseStoredMember(kind, source);
         if (member == null)

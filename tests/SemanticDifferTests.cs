@@ -37,6 +37,40 @@ public sealed class SemanticDifferTests : IDisposable
         Assert.Equal(expected == null ? [] : new[] { expected }, changes.Select(change => change.ChangeType));
     }
 
+    [Fact]
+    public void TupleReturningBodylessMethodCompares()
+    {
+        using var store = OpenStore();
+        foreach (var (id, text) in new[] { ("old", "(int a, int b) GetPair();"), ("new", "(int a, int b)  GetPair();") })
+        {
+            CreateSnapshotWithDocument(store, id, text);
+            store.SaveDeclarations(id, [MakeDecl("M:C.GetPair", "asm", IndexedSymbolKind.Method, "doc-" + id + ":hash1",
+                0, text.Length, 0, text.Length, null, null, 0, 1)]);
+            Assert.Null(store.GetSymbolSource("M:C.GetPair|asm", id, ViewKind.Body));
+        }
+
+        var (changes, skipped) = MakeDiffer(store).ComputeDiff("old", "new");
+        Assert.Equal(0, skipped);
+        Assert.DoesNotContain(changes, change => change.ChangeType == ChangeType.ComparisonUnavailable);
+    }
+
+    [Fact]
+    public void PrimaryConstructorParametersStillCompare()
+    {
+        using var store = OpenStore();
+        foreach (var (id, text) in new[] { ("old", "(int a)"), ("new", "(int  a)") })
+        {
+            CreateSnapshotWithDocument(store, id, text);
+            store.SaveDeclarations(id, [MakeDecl("M:C.#ctor(System.Int32)", "asm", IndexedSymbolKind.Method, "doc-" + id + ":hash1",
+                0, text.Length, 0, text.Length, null, null, 0, 1)]);
+            Assert.Null(store.GetSymbolSource("M:C.#ctor(System.Int32)|asm", id, ViewKind.Body));
+        }
+
+        var (changes, skipped) = MakeDiffer(store).ComputeDiff("old", "new");
+        Assert.Equal(0, skipped);
+        Assert.Empty(changes);
+    }
+
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"lurp-semantic-differ-{Guid.NewGuid():N}.db");
 
     public void Dispose()

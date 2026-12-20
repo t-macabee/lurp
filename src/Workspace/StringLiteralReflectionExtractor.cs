@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Lurp.Adapters;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -27,6 +28,8 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     {
         "RedirectToAction", "CreatedAtAction", "AcceptedAtAction"
     };
+
+    private INamedTypeSymbol[]? _allControllers;
 
     internal List<EdgeRecord> Extract(IReadOnlyList<LiteralExpressionSyntax> literals, SemanticModel semanticModel)
     {
@@ -163,7 +166,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         if (definition.ContainingType?.ToDisplayString() != QueryableExtensionsType || definition.Name != "Include")
             return false;
 
-        if (BoundArgument(invocation, argument)?.Parameter is not { Type.SpecialType: SpecialType.System_String })
+        if (BoundArgument(invocation.Arguments, argument)?.Parameter is not { Type.SpecialType: SpecialType.System_String })
             return false;
 
         var methodEntity = method.TypeArguments is [INamedTypeSymbol namedMethodEntity] ? namedMethodEntity : null;
@@ -275,7 +278,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     private INamedTypeSymbol[] AllControllers()
     {
-        return context.GetAllNamedTypes().Where(FrameworkTypes.IsMvcController).ToArray();
+        return _allControllers ??= context.GetAllNamedTypes().Where(FrameworkTypes.IsMvcController).ToArray();
     }
 
     /// <summary>
@@ -325,7 +328,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
     private static bool IsKnownControllerContext(INamedTypeSymbol type, INamedTypeSymbol[] allControllers)
     {
         return FrameworkTypes.IsMvcController(type)
-               || IsControllerType(type)
+               || FrameworkTypes.DerivesFrom(type, ControllerBaseType)
                || allControllers.Any(controller => SelfAndBaseTypes(controller).Any(scope => SameType(scope, type)));
     }
 
@@ -407,7 +410,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
         if (context.CreationOperation(creation, semanticModel) is not IObjectCreationOperation { Constructor: { } constructor } creationOperation ||
             constructor.ContainingType.ToDisplayString() != "System.ComponentModel.PropertyChangedEventArgs" ||
-            BoundArgument(creationOperation, argument) is not { Parameter: { Ordinal: 0 } })
+            BoundArgument(creationOperation.Arguments, argument) is not { Parameter: { Ordinal: 0 } })
             return false;
 
         var containingType = OwnerType(context.OwnerOf(creation));
@@ -418,24 +421,9 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         return true;
     }
 
-    internal static IArgumentOperation? BoundArgument(IOperation operation, ArgumentSyntax argument)
+    internal static IArgumentOperation? BoundArgument(ImmutableArray<IArgumentOperation> arguments, ArgumentSyntax argument)
     {
-        var arguments = operation switch
-        {
-            IInvocationOperation invocation => invocation.Arguments,
-            IObjectCreationOperation creation => creation.Arguments,
-            _ => default
-        };
-
-        if (!arguments.IsDefault)
-        {
-            foreach (var argumentOperation in arguments)
-                if (Matches(argumentOperation.Syntax, argument))
-                    return argumentOperation;
-            return null;
-        }
-
-        foreach (var argumentOperation in operation.DescendantsAndSelf().OfType<IArgumentOperation>())
+        foreach (var argumentOperation in arguments)
             if (Matches(argumentOperation.Syntax, argument))
                 return argumentOperation;
 
@@ -495,7 +483,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
 
     private static bool IsNameAttributeArgument(AttributeArgumentSyntax argument, IMethodSymbol? constructor, params string[] parameterNames)
     {
-        var namedArgument = argument.NameEquals?.Name.Identifier.Text ?? argument.NameColon?.Name.Identifier.Text;
+        var namedArgument = argument.NameEquals?.Name.Identifier.ValueText ?? argument.NameColon?.Name.Identifier.ValueText;
         if (namedArgument is not null)
             return parameterNames.Any(parameterName => string.Equals(parameterName, namedArgument, StringComparison.OrdinalIgnoreCase));
 
@@ -522,7 +510,7 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
             if (argument.Expression is not TypeOfExpressionSyntax typeOfExpression)
                 continue;
 
-            var parameterName = argument.NameEquals?.Name.Identifier.Text ?? argument.NameColon?.Name.Identifier.Text;
+            var parameterName = argument.NameEquals?.Name.Identifier.ValueText ?? argument.NameColon?.Name.Identifier.ValueText;
             if (parameterName is null)
             {
                 var index = attribute.ArgumentList.Arguments.IndexOf(argument);
@@ -641,17 +629,6 @@ internal sealed class StringLiteralReflectionExtractor(ReflectionExtractionConte
         return invocation.Expression is MemberAccessExpressionSyntax memberAccess
             ? semanticModel.GetTypeInfo(memberAccess.Expression).Type
             : null;
-    }
-
-    private static bool IsControllerType(INamedTypeSymbol? type)
-    {
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            if (current.ToDisplayString() == ControllerBaseType)
-                return true;
-        }
-
-        return false;
     }
 
     private static bool IsUrlHelperReceiver(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
