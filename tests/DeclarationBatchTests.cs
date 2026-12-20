@@ -376,6 +376,20 @@ public sealed class DeclarationBatchTests : IDisposable
         Assert.Equal("Span [2, 9) is outside the 5 bytes of document version 'dSpan:hSpan'.", spanError.Message);
     }
 
+    [Fact]
+    public void DeclarationPartsReadOnceAcrossPaths()
+    {
+        using var store = CreateStore();
+        var cache = new DeclarationRequestCache(store, SnapshotId, includeGenerated: false);
+        var multi = Id("T:Ns.Multi");
+        using var trace = new StatementTrace(WriteObserver.GetStoreConnection(store));
+        trace.Start();
+        cache.PrepareParts([multi], CancellationToken.None);
+        cache.PrepareViewedParts([multi], ViewKind.Declaration, includeContent: false, CancellationToken.None);
+        var declQueries = trace.Statements.Count(sql => sql.Contains("JOIN declarations", StringComparison.Ordinal));
+        Assert.Equal(1, declQueries);
+    }
+
 
 
     [Fact]

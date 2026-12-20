@@ -201,4 +201,55 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("context_lines must be a non-negative integer.", ex.Message);
     }
+
+    [Fact]
+    public async Task ResumedSymbolsPageSkipsPriorItems()
+    {
+        CreateProject("S", new Dictionary<string, string>
+        {
+            ["C.cs"] = """
+                namespace S {
+                    public class C {
+                        public void Big0() {}
+                    }
+                }
+                """
+        });
+        var snap = await RunFullIndexAsync(DbPath);
+        string big0;
+        using (var store = OpenStore(DbPath))
+            big0 = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("S.C.Big0", StringComparison.Ordinal) == true);
+
+        var sessionArgs = McpStatementProbe.SessionArgs(SolutionPath, Path.GetDirectoryName(DbPath)!);
+        var batch = new[] { big0, "M:Sym.Missing.One", "M:Sym.Missing.Two" };
+        using var probe = new McpStatementProbe(sessionArgs);
+        var page1 = probe.Trace("lurp_get_symbol", new Dictionary<string, object?>
+        {
+            ["symbols"] = batch,
+            ["view"] = "summary",
+            ["max_bytes"] = 1600
+        });
+        using var doc1 = JsonDocument.Parse(page1.Payload);
+        var cursor = doc1.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        Assert.False(string.IsNullOrEmpty(cursor));
+        Assert.Equal(1, doc1.RootElement.GetProperty("items").GetArrayLength());
+
+        var page2 = probe.Trace("lurp_get_symbol", new Dictionary<string, object?>
+        {
+            ["symbols"] = batch,
+            ["view"] = "summary",
+            ["max_bytes"] = 1600,
+            ["cursor"] = cursor
+        });
+        var terms = StatementTerms.Classify(page2.Statements);
+        Assert.Equal(0, terms.AnnotationReads);
+        Assert.Equal(0, terms.SpanReads);
+        using var doc2 = JsonDocument.Parse(page2.Payload);
+        var items2 = doc2.RootElement.GetProperty("items");
+        Assert.Equal(2, items2.GetArrayLength());
+        Assert.Equal("M:Sym.Missing.One", items2[0].GetProperty("requested")[0].GetString());
+        Assert.True(items2[0].TryGetProperty("error", out _));
+        Assert.Equal("M:Sym.Missing.Two", items2[1].GetProperty("requested")[0].GetString());
+        Assert.True(items2[1].TryGetProperty("error", out _));
+    }
 }

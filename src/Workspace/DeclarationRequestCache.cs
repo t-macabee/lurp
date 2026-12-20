@@ -13,8 +13,6 @@ internal sealed class DeclarationRequestCache
     private readonly Dictionary<string, JsonElement?> _metadata = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<(string SymbolId, string AccessorKind)>> _accessors = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loadedAccessors = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<DeclarationPart>> _parts = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _loadedParts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DeclarationDocument?> _documents = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loadedDocuments = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _sources = new(StringComparer.Ordinal);
@@ -91,26 +89,15 @@ internal sealed class DeclarationRequestCache
         return _accessors.TryGetValue(symbolId, out var accessors) ? accessors : [];
     }
 
-    internal void PrepareParts(IEnumerable<string> symbolIds, CancellationToken cancellationToken)
-    {
-        var missing = Missing(symbolIds, _loadedParts);
-        if (missing.Count == 0)
-            return;
-        cancellationToken.ThrowIfCancellationRequested();
-        var loaded = _store?.GetDeclarationParts(_snapshotId, missing, _includeGenerated, cancellationToken: cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        foreach (var id in missing)
-        {
-            _parts[id] = loaded != null && loaded.TryGetValue(id, out var parts) ? parts : [];
-            _loadedParts.Add(id);
-        }
-    }
+    internal void PrepareParts(IEnumerable<string> symbolIds, CancellationToken cancellationToken) =>
+        PrepareViewedParts(symbolIds, ViewKind.Declaration, includeContent: false, cancellationToken);
 
     internal List<DeclarationPart> GetParts(string symbolId, CancellationToken cancellationToken)
     {
-        if (!_loadedParts.Contains(symbolId))
+        var key = (symbolId, ViewKind.Declaration, false);
+        if (!_loadedViewedParts.Contains(key))
             PrepareParts([symbolId], cancellationToken);
-        return _parts.TryGetValue(symbolId, out var parts) ? parts : [];
+        return _viewedParts.TryGetValue(key, out var parts) ? parts : [];
     }
 
     internal void PrepareDocuments(IEnumerable<string> documentVersionIds, CancellationToken cancellationToken)
@@ -195,9 +182,9 @@ internal sealed class DeclarationRequestCache
 
     internal void PrepareViewedParts(IEnumerable<string> symbolIds, ViewKind view, bool includeContent, CancellationToken cancellationToken)
     {
-        var missing = new List<string>();
+        var missing = new HashSet<string>(StringComparer.Ordinal);
         foreach (var id in symbolIds)
-            if (!_loadedViewedParts.Contains((id, view, includeContent)) && !missing.Contains(id, StringComparer.Ordinal))
+            if (!_loadedViewedParts.Contains((id, view, includeContent)))
                 missing.Add(id);
         if (missing.Count == 0)
             return;

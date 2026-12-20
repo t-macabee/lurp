@@ -142,7 +142,8 @@ internal sealed class GetSymbolTool
                 start++;
             }
 
-            var resolvedIds = entries.Where(static entry => entry.Info is not null).Select(static entry => entry.Key).ToList();
+            var visibleEntries = start < entries.Count ? entries.GetRange(start, entries.Count - start) : [];
+            var resolvedIds = visibleEntries.Where(static entry => entry.Info is not null).Select(static entry => entry.Key).ToList();
             var cache = new DeclarationRequestCache(store, snapshotId, includeGenerated);
             cache.PrepareSymbols(resolvedIds, cancellationToken);
 
@@ -161,7 +162,7 @@ internal sealed class GetSymbolTool
                 ? []
                 : store.GetDeclarationParts(snapshotId, resolvedIds, includeGenerated: true, partsView, includeContent: true, cancellationToken);
 
-            foreach (var entry in entries)
+            foreach (var entry in visibleEntries)
             {
                 if (entry.Info is null)
                     continue;
@@ -203,7 +204,9 @@ internal sealed class GetSymbolTool
             }
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var fullItems = entries.Select(BuildFullItem).ToArray();
+            var fullItems = new JsonElement[entries.Count];
+            for (var i = start; i < entries.Count; i++)
+                fullItems[i] = BuildFullItem(entries[i]);
             var total = entries.Count;
 
             JsonElement ComposeItems(int returned, JsonElement? cutItem = null)
@@ -227,30 +230,26 @@ internal sealed class GetSymbolTool
             }
 
             int Measure(JsonElement element) => PageByteCap.Utf8Bytes(element.GetRawText());
-            McpGetSymbolResponse Response(JsonElement element) => JsonSerializer.Deserialize<McpGetSymbolResponse>(element.GetRawText(), LurpJsonOptions.Compact)!;
 
             if (start >= total)
-            {
-                var response = Response(ComposeItems(0));
-                return McpToolResult.Success(response, budget);
-            }
+                return McpToolResult.Success(ComposeItems(0), budget);
 
             var available = total - start;
             bool FitsWhole(int n) => Measure(ComposeItems(n)) <= budget;
             var whole = PageByteCap.LargestFitting(0, available, FitsWhole);
             if (whole == available)
-                return McpToolResult.Success(Response(ComposeItems(available)), budget);
+                return McpToolResult.Success(ComposeItems(available), budget);
             if (whole is { } wholeCount && wholeCount > 0)
             {
                 if (TryCutItem(start + wholeCount, wholeCount, out var cutElement))
-                    return McpToolResult.Success(Response(cutElement), budget);
-                return McpToolResult.Success(Response(ComposeItems(wholeCount)), budget);
+                    return McpToolResult.Success(cutElement, budget);
+                return McpToolResult.Success(ComposeItems(wholeCount), budget);
             }
 
             if (TryCutItem(start, 0, out var firstCut))
-                return McpToolResult.Success(Response(firstCut), budget);
+                return McpToolResult.Success(firstCut, budget);
 
-            return McpToolResult.Success(Response(ComposeItems(start < total ? 1 : 0)), budget);
+            return McpToolResult.Success(ComposeItems(start < total ? 1 : 0), budget);
 
             bool TryCutItem(int entryIndex, int itemsBefore, out JsonElement composed)
             {

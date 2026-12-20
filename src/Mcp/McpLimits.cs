@@ -50,7 +50,7 @@ internal static class McpLimits
     [Description("`context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=`")]
     public const int MaxContextLines = 475;
 
-    internal const string MaxBytesDescription = "Ceiling in UTF-8 bytes for the compact JSON payload: default 40000, at most 400000. Paged and source tools fill to it; a reply that cannot fit fails naming the actual and allowed bytes.";
+    internal const string MaxBytesDescription = "UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.";
 
     public static int ResolvePayloadBudget(int? maxBytes) =>
         RequirePositiveAtMost(maxBytes, DefaultPayloadBytes, MaxPayloadBytes, "max_bytes");

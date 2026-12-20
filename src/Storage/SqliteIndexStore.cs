@@ -115,10 +115,6 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         // Explicit busy handling for every connection: WAL lets readers proceed
         // while a writer commits, but writer-vs-writer still has to wait its turn
         // instead of failing with SQLITE_BUSY.
-        // Writable connections also use synchronous=NORMAL, corruption-safe in WAL
-        // mode (MigrationRunner sets WAL): a power loss can roll back only the last
-        // commits, and an index run rebuilds them. Read-only connections skip it
-        // because they cannot write, so the durability setting has no effect there.
         // temp_store=MEMORY keeps the sorter and temporary B-trees off the disk.
         using (var command = connection.CreateCommand())
         {
