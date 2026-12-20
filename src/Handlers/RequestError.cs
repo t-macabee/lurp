@@ -8,6 +8,7 @@ internal enum RequestErrorKind
     NotPositiveInteger,
     NotOneOf,
     EmptyItem,
+    EmptyPath,
     NoNames,
     UnknownName,
     BothAnchors,
@@ -60,6 +61,8 @@ internal sealed record RequestError(
                 $"{name} must be one of: {string.Join(", ", Allowed!)}.",
             RequestErrorKind.EmptyItem =>
                 $"{name} contains an empty item.",
+            RequestErrorKind.EmptyPath =>
+                $"{name} must name a document path prefix.",
             RequestErrorKind.NoNames =>
                 $"{name} must name at least one {ItemLabel}. Use one of: {string.Join(", ", Allowed!)} (case-insensitive).",
             RequestErrorKind.UnknownName =>

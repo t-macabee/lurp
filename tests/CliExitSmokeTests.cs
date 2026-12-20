@@ -184,6 +184,15 @@ public sealed class CliExitSmokeTests : IDisposable
     }
 
     [Fact]
+    public void ContextRootScopeIsRejected()
+    {
+        var ex = Assert.Throws<CliExitException>(() =>
+            ContextHandler.Run(["--symbol=T:Crash.Probe|probe", "--scope=/", $"--output-dir={NoIndexOutputDir()}"], new CapturingOutputSink()));
+        Assert.Equal(1, ex.ExitCode);
+        Assert.Equal("ERROR: --scope must name a document path prefix.", ex.Message);
+    }
+
+    [Fact]
     public void RequireArg_Missing_Throws()
     {
         var ex = Assert.Throws<CliExitException>(() =>

@@ -29,7 +29,7 @@ internal static class ExistingSnapshotPolicy
             needsFactGenerationUpgrade: existing is { DatabaseSchemaVersion: < VersionConstants.MinimumFactGeneration },
             needsExtractorUpgrade: existing is not null &&
                 (!string.Equals(existing.ExtractorVersion, VersionConstants.ExtractorVersion, StringComparison.Ordinal) ||
-                 store.HasStaleExtractorVersions(snapshotId)));
+                 store.HasStaleExtractorVersions(snapshotId, ExtractorRegistry.AllVersions)));
     }
 
     internal static ExistingSnapshotDisposition Resolve(

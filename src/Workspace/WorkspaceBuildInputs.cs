@@ -210,6 +210,36 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
+    internal static HashSet<string> ExtraInputExtensions(IEnumerable<string> storedBuildInputPaths)
+    {
+        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in storedBuildInputPaths)
+        {
+            if (IsBuildInputPath(path))
+                continue;
+
+            if (Path.GetFileName(path).Equals("project.assets.json", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var extension = Path.GetExtension(path);
+            if (extension.Length == 0 || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            extensions.Add(extension);
+        }
+        return extensions;
+    }
+
+    internal static bool IsUntrackedInputPath(string path, IReadOnlySet<string> extraInputExtensions)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".razor", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".cshtml", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".resx", StringComparison.OrdinalIgnoreCase) ||
+               (extension.Length > 0 && extraInputExtensions.Contains(extension));
+    }
+
     private static bool IsBuildInputPath(string path)
     {
         var extension = Path.GetExtension(path);

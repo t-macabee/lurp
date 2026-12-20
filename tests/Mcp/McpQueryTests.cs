@@ -315,19 +315,13 @@ public sealed class McpQueryTests : IntegrationTestBase
         AssertCoverage(belowFull.Payload);
 
         var resumedShortened = await SendQueryAsync(server.Client, Arguments(fullBytes - 1, shortenedCursor), timeout);
-        if (!resumedShortened.IsError)
-        {
-            Assert.True(Encoding.UTF8.GetByteCount(resumedShortened.Text!) <= fullBytes - 1);
-            var resumedCursor = resumedShortened.Payload.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
-                ? null
-                : resumedShortened.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
-            Assert.NotEqual(shortenedCursor, resumedCursor);
-            AssertCoverage(resumedShortened.Payload);
-        }
-        else
-        {
-            Assert.Contains("max_bytes", resumedShortened.ErrorText, StringComparison.Ordinal);
-        }
+        Assert.False(resumedShortened.IsError, resumedShortened.ErrorText);
+        Assert.True(Encoding.UTF8.GetByteCount(resumedShortened.Text!) <= fullBytes - 1);
+        var resumedCursor = resumedShortened.Payload.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
+            ? null
+            : resumedShortened.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
+        Assert.NotEqual(shortenedCursor, resumedCursor);
+        AssertCoverage(resumedShortened.Payload);
 
         var sixteenThousand = await CallQueryAsync(server.Client, Arguments(16_000), timeout);
         Assert.True(Encoding.UTF8.GetByteCount(sixteenThousand.Text) <= 16_000);
@@ -602,5 +596,20 @@ public sealed class McpQueryTests : IntegrationTestBase
         var nonLatest = await CallQueryErrorAsync(freshServer.Client, new { symbol = anchorId, snapshot_id = snapshot1 }, timeout);
         Assert.Contains($"session pinned to {snapshot2}", nonLatest, StringComparison.Ordinal);
         Assert.Equal(0, freshServer.Close(120_000));
+    }
+
+    [Fact]
+    public async Task EmptyScopeIsRejected()
+    {
+        var (_, anchorId) = await IndexFixtureAsync();
+        using var server = StartServer();
+        var timeout = TimeSpan.FromSeconds(60);
+        await server.Client.InitializeAsync("mcp-query-empty-scope", timeout);
+
+        var error = await CallQueryErrorAsync(server.Client,
+            new { symbol = anchorId, direction = "incoming", scope = "" }, timeout);
+        Assert.Equal("scope must name a document path prefix.", error);
+
+        Assert.Equal(0, server.Close(120_000));
     }
 }

@@ -422,12 +422,7 @@ internal static class QueryPaging
                         return Compose(1, lines);
                 }
                 if (resumed)
-                {
-                    var dropped = Compose(1, null, dropFirstEvidence: true);
-                    if (Fits(dropped))
-                        return dropped;
-                    return Compose(1, 1);
-                }
+                    return Compose(1, null, dropFirstEvidence: true);
             }
         }
 
@@ -758,7 +753,7 @@ internal static class QueryPaging
                             return Compose(fullGroups, 1, linesFit, out _);
                     }
                     if (isResumed)
-                        return Compose(fullGroups, 1, 1, out _);
+                        return Compose(fullGroups, 1, null, out _, dropBoundaryEvidence: true);
                 }
             }
 

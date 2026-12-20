@@ -34,8 +34,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         if (configMismatches.Count > 0)
             throw new FullRebuildRequiredException(configMismatches);
 
-        _store.UpsertExtractors(ExtractorRegistry.All);
-        if (_store.HasStaleExtractorVersions(previousSnapshotId))
+        if (_store.HasStaleExtractorVersions(previousSnapshotId, ExtractorRegistry.AllVersions))
             throw new FullRebuildRequiredException(
             [
                 new SnapshotMismatch(MismatchKind.VersionChanged,
@@ -197,6 +196,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             _output.WriteLine("done.");
             sw4.Stop();
             timings.Add(new SnapshotTimingRow("manifest_creation", sw4.ElapsedMilliseconds));
+            _store.UpsertExtractors(ExtractorRegistry.All);
 
             unrestoredProjects ??= solution.FilePath is { } solutionPath
                 ? WorkspaceLoadGate.GetUnrestoredProjectNames(solution, solutionPath, _output, cancellationToken)

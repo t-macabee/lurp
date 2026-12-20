@@ -52,4 +52,7 @@ internal static class ExtractorRegistry
         .. WorkspaceExtractors,
         .. AdapterRegistry.GetAdapters().Select(a => (a.Name, a.Version, a.Description))
     ];
+
+    internal static IReadOnlySet<string> AllVersions { get; } =
+        All.Select(static e => e.Version).ToHashSet(StringComparer.Ordinal);
 }

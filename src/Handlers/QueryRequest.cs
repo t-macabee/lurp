@@ -109,7 +109,7 @@ internal sealed record QueryRequest(
                 return (null, RequiresDirection(FlagCatalog.ExcludeTests));
             if (nameContains != null)
                 return (null, RequiresDirection(FlagCatalog.NameContains));
-            if (normalizedScope != null)
+            if (scope != null)
                 return (null, RequiresDirection(FlagCatalog.Scope));
             if (groupBy != null)
                 return (null, RequiresDirection(FlagCatalog.GroupBy));
@@ -179,6 +179,9 @@ internal sealed record QueryRequest(
 
         if (nameContains != null && nameContains.Length == 0)
             return (null, new RequestError(RequestErrorKind.EmptyItem, FlagCatalog.NameContains));
+
+        if (scope != null && string.IsNullOrEmpty(normalizedScope))
+            return (null, new RequestError(RequestErrorKind.EmptyPath, FlagCatalog.Scope));
 
         IReadOnlyList<string> canonicalGroupBy;
         if (groupBy is null)

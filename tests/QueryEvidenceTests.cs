@@ -1,6 +1,11 @@
 using System.Text;
 using System.Text.Json;
+using Lurp.Handlers;
+using Lurp.Mcp;
+using Lurp.Shared;
 using Lurp.Storage;
+using Lurp.Workspace;
+using ModelContextProtocol;
 
 namespace Lurp.Tests;
 
@@ -687,6 +692,97 @@ public sealed class QueryEvidenceTests : QueryFixture
         var next = root.GetProperty("page").GetProperty("next_cursor").GetString();
         Assert.NotNull(next);
         Assert.Equal(5, CursorResume(next!).Line);
+
+        var page2Raw = await QueryRawAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--evidence=member_body", "--limit=50", $"--cursor={next}");
+        Assert.Null(page2Raw.Failure);
+        Assert.True(Encoding.UTF8.GetByteCount(page2Raw.Stdout) <= PageByteCap.MaxBytes,
+            $"Ungrouped page 2 was {Encoding.UTF8.GetByteCount(page2Raw.Stdout)} bytes.");
+        using var page2Doc = JsonDocument.Parse(page2Raw.Stdout);
+        var page2Row = Assert.Single(page2Doc.RootElement.GetProperty("rows").EnumerateArray());
+        Assert.True(page2Row.GetProperty("shortened").GetBoolean());
+        Assert.Empty(page2Row.GetProperty("evidence").EnumerateArray());
+
+        using var groupedFirst = await QueryJsonAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--group-by=project",
+            "--evidence=member_body", "--evidence-name-contains=Run", "--limit=50");
+        var groupedNext = groupedFirst.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        Assert.NotNull(groupedNext);
+        var groupedPage2Raw = await QueryRawAsync($"--symbol={anchor}", "--direction=incoming",
+            "--relations=Calls", "--dispatch=direct", "--group-by=project",
+            "--evidence=member_body", "--evidence-name-contains=Run", "--limit=50", $"--cursor={groupedNext}");
+        Assert.Null(groupedPage2Raw.Failure);
+        Assert.True(Encoding.UTF8.GetByteCount(groupedPage2Raw.Stdout) <= PageByteCap.MaxBytes,
+            $"Grouped page 2 was {Encoding.UTF8.GetByteCount(groupedPage2Raw.Stdout)} bytes.");
+        using var groupedPage2Doc = JsonDocument.Parse(groupedPage2Raw.Stdout);
+        var groupedPage2Group = Assert.Single(groupedPage2Doc.RootElement.GetProperty("groups").EnumerateArray());
+        var groupedPage2Row = Assert.Single(groupedPage2Group.GetProperty("rows").EnumerateArray());
+        Assert.True(groupedPage2Row.GetProperty("shortened").GetBoolean());
+        Assert.Empty(groupedPage2Row.GetProperty("evidence").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("project")]
+    public async Task DroppedPageStillTooLargeNamesMetadataSize(string? groupBy)
+    {
+        var longLine = "    public void RunBig() { var x = \"" + new string('x', 60_000) + "\"; global::DropMeta.Hub.Go(); }";
+        var source = string.Join('\n',
+            "namespace DropMeta;",
+            "public static class Hub { public static void Go() { } }",
+            "public class Caller",
+            "{",
+            longLine,
+            "}",
+            "");
+        var snapshotId = await IndexFullAsync("DropMeta", new Dictionary<string, string> { ["DropMeta.cs"] = source });
+        var anchor = SymbolIdOf(snapshotId, "M:DropMeta.Hub.Go");
+
+        var firstArgs = new List<string>
+        {
+            $"--symbol={anchor}",
+            "--direction=incoming",
+            "--relations=Calls",
+            "--dispatch=direct",
+            "--evidence=member_body",
+            "--limit=50"
+        };
+        if (groupBy != null)
+        {
+            firstArgs.Add($"--group-by={groupBy}");
+            firstArgs.Add("--evidence-name-contains=Run");
+        }
+        using var first = await QueryJsonAsync([.. firstArgs]);
+        var cursor = first.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        Assert.NotNull(cursor);
+
+        using var store = new SqliteIndexStore(DbPath);
+        store.Open();
+        var snapshot = store.LoadSnapshotMetadata(snapshotId);
+        var (request, parseError) = QueryRequest.Parse(
+            anchor, null, null, "incoming", "Calls", "direct", null, false, null, null,
+            groupBy, "member_body", groupBy != null ? "Run" : null, "50", cursor, false);
+        Assert.Null(parseError);
+        var (binding, bindError) = request!.Bind(store, snapshotId, snapshot);
+        Assert.Null(bindError);
+
+        static int MeasureCompact(QueryResponse candidate) =>
+            PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate, LurpJsonOptions.Compact));
+
+        var response = QueryHandler.BuildResponse(
+            store, snapshotId, snapshot, request, binding!,
+            new { state = "fresh" },
+            MeasureCompact, 100, pinned: false, CancellationToken.None);
+
+        var row = groupBy == null
+            ? Assert.Single(response.rows!)
+            : Assert.Single(Assert.Single(response.groups!).rows);
+        Assert.True(row.shortened);
+        Assert.Empty(row.evidence);
+        Assert.Empty(response.sources ?? []);
+        var droppedBytes = MeasureCompact(response);
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(response, 100));
+        Assert.Contains($"{droppedBytes} UTF-8 bytes", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]

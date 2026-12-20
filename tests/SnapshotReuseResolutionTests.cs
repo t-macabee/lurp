@@ -273,7 +273,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
             Assert.NotNull(configurationHash);
             workspaceId = metadataA.WorkspaceId;
             Assert.Contains(store.GetEdges(idA), edge => edge.ExtractorVersion == "declares-v3");
-            Assert.False(store.HasStaleExtractorVersions(idA));
+            Assert.False(store.HasStaleExtractorVersions(idA, ExtractorRegistry.AllVersions));
         }
 
         WriteFile("P", "Extra.cs", SourceExtra);
@@ -282,7 +282,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         int edgesInB;
         using (var store = OpenStore(DbPath))
         {
-            Assert.False(store.HasStaleExtractorVersions(idB));
+            Assert.False(store.HasStaleExtractorVersions(idB, ExtractorRegistry.AllVersions));
             edgesInB = store.GetEdges(idB).Count;
             Assert.True(edgesInB > 0);
         }
@@ -322,7 +322,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         var metadataB = store.LoadSnapshotMetadata(idB);
         Assert.NotNull(metadataB);
         Assert.Equal(VersionConstants.ExtractorVersion, metadataB!.ExtractorVersion);
-        Assert.False(store.HasStaleExtractorVersions(idB));
+        Assert.False(store.HasStaleExtractorVersions(idB, ExtractorRegistry.AllVersions));
         Assert.Equal(edgesInB, store.GetEdges(idB).Count);
     }
 
@@ -337,7 +337,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         Assert.NotNull(metadata);
         Assert.Equal(VersionConstants.ExtractorVersion, metadata!.ExtractorVersion);
         Assert.Equal(configurationHash, metadata.ConfigurationHash);
-        Assert.False(store.HasStaleExtractorVersions(idA));
+        Assert.False(store.HasStaleExtractorVersions(idA, ExtractorRegistry.AllVersions));
         Assert.DoesNotContain(store.GetEdges(idA), edge => edge.ExtractorVersion == "declares-v1");
     }
 
@@ -415,7 +415,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         Assert.True(await CorruptProducerLabelsAsync(idA) > 0);
         using (var store = OpenStore(DbPath))
         {
-            Assert.True(store.HasStaleExtractorVersions(idA));
+            Assert.True(store.HasStaleExtractorVersions(idA, ExtractorRegistry.AllVersions));
             var metadataA = store.LoadSnapshotMetadata(idA)!;
             Assert.Equal(VersionConstants.ExtractorVersion, metadataA.ExtractorVersion);
             Assert.Equal(configurationHash, metadataA.ConfigurationHash);
@@ -443,7 +443,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         await CorruptAggregateAsync(idA);
         using (var store = OpenStore(DbPath))
         {
-            Assert.False(store.HasStaleExtractorVersions(idA));
+            Assert.False(store.HasStaleExtractorVersions(idA, ExtractorRegistry.AllVersions));
             var metadataA = store.LoadSnapshotMetadata(idA)!;
             Assert.Equal(StaleAggregate, metadataA.ExtractorVersion);
             Assert.Equal(configurationHash, metadataA.ConfigurationHash);
@@ -485,7 +485,7 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
         {
             Assert.Equal(idA, store.GetPinnedSnapshot(workspaceId)?.PinnedSnapshotId);
-            Assert.True(store.HasStaleExtractorVersions(idA));
+            Assert.True(store.HasStaleExtractorVersions(idA, ExtractorRegistry.AllVersions));
             var metadataA = store.LoadSnapshotMetadata(idA)!;
             Assert.Equal(VersionConstants.ExtractorVersion, metadataA.ExtractorVersion);
             Assert.Equal(configurationHash, metadataA.ConfigurationHash);
@@ -514,11 +514,89 @@ public sealed class HistoricalSnapshotReuseTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
         {
             Assert.Equal(idA, store.GetPinnedSnapshot(workspaceId)?.PinnedSnapshotId);
-            Assert.False(store.HasStaleExtractorVersions(idA));
+            Assert.False(store.HasStaleExtractorVersions(idA, ExtractorRegistry.AllVersions));
             var metadataA = store.LoadSnapshotMetadata(idA)!;
             Assert.Equal(StaleAggregate, metadataA.ExtractorVersion);
             Assert.Equal(configurationHash, metadataA.ConfigurationHash);
         }
         AssertBReadable(idB, workspaceId, edgesInB);
+    }
+
+    private async Task<List<(string Name, string Version, string? Description)>> ReadExtractorsTableAsync()
+    {
+        var rows = new List<(string Name, string Version, string? Description)>();
+        await using var connection = TestDatabase.Open(DbPath);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name, version, description FROM extractors ORDER BY name, version;";
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        return rows;
+    }
+
+    private async Task RewriteDeclaresVersionToOldAsync(string snapshotId)
+    {
+        await using var connection = TestDatabase.Open(DbPath);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE extractors SET version = 'declares-old' WHERE version = 'declares-v3';
+            UPDATE edges SET extractor_version = 'declares-old' WHERE snapshot_id = @sid AND extractor_version = 'declares-v3';
+            """;
+        command.Parameters.AddWithValue("@sid", snapshotId);
+        Assert.True(await command.ExecuteNonQueryAsync() > 0);
+    }
+
+    [Fact]
+    public async Task FullRunRebuildsWhenEdgeLabelsAreStale()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = SourceA });
+        RestoreSolution();
+        var originalId = await RunFullIndexAsync(DbPath);
+        await RewriteDeclaresVersionToOldAsync(originalId);
+
+        var (resultId, output) = await RunIndexAsync("full");
+
+        Assert.Equal(originalId, resultId);
+        Assert.DoesNotContain($"Identical complete snapshot {originalId} already exists for this workspace; reusing it.", output);
+        using var store = OpenStore(DbPath);
+        Assert.DoesNotContain(store.GetEdges(resultId), edge => edge.ExtractorVersion == "declares-old");
+    }
+
+    [Fact]
+    public async Task PinnedSnapshotThrowDoesNotWriteExtractors()
+    {
+        var (idA, _, _, _, _) = await IndexABAsync();
+        await RewriteDeclaresVersionToOldAsync(idA);
+        var before = await ReadExtractorsTableAsync();
+        using (var store = OpenStore(DbPath))
+            store.SetPinnedSnapshot(idA);
+
+        RestoreHistoricalASource();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await RunIndexAsync("incremental"));
+
+        Assert.Contains("pinned", ex.Message);
+        var after = await ReadExtractorsTableAsync();
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task FreshnessPrecheckDoesNotWrite()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = SourceA });
+        RestoreSolution();
+        var id = await RunFullIndexAsync(DbPath);
+        await RewriteDeclaresVersionToOldAsync(id);
+        var before = await ReadExtractorsTableAsync();
+
+        using (var store = OpenStore(DbPath))
+        {
+            var gitRoot = Path.GetDirectoryName(Path.GetFullPath(SolutionPath))!;
+            var workspaceId = WorkspaceId.Create(gitRoot, Path.GetFullPath(SolutionPath));
+            _ = WorkspaceFreshness.CanSkipIncrementalIndex(store, workspaceId, gitRoot);
+        }
+
+        var after = await ReadExtractorsTableAsync();
+        Assert.Equal(before, after);
     }
 }

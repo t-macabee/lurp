@@ -67,7 +67,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
             var edges = store.GetEdges(snapshotId);
             edgeCount = edges.Count;
             Assert.DoesNotContain(edges, edge => edge.Kind == "Registers");
-            Assert.False(store.HasStaleExtractorVersions(snapshotId));
+            Assert.False(store.HasStaleExtractorVersions(snapshotId, ExtractorRegistry.AllVersions));
         }
 
         DowngradeStamp(snapshotId);

@@ -648,7 +648,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
         {
             Assert.Equal(VersionConstants.ExtractorVersion, store.LoadSnapshotMetadata(originalId)!.ExtractorVersion);
-            Assert.True(store.HasStaleExtractorVersions(originalId));
+            Assert.True(store.HasStaleExtractorVersions(originalId, ExtractorRegistry.AllVersions));
         }
 
         var (rebuiltId, output) = await base.RunIndexAsync("incremental");
@@ -661,7 +661,7 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, rebuiltId, freshDb, freshId);
         using (var store = OpenStore(DbPath))
         {
-            Assert.False(store.HasStaleExtractorVersions(rebuiltId));
+            Assert.False(store.HasStaleExtractorVersions(rebuiltId, ExtractorRegistry.AllVersions));
             Assert.Equal(VersionConstants.ExtractorVersion, store.LoadSnapshotMetadata(rebuiltId)!.ExtractorVersion);
             Assert.DoesNotContain(store.GetEdges(rebuiltId), edge => edge.ExtractorVersion == "declares-v1");
         }
@@ -732,5 +732,119 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         {
             TestDatabase.DeleteSolutionCache(solutionPath);
         }
+    }
+
+    private void CreateRazorProject(string projectName, IReadOnlyDictionary<string, string> files)
+    {
+        var projDir = Path.Combine(TestDir, "src", projectName);
+        Directory.CreateDirectory(projDir);
+        File.WriteAllText(Path.Combine(projDir, $"{projectName}.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk.Razor">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+            </Project>
+            """);
+        foreach (var (name, content) in files)
+            File.WriteAllText(Path.Combine(projDir, name), content);
+        var slnx = File.Exists(SolutionPath) ? File.ReadAllText(SolutionPath) : "<Solution>\n</Solution>";
+        slnx = slnx.Replace("</Solution>",
+            $"  <Folder Name=\"/src/{projectName}/\">\n    <Project Path=\"src/{projectName}/{projectName}.csproj\" />\n  </Folder>\n</Solution>");
+        File.WriteAllText(SolutionPath, slnx);
+        RestoreSolution();
+    }
+
+    [Fact]
+    public async Task NewRazorComponentTriggersReindex()
+    {
+        CreateRazorProject("RazorApp", new Dictionary<string, string>
+        {
+            ["Hello.razor"] = "<h3>Hello</h3>\n"
+        });
+        await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        File.WriteAllText(Path.Combine(TestDir, "src", "RazorApp", "Bye.razor"), "<h3>Bye</h3>\n");
+        var output = await RunIncrementalAsync();
+
+        Assert.DoesNotContain("Workspace load skipped", output);
+        using var store = OpenStore(DbPath);
+        var selectedId = store.GetSelectedLatestSnapshotId(WorkspaceId.Create(TestDir, SolutionPath).Value);
+        Assert.NotNull(selectedId);
+        Assert.Contains(store.GetSymbolIdsInSnapshot(selectedId), id => id.StartsWith("T:RazorApp.Bye|", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task NewRazorPageTriggersReindex()
+    {
+        CreateRazorProject("RazorApp", new Dictionary<string, string>
+        {
+            ["Index.cshtml"] = "@page\n<h1>Index</h1>\n"
+        });
+        await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        File.WriteAllText(Path.Combine(TestDir, "src", "RazorApp", "About.cshtml"), "@page\n<h1>About</h1>\n");
+        var output = await RunIncrementalAsync();
+
+        Assert.DoesNotContain("Workspace load skipped", output);
+    }
+
+    [Fact]
+    public async Task NewResxTriggersReindex()
+    {
+        Seed();
+        File.WriteAllText(Path.Combine(TestDir, "src", Project, "Initial.resx"),
+            "<root><data name=\"A\"><value>1</value></data></root>\n");
+        await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        File.WriteAllText(Path.Combine(TestDir, "src", Project, "Strings.resx"),
+            "<root><data name=\"B\"><value>2</value></data></root>\n");
+        var output = await RunIncrementalAsync();
+
+        Assert.DoesNotContain("Workspace load skipped", output);
+    }
+
+    [Fact]
+    public async Task NewAdditionalFileTriggersReindex()
+    {
+        Seed();
+        var projectDir = Path.Combine(TestDir, "src", Project);
+        var dataDir = Path.Combine(projectDir, "data");
+        Directory.CreateDirectory(dataDir);
+        File.WriteAllText(Path.Combine(dataDir, "one.txt"), "one\n");
+        var projectPath = Path.Combine(projectDir, $"{Project}.csproj");
+        File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>",
+            "<ItemGroup><AdditionalFiles Include=\"data\\*.txt\" /></ItemGroup></Project>",
+            StringComparison.Ordinal));
+        var originalId = await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        File.WriteAllText(Path.Combine(dataDir, "two.txt"), "two\n");
+        var output = await RunIncrementalAsync();
+
+        Assert.DoesNotContain("Workspace load skipped", output);
+        using var store = OpenStore(DbPath);
+        var selectedId = store.GetSelectedLatestSnapshotId(WorkspaceId.Create(TestDir, SolutionPath).Value);
+        Assert.NotNull(selectedId);
+        Assert.NotEqual(originalId, selectedId);
+    }
+
+    [Fact]
+    public async Task UnrelatedNewFileStillSkips()
+    {
+        Seed();
+        RestoreSolution();
+        await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        File.WriteAllText(Path.Combine(TestDir, "src", Project, "notes.md"), "hello\n");
+        File.WriteAllText(Path.Combine(TestDir, "src", Project, "notes.json"), "{}\n");
+        var output = await RunIncrementalAsync();
+
+        Assert.Contains("Workspace load skipped", output);
     }
 }

@@ -233,4 +233,34 @@ public sealed class QuerySelectionTests : QueryFixture
         await AssertFailure([$"--symbol={anchor}", "--direction=incoming", "--limit=501"],
             "ERROR: --limit must be <= 500.");
     }
+
+    [Fact]
+    public async Task EmptyScopeWithoutDirectionIsRejected()
+    {
+        var (_, anchor, _) = await IndexNodeFilterAsync();
+        var result = await QueryRawAsync($"--symbol={anchor}", "--scope=");
+        Assert.NotNull(result.Failure);
+        Assert.Equal(1, result.Failure!.ExitCode);
+        Assert.Equal("ERROR: --scope requires --direction.", result.Failure.Message);
+    }
+
+    [Fact]
+    public async Task EmptyScopeWithDirectionIsRejected()
+    {
+        var (_, anchor, _) = await IndexNodeFilterAsync();
+        var result = await QueryRawAsync($"--symbol={anchor}", "--direction=incoming", "--scope=");
+        Assert.NotNull(result.Failure);
+        Assert.Equal(1, result.Failure!.ExitCode);
+        Assert.Equal("ERROR: --scope must name a document path prefix.", result.Failure.Message);
+    }
+
+    [Fact]
+    public async Task RootScopeIsRejected()
+    {
+        var (_, anchor, _) = await IndexNodeFilterAsync();
+        var result = await QueryRawAsync($"--symbol={anchor}", "--direction=incoming", "--scope=/");
+        Assert.NotNull(result.Failure);
+        Assert.Equal(1, result.Failure!.ExitCode);
+        Assert.Equal("ERROR: --scope must name a document path prefix.", result.Failure.Message);
+    }
 }

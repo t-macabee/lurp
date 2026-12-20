@@ -223,7 +223,7 @@ internal sealed class GraphQueryEngine
                         var forms = RegistrationFacts.Forms(evidence.RegistrationJson);
                         if (forms.Count == 0)
                         {
-                            counts[($"{subject}", null)] = counts.GetValueOrDefault((subject, null)) + 1;
+                            counts[(subject, null)] = counts.GetValueOrDefault((subject, null)) + 1;
                             continue;
                         }
 

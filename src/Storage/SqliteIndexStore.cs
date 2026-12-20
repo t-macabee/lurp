@@ -845,10 +845,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         _extractors!.UpsertExtractors(extractors);
     }
 
-    public bool HasStaleExtractorVersions(string snapshotId)
+    public bool HasStaleExtractorVersions(string snapshotId, IReadOnlyCollection<string> currentVersions)
     {
         EnsureOpen();
-        return _extractors!.HasStaleExtractorVersions(snapshotId);
+        return _extractors!.HasStaleExtractorVersions(snapshotId, currentVersions);
     }
 
     // ── Full-text and symbol search ────────────────────────────────────

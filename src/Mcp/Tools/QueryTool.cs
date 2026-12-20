@@ -32,7 +32,7 @@ internal sealed class QueryTool
         [Description("Project or assembly names to keep, matched case-insensitively. An unknown name is an error listing the snapshot's projects.")] string[]? projects = null,
         [Description("Exclude rows whose far symbol belongs to a test project (a project that references a test framework).")] bool? exclude_tests = null,
         [Description("Keep rows whose far symbol simple name contains this text (case-insensitive ordinal).")] string? name_contains = null,
-        [Description("Document-path prefix filter for listed rows and counts.")] string? scope = null,
+        [Description("Document-path prefix filter; keeps rows whose sites or far-symbol declarations are under the prefix.")] string? scope = null,
         [Description("Group keys: project, relation or dispatch_route. Groups sort by direction then the keys in the given order; limit counts groups.")] string[]? group_by = null,
         [Description("Evidence for listed rows: none, signature, site_line or member_body (default none).")] string? evidence = null,
         [Description("List only rows whose far symbol simple name contains this text and attach their evidence. Requires evidence other than none; never changes a count.")] string? evidence_name_contains = null,

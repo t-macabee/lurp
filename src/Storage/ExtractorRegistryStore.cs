@@ -54,16 +54,33 @@ internal sealed class ExtractorRegistryStore
         }
     }
 
-    public bool HasStaleExtractorVersions(string snapshotId)
+    public bool HasStaleExtractorVersions(string snapshotId, IReadOnlyCollection<string> currentVersions)
     {
+        if (currentVersions.Count == 0)
+        {
+            using var emptyCommand = _connection.CreateCommand();
+            emptyCommand.CommandText = "SELECT EXISTS (SELECT 1 FROM edges WHERE snapshot_id = @sid);";
+            emptyCommand.Parameters.AddWithValue("@sid", snapshotId);
+            return (long)emptyCommand.ExecuteScalar()! == 1;
+        }
+
         using var command = _connection.CreateCommand();
-        command.CommandText = """
+        command.Parameters.AddWithValue("@sid", snapshotId);
+        var parameterNames = new List<string>(currentVersions.Count);
+        var index = 0;
+        foreach (var version in currentVersions)
+        {
+            var name = $"@v{index++}";
+            parameterNames.Add(name);
+            command.Parameters.AddWithValue(name, version);
+        }
+
+        command.CommandText = $"""
             SELECT EXISTS (
                 SELECT 1 FROM edges
                 WHERE snapshot_id = @sid
-                AND extractor_version NOT IN (SELECT version FROM extractors));
+                AND extractor_version NOT IN ({string.Join(", ", parameterNames)}));
             """;
-        command.Parameters.AddWithValue("@sid", snapshotId);
         return (long)command.ExecuteScalar()! == 1;
     }
 }

@@ -94,6 +94,9 @@ internal sealed record ContextRequest(
             parsedLine = ln;
         }
 
+        if (scope != null && string.IsNullOrEmpty(GraphQueryEngine.NormalizeScope(scope)))
+            return (null, new RequestError(RequestErrorKind.EmptyPath, FlagCatalog.Scope));
+
         var projects = affectedProjects is { Length: > 0 }
             ? affectedProjects.Where(static v => !string.IsNullOrWhiteSpace(v)).ToArray()
             : [];
