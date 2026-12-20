@@ -349,7 +349,7 @@ internal static partial class EvalScorer
         if (!File.Exists(targetPath))
             return $"edited target not found: {edit.Path}";
         var text = CSharpCommentPattern().Replace(File.ReadAllText(targetPath), " ");
-        if (edit.Find is not null && text.Contains(edit.Find, StringComparison.Ordinal))
+        if (edit.Find is not null && text.Contains(CSharpCommentPattern().Replace(edit.Find, " "), StringComparison.Ordinal))
             return $"interface declaration was not changed in {edit.Path}";
         foreach (var name in parameterNames)
         {

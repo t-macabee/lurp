@@ -447,8 +447,7 @@ def check_output(log_path, db_path, requested, phase):
     if actual not in ("incremental", "full"):
         fail("completed snapshot has invalid strategy " + repr(actual))
     if actual != requested:
-        if not (phase == "final" and requested == "incremental" and actual == "full"):
-            fail("strategy mismatch for " + db_path + ": requested " + requested + ", built " + actual)
+        fail("strategy mismatch for " + db_path + ": requested " + requested + ", built " + actual)
     conn = open_ro(db_path)
     try:
         timings = conn.execute("SELECT COUNT(*) FROM snapshot_timings WHERE snapshot_id = ?", (completion_id,)).fetchone()[0]
@@ -1391,8 +1390,6 @@ fi
 
 check_restored_log() {
     local log="$1"
-    # Both warning sites emit "have not been restored":
-    # src/Workspace/IndexRunner.cs:74 and src/Workspace/IncrementalIndexer.cs:181.
     if grep -q "have not been restored" "$log"; then
         echo "R1 FAIL: $log reports unrestored projects" >&2
         exit 1

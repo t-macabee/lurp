@@ -1189,12 +1189,28 @@ case_ObserverOnReservedCopy() {
     python3 "$TOOLS/checker.py" check-observer "$SCEN_TMP/r1-optimized" "$SCEN_EVENTS" || fail_test "observer protocol failed"
 }
 
+case_FinalPhaseRejectsStrategyFallback() {
+    new_scenario final_fallback_baseline
+    local log="$SCENARIO/baseline.log"
+    local rc=0
+    invoke_timing "$log" baseline "$OBSERVER_DLL" || rc=$?
+    [[ "$rc" -eq 0 ]] || fail_test "baseline timing failed: $(cat "$log")"
+    new_scenario final_fallback
+    cp -a "$TESTS_ROOT/scenarios/final_fallback_baseline/tmp/r1-baseline" "$SCEN_TMP/r1-baseline"
+    local ilog="$SCENARIO/final.log"
+    rc=0; set +e
+    env TMPDIR="$SCEN_TMP" PATH="$TOOLS/bin:$PATH" FAKE_TOOLS="$TOOLS" FAKE_EVENT_LOG="$SCEN_EVENTS" FAKE_SEED_TEMPLATE="$TOOLS/seed.db" FAKE_FORCE_STRATEGY=full LURP_CMD="$TOOLS/bin/fake-lurp" R1_COMPARE_CMD="$TOOLS/bin/fake-compare" bash "$DRIVER" "$ARCHIVE" eNote.sln --timing final "$OBSERVER_DLL" "$SCEN_TMP/r1-baseline/seeds" >"$ilog" 2>&1
+    rc=$?; set -e
+    [[ "$rc" -ne 0 ]] || fail_test "final phase accepted strategy fallback from incremental to full"
+    grep -q "strategy mismatch" "$ilog" || fail_test "wrong refusal reason for final strategy fallback: $(cat "$ilog")"
+}
+
 case_Unknown() {
     fail_test "unknown case: $CASE"
 }
 
 if [[ "$CASE" == "all" ]]; then
-    for name in TimingRejectsOverride CommentOnly SameSeedBeforeEachEdit BothModeRows ElevenCleanComparisons PairScheduleAndOrder ReplayFromFrozenBaseline ObserverOnReservedCopy; do
+    for name in TimingRejectsOverride CommentOnly SameSeedBeforeEachEdit BothModeRows ElevenCleanComparisons PairScheduleAndOrder ReplayFromFrozenBaseline ObserverOnReservedCopy FinalPhaseRejectsStrategyFallback; do
         CASE="$name"
         echo "=== CASE $name ==="
         "case_$name"

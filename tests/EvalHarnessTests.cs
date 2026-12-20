@@ -109,6 +109,20 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Null(changed.PassingEditsDetail);
     }
 
+    [Fact]
+    public void InterfaceGuardIgnoresCommentsInFind()
+    {
+        var task = SyntheticEditTask("interface_edit", "Sample.Tests.SampleTests.Passes",
+            new EvalEdit { Path = "Sample.cs", Find = "// note\n    int Get();", Replace = "// note\n    int Get(bool required = true);" });
+        var runDirectory = Path.Combine(TestDir, "interface-comment-run");
+        var treeRoot = Path.Combine(runDirectory, "tree", "eNote");
+        WriteEditTree(treeRoot, "Sample.cs",
+            "namespace Sample;\npublic interface IThing\n{\n    // note\n    int Get();\n}\n");
+        var unchanged = EvalScorer.Score(task, runDirectory, runEditChecks: true);
+        Assert.False(unchanged.PassingEdits);
+        Assert.Contains("interface declaration was not changed in Sample.cs", unchanged.PassingEditsDetail);
+    }
+
     private static EvalTask SyntheticEditTask(string kind, string namedTest, EvalEdit? referenceEdit = null) => new()
     {
         Id = "T-EDIT",
