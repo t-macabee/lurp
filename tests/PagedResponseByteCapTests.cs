@@ -4,6 +4,7 @@ using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Workspace;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -25,17 +26,6 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
     private McpSessionContext CreateSession() =>
         McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
-
-    private sealed class FrozenTimeProvider : TimeProvider
-    {
-        private static readonly DateTimeOffset Epoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => 0;
-
-        public override DateTimeOffset GetUtcNow() => Epoch;
-    }
 
     [Fact]
     public async Task ImpactPage_WithCeilingAtItsExactBytes_Succeeds_AndOneBelowFails()

@@ -421,8 +421,6 @@ internal static class QueryPaging
                     if (best is { } lines)
                         return Compose(1, lines);
                 }
-                if (resumed)
-                    return Compose(1, null, dropFirstEvidence: true);
             }
         }
 
