@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Storage;
@@ -1195,7 +1196,7 @@ internal sealed class ContextAssembler
             SnapshotId = lookup.SnapshotId,
             SymbolId = resolvedSymbolId,
             Intent = options.Intent,
-            Budget = Math.Max(1, configuredBudget - options.EnvelopeOverheadBytes),
+            Budget = AssemblyLimit(configuredBudget, options.EnvelopeOverheadBytes),
             MaxHops = options.MaxHops,
             IncludeGenerated = options.IncludeGenerated,
             Scope = options.Scope,
@@ -1206,6 +1207,24 @@ internal sealed class ContextAssembler
         var capsule = assembler.Assemble(cancellationToken);
         capsule.Budget = configuredBudget;
         return capsule;
+    }
+
+    private static int AssemblyLimit(int configuredBudget, int envelopeOverheadBytes)
+    {
+        var configuredWidth = configuredBudget.ToString(CultureInfo.InvariantCulture).Length;
+        var baseBudget = Math.Max(1, configuredBudget - envelopeOverheadBytes);
+        var budget = baseBudget;
+        while (budget > 1)
+        {
+            var width = budget.ToString(CultureInfo.InvariantCulture).Length;
+            if (width >= configuredWidth)
+                break;
+            var next = Math.Max(1, baseBudget - (configuredWidth - width));
+            if (next == budget)
+                break;
+            budget = next;
+        }
+        return budget;
     }
 
     internal static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>

@@ -244,8 +244,6 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         Assert.Contains(upstreamProp.Symbols, symbol => symbol.SymbolId == readBase);
         Assert.DoesNotContain(upstreamProp.Symbols, symbol => symbol.SymbolId == baseRead);
         Assert.Contains(upstreamProp.Symbols, symbol => symbol.SymbolId == readOther);
-
-
     }
 
     [Fact]
@@ -743,8 +741,6 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         Assert.Equal(2, Depth(fromGroup, groupMid));
         var upstreamGroup = Trace(groupEdges, groupDeclarations, groupMid, ImpactDirection.Upstream, 3, defaultKinds);
         Assert.Equal(2, Depth(upstreamGroup, groupCaller));
-        var groupContext = Ctx(new FakeCapsuleEdgeStore(groupEdges), groupDeclarations, groupMid, 3);
-        _ = groupContext;
         var groupCallees = DirectCallees(new FakeCapsuleEdgeStore(groupEdges), groupDeclarations, groupCaller);
         Assert.Contains(groupCallees, item => item.SymbolId == groupBase);
     }

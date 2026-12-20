@@ -173,7 +173,7 @@ internal static class EvalAgentRunner
         var piAssistantSeen = false;
         var eventLock = new object();
 
-        using var eventsWriter = new StreamWriter(eventsPath, append: false, new UTF8Encoding(false));
+        using var eventsWriter = new EventLogWriter(eventsPath, eventLock);
         var stderrTask = Task.Run(async () =>
         {
             while (await process.StandardError.ReadLineAsync() is { } line)
@@ -192,8 +192,7 @@ internal static class EvalAgentRunner
             while (await process.StandardOutput.ReadLineAsync() is { } line)
             {
                 var redacted = EvalSecrets.Redact(line);
-                lock (eventLock)
-                    eventsWriter.WriteLine(redacted);
+                eventsWriter.WriteLine(redacted);
                 if (request.Agent == "claude" && EvalEventParser.ReadClaudeInit(line) is { } init)
                 {
                     initSeen = true;
@@ -428,6 +427,39 @@ internal static class EvalAgentRunner
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
+        }
+    }
+
+    private sealed class EventLogWriter : IDisposable
+    {
+        private readonly object _gate;
+        private readonly StreamWriter _writer;
+        private bool _disposed;
+
+        internal EventLogWriter(string path, object gate)
+        {
+            _gate = gate;
+            _writer = new StreamWriter(path, append: false, new UTF8Encoding(false)) { AutoFlush = true };
+        }
+
+        internal void WriteLine(string line)
+        {
+            lock (_gate)
+            {
+                if (!_disposed)
+                    _writer.WriteLine(line);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                _writer.Dispose();
+            }
         }
     }
 

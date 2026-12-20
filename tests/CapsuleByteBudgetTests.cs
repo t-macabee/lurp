@@ -48,6 +48,15 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         return (ResolveSymbolId(snapshot, "global::BudgetProj.Target.Hit"), ResolveSymbolId(snapshot, "global::BudgetProj.Target"));
     }
 
+    private async Task<string> IndexLargeAnchorAsync()
+    {
+        var source = "namespace BudgetProj;\npublic class Target\n{\n    public void Hit()\n    {\n        var text = \""
+            + new string('x', 20_000) + "\";\n    }\n}\n";
+        CreateProject("BudgetProj", new Dictionary<string, string> { ["Models.cs"] = source });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        return ResolveSymbolId(snapshot, "global::BudgetProj.Target.Hit");
+    }
+
     private static async Task<JsonElement> SendAsync(McpServeProcess server, object arguments) =>
         (await server.Client.SendAsync("tools/call", new { name = "lurp_context", arguments }, Timeout)).Clone();
 
@@ -161,6 +170,21 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         Assert.Contains("max_bytes", message, StringComparison.Ordinal);
         Assert.Contains("50000", message, StringComparison.Ordinal);
         Assert.Contains("40000", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DigitCrossingBudgetStaysWithinCap()
+    {
+        var method = await IndexLargeAnchorAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-digit-crossing", Timeout);
+
+        var response = await SendAsync(server, new { symbol = method, content_budget = 10_000, max_bytes = 10_000 });
+        var capsule = Capsule(response);
+        Assert.Equal(10_000, capsule.GetProperty("budget").GetInt32());
+        var envelope = response.GetProperty("result").GetProperty("structuredContent");
+        var bytes = Encoding.UTF8.GetByteCount(envelope.GetRawText());
+        Assert.True(bytes <= 10_000, $"envelope compact bytes {bytes} exceed 10000");
     }
 
     [Fact]
