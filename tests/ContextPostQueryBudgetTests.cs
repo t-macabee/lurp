@@ -177,55 +177,6 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task RoundOneDoesNotStarveSmallerLaterSections()
-    {
-        var parameters = string.Join(", ", Enumerable.Range(0, 100).Select(i => $"int p{i:D2}"));
-        var handlers = string.Join('\n', Enumerable.Range(0, 30).Select(i =>
-            $"    public void H{i:D2}() {{ /* {new string('y', 800)} */ }}"));
-        var handlerIds = Enumerable.Range(0, 30).Select(i => $"global::Core.Requests.H{i:D2}").ToArray();
-        CreateProject("Core", new Dictionary<string, string>
-        {
-            ["Core.cs"] = $$"""
-                namespace Core;
-                public class Requests
-                {
-                {{handlers}}
-                }
-                public class Target
-                {
-                    public void A({{parameters}}) { }
-                    public void Hit() { }
-                }
-                public class BigCaller
-                {
-                    public void Run()
-                    {
-                        var text = "{{new string('x', 50000)}}";
-                        new Target().Hit();
-                    }
-                }
-                public class Contract
-                {
-                    public void Huge({{parameters}}) { }
-                }
-                """
-        });
-        var snapshot = await RunFullIndexAsync(DbPath);
-        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
-        var contract = ResolveSymbolId(snapshot, "global::Core.Contract.Huge");
-        var edges = handlerIds.Select(id => (ResolveSymbolId(snapshot, id), anchor, "Handles")).ToList();
-        edges.Add((anchor, contract, "Overrides"));
-        SeedBridgeEdges(snapshot, [.. edges]);
-        using var server = await StartAsync();
-        var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, intent = "diagnose", content_budget = 30000, max_bytes = 40_000 }));
-        Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("total").GetInt32());
-        Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("returned").GetInt32());
-        Assert.True(capsule.GetProperty("registered_implementations").GetProperty("returned").GetInt32() > 0);
-        Assert.Equal(0, capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32());
-    }
-
-    [Fact]
     public async Task HubWithManyRelevantTestsKeepsMappedSectionsAndMetadata()
     {
         var testMethods = string.Join('\n', Enumerable.Range(0, 80).Select(i =>
@@ -371,6 +322,100 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var continuation = Assert.Single(section.GetProperty("continue_with").EnumerateArray());
         var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
         Assert.Equal(2, rows.Concat(continued).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    private async Task<string> BuildStarvationFixtureAsync()
+    {
+        var smallCallers = string.Join('\n', Enumerable.Range(0, 5).Select(i =>
+            $"    public static void C{i:D2}(Target t) => t.Hit();"));
+        var handlers = string.Join('\n', Enumerable.Range(0, 5).Select(i =>
+            $"    public static void H{i:D2}() {{ }}"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Target
+                {
+                    public void Hit() { }
+                }
+                public class BigCaller
+                {
+                    public void Run()
+                    {
+                        var text = "{{new string('x', 8000)}}";
+                        new Target().Hit();
+                    }
+                }
+                public static class SmallCallers
+                {
+                {{smallCallers}}
+                }
+                public static class Handlers
+                {
+                {{handlers}}
+                }
+                public class Contract
+                {
+                    public void Hit() { }
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
+        var contract = ResolveSymbolId(snapshot, "global::Core.Contract.Hit");
+        var edges = Enumerable.Range(0, 5)
+            .Select(i => (ResolveSymbolId(snapshot, $"global::Core.Handlers.H{i:D2}"), anchor, "Handles"))
+            .ToList();
+        edges.Add((anchor, contract, "Overrides"));
+        SeedBridgeEdges(snapshot, [.. edges]);
+        return anchor;
+    }
+
+    [Fact]
+    public async Task RoundOneSkipsOnlyRowsThatCannotFitAlone()
+    {
+        var anchor = await BuildStarvationFixtureAsync();
+        using var server = await StartAsync();
+        foreach (var budget in new[] { 12000, 16000 })
+        {
+            var capsule = Capsule(await SendAsync(server, "lurp_context",
+                new { symbol = anchor, intent = "diagnose", content_budget = budget, max_bytes = 40_000 }));
+            var measured = System.Text.Encoding.UTF8.GetByteCount(
+                JsonSerializer.Serialize(capsule));
+            Assert.True(measured <= budget, $"budget {budget}: measured {measured} bytes");
+            Assert.True(capsule.GetProperty("registered_implementations").GetProperty("returned").GetInt32() > 0,
+                $"budget {budget}: registered_implementations returned 0");
+            Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("returned").GetInt32());
+            Assert.Equal(0, capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task CutSectionAlwaysRecordsBudgetExhausted()
+    {
+        var anchor = await BuildStarvationFixtureAsync();
+        var sections = new[] { "contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source" };
+        using var server = await StartAsync();
+        var checkedAny = false;
+        foreach (var budget in new[] { 8000, 9500, 12000, 16000 })
+        {
+            var response = await SendAsync(server, "lurp_context",
+                new { symbol = anchor, intent = "diagnose", content_budget = budget, max_bytes = 40_000 });
+            if (!IsSuccess(response))
+                continue;
+            checkedAny = true;
+            var capsule = Capsule(response);
+            var omitted = capsule.GetProperty("omitted_tiers").EnumerateArray().ToList();
+            foreach (var name in sections)
+            {
+                if (capsule.GetProperty(name).GetProperty("continue_with").GetArrayLength() == 0)
+                    continue;
+                Assert.Contains(omitted, entry =>
+                    entry.GetProperty("category").GetString() == name
+                    && entry.GetProperty("reason").GetString() == "budget_exhausted");
+            }
+        }
+        Assert.True(checkedAny);
     }
 
     private void SeedBridgeEdges(string snapshotId, params (string Source, string Target, string Kind)[] edges)

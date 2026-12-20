@@ -151,12 +151,12 @@ internal static class ContextHandler
             output.WriteLine($"  {name,-28} {count}");
         }
 
-        output.WriteLine($"  incoming_witness_paths: {capsule.IncomingPaths.Count}  outgoing_witness_paths: {capsule.OutgoingPaths.Count}  uncertainties: {capsule.Uncertainties.Sum(static group => group.Items.Count)}");
+        output.WriteLine($"  incoming_witness_paths: {capsule.IncomingPaths.Count}  outgoing_witness_paths: {capsule.OutgoingPaths.Count}  uncertainties: {capsule.Uncertainties.Sum(static group => group.Items.Count)}/{capsule.Uncertainties.Sum(static group => group.Count)}");
 
         foreach (var omitted in capsule.OmittedTiers)
         {
             var recoverable = omitted.Reason is "budget_exhausted" or "summarized"
-                              && ContextAssembler.SectionNames.Contains(omitted.Category, StringComparer.Ordinal);
+                              && ContextAssembler.MappedSectionNames.Contains(omitted.Category, StringComparer.Ordinal);
             var continuation = recoverable ? " : continue with the section's continue_with lurp_query request" : string.Empty;
             output.WriteLine($"  omitted: {omitted.Category} ({omitted.Reason}){continuation}");
         }

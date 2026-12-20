@@ -12,7 +12,6 @@ internal sealed class UncertaintyDetector
 
     public UncertaintyDetector(
         TraversalGraph graph,
-        IDeclarationStore? declarationStore,
         string snapshotId,
         SymbolId symbolId,
         bool includeGenerated,
@@ -20,7 +19,6 @@ internal sealed class UncertaintyDetector
         IReadOnlyList<BindingIncompletenessRecord>? bindingIncompleteness = null,
         CancellationToken cancellationToken = default)
     {
-        _ = declarationStore;
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
         _snapshotId = snapshotId;
         _symbolId = symbolId;
@@ -363,7 +361,7 @@ internal sealed class UncertaintyDetector
             return path;
         }
 
-        string VerificationGroupPath(string id) => ResolveProjectPath(id) ?? ResolveSnapshotSolutionPath() ?? string.Empty;
+        string VerificationGroupPath(string id) => ProjectPathFor(id) ?? ResolveSnapshotSolutionPath() ?? string.Empty;
 
         var projectGroups = new Dictionary<string, List<(string TestId, string? ClassId)>>(StringComparer.Ordinal);
         var fallbackTests = new List<(string TestId, string? ClassId)>();

@@ -425,4 +425,37 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         Assert.Equal(2, items.Count(static item => item.GetProperty("relationship_kind").GetString() == "ReflectionTargetUnknown"));
     }
 
+    [Fact]
+    public async Task SummaryCountsAllUncertainties()
+    {
+        CreateProject("Fixture", new Dictionary<string, string>
+        {
+            ["Reflection.cs"] = ManyReflectionSource(15)
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshotId, "global::Fixture.ReflectionHost.All");
+        var sink = new CapturingOutputSink();
+        Lurp.Handlers.ContextHandler.Run(
+        [
+            "--mode=context",
+            $"--db={DbPath}",
+            $"--snapshot={snapshotId}",
+            $"--symbol={anchor}",
+            "--content-budget=6000",
+            "--max-hops=2",
+            "--output=summary",
+            $"--output-dir={TestDir}"
+        ], sink);
+        var lines = sink.Stdout.Split('\n', StringSplitOptions.TrimEntries);
+        var writtenLine = Assert.Single(lines, l => l.StartsWith("written:", StringComparison.Ordinal));
+        var capsulePath = writtenLine["written:".Length..].Trim();
+        using var document = JsonDocument.Parse(File.ReadAllText(capsulePath));
+        var groups = document.RootElement.GetProperty("uncertainties").EnumerateArray().ToList();
+        var total = groups.Sum(static g => g.GetProperty("count").GetInt32());
+        var shown = groups.Sum(static g => g.GetProperty("items").GetArrayLength());
+        Assert.True(shown < total, $"Expected trimmed uncertainties, got {shown}/{total}");
+        var line = Assert.Single(lines, l => l.Contains("uncertainties:", StringComparison.Ordinal));
+        Assert.Contains($"uncertainties: {shown}/{total}", line, StringComparison.Ordinal);
+    }
+
 }

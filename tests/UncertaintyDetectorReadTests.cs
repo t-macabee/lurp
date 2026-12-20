@@ -61,7 +61,7 @@ public sealed class UncertaintyDetectorReadTests : IntegrationTestBase
             new BindingIncompletenessRecord("OtherProject", "src/Other/File.cs",
                 BindingIncompletenessReason.CompilerError, 1, "0.0.0")
         };
-        var detector = new UncertaintyDetector(graph, declarations, snapshotId, SymbolId.Parse(anchorId), false,
+        var detector = new UncertaintyDetector(graph, snapshotId, SymbolId.Parse(anchorId), false,
             null, bindingRecords);
         detector.PopulateSuggestedVerification(capsule);
         detector.PopulateUncertainties(capsule, []);

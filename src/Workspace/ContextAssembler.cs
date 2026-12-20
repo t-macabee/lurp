@@ -26,6 +26,15 @@ internal sealed record ContextAssemblyOptions(
 
 internal sealed class ContextAssembler
 {
+    internal static readonly string[] MappedSectionNames =
+    [
+        "contracts",
+        "direct_callees",
+        "direct_callers",
+        "registered_implementations",
+        "surrounding_source"
+    ];
+
     internal static readonly string[] SectionNames =
     [
         "contracts",
@@ -88,7 +97,6 @@ internal sealed class ContextAssembler
     public string? Scope { get; init; }
     public IReadOnlyList<string> AffectedProjects { get; init; } = [];
     public bool IncludeCompletenessDetail { get; init; }
-    public CapsuleDeliveryFormat DeliveryFormat { get; init; }
 
     private sealed class SectionRequestState
     {
@@ -162,13 +170,10 @@ internal sealed class ContextAssembler
 
         var plans = BuildSectionPlans(context, snapshotMetadata, cancellationToken);
         var annotations = CapsuleAnnotationScope.Read(context);
-        var detector = new UncertaintyDetector(context.TraversalGraph, DeclarationStore, SnapshotId, SymbolId, IncludeGenerated,
+        var detector = new UncertaintyDetector(context.TraversalGraph, SnapshotId, SymbolId, IncludeGenerated,
             snapshotMetadata, bindingIncompleteness, cancellationToken);
 
-        var relevant = MaterializeItems(context, context.Upstream.BuildTests());
-        capsule.RelevantTests.AddRange(relevant);
-        var pendingRelevantTests = capsule.RelevantTests.ToList();
-        capsule.RelevantTests.Clear();
+        var pendingRelevantTests = MaterializeItems(context, context.Upstream.BuildTests());
 
         ApplyPreviewSections(capsule, plans);
         annotations.AddConstraints(capsule);
@@ -206,13 +211,28 @@ internal sealed class ContextAssembler
                 baseTruncatedCategories.Add(category);
         }
 
-        void ApplyCapsuleState()
+        var fullIncomingPaths = capsule.IncomingPaths.ToList();
+        var fullOutgoingPaths = capsule.OutgoingPaths.ToList();
+        var fullSemanticCauses = capsule.SemanticCauses.ToList();
+
+        void RestoreFullPaths()
+        {
+            capsule.IncomingPaths.Clear();
+            capsule.IncomingPaths.AddRange(fullIncomingPaths);
+            capsule.OutgoingPaths.Clear();
+            capsule.OutgoingPaths.AddRange(fullOutgoingPaths);
+            capsule.SemanticCauses.Clear();
+            capsule.SemanticCauses.AddRange(fullSemanticCauses);
+        }
+
+        void ApplyCapsuleState(bool trial)
         {
             capsule.OmittedTiers.Clear();
             capsule.OmittedTiers.AddRange(baseOmittedTiers);
             capsule.TruncatedCategories.Clear();
             capsule.TruncatedCategories.AddRange(baseTruncatedCategories);
             capsule.Truncated = capsule.TruncatedCategories.Count > 0;
+            RestoreFullPaths();
             ApplySections(capsule, plans, context, cancellationToken);
             RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
                 observation, annotations, detector, cancellationToken);
@@ -223,26 +243,29 @@ internal sealed class ContextAssembler
                 {
                     capsule.IncomingPaths.RemoveRange(3, capsule.IncomingPaths.Count - 3);
                     RecordTruncation(capsule, new TruncationEntry("incoming_paths", "summarized"));
-                    AddBaseTruncation("incoming_paths");
+                    if (!trial)
+                        AddBaseTruncation("incoming_paths");
                 }
                 if (capsule.OutgoingPaths.Count > 3)
                 {
                     capsule.OutgoingPaths.RemoveRange(3, capsule.OutgoingPaths.Count - 3);
                     RecordTruncation(capsule, new TruncationEntry("outgoing_paths", "summarized"));
-                    AddBaseTruncation("outgoing_paths");
+                    if (!trial)
+                        AddBaseTruncation("outgoing_paths");
                 }
                 if (capsule.SemanticCauses.Count > 10)
                 {
                     capsule.SemanticCauses.RemoveRange(10, capsule.SemanticCauses.Count - 10);
                     RecordTruncation(capsule, new TruncationEntry("semantic_causes", "summarized"));
-                    AddBaseTruncation("semantic_causes");
+                    if (!trial)
+                        AddBaseTruncation("semantic_causes");
                 }
             }
         }
 
         var ordered = OrderedSections(Intent, SymbolId.IsType, plans);
-        FillSections(capsule, plans, ordered, ApplyCapsuleState);
-        ApplyCapsuleState();
+        FillSections(capsule, plans, ordered, () => ApplyCapsuleState(true));
+        ApplyCapsuleState(false);
         while (ContextCapsuleJson.Measure(capsule) > Budget)
         {
             var removed = false;
@@ -262,7 +285,7 @@ internal sealed class ContextAssembler
             }
             if (!removed)
                 break;
-            ApplyCapsuleState();
+            ApplyCapsuleState(false);
         }
         capsule.RelevantTests.AddRange(pendingRelevantTests);
         capsule.OmittedTiers.RemoveAll(static entry =>
@@ -279,10 +302,8 @@ internal sealed class ContextAssembler
         var engine = new GraphQueryEngine(EdgeStore, DeclarationStore, SnapshotId, IncludeGenerated,
             BindingIncompletenessStore, snapshotMetadata, context.TraversalGraph);
         var plans = new List<SectionState>();
-        foreach (var name in SectionNames)
+        foreach (var name in MappedSectionNames)
         {
-            if (name == "relevant_tests")
-                continue;
             var requests = new List<SectionRequestState>();
             switch (name)
             {
@@ -313,8 +334,11 @@ internal sealed class ContextAssembler
                         true, true, QueryEvidenceLevels.SiteLine, context, engine, null, cancellationToken);
                     break;
                 case "surrounding_source":
-                    var containingType = ContainingType(context, cancellationToken);
-                    if (containingType != null)
+                    if (SymbolId.IsType && EnclosingType(context, cancellationToken) is { } outerType)
+                        AddRequest(requests, name, outerType, QueryDirections.Outgoing,
+                            [nameof(EdgeKind.Contains)],
+                            true, false, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
+                    else if (ContainingType(context, cancellationToken) is { } containingType)
                         AddRequest(requests, name, containingType, QueryDirections.Outgoing,
                             [nameof(EdgeKind.Declares)],
                             true, false, QueryEvidenceLevels.Signature, context, engine, null, cancellationToken);
@@ -384,6 +408,16 @@ internal sealed class ContextAssembler
         });
     }
 
+    private string? EnclosingType(ContextTierContext context, CancellationToken cancellationToken)
+    {
+        var incoming = context.TraversalGraph.ReadIncoming(SymbolId.Value, [nameof(EdgeKind.Contains)], cancellationToken);
+        return incoming
+            .Where(static edge => SymbolId.DocCommentIdOf(edge.SourceSymbolId) is ['T', ':', ..])
+            .Select(static edge => edge.SourceSymbolId)
+            .Order(StringComparer.Ordinal)
+            .FirstOrDefault();
+    }
+
     private string? ContainingType(ContextTierContext context, CancellationToken cancellationToken)
     {
         if (SymbolId.IsType)
@@ -421,8 +455,6 @@ internal sealed class ContextAssembler
                 foreach (var candidatePlan in plans)
                     foreach (var candidateRequest in candidatePlan.Requests)
                         candidateRequest.ShownCount = 0;
-                applyState();
-                var baseMeasure = ContextCapsuleJson.Measure(capsule);
                 request.ShownCount = 1;
                 applyState();
                 var aloneMeasure = ContextCapsuleJson.Measure(capsule);
@@ -430,7 +462,7 @@ internal sealed class ContextAssembler
                 foreach (var candidatePlan in plans)
                     foreach (var candidateRequest in candidatePlan.Requests)
                         candidateRequest.ShownCount = saved[savedIndex++];
-                if (aloneMeasure - baseMeasure > Budget)
+                if (aloneMeasure > Budget)
                     continue;
                 goto RoundTwo;
             }
@@ -601,18 +633,13 @@ internal sealed class ContextAssembler
 
     private static List<SectionState> OrderedSections(ContextIntent intent, bool isType, List<SectionState> plans)
     {
-        var order = intent switch
+        string[] order = (intent, isType) switch
         {
-            ContextIntent.Modify => new[] { "contracts", "direct_callers", "registered_implementations", "relevant_tests", "direct_callees", "surrounding_source" },
-            ContextIntent.Diagnose => new[] { "direct_callers", "registered_implementations", "contracts", "direct_callees", "relevant_tests", "surrounding_source" },
-            _ => new[] { "contracts", "direct_callees", "direct_callers", "registered_implementations", "relevant_tests", "surrounding_source" }
+            (ContextIntent.Modify, true) => ["contracts", "direct_callers", "registered_implementations", "surrounding_source", "direct_callees"],
+            (ContextIntent.Modify, false) => ["contracts", "direct_callers", "registered_implementations", "direct_callees", "surrounding_source"],
+            (ContextIntent.Diagnose, _) => ["direct_callers", "registered_implementations", "contracts", "direct_callees", "surrounding_source"],
+            _ => ["contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source"]
         };
-        if (isType)
-        {
-            var rt = Array.IndexOf(order, "relevant_tests");
-            var ss = Array.IndexOf(order, "surrounding_source");
-            (order[rt], order[ss]) = (order[ss], order[rt]);
-        }
         var byName = plans.ToDictionary(static plan => plan.Name, StringComparer.Ordinal);
         return [.. order.Where(byName.ContainsKey).Select(name => byName[name])];
     }
@@ -780,7 +807,7 @@ internal sealed class ContextAssembler
                 continue;
             }
             var cut = section.ContinueWith.Count > 0;
-            if (cut && section.Returned > 0)
+            if (cut)
                 RecordTruncation(capsule, new TruncationEntry(plan.Name, "budget_exhausted"));
         }
 
@@ -947,6 +974,10 @@ internal sealed class ContextAssembler
         bool Over() => ContextCapsuleJson.Measure(capsule) > Budget;
         if (!Over())
             return;
+
+        if (!capsule.InclusionReasons.ContainsKey("omitted_tiers_budget_exhausted"))
+            capsule.InclusionReasons["omitted_tiers_budget_exhausted"] =
+                "Request a larger content budget to show more in the capsule.";
 
         while (capsule.RelevantTests.Count > 0 && Over())
         {
@@ -1245,8 +1276,7 @@ internal sealed class ContextAssembler
             IncludeGenerated = options.IncludeGenerated,
             Scope = options.Scope,
             AffectedProjects = options.AffectedProjects ?? [],
-            IncludeCompletenessDetail = options.IncludeCompletenessDetail,
-            DeliveryFormat = options.DeliveryFormat
+            IncludeCompletenessDetail = options.IncludeCompletenessDetail
         };
         var capsule = assembler.Assemble(cancellationToken);
         capsule.Budget = configuredBudget;

@@ -81,12 +81,10 @@ public sealed class ContextCapsuleTraversalTests : IntegrationTestBase
         var anchor = ResolveSymbolId(snapshot, "global::CutProj.Target.Hit");
         using var store = OpenStore(DbPath);
         var capsule = ContextAssembler.ResolveAndAssemble(store, store,
-            new ContextLookup(snapshot, anchor, null, null), new ContextAssemblyOptions(ContextIntent.Inspect, 12_000, 1), store, store);
-        if (capsule.DirectCallers.ContinueWith.Count > 0)
-        {
-            var continuation = capsule.DirectCallers.ContinueWith[0];
-            Assert.Equal("lurp_query", continuation.Tool);
-            Assert.Equal("incoming", continuation.Arguments["direction"]);
-        }
+            new ContextLookup(snapshot, anchor, null, null), new ContextAssemblyOptions(ContextIntent.Inspect, 4_000, 1), store, store);
+        Assert.NotEmpty(capsule.DirectCallers.ContinueWith);
+        var continuation = capsule.DirectCallers.ContinueWith[0];
+        Assert.Equal("lurp_query", continuation.Tool);
+        Assert.Equal("incoming", continuation.Arguments["direction"]);
     }
 }

@@ -100,7 +100,7 @@ public sealed class ContextCancellationTests : IntegrationTestBase
 
         var (fullEdges, fullProbe) = NewProbe(store, null);
         var fullCapsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store, store);
-        new UncertaintyDetector(new TraversalGraph(fullEdges, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], CancellationToken.None)
+        new UncertaintyDetector(new TraversalGraph(fullEdges, store, snapshotId, false), snapshotId, symbolId, false, null, [], CancellationToken.None)
             .PopulateUncertainties(fullCapsule, []);
         var fullReads = fullProbe.Reads;
 
@@ -118,7 +118,7 @@ public sealed class ContextCancellationTests : IntegrationTestBase
             var threw = false;
             try
             {
-                new UncertaintyDetector(new TraversalGraph(cancelledEdges, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], cts.Token)
+                new UncertaintyDetector(new TraversalGraph(cancelledEdges, store, snapshotId, false), snapshotId, symbolId, false, null, [], cts.Token)
                     .PopulateUncertainties(capsule, []);
             }
             catch (OperationCanceledException)
@@ -147,13 +147,13 @@ public sealed class ContextCancellationTests : IntegrationTestBase
         var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, options, store, store, store);
 
         // Depth is not testable on the chain fixture: it has no TestedBy edge, so the method makes one read.
-        new UncertaintyDetector(new TraversalGraph(store, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], CancellationToken.None)
+        new UncertaintyDetector(new TraversalGraph(store, store, snapshotId, false), snapshotId, symbolId, false, null, [], CancellationToken.None)
             .PopulateSuggestedVerification(capsule);
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() =>
-            new UncertaintyDetector(new TraversalGraph(store, store, snapshotId, false), store, snapshotId, symbolId, false, null, [], cancelled.Token)
+            new UncertaintyDetector(new TraversalGraph(store, store, snapshotId, false), snapshotId, symbolId, false, null, [], cancelled.Token)
                 .PopulateSuggestedVerification(capsule));
     }
 

@@ -41,24 +41,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         Cache.PrepareSymbols(ids, CancellationToken);
     }
 
-    internal void PrefetchAccessors(IEnumerable<string> ids)
-    {
-        ThrowIfCancellationRequested();
-        Cache.PrepareAccessors(ids, CancellationToken);
-    }
-
-    internal void PrefetchParts(IEnumerable<string> ids)
-    {
-        ThrowIfCancellationRequested();
-        Cache.PrepareParts(ids, CancellationToken);
-    }
-
-    internal void PrefetchDocuments(IEnumerable<string> ids)
-    {
-        ThrowIfCancellationRequested();
-        Cache.PrepareDocuments(ids, CancellationToken);
-    }
-
     internal void PrefetchDeclarationFacts(IEnumerable<string> ids)
     {
         ThrowIfCancellationRequested();
@@ -81,14 +63,6 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
     {
         ThrowIfCancellationRequested();
         return Cache.GetAccessors(id, CancellationToken);
-    }
-
-    internal Dictionary<string, List<(string SymbolId, string AccessorKind)>> GetAccessorsBySymbol(IEnumerable<string> ids)
-    {
-        ThrowIfCancellationRequested();
-        var distinct = ids.Distinct(StringComparer.Ordinal).ToList();
-        Cache.PrepareAccessors(distinct, CancellationToken);
-        return distinct.ToDictionary(id => id, id => Cache.GetAccessors(id, CancellationToken), StringComparer.Ordinal);
     }
 
     internal string? GetDeclarationSource(string id)

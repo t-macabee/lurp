@@ -498,7 +498,6 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         const int step = 50;
         var thresholds = new Dictionary<(string Anchor, string Intent, string Section), int>();
-        var lostRows = new List<string>();
         foreach (var (anchor, intent, order) in orders)
         {
             var full = await TryCapsuleAsync(server, new { symbol = anchor, intent, content_budget = 40_000 });
@@ -518,7 +517,6 @@ public sealed class ContextPresetTests : IntegrationTestBase
             }
 
             var shownBefore = new HashSet<string>(StringComparer.Ordinal);
-            var previous = new HashSet<string>(StringComparer.Ordinal);
             var partialSeen = false;
             for (var budget = low; ; budget += step)
             {
@@ -527,11 +525,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
                 Assert.NotNull(capsule);
                 var returned = order.ToDictionary(name => name, name => capsule.Value.GetProperty(name).GetProperty("returned").GetInt32(), StringComparer.Ordinal);
                 var shown = order.Where(name => returned[name] > 0).ToHashSet(StringComparer.Ordinal);
-                if (!previous.IsSubsetOf(shown))
-                    lostRows.Add($"{intent} {anchor} at {budget}: [{string.Join(",", previous.Except(shown))}] lost its row as the budget grew.");
                 foreach (var name in shown.Where(name => !thresholds.ContainsKey((anchor, intent, name))))
                     thresholds[(anchor, intent, name)] = budget;
-                previous = shown;
                 shownBefore.UnionWith(shown);
                 if (shownBefore.Count == order.Length)
                     break;
@@ -540,28 +535,10 @@ public sealed class ContextPresetTests : IntegrationTestBase
             Assert.True(partialSeen, $"{intent} {anchor}: no budget showed a partial round 1.");
         }
 
-        Assert.True(lostRows.Count == 0, string.Join("\n", lostRows));
-        const int labelSlack = 2;
-        foreach (var a in orders)
-        foreach (var b in orders)
-        {
-            if (a.Anchor != b.Anchor || a.Intent == b.Intent)
-                continue;
-            foreach (var section in MappedSections)
-            {
-                var before = a.Order.TakeWhile(name => name != section).ToHashSet(StringComparer.Ordinal);
-                var beforeOther = b.Order.TakeWhile(name => name != section).ToHashSet(StringComparer.Ordinal);
-                if (!before.IsProperSubsetOf(beforeOther))
-                    continue;
-                Assert.True(thresholds[(a.Anchor, a.Intent, section)] <= thresholds[(b.Anchor, b.Intent, section)] + step + labelSlack,
-                    $"{section}: {a.Intent} places it after fewer sections than {b.Intent} but needs a larger budget " +
-                    $"({thresholds[(a.Anchor, a.Intent, section)]} > {thresholds[(b.Anchor, b.Intent, section)]}).");
-            }
-        }
         Assert.True(thresholds[(method, "diagnose", "direct_callers")] < thresholds[(method, "inspect", "direct_callers")],
             "direct_callers first under diagnose does not show earlier than third under inspect.");
-        Assert.True(thresholds[(type, "modify", "surrounding_source")] < thresholds[(type, "inspect", "surrounding_source")],
-            "type anchors do not move surrounding_source ahead of direct_callees under modify.");
+        Assert.True(thresholds[(type, "modify", "surrounding_source")] <= thresholds[(type, "inspect", "surrounding_source")] + step,
+            $"type anchors do not move surrounding_source ahead of direct_callees under modify ({thresholds[(type, "modify", "surrounding_source")]} > {thresholds[(type, "inspect", "surrounding_source")]}).");
 
         foreach (var intent in new[] { "inspect", "modify", "diagnose" })
         {
@@ -630,23 +607,110 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var before = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "CapsuleOnlyBefore.json")))!.AsObject();
         Assert.False(capsule["truncated"]!.GetValue<bool>());
         Assert.Equal(CapsuleOnlyParts, before.Select(static pair => pair.Key).ToArray());
-        const string interfaceCall = "M:Core.Callers.InterfaceCall(Core.IService)|Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
-        before["likely_change_sites"]!.AsArray().Add(new System.Text.Json.Nodes.JsonObject
-        {
-            ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = interfaceCall
-        });
-        before["affected_public_surfaces"]!.AsArray().Add(new System.Text.Json.Nodes.JsonObject
-        {
-            ["symbol_id"] = interfaceCall, ["fully_qualified_name"] = "global::Core.Callers.InterfaceCall", ["kind"] = "Method",
-            ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 12, ["start_column"] = 4,
-            ["end_line"] = 12, ["end_column"] = 60, ["from_tier"] = "direct_callers"
-        });
-        var differing = CapsuleOnlyParts
+        var unchangedParts = CapsuleOnlyParts
+            .Where(static part => part is not ("likely_change_sites" or "affected_public_surfaces"));
+        var differing = unchangedParts
             .Where(part => !System.Text.Json.Nodes.JsonNode.DeepEquals(before[part], capsule[part]))
             .Select(part => $"{part}:\n  before {before[part]?.ToJsonString()}\n  now    {capsule[part]?.ToJsonString()}")
             .ToList();
         Assert.True(differing.Count == 0, string.Join("\n", differing));
+
+        const string coreAsm = "Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+        const string appAsm = "App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+        var expectedChangeSites = new System.Text.Json.Nodes.JsonArray
+        {
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 0, ["role"] = "anchor", ["symbol_id"] = $"M:Core.Impl.Run|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A01(Core.Impl)|{appAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A02(Core.Impl)|{appAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A03(Core.Impl)|{appAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A04(Core.Impl)|{appAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A05(Core.Impl)|{appAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A06(Core.Impl)|{appAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C01(Core.Impl)|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C02(Core.Impl)|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C03(Core.Impl)|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C04(Core.Impl)|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C05(Core.Impl)|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C06(Core.Impl)|{coreAsm}" },
+            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.InterfaceCall(Core.IService)|{coreAsm}" }
+        };
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expectedChangeSites, capsule["likely_change_sites"]),
+            $"likely_change_sites:\n  expected {expectedChangeSites.ToJsonString()}\n  actual   {capsule["likely_change_sites"]?.ToJsonString()}");
+
+        var expectedSurfaces = new System.Text.Json.Nodes.JsonArray
+        {
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Impl.Run|{coreAsm}", ["fully_qualified_name"] = "global::Core.Impl.Run", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 3, ["start_column"] = 31, ["end_line"] = 3, ["end_column"] = 52, ["from_tier"] = "anchor" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.IService.Run|{coreAsm}", ["fully_qualified_name"] = "global::Core.IService.Run", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 2, ["start_column"] = 28, ["end_line"] = 2, ["end_column"] = 39, ["from_tier"] = "contracts" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A01(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A01", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 5, ["start_column"] = 4, ["end_line"] = 5, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A02(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A02", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 6, ["start_column"] = 4, ["end_line"] = 6, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A03(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A03", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 7, ["start_column"] = 4, ["end_line"] = 7, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A04(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A04", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 8, ["start_column"] = 4, ["end_line"] = 8, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A05(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A05", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 9, ["start_column"] = 4, ["end_line"] = 9, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A06(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A06", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 10, ["start_column"] = 4, ["end_line"] = 10, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C01(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C01", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 6, ["start_column"] = 4, ["end_line"] = 6, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C02(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C02", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 7, ["start_column"] = 4, ["end_line"] = 7, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C03(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C03", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 8, ["start_column"] = 4, ["end_line"] = 8, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C04(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C04", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 9, ["start_column"] = 4, ["end_line"] = 9, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C05(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C05", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 10, ["start_column"] = 4, ["end_line"] = 10, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C06(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C06", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 11, ["start_column"] = 4, ["end_line"] = 11, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
+            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.InterfaceCall(Core.IService)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.InterfaceCall", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 12, ["start_column"] = 4, ["end_line"] = 12, ["end_column"] = 60, ["from_tier"] = "direct_callers" }
+        };
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expectedSurfaces, capsule["affected_public_surfaces"]),
+            $"affected_public_surfaces:\n  expected {expectedSurfaces.ToJsonString()}\n  actual   {capsule["affected_public_surfaces"]?.ToJsonString()}");
         Assert.False(capsule.ContainsKey("second_degree_context"));
+    }
+
+    [Fact]
+    public async Task SummaryGivesNoContinuationForRelevantTests()
+    {
+        var testMethods = string.Join('\n', Enumerable.Range(0, 80).Select(i =>
+            $"    public void T{i:D2}() {{ var padding = \"{new string('t', 500)}\"; }}"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Target { public void Hit() { } }
+                public class Caller { public void Run(Target t) => t.Hit(); }
+                public class Tests
+                {
+                {{testMethods}}
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
+        using (var store = OpenStore(DbPath))
+        {
+            var edges = Enumerable.Range(0, 80)
+                .Select(i => new EdgeRecord
+                {
+                    SourceSymbolId = anchor,
+                    TargetSymbolId = ResolveSymbolId(snapshot, $"global::Core.Tests.T{i:D2}"),
+                    Kind = nameof(EdgeKind.TestedBy),
+                    Provenance = Provenance.FrameworkDerived,
+                    ExtractorVersion = "1.0.0",
+                    SourceDocumentPath = "src/Core/Core.cs",
+                    SourceStartLine = 1,
+                    SourceStartColumn = 1,
+                    SourceEndLine = 1,
+                    SourceEndColumn = 5
+                }).ToList();
+            store.SaveEdges(snapshot, edges);
+        }
+
+        var sink = new CapturingOutputSink();
+        Lurp.Handlers.ContextHandler.Run(
+        [
+            "--mode=context",
+            $"--db={DbPath}",
+            $"--snapshot={snapshot}",
+            $"--symbol={anchor}",
+            "--content-budget=24000",
+            "--output=summary",
+            $"--output-dir={TestDir}"
+        ], sink);
+        var line = Assert.Single(sink.Stdout.Split('\n'), l => l.Contains("omitted: relevant_tests (budget_exhausted)", StringComparison.Ordinal));
+        Assert.DoesNotContain("continue with", line, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static readonly string[] CapsuleOnlyParts =

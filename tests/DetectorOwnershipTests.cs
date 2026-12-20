@@ -308,7 +308,7 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         var graph = new TraversalGraph(edges, declarationsProxy, snapshotId, false);
         graph.RequestCache.PrepareDeclarationFacts([anchorId], CancellationToken.None);
         declarationProbe.Calls.Clear();
-        var detector = new UncertaintyDetector(graph, declarationsProxy, snapshotId, SymbolId.Parse(anchorId), false, null, [],
+        var detector = new UncertaintyDetector(graph, snapshotId, SymbolId.Parse(anchorId), false, null, [],
             CancellationToken.None);
         var capsule = new ContextCapsule(new CapsuleAnchor(anchorId, "Detect.Entry.Run", "Method", "public static void Run() { }"));
         capsule.Contracts.Rows.Add(new QueryRow(QueryDirections.Incoming, QueryRoutes.Direct, nameof(EdgeKind.Calls),
@@ -336,7 +336,7 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
         cancelled.Cancel();
         var cancelledEdges = new CountingEdgeStore(store);
         var cancelledGraph = new TraversalGraph(cancelledEdges, declarationsProxy, snapshotId, false);
-        var cancelledDetector = new UncertaintyDetector(cancelledGraph, declarationsProxy, snapshotId, SymbolId.Parse(anchorId),
+        var cancelledDetector = new UncertaintyDetector(cancelledGraph, snapshotId, SymbolId.Parse(anchorId),
             false, null, [], cancelled.Token);
         Assert.ThrowsAny<OperationCanceledException>(() => cancelledDetector.PopulateUncertainties(capsule, []));
         Assert.Equal(0, cancelledEdges.ScopedReads);
