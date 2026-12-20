@@ -34,7 +34,6 @@ public sealed class EdgeBatchQueryPlanTests : IDisposable
         using (var store = new SqliteIndexStore(freshStats))
         {
             store.Open();
-            store.Open();
             store.RefreshPlannerStatistics();
             store.Close();
         }

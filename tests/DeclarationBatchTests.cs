@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Lurp.Storage;
+using Lurp.Storage.Migrations;
 using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
 
@@ -395,72 +396,100 @@ public sealed class DeclarationBatchTests : IDisposable
     [Fact]
     public void Plans_RequestedIdsDriveLinkProbes_WithoutCorrelatedAggregates()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"lurp-decl-plan-{Guid.NewGuid():N}.db");
+        var paths = new List<string>();
         try
         {
-            Storage60PlanTests.CreateSeededDatabase(path, 61);
-            using var connection = TestDatabase.Open(path);
+            var freshNoStats = Path.Combine(Path.GetTempPath(), $"lurp-decl-plan-{Guid.NewGuid():N}.db");
+            paths.Add(freshNoStats);
+            Storage60PlanTests.CreateSeededDatabase(freshNoStats, 61);
+
+            var freshStats = Path.Combine(Path.GetTempPath(), $"lurp-decl-plan-{Guid.NewGuid():N}.db");
+            paths.Add(freshStats);
+            Storage60PlanTests.CreateSeededDatabase(freshStats, 61);
+            using (var store = new SqliteIndexStore(freshStats))
+            {
+                store.Open();
+                store.RefreshPlannerStatistics();
+                store.Close();
+            }
+
+            var upgraded = Path.Combine(Path.GetTempPath(), $"lurp-decl-plan-{Guid.NewGuid():N}.db");
+            paths.Add(upgraded);
+            Storage60PlanTests.CreateSeededDatabase(upgraded, 59);
+            using (var store = new SqliteIndexStore(upgraded))
+            {
+                store.Open();
+                store.RefreshPlannerStatistics();
+                store.Close();
+            }
+            new MigrationRunner(upgraded).RunMigrations();
+
             var symbolIds = JsonSerializer.Serialize(PlanSymbolIds);
-            var symbolPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.SymbolInfosSql,
-                new Dictionary<string, object> { ["@snapshotId"] = "s1", ["@symbolIds"] = symbolIds });
-            Assert.StartsWith("SCAN j", symbolPlan[0], StringComparison.Ordinal);
-            Assert.DoesNotContain(symbolPlan, detail => detail.Contains("CORRELATED", StringComparison.Ordinal));
-            Assert.DoesNotContain(symbolPlan, detail => detail.Contains("SCALAR SUBQUERY", StringComparison.Ordinal));
-            Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
-                detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
-            Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH s USING", StringComparison.Ordinal) &&
-                detail.Contains("(symbol_id=?)", StringComparison.Ordinal));
-            Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
-                detail.Contains("(symbol_id=?)", StringComparison.Ordinal));
-            Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
-                detail.Contains("(snapshot_id=? AND declaration_id=?)", StringComparison.Ordinal));
+            foreach (var path in paths)
+            {
+                using var connection = TestDatabase.Open(path);
+                var symbolPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.SymbolInfosSql,
+                    new Dictionary<string, object> { ["@snapshotId"] = "s1", ["@symbolIds"] = symbolIds });
+                Assert.StartsWith("SCAN j", symbolPlan[0], StringComparison.Ordinal);
+                Assert.DoesNotContain(symbolPlan, detail => detail.Contains("CORRELATED", StringComparison.Ordinal));
+                Assert.DoesNotContain(symbolPlan, detail => detail.Contains("SCALAR SUBQUERY", StringComparison.Ordinal));
+                Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
+                    detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
+                Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH s USING", StringComparison.Ordinal) &&
+                    detail.Contains("(symbol_id=?)", StringComparison.Ordinal));
+                Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
+                    detail.Contains("(symbol_id=?)", StringComparison.Ordinal));
+                Assert.Contains(symbolPlan, detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
+                    detail.Contains("(snapshot_id=? AND declaration_id=?)", StringComparison.Ordinal));
 
-            var accessorPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.AccessorsBySymbolSql,
-                new Dictionary<string, object>
-                {
-                    ["@snapshotId"] = "s1",
-                    ["@requests"] = """[["P:Ns.Holder.Value|App","T:Ns.Holder|App","P:Ns.Holder.Value"]]"""
-                });
-            Assert.StartsWith("SCAN j", accessorPlan[0], StringComparison.Ordinal);
-            Assert.Contains(accessorPlan, detail => detail.StartsWith("SEARCH e USING", StringComparison.Ordinal) &&
-                detail.Contains("ux_edges_relation", StringComparison.Ordinal) &&
-                detail.Contains("(snapshot_id=? AND source_symbol_id=?)", StringComparison.Ordinal));
-            Assert.Contains(accessorPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
-                detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
+                var accessorPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.AccessorsBySymbolSql,
+                    new Dictionary<string, object>
+                    {
+                        ["@snapshotId"] = "s1",
+                        ["@requests"] = """[["P:Ns.Holder.Value|App","T:Ns.Holder|App","P:Ns.Holder.Value"]]"""
+                    });
+                Assert.StartsWith("SCAN j", accessorPlan[0], StringComparison.Ordinal);
+                Assert.Contains(accessorPlan, detail => detail.StartsWith("SEARCH e USING", StringComparison.Ordinal) &&
+                    detail.Contains("ux_edges_relation", StringComparison.Ordinal) &&
+                    detail.Contains("(snapshot_id=? AND source_symbol_id=?)", StringComparison.Ordinal));
+                Assert.Contains(accessorPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
+                    detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
 
-            var partsPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.DeclarationPartsSql(false, "full_start", "full_end"),
-                new Dictionary<string, object> { ["@snapshotId"] = "s1", ["@symbolIds"] = symbolIds });
-            Assert.StartsWith("SCAN j", partsPlan[0], StringComparison.Ordinal);
-            Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
-                detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
-            Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
-                detail.Contains("(symbol_id=?)", StringComparison.Ordinal));
-            Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
-                detail.Contains("(snapshot_id=? AND declaration_id=?)", StringComparison.Ordinal));
-            Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH dv USING", StringComparison.Ordinal) &&
-                detail.Contains("(document_version_id=?)", StringComparison.Ordinal));
-            Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH doc USING", StringComparison.Ordinal) &&
-                detail.Contains("(document_id=?)", StringComparison.Ordinal));
+                var partsPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.DeclarationPartsSql(false, "full_start", "full_end"),
+                    new Dictionary<string, object> { ["@snapshotId"] = "s1", ["@symbolIds"] = symbolIds });
+                Assert.StartsWith("SCAN j", partsPlan[0], StringComparison.Ordinal);
+                Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH ss USING", StringComparison.Ordinal) &&
+                    detail.Contains("(snapshot_id=? AND symbol_id=?)", StringComparison.Ordinal));
+                Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
+                    detail.Contains("(symbol_id=?)", StringComparison.Ordinal));
+                Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
+                    detail.Contains("(snapshot_id=? AND declaration_id=?)", StringComparison.Ordinal));
+                Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH dv USING", StringComparison.Ordinal) &&
+                    detail.Contains("(document_version_id=?)", StringComparison.Ordinal));
+                Assert.Contains(partsPlan, detail => detail.StartsWith("SEARCH doc USING", StringComparison.Ordinal) &&
+                    detail.Contains("(document_id=?)", StringComparison.Ordinal));
 
-            var documentPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.DeclarationDocumentsSql,
-                new Dictionary<string, object>
-                {
-                    ["@snapshotId"] = "s1",
-                    ["@documentVersionIds"] = JsonSerializer.Serialize(PlanVersionIds)
-                });
-            Assert.DoesNotContain(documentPlan, detail => detail.Contains("CORRELATED", StringComparison.Ordinal));
-            Assert.Contains(documentPlan, detail => detail.StartsWith("SCAN j", StringComparison.Ordinal));
-            Assert.Contains(documentPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
-                detail.Contains("idx_declarations_document_version", StringComparison.Ordinal) &&
-                detail.Contains("(document_version_id=?)", StringComparison.Ordinal));
-            Assert.Contains(documentPlan, detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
-                detail.Contains("declaration_id=?", StringComparison.Ordinal));
-            Assert.Contains(documentPlan, detail => detail.StartsWith("SEARCH dv USING", StringComparison.Ordinal) &&
-                detail.Contains("(document_version_id=?)", StringComparison.Ordinal));
+                var documentPlan = QueryPlanFixture.Explain(connection, DeclarationReadStore.DeclarationDocumentsSql,
+                    new Dictionary<string, object>
+                    {
+                        ["@snapshotId"] = "s1",
+                        ["@documentVersionIds"] = JsonSerializer.Serialize(PlanVersionIds)
+                    });
+                Assert.DoesNotContain(documentPlan, detail => detail.Contains("CORRELATED", StringComparison.Ordinal));
+                Assert.Contains(documentPlan, detail => detail.StartsWith("SCAN j", StringComparison.Ordinal));
+                Assert.Contains(documentPlan, detail => detail.StartsWith("SEARCH d USING", StringComparison.Ordinal) &&
+                    detail.Contains("idx_declarations_document_version", StringComparison.Ordinal) &&
+                    detail.Contains("(document_version_id=?)", StringComparison.Ordinal));
+                Assert.Contains(documentPlan, detail => detail.StartsWith("SEARCH sdecl USING", StringComparison.Ordinal) &&
+                    detail.Contains("declaration_id=?", StringComparison.Ordinal));
+                Assert.Contains(documentPlan, detail => detail.StartsWith("SEARCH dv USING", StringComparison.Ordinal) &&
+                    detail.Contains("(document_version_id=?)", StringComparison.Ordinal));
+            }
         }
         finally
         {
-            TestDatabase.Delete(path);
+            foreach (var path in paths)
+                TestDatabase.Delete(path);
         }
     }
 }

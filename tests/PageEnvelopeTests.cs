@@ -197,18 +197,18 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         var documentPath = $"src/EnvProj/Models.cs";
         using var server = StartServer();
 
-        var cases = new (string Name, string Tool, object Arguments, string? TierPage, string? OutlinePage, string[] OldFields)[]
+        var cases = new (string Name, string Tool, object Arguments, string? OutlinePage, string[] OldFields)[]
         {
-            ("grep", "lurp_grep", new { query = "Hit", limit = 1 }, null, null, ["match_count", "next_cursor"]),
-            ("diagnostics", "lurp_diagnostics", new { limit = 1 }, null, null, ["diagnostic_count", "next_cursor"]),
-            ("annotations", "lurp_get_annotations", new { limit = 1 }, null, null, ["annotation_count", "next_cursor"]),
-            ("outline", "lurp_outline", new { document = documentPath, limit = 1 }, null, null, ["declaration_count", "next_cursor"]),
-            ("diff", "lurp_diff", new { from_snapshot = fixture.SnapshotOne, to_snapshot = fixture.SnapshotTwo, limit = 1 }, null, null, ["change_count", "next_cursor"]),
-            ("dead_candidates", "lurp_dead_candidates", new { limit = 1 }, null, null, ["candidate_count", "next_cursor", "page_end"]),
-            ("search", "lurp_search", new { query = "CallerA", type = "symbol", limit = 1 }, null, null, ["next_cursor", "truncated"]),
-            ("impact", "lurp_impact", new { symbol = fixture.TargetId, direction = "upstream", limit = 1 }, null, null, ["offset", "symbol_count_total", "truncated"]),
-            ("query", "lurp_query", new { symbol = fixture.TargetId, direction = "incoming", limit = 1 }, null, null, ["next_cursor", "page_end"]),
-            ("get_source", "lurp_get_source", new { document = documentPath, outline = true }, null, "outline_page", ["outline_next_cursor", "outline_declaration_count"])
+            ("grep", "lurp_grep", new { query = "Hit", limit = 1 }, null, ["match_count", "next_cursor"]),
+            ("diagnostics", "lurp_diagnostics", new { limit = 1 }, null, ["diagnostic_count", "next_cursor"]),
+            ("annotations", "lurp_get_annotations", new { limit = 1 }, null, ["annotation_count", "next_cursor"]),
+            ("outline", "lurp_outline", new { document = documentPath, limit = 1 }, null, ["declaration_count", "next_cursor"]),
+            ("diff", "lurp_diff", new { from_snapshot = fixture.SnapshotOne, to_snapshot = fixture.SnapshotTwo, limit = 1 }, null, ["change_count", "next_cursor"]),
+            ("dead_candidates", "lurp_dead_candidates", new { limit = 1 }, null, ["candidate_count", "next_cursor", "page_end"]),
+            ("search", "lurp_search", new { query = "CallerA", type = "symbol", limit = 1 }, null, ["next_cursor", "truncated"]),
+            ("impact", "lurp_impact", new { symbol = fixture.TargetId, direction = "upstream", limit = 1 }, null, ["offset", "symbol_count_total", "truncated"]),
+            ("query", "lurp_query", new { symbol = fixture.TargetId, direction = "incoming", limit = 1 }, null, ["next_cursor", "page_end"]),
+            ("get_source", "lurp_get_source", new { document = documentPath, outline = true }, "outline_page", ["outline_next_cursor", "outline_declaration_count"])
         };
 
         var missing = new List<string>();
@@ -216,12 +216,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         {
             var root = await CallToolAsync(server, item.Tool, item.Arguments);
             JsonElement? page = null;
-            if (item.TierPage != null)
-            {
-                if (root.TryGetProperty(item.TierPage, out var tierPage) && tierPage.TryGetProperty("page", out var tierEnvelope))
-                    page = tierEnvelope;
-            }
-            else if (item.OutlinePage != null)
+            if (item.OutlinePage != null)
             {
                 if (root.TryGetProperty(item.OutlinePage, out var outlineEnvelope))
                     page = outlineEnvelope;
@@ -236,14 +231,9 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                 continue;
             }
             AssertPageShape(page.Value);
-            var scoped = item.TierPage != null ? root.GetProperty("tier_page") : root;
+            var scoped = root;
             foreach (var oldField in item.OldFields)
-            {
-                if (item.Name == "context_tier")
-                    Assert.False(scoped.TryGetProperty(oldField, out _), $"{item.Name}: tier_page still has {oldField}.");
-                else
-                    Assert.False(scoped.TryGetProperty(oldField, out _), $"{item.Name}: root still has {oldField}.");
-            }
+                Assert.False(scoped.TryGetProperty(oldField, out _), $"{item.Name}: root still has {oldField}.");
             Assert.True(page.Value.GetProperty("returned").GetInt32() >= 1, $"{item.Name}: first page is empty.");
         }
         Assert.True(missing.Count == 0, "Missing page envelope on: " + string.Join(", ", missing));

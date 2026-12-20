@@ -60,9 +60,9 @@ public sealed class AnnotationCursorPlanTests : IDisposable
         store.Close();
     }
 
-    private static string CreateFreshNoStats()
+    private string CreateFreshNoStats()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"lurp-annotation-plan-{Guid.NewGuid():N}.db");
+        var path = NewPath();
         CreateSeededDatabase(path, 61);
         return path;
     }
