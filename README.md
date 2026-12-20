@@ -64,7 +64,7 @@ request for the rest.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 4.4.1 (from `a6859c9` with the 4.4.1 release changes), run from the root of the eNoteV2 clone:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.0.0, run from the root of the eNoteV2 copy:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
@@ -75,20 +75,24 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
-  snapshot: 2c67b79f357b4f489be0d5b6bb0c77af  intent: inspect  maxHops: 3
-  content bytes:  7658/24000
+  snapshot: fc7df24f715f0adc04e9cb411100b1f9  intent: inspect  maxHops: 3
+  content bytes:  23847/24000
   truncated: True
   contracts                    1
-  direct_callees               11
-  direct_callers               1
+  direct_callees               1
+  direct_callers               0
   registered_implementations   0
-  relevant_tests               5
-  surrounding_source           7
-  incoming_witness_paths: 3  outgoing_witness_paths: 3  uncertainties: 1
-  omitted: registered_implementations (unmodeled_construct)
+  relevant_tests               1
+  surrounding_source           0
+  incoming_witness_paths: 3  outgoing_witness_paths: 3  uncertainties: 1/1
   omitted: outgoing_paths (summarized)
-  omitted: surrounding_source (summarized) : continue with the section's continue_with lurp_query request
-  written: /path/to/out/capsule-<id>-<hash>.json
+  omitted: affected_public_surfaces (budget_exhausted)
+  omitted: direct_callees (budget_exhausted) : continue with the section's continue_with lurp_query request
+  omitted: direct_callers (budget_exhausted) : continue with the section's continue_with lurp_query request
+  omitted: registered_implementations (empty)
+  omitted: surrounding_source (budget_exhausted) : continue with the section's continue_with lurp_query request
+  omitted: relevant_tests (budget_exhausted)
+  written: /path/to/out/capsule-M_eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync(Sys-FE7529B1BA1C64DB.json
 ```
 
 When a mapped section is cut, continue it with the `lurp_query` request in its `continue_with` array:
@@ -109,7 +113,7 @@ older runtime does not. Indexing and solution-backed status
 solution should be restored (an unrestored project still indexes, with a warning and missing edges; see "Restore first" below).
 
 ```bash
-dotnet tool install --global lurp --version 4.4.1
+dotnet tool install --global lurp --version 5.0.0
 lurp --mode=index --solution=path/to/Your.slnx
 ```
 
@@ -154,7 +158,7 @@ Task-first lookup for things you already know Lurp can do but not which mode doe
 | Pull just the code relevant to a change | `lurp --mode=context --file=<path> --line=<n> --output-dir=./out` |
 | Find what depends on a symbol | `lurp --mode=impact --symbol=<id> --direction=upstream --output-dir=./out` |
 | Count a symbol's neighborhood without fetching its neighbors | `lurp --mode=query --symbol=<id> --output-dir=./out` |
-| Find direct callers of a symbol | `lurp --mode=context --symbol=<id> --output-dir=./out` |
+| Find direct callers of a symbol | `lurp --mode=query --symbol=<id> --direction=incoming --output-dir=./out` |
 
 ## Framework adapters
 
@@ -187,8 +191,8 @@ Measured on 2026-12-08 with Lurp 4.4.1 (Release build from `a6859c9` with the 4.
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 4.4.1, schema v61, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
-[Documentation & license](#documentation--license). The draft 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v61, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
+[Documentation & license](#documentation--license). The 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
 that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
@@ -208,7 +212,7 @@ Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explic
 
 ### Release notes
 
-- [RELEASE_NOTES_5.0.0.md](docs/RELEASE_NOTES_5.0.0.md) (draft)
+- [RELEASE_NOTES_5.0.0.md](docs/RELEASE_NOTES_5.0.0.md): byte-bounded context capsules with engine-backed sections and `continue_with`, unified `page` envelopes, new `lurp_query` and batch `lurp_get_symbol`, retired `find-symbol` and tier continuation, 40,000-byte MCP default caps, schema 61 and extractor 1.17.0 (CLI/MCP contract 12, output schema 10). Run an index after the upgrade; an existing snapshot stays readable.
 - [RELEASE_NOTES_4.4.1.md](docs/RELEASE_NOTES_4.4.1.md): a capsule tier cut to a prefix stays `budget_exhausted` when its item source is also cut, the per-item source cap includes the truncation marker, and the CLI reference states the order of each capsule tier; no index run is needed.
 - [RELEASE_NOTES_4.4.0.md](docs/RELEASE_NOTES_4.4.0.md): bounded pages for impact and context tiers, an impact hop table, capsule source shown once, compact MCP tool text, no orphan edges after a full index, new query indexes, faster incremental indexes and a smaller package (CLI/MCP contract 11). Run an index after the upgrade: an incremental index is enough.
 - [RELEASE_NOTES_4.3.0.md](docs/RELEASE_NOTES_4.3.0.md): Razor and MSBuild-written generated code indexed, serializer-bound members and declared constructor activation in dead-candidates, Minimal API group prefixes from extension blocks, MVC action scope, `TestedBy` through `WebApplicationFactory` and shared test setup, and a null `navigate` target in the CLI (CLI/MCP contract 10). Run one full index after the upgrade.

@@ -1,4 +1,4 @@
-# Lurp 5.0.0 (draft)
+# Lurp 5.0.0
 
 5.0.0 corrects capsule assembly, MCP, cleanup and storage behavior, and
 extraction. The database schema moves from v59 to v61, the CLI/MCP contract
@@ -17,18 +17,21 @@ MCP `lurp_get_symbol` now accepts the CLI's `signature`, `body`, `declaration`
 and `surrounding` views; `metadata` and `containing-type` remain CLI-only.
 
 Capsules list the nested siblings of a nested type in
-`surrounding_source`, recover inherited dispatch candidates in
+`surrounding_source` (querying the enclosing type with outgoing `Contains` and
+`signature` evidence), recover inherited dispatch candidates in
 `direct_callees` with the grade the evidence supports, warn about
 project-wide binding losses, and select candidates in a deterministic order
-that no longer follows stored edge order. Capsule content has one shared
-character cost, source cuts keep text intact, and budget enforcement stops
-at the first cut that fits. Verification suggestions group by test project,
-capsule warnings are bounded inside the budget reserve, and a public
-surface cut by the budget is recorded as `budget_exhausted`, not as empty. Upstream
-impact from a type now starts from its members, and the caller tiers now continue
-through framework handler and route edges instead of stopping at them; the
-tiers also stop at the depth each one asks for, so a direct-callers page no
-longer reads deeper callers. Accessor inheritance now follows each role's own
+that no longer follows stored edge order. Capsule content is bounded in UTF-8
+bytes of the compact serialized capsule, mapped sections fill in intent order
+and cut sections carry `continue_with` `lurp_query` requests, source cuts keep
+text intact, and budget enforcement stops at the first cut that fits.
+Verification suggestions group by test project, capsule warnings are bounded
+inside the byte budget, a public surface cut by the budget is recorded as
+`budget_exhausted`, not as empty, and the CLI summary prints
+`uncertainties: <shown>/<total>`. Upstream impact from a type now starts from
+its members, and caller paths continue through framework handler and route
+edges instead of stopping at them; `direct_callers` reads only the anchor's
+incoming edges. Accessor inheritance now follows each role's own
 access, so a virtual property write no longer reaches its getter through the
 dispatch marker, and reflection naming a property now reaches its setter too.
 Dispatch hops now require the marker and receiver evidence of the access that
@@ -46,9 +49,12 @@ combined search now says when it cut results, read tools accept a
 sessions reuse two pooled read connections and one complete diff
 computation per snapshot pair, and a rejected `lurp_refresh` acknowledgement
 no longer moves the session pin. Pin commands validate their inputs before
-they write, absent diagnostic filters read as absent, and ignored context
-argument combinations are rejected. Incremental invalidation now follows
-every evidence file of an incoming edge, not only its projected source path.
+they write, absent diagnostic filters read as absent, retired context tier
+continuation flags are rejected, and empty, whitespace or slash-only `scope`
+values are rejected in `lurp_query` and `lurp_context`. Incremental
+invalidation now follows every evidence file of an incoming edge, not only its
+projected source path, and the incremental precheck triggers a workspace load
+for new `.razor`, `.cshtml`, `.resx` or recorded extra-input extensions.
 
 Extraction records a complete `nameof` overload group instead of keeping
 only the first candidate. It also keeps receiver bounds beside special
@@ -141,13 +147,12 @@ CLI `get-symbol` views are unchanged.
 Every paged response now carries one nested `page` object with `returned`
 (units on this page), `total` (or `null` when not computed exactly), `remaining`
 (or `null` when `total` is `null`), `next_cursor` and `page_end` (`limit`,
-`size` or `source_cap`, or `null` on the last page). The get_source outline
-carries that object as `outline_page`, and a context tier page carries it as
-`tier_page.page`. The CLI JSON and JSONL payloads and the MCP responses use the
+`size`, `source_cap` or `truncated`, or `null` on the last page). The get_source outline
+carries that object as `outline_page`. The CLI JSON and JSONL payloads and the MCP responses use the
 same shape.
 
 To migrate, read `page.next_cursor` and `page.total`; the old fields are gone:
-grep `match_count`/`next_cursor`, diagnostics `diagnostic_count`/`next_cursor`,
+grep `match_count`/`next_cursor`/JSONL meta `result_count`, diagnostics `diagnostic_count`/`next_cursor`,
 get-annotations `annotation_count`/`next_cursor`, outline
 `declaration_count`/`next_cursor`, diff `change_count`/`next_cursor`,
 dead-candidates `candidate_count`/`next_cursor`/`page_end`, search
@@ -228,7 +233,9 @@ continue cut source with `lurp_get_source` `start_line`; CLI output has no byte
 cap. `context_lines` (MCP) and `--context-lines=` (CLI) are now at most 475;
 larger values are rejected with the cap in the message. A resumed
 `lurp_query` evidence row whose next source line is larger than the budget
-drops that row's evidence rather than returning an oversized payload.
+drops that row's evidence rather than returning an oversized payload, in both
+ungrouped and grouped pages; if the dropped page still exceeds the budget, it
+is returned so the size error reports the mandatory metadata bytes.
 Replies under 40000 bytes stay byte-identical.
 
 ### Context tier continuation is removed (CLI/MCP contract version 12)
@@ -297,10 +304,8 @@ traversal continues past them: the action that constructs a handled request and
 the route that reaches it appear at their own depths, and a route through a
 dispatch hop keeps its indirect evidence through those later hops. A dispatch
 source itself stays out of the caller lists but still counts as coverage for
-`relevant_tests`. The caller tiers also stop at the depth each tier asks for:
-a `direct_callers` page reads only the anchor's incoming edges, even at the
-default hop limit of three, and repeated tier builds resume the one shared
-walk instead of replaying completed levels. Accessor inheritance follows one
+`relevant_tests`. `direct_callers` reads only the anchor's incoming edges via
+the shared walk. Accessor inheritance follows one
 role table in impact, the caller tiers and dead-candidate liveness. A getter
 or raise accessor takes only `Reads` from its property or event, a setter,
 init, add or remove accessor takes only `Writes`, and every accessor also
@@ -370,33 +375,17 @@ Lurp runs analyzers sequentially and stores compiler and analyzer diagnostics
 in a fixed order. Analyzers may take longer on large solutions. Use
 `--skip-analyzers` to skip analyzers and keep compiler diagnostics.
 
-### A hop limit of one reports `depth_bounded` for second-degree context
-
-`second_degree_context` holds callers from depth two. At `--max-hops=1` (CLI) or
-`max_hops=1` (MCP), Lurp did not examine that tier. It still recorded the tier
-as `empty`, or as `unresolved` when bindings were lost. Both records claim
-more than the request examined.
-
-A capsule at a hop limit below two now records `second_degree_context` as
-`depth_bounded`, even when bindings were lost. It is not a proved absence, not
-a binding loss and not a budget cut. The capsule is not truncated for this
-tier, and the summary does not offer to fetch it. Re-run with a hop limit of
-two or more to examine the tier. At two or more hops the tier is examined as
-before: an empty tier is `empty` when the relation was observable and
-`unresolved` on a relevant binding loss.
-[Reading `omitted_tiers`](CLI_REFERENCE.md#reading-omitted_tiers) states the
-new reason.
-
 ### `surrounding_source` shows the nested siblings of a nested type
 
 For a nested type anchor, Lurp listed the members that its containing type
 declares. It did not list the other nested types that the containing type
 contains.
 
-A nested type anchor now lists its own members and nested types first. It then
-lists the other nested types of its containing type. It does not list the
-containing type's members. A member anchor still lists every member and nested
-type of its containing type.
+A nested type anchor queries its enclosing type with outgoing `Contains` and
+`signature` evidence, so it lists its sibling nested types without listing the
+enclosing type's members. A member anchor queries its containing type with
+outgoing `Declares`. A top-level type anchor queries itself with outgoing
+`Declares`.
 
 ### `direct_callees` recovers inherited implementations and grades filtered candidates
 
@@ -459,34 +448,24 @@ ties with role and symbol ID. Uncertainties keep collector order and sort
 inside a collector by kind, symbol IDs and description.
 Suggested verification entries sort by normalized project path, then full
 ID, with a full-suite entry first when present. No stored edge order
-changes, and tier pages return the same order as the capsule.
+changes.
 
-### One content cost, intact source cuts and a surface-neutral recovery reason
+### One byte budget, intact source cuts and a surface-neutral recovery reason
 
-Tier selection charged an item with no source 160 characters. The final
-budget measure charged it nothing, and each item was rounded to tokens on
-its own. Three source-less items cost 159 tokens at selection and 160 in
-the final measure.
+Both capsule budget passes measure the compact serialized capsule in UTF-8
+bytes (`PageByteCap.Utf8Bytes`). Defaults are 24000 bytes for a member anchor
+and 40000 bytes for a type anchor (at most 400000 and at most `max_bytes`).
 
-Both passes now use one item character cost: the source length, or 160
-characters when an item has no source. The anchor counts its source length,
-and each substantive section counts its compact JSON length with nulls
-omitted. The summed characters are divided by three once, so a budget of N
-tokens admits up to 3N+2 counted characters.
-
-Anchor and tier-item source cuts could separate a surrogate pair and emit
-half of a character that needs two UTF-16 code units. Cuts now keep the
-pair whole or drop it. The truncation marker counts inside the
-800-character tier cap and inside the anchor allowance, so a cut never
-lengthens a source.
+Anchor and source cuts keep UTF-16 surrogate pairs whole or drop them instead
+of splitting a pair. The truncation marker counts inside the source cut, so a
+cut never lengthens a source.
 
 `inclusion_reasons["omitted_tiers_budget_exhausted"]` no longer contains CLI
-flags. It states that an omitted tier can be fetched for this anchor,
-following `next_cursor`, on the CLI and over MCP, and it names a larger
-content budget for sections that no tier fetch serves. The CLI summary
-still offers `--tier=` because printed CLI text is CLI-only. A
-`depth_bounded`, `unresolved` or `unmodeled_construct` record gets no fetch
-offer from this reason.
+flags. It states that a cut mapped section can be fetched with its
+`continue_with` `lurp_query` request, and names a larger content budget for
+capsule-only sections. Trims made only to fit the capsule metadata write the
+same larger-budget hint when absent. A `unresolved` or `unmodeled_construct`
+record gets no fetch offer from this reason.
 
 ### Verification suggestions group by project, and warnings fit the reserve
 
@@ -503,15 +482,13 @@ whole project (`dotnet test "<project path>"`) and whose description names
 the project and the count. Unknown or conflicting project paths keep the
 assembly-and-class grouping with the indexed solution as the target.
 
-Both lists are now assembled before the final budget pass and share the
-non-tier reserve as a hard ceiling of three characters per reserved token of
-additional serialized content, split half and half with unused space going
-to warnings first. `suggested_verification` keeps whole entries in order at
-their serialized costs; `uncertainties` is grouped by kind with every group
-header and full count kept while a cut drops items from the largest group
-first. A cut list records one `budget_exhausted` entry. Both lists are part
-of the content measure. A gap capsule still keeps its `location_gap` warning
-item at any budget.
+Both lists are assembled before the final byte budget pass and are counted in
+the compact capsule size. `suggested_verification` keeps whole entries in
+order at their serialized byte costs; `uncertainties` is grouped by kind with
+every group header and full count kept while a cut drops items from the largest
+group first. A cut list records one `budget_exhausted` entry, and the CLI
+summary prints `uncertainties: <shown>/<total>`. A gap capsule still keeps its
+`location_gap` warning item at any budget.
 
 ### A cut public surface is no longer reported as an empty one
 
@@ -536,31 +513,28 @@ are missing and `empty` otherwise.
 
 ### Enforcement stops at the first cut that fits
 
-An over-budget capsule bounded every path section and capped every tier item
-at 800 characters before checking the budget again, then cleared whole
-sections one at a time. A capsule pushed over budget by its path sections
-lost source from every tier even when bounding the incoming paths alone was
-enough, and `surrounding_source` was always the first section cleared, even
-for a type anchor whose tier priority places it higher.
+In section fill, round one skips only rows whose alone measure exceeds the
+budget, and speculative trials restore the capsule's path, cause and omission
+state before recording real trims. Round two fills mapped sections in intent
+order to `content_budget`. Every cut mapped section records `budget_exhausted`
+even when zero rows fit, and keeps its header, counts and `continue_with`
+`lurp_query` request.
 
-Enforcement now checks the fit after each step and stops at the first fit.
-Incoming paths are bounded to three whole paths, then outgoing paths, then
-semantic causes to ten. Tier-item source is then capped one item at a time
-from the lowest-priority tier up, tail item first. The non-tier sections then
-clear in their existing order, with `suggested_verification` trimming from its
-end and discretionary uncertainty items dropping from the largest group first
-at the last position (a leading `location_gap` warning item is never trimmed). Remaining tier items drop one tail
-item at a time in reverse priority, and the anchor source is bounded last;
-`surrounding_source` drops at its reverse-priority position like every other
-tier. When a cut changes which items or paths survive, constraints, warnings
-and verification suggestions are recomputed for the surviving scope without
-restoring entries already removed, and public-surface references and the
-recovery reason are restamped before each fit check. At the irreducible
-floor — mandatory framing, the recovery reason, an unresolved explanation
-and required gap evidence — `estimated_tokens` reports the actual measure.
-Cancelling a request also stops reserve allocation, enforcement and artifact
-estimation, including for a gap capsule, instead of finishing a source trim
-that was already under way.
+Over budget, the capsule trims `relevant_tests` from its end first, bounds
+incoming paths to three whole paths, outgoing paths to three whole paths and
+`semantic_causes` to ten, then clears optional sections in this order:
+`inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`,
+`likely_change_sites`, `completeness` detail then whole section, `constraints`,
+`topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`,
+`suggested_verification` from its end, `uncertainties` items from the largest
+group first (headers and counts stay; a leading `location_gap` warning item is
+never trimmed), and the anchor source last. When a cut changes which items or
+paths survive, constraints, warnings and verification suggestions are
+recomputed for the surviving scope without restoring entries already removed,
+and public-surface references and the recovery reason are restamped before each
+fit check. When mandatory metadata alone exceeds the budget, the surface
+returns a size error naming the measured bytes and the budget. Cancelling a
+request stops enforcement promptly, including for a gap capsule.
 
 ### A warning that changes after a cut is shown in its updated form
 
@@ -590,19 +564,18 @@ or page boundary (with the grade of the winning projection).
 Dispatch candidates now sort by call site, then by the actual dispatch source
 ID (the accessor for a property or event access), then by mapped candidate
 ID, with ordinal tie-breaks after that. The order does not depend on stored
-edge order or input order, in capsules and in tier pages alike.
+edge order or input order.
 
-### Shortened non-tier sections state the larger-budget recovery
+### Shortened capsule-only sections state the larger-budget recovery
 
-A capsule cut only in a section no tier fetch can restore — incoming paths
-bounded to three, outgoing paths, semantic causes cut to ten, or the anchor
-source itself — recorded the cut but gave no recovery instruction, because
-the larger-budget guidance recognised only dropped sections. The recovery
-reason now covers shortened sections too, in words that say they were
-shortened rather than dropped (CLI `--content-budget`, MCP `content_budget`;
-the capsule text itself stays surface-neutral). The reason is charged before
-each fit check, including the final anchor cut, so a capsule never stops one
-cut early on a stale estimate or ends over budget on its own hint.
+A capsule cut only in a section with no `continue_with` continuation — incoming
+paths bounded to three, outgoing paths, semantic causes cut to ten, or the
+anchor source itself — recorded the cut but gave no recovery instruction,
+because the larger-budget guidance recognised only dropped sections. The
+recovery reason now covers shortened sections too, in words that say they were
+shortened rather than dropped (surface-neutral capsule text). The reason is
+charged before each fit check, including the final anchor cut, so a capsule
+never stops one cut early on a stale size or ends over budget on its own hint.
 
 ### `pin-snapshot` validates `--output=` when `--json` is given
 
@@ -652,24 +625,14 @@ without `--document=`. A non-empty document path keeps its forward-slash
 normalization on both surfaces. The output does not change:
 `include_generated` stays a Boolean and `document` stays nullable.
 
-### Ignored context argument combinations are rejected
+### Newly rejected empty or slash-only `scope` values
 
-A cursor with no tier was dropped, so a valid anchor with `cursor="bad"` (CLI
-`--cursor=bad`) assembled a capsule and succeeded. A tier fetch also dropped
-its capsule-only inputs without saying so: `intent`, `content_budget` and
-`affected_project` had no effect on a tier page.
-
-`--cursor=` (MCP `cursor`) now requires `--tier=` (MCP `tier`), and `--tier=`
-cannot be combined with an explicit `--intent=` (CLI), including `inspect`,
-the capsule default, a supplied `--content-budget=` (`content_budget`), or a
-nonempty `--affected-project=` selection (`affected_project`). Each
-combination fails on both surfaces before any graph work, naming the two
-inputs in that surface's own form. Omitted, `null` and empty values still
-count as absent, so an empty cursor assembles a capsule and a tier with no
-intent, no budget and no affected projects fetches its first page. Cursor
-fingerprint and snapshot validation for a real tier page do not change, and
-`--max-hops=`, `--tier-limit=`, `--scope=`, `--include-generated` and
-`--completeness-detail` are not rejected with `--tier=`.
+`scope` (MCP) and `--scope=` (CLI) on `lurp_query` and `lurp_context` now
+reject empty, whitespace-only or slash-only values with the error
+`scope must name a document path prefix.` (or `--scope= must name a document path prefix.` on the CLI).
+Previously these values were silently ignored. `lurp_query` also checks its
+missing-direction guard against the raw `scope` argument so an empty scope
+without `direction` is rejected.
 
 ### The two longest tool descriptions are shorter
 
@@ -688,22 +651,24 @@ stay where they already were: the generated suppression ladder and the
 diagnostics section of the CLI reference. No tool, parameter or output
 changes.
 
-### Combined search now says when it cut results
+### Changed tool descriptions
 
-`--type=all` (MCP `type="all"`) returns up to `--limit` source results and up
-to `--limit` symbol results, and `next_cursor` is always `null`. When either
-scope had more matches than the limit, the extra results were dropped with no
-signal: a caller could not tell a complete answer from five source and five
-symbol results out of many more.
+`VERSIONING.md` requires listing every changed MCP tool or parameter
+description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
+"The two longest tool descriptions are shorter" above. The other changes from
+4.4.1 are:
 
-A `type=all` response now carries `truncated`: in the CLI JSON payload and
-the JSONL `meta` record, with a note on the summary count line, and over MCP.
-It is `true` when either scope has more results than the limit returned, and
-`false` when both scopes fit, including when nothing matched. There is still
-no combined cursor: `next_cursor` stays `null` for `all`, and cursors remain
-a `--type=symbol` feature. Raise `--limit` or narrow the query to see the
-rest. Single-scope responses do not carry `truncated`, and their shapes do
-not change.
+- `lurp_context`: shortened to state default `inspect` and `continue_with`; `content_budget` now states the UTF-8 byte unit, defaults (`24000` / `40000`) and cap (`400000` and `max_bytes`).
+- `lurp_diff`: changed pagination reference from `next_cursor` to `page.next_cursor`.
+- `lurp_get_annotations`: replaced `annotation_count` / `next_cursor` text with `page` and `page.total`.
+- `lurp_get_source`: added the `context_lines` cap (`475`) and the `max_bytes` line-boundary cut (`truncated=true`, `end_line`).
+- `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), CLI-only `metadata`/`containing-type`, `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
+- `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`.
+- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`.
+- `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`.
+- `lurp_outline`: replaced `declaration_count` / `next_cursor` text with `page` and `page.total`.
+- `lurp_query`: new tool; its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix.
+- `max_bytes` on the 15 read tools (`lurp_context`, `lurp_dead_candidates`, `lurp_diagnostics`, `lurp_diff`, `lurp_get_annotations`, `lurp_get_source`, `lurp_get_symbol`, `lurp_grep`, `lurp_impact`, `lurp_navigate`, `lurp_outline`, `lurp_query`, `lurp_refresh`, `lurp_search`, `lurp_timings`): shortened to `UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.`
 
 ### Every MCP read checks the schema version on its own connection
 
@@ -862,13 +827,13 @@ this release's storage upgrade below. No re-extraction is needed.
 
 Every read tool except `lurp_status` now accepts an optional `max_bytes`: a
 positive integer ceiling (at most 400,000) on the UTF-8 bytes of the final
-compact JSON payload, counted once. Omitting it or passing `null` keeps
-today's behaviour with no ceiling; a payload at or under the ceiling returns
-unchanged. Over the ceiling the call returns an `InvalidParams` tool error
-naming the actual and allowed byte counts and suggesting a narrower scope or
-a larger `max_bytes`, instead of a payload the client then has to cut. A
-rejected `lurp_refresh` ack does not move the session pin: the acknowledged
-reply is sized before the pin advances.
+compact JSON payload, counted once. Omitting it or passing `null` applies the
+40,000-byte default; a payload at or under the ceiling returns unchanged. Over
+the ceiling the call returns an `InvalidParams` tool error naming the actual
+and allowed byte counts and suggesting a narrower scope or a larger
+`max_bytes`, instead of a payload the client then has to cut. A rejected
+`lurp_refresh` ack does not move the session pin: the acknowledged reply is
+sized before the pin advances.
 
 `lurp_status` keeps its existing `max_bytes` meaning (a manifest-trimming
 target with a 40,000 default), and the write tools take no `max_bytes`.
@@ -895,6 +860,12 @@ storage upgrade below. The wave query keeps one `UNION` for distinct
 source/path pairs and removes the two branch-level `DISTINCT` modifiers, so
 SQLite performs no extra temp B-tree distinct work while returning the same
 rows and keeping the indexed target and site lookups.
+
+The incremental precheck now also prevents the no-op shortcut and triggers a
+workspace load when an untracked `.razor`, `.cshtml` or `.resx` file is added,
+or any file whose extension matches an extra input recorded in the previous
+snapshot's `snapshot_build_inputs` (excluding walked build-input paths,
+`project.assets.json` and `.dll`).
 
 ### Incremental indexing copies only surviving facts and filters replacements once
 
@@ -937,22 +908,6 @@ index. Project and reference loads keep their prior insertion order. The
 extractor also stops deriving the per-declaration target framework, because a
 union snapshot cannot tell whether a conditional member compiled in one or
 both frameworks; project target frameworks and all other retained facts stay.
-
-Capsule and impact reads now batch and cache their storage work without
-changing order or counts. Incoming and outgoing edge reads fetch one grouped
-keyset block of at most 256 relations with lookahead, filtering kinds in SQL,
-instead of loading every stored relation for each parent; the public page
-order, cursors, totals, provenance, sites and truncation stay the same. One
-request graph owns those raw edge reads and shares them across the capsule
-tiers, impact and uncertainty detection. Kind-restricted views reuse the same
-cache, and support evidence requests its own needed kinds rather than using
-the expansion kinds. Declaration information, accessors, source parts and
-document contents are requested in batches by symbol and version, and source
-content is loaded only for the requested page window or capsule costing block.
-Tiers enumerate eligible candidates lazily: a standalone page computes the
-exact eligible total and then loads only its offset and limit window, while a
-capsule stops at the first candidate block that does not fit. Exact totals,
-reasons, order and byte limits are unchanged.
 
 Uncertainty detection now reads one scoped evidence projection for the emitted
 capsule roots and the raw incident anchor neighbors needed for generated
@@ -1237,11 +1192,11 @@ no stored fact or version changes.
 
 ### Extractor identity advances once to 1.17.0
 
-`ExtractorVersion` advances from 1.16.0 to 1.17.0 with reflection-v5 to v6,
-operation-shapes-v3 to v4, polymorphism-v3 to v4 and test-v6 to v7. Structural
-shares the aggregate label. The database schema move to 61 is separate from
-this extractor change; this change does not move the CLI/MCP contract or
-output schema.
+`ExtractorVersion` advances from 1.16.0 to 1.17.0 with `di-v3` to `di-v4`,
+reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4 and
+test-v6 to v7. Structural shares the aggregate label. The database schema move
+to 61 is separate from this extractor change; this change does not move the
+CLI/MCP contract or output schema.
 OperationShapes stays at operation-shapes-v4 in the draft while its rows gain
 `Catches` and the external exception boundary; the extractor gate records the
 changed rows without a version bump.

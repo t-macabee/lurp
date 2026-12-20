@@ -539,7 +539,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
             var manifest = cliStatusDoc.RootElement.GetProperty("manifest");
             Assert.Equal(10, manifest.GetProperty("output_schema_version").GetInt32());
             Assert.Equal("1.17.0", manifest.GetProperty("extractor_version").GetString());
-            Assert.Equal("4.4.1", manifest.GetProperty("tool_version").GetString());
+            Assert.Equal("5.0.0", manifest.GetProperty("tool_version").GetString());
         }
 
         var mcpStatus = await server.Client.CallToolAsync("lurp_status", new JsonObject { ["detail"] = true }, StdioTimeout);
@@ -548,12 +548,12 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         var mcpManifest = mcpStatusContent.GetProperty("detail").GetProperty("manifest");
         Assert.Equal(10, mcpManifest.GetProperty("output_schema_version").GetInt32());
         Assert.Equal("1.17.0", mcpManifest.GetProperty("extractor_version").GetString());
-        Assert.Equal("4.4.1", mcpManifest.GetProperty("tool_version").GetString());
+        Assert.Equal("5.0.0", mcpManifest.GetProperty("tool_version").GetString());
 
         var mcpContext = await server.Client.CallToolAsync("lurp_context",
             new JsonObject { ["symbol"] = ids.Anchor }, StdioTimeout);
         var capsule = mcpContext.GetProperty("structuredContent").GetProperty("capsule");
         Assert.Equal(10, capsule.GetProperty("output_schema_version").GetInt32());
-        Assert.Equal("4.4.1", capsule.GetProperty("tool_version").GetString());
+        Assert.Equal("5.0.0", capsule.GetProperty("tool_version").GetString());
     }
 }
