@@ -116,7 +116,7 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         var fileLineDefault = Capsule(await SendAsync(server,
             new { file = "src/BudgetProj/Models.cs", line = 2 }));
         Assert.Equal(40_000, fileLineDefault.GetProperty("budget").GetInt32());
-        var fileLineCap = Encoding.UTF8.GetByteCount(fileLineDefault.GetRawText()) + 1_000;
+        var fileLineCap = Encoding.UTF8.GetByteCount(fileLineDefault.GetRawText()) + 500;
         Assert.True(fileLineCap < 40_000, $"fixture file+line capsule needs {fileLineCap} bytes, expected under 40000");
         var fileLine = Capsule(await SendAsync(server,
             new { file = "src/BudgetProj/Models.cs", line = 2, max_bytes = fileLineCap }));

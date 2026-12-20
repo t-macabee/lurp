@@ -198,6 +198,14 @@ internal sealed class ContextAssembler
                 && !SectionNames.Contains(category))
             .ToList();
 
+        void AddBaseTruncation(string category)
+        {
+            if (!baseOmittedTiers.Any(entry => entry.Category == category && entry.Reason == "summarized"))
+                baseOmittedTiers.Add(new TruncationEntry(category, "summarized"));
+            if (!baseTruncatedCategories.Contains(category))
+                baseTruncatedCategories.Add(category);
+        }
+
         void ApplyCapsuleState()
         {
             capsule.OmittedTiers.Clear();
@@ -209,6 +217,27 @@ internal sealed class ContextAssembler
             RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
                 observation, annotations, detector, cancellationToken);
             RecordSectionOutcomes(capsule, plans, context, observation, cancellationToken);
+            if (ContextCapsuleJson.Measure(capsule) > Budget)
+            {
+                if (capsule.IncomingPaths.Count > 3)
+                {
+                    capsule.IncomingPaths.RemoveRange(3, capsule.IncomingPaths.Count - 3);
+                    RecordTruncation(capsule, new TruncationEntry("incoming_paths", "summarized"));
+                    AddBaseTruncation("incoming_paths");
+                }
+                if (capsule.OutgoingPaths.Count > 3)
+                {
+                    capsule.OutgoingPaths.RemoveRange(3, capsule.OutgoingPaths.Count - 3);
+                    RecordTruncation(capsule, new TruncationEntry("outgoing_paths", "summarized"));
+                    AddBaseTruncation("outgoing_paths");
+                }
+                if (capsule.SemanticCauses.Count > 10)
+                {
+                    capsule.SemanticCauses.RemoveRange(10, capsule.SemanticCauses.Count - 10);
+                    RecordTruncation(capsule, new TruncationEntry("semantic_causes", "summarized"));
+                    AddBaseTruncation("semantic_causes");
+                }
+            }
         }
 
         var ordered = OrderedSections(Intent, SymbolId.IsType, plans);
@@ -385,20 +414,35 @@ internal sealed class ContextAssembler
                 var trial = request.ShownCount + 1;
                 request.ShownCount = trial;
                 applyState();
-                if (ContextCapsuleJson.Measure(capsule) > Budget)
-                {
-                    request.ShownCount--;
-                    return;
-                }
+                if (ContextCapsuleJson.Measure(capsule) <= Budget)
+                    continue;
+                request.ShownCount--;
+                var saved = plans.SelectMany(static p => p.Requests).Select(static r => r.ShownCount).ToArray();
+                foreach (var candidatePlan in plans)
+                    foreach (var candidateRequest in candidatePlan.Requests)
+                        candidateRequest.ShownCount = 0;
+                applyState();
+                var baseMeasure = ContextCapsuleJson.Measure(capsule);
+                request.ShownCount = 1;
+                applyState();
+                var aloneMeasure = ContextCapsuleJson.Measure(capsule);
+                var savedIndex = 0;
+                foreach (var candidatePlan in plans)
+                    foreach (var candidateRequest in candidatePlan.Requests)
+                        candidateRequest.ShownCount = saved[savedIndex++];
+                if (aloneMeasure - baseMeasure > Budget)
+                    continue;
+                goto RoundTwo;
             }
         }
 
+    RoundTwo:
         foreach (var plan in ordered)
         {
             foreach (var request in plan.Requests)
             {
                 var ceiling = request.Rows.Count;
-                if (request.ShownCount >= ceiling)
+                if (request.ShownCount == 0 || request.ShownCount >= ceiling)
                     continue;
                 var current = request.ShownCount;
                 var fitting = QueryPaging.LargestFittingCount(current, ceiling, count =>
@@ -736,7 +780,7 @@ internal sealed class ContextAssembler
                 continue;
             }
             var cut = section.ContinueWith.Count > 0;
-            if (cut)
+            if (cut && section.Returned > 0)
                 RecordTruncation(capsule, new TruncationEntry(plan.Name, "budget_exhausted"));
         }
 
