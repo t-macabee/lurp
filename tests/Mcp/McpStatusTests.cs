@@ -60,6 +60,23 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
     }
 
     [Fact]
+    public async Task Status_Cheap_NewResxNotCountedAsChangedDocument()
+    {
+        await IndexAsync();
+        var resxPath = Path.Combine(TestDir, "src", "StatusProj", "Strings.resx");
+        File.WriteAllText(resxPath, "<root><data name=\"A\"><value>1</value></data></root>\n");
+        File.SetLastWriteTimeUtc(resxPath, DateTime.UtcNow.AddSeconds(5));
+        var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
+        await using var session = McpSessionContext.Create(args);
+        var tool = new StatusTool(session);
+        var json = McpToolText.Of(await tool.LurpStatus());
+        using var doc = JsonDocument.Parse(json);
+        var freshness = doc.RootElement.GetProperty("freshness");
+        Assert.Equal(0, freshness.GetProperty("changed_document_count").GetInt32());
+        Assert.Equal("fresh", freshness.GetProperty("state").GetString());
+    }
+
+    [Fact]
     public async Task Status_FullTrue_ReturnsFullMethod()
     {
         var snapshotId = await IndexAsync();
