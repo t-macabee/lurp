@@ -55,8 +55,8 @@ input is unchanged, a re-index reuses the existing snapshot, except
 `--strategy=full` reuses a snapshot only when a full run built it. The identity
 has two parts:
 
-- The configuration part contains the workspace id (derived from the git root
-  and solution path), .NET SDK and Roslyn compiler versions, `ExtractorVersion`,
+- The configuration part contains the workspace id (derived from the solution
+  folder and solution path), .NET SDK and Roslyn compiler versions, `ExtractorVersion`,
   each extractor and adapter version, unloaded project paths, skipped adapters,
   and the skip-analyzers flag. For each project, it contains the target framework,
   assembly name, project file path, project references, metadata reference

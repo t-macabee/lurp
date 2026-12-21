@@ -42,7 +42,7 @@ public sealed partial class SnapshotManifest
         public override void Write(Utf8JsonWriter writer, WorkspaceId value, JsonSerializerOptions options)
         {
             writer.WriteStartObject();
-            writer.WriteString("git_root", value.GitRoot);
+            writer.WriteString("solution_root", value.GitRoot);
             writer.WriteString("solution_path", value.SolutionPath);
             writer.WriteString("value", value.Value);
             writer.WriteEndObject();

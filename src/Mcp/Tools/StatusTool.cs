@@ -299,7 +299,7 @@ internal sealed class StatusTool
 
 internal sealed record StatusDetail(
     string? database_path, int? schema_version, int? contract_version, string? latest_snapshot_id,
-    JsonNode? manifest, object? filters, string? git_root, string? solution_path,
+    JsonNode? manifest, object? filters, string? solution_root, string? solution_path,
     string? error, string? error_message, string? note);
 
 internal sealed record StatusResponse(

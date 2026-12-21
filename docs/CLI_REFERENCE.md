@@ -40,7 +40,7 @@ Accepted by the read commands: `--mode=search`, `--mode=grep`,
 |---|---|---|
 | `--output=<summary\|json\|jsonl>` | No | Payload rendering (default: `json`). `summary` is a digest; `jsonl` emits nested records `{"type":"meta","meta":{...}}` followed by one `{"type":"<t>","<t>":{...}}` record per item (see the JSONL record-types table in docs/CLI_REFERENCE.md). `jsonl` is rejected for a whole capsule, whose payload is a single document. |
 | `--quiet` | No | Emit only the payload: suppresses the freshness stderr line, and for `--mode=context` prints just the written capsule path instead of the capsule itself. |
-| `--freshness=<auto\|hash\|off>` | No | How hard to check that the snapshot still matches the working tree (default: `auto`). `auto` compares file times with the time of the index run that last built or reused the snapshot; `auto` and `hash` also list a new `.cs` file under the git root (outside `bin`, `obj`, `.git`) that is not in the snapshot and is newer than that run, or that sits in a directory changed after it; `hash` also re-hashes every tracked document; `off` skips the check. An unknown value is an error. |
+| `--freshness=<auto\|hash\|off>` | No | How hard to check that the snapshot still matches the working tree (default: `auto`). `auto` compares file times with the time of the index run that last built or reused the snapshot; `auto` and `hash` also list a new `.cs` file under the solution folder (outside `bin`, `obj`, `.git`) that is not in the snapshot and is newer than that run, or that sits in a directory changed after it; `hash` also re-hashes every tracked document; `off` skips the check. An unknown value is an error. |
 | `--require-fresh` | No | Exit `1` if used with `--freshness=off`. Exit `2` if the check reports `stale` or `unknown`. |
 <!-- /generated:flags:read-options -->
 
@@ -133,7 +133,7 @@ A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A 
 
 **Document-path base:** every `--document=<relative-path>` argument (and the matching MCP `document` property) is relative to the directory containing the `--solution=` file, **not** the repository/git root. When the solution lives in a subdirectory of the repo (e.g. `--solution=eNote/eNote.sln`), a git-root-relative path like `eNote/eNote.Tests/Foo.cs` will not resolve — pass `eNote.Tests/Foo.cs` instead. `get-source` fails fast with `ERROR: Document '...' not found in snapshot '<id>'.` on a mismatched path; `dead-candidates --document=` does not error on a mismatch — it's a filter, not a required lookup, so a wrong prefix silently returns `page.total: 0` instead of surfacing the mistake.
 
-Completeness rows use Git-root-relative paths. A row for a file outside the Git root can have a `../` prefix. Source-generator output uses a stable document ID under `~generated` in its project directory. A compile item that MSBuild wrote into the project's intermediate directory uses the ID `<project dir>/~generated/<project>/msbuild/obj/<path in the intermediate directory>`. The ID does not contain the cache path, so it is the same on every machine. A compile item under `bin/`, or under `obj/` outside the intermediate directory, is excluded and counted in `excluded_document` rows.
+Completeness rows use solution-folder-relative paths. A row for a file outside the solution folder can have a `../` prefix. Source-generator output uses a stable document ID under `~generated` in its project directory. A compile item that MSBuild wrote into the project's intermediate directory uses the ID `<project dir>/~generated/<project>/msbuild/obj/<path in the intermediate directory>`. The ID does not contain the cache path, so it is the same on every machine. A compile item under `bin/`, or under `obj/` outside the intermediate directory, is excluded and counted in `excluded_document` rows.
 
 ## Modes
 
@@ -616,7 +616,7 @@ maps: `document_count` replaces `document_versions`, `project_document_counts`
 (project name to document count) replaces `project_documents`, and
 `documents_note` names the flag that restores both maps. In MCP, `lurp_status`
 with `sections=documents` (or `all`) restores them. The paths in `project_documents`
-are relative to the git root, so a file outside the git root (for example a compile
+are relative to the solution folder, so a file outside the solution folder (for example a compile
 input from a NuGet package cache) has a path that starts with parent-directory segments.
 
 The manifest always carries a completeness block (`binding_incompleteness_summary`

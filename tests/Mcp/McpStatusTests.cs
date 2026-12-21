@@ -1248,7 +1248,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         string[] expectedKeys = ["database_path", "schema_version", "contract_version", "latest_snapshot_id",
-            "manifest", "filters", "git_root", "solution_path", "error", "error_message", "note"];
+            "manifest", "filters", "solution_root", "solution_path", "error", "error_message", "note"];
         using var healthy = JsonDocument.Parse(McpToolText.Of(await tool.LurpStatus(sections: "manifest")));
         var healthyDetail = healthy.RootElement.GetProperty("detail");
         Assert.Equal(expectedKeys, healthyDetail.EnumerateObject().Select(p => p.Name));

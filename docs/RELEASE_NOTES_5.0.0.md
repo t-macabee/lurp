@@ -100,6 +100,19 @@ needed.
 
 ## Changes
 
+### The JSON field `git_root` is named `solution_root` (CLI/MCP contract version 12)
+
+The JSON field `git_root` is renamed `solution_root` in `status --json`, in the
+`workspace_id` object of the manifest (`index export` and `status --json`), and
+in MCP `lurp_status` (`detail.solution_root` and
+`detail.manifest.workspace_id.solution_root`). The value does not change. It is
+the folder that holds the solution file, as it did before; it is not the Git
+top-level folder. Clients that read `git_root` must read `solution_root`. The
+database column keeps the name `git_root`.
+
+The `--freshness` flag description now says "solution folder" where it said
+"git root", because the new-file scan runs under the solution folder.
+
 ### The gap capsule reports no topology (CLI/MCP contract version 12)
 
 `lurp_context` and `--mode=context` now serialize `topology` as `null` when no

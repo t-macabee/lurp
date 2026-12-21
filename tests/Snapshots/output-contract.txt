@@ -965,8 +965,8 @@ cli:index:export $.target_frameworks object
 cli:index:export $.target_frameworks.{*} string
 cli:index:export $.tool_version string
 cli:index:export $.workspace_id object
-cli:index:export $.workspace_id.git_root string
 cli:index:export $.workspace_id.solution_path string
+cli:index:export $.workspace_id.solution_root string
 cli:index:export $.workspace_id.value string
 cli:navigate:json $ object
 cli:navigate:json $.freshness object
@@ -1854,8 +1854,8 @@ cli:status:json $.manifest.target_frameworks object
 cli:status:json $.manifest.target_frameworks.{*} string
 cli:status:json $.manifest.tool_version string
 cli:status:json $.manifest.workspace_id object
-cli:status:json $.manifest.workspace_id.git_root string
 cli:status:json $.manifest.workspace_id.solution_path string
+cli:status:json $.manifest.workspace_id.solution_root string
 cli:status:json $.manifest.workspace_id.value string
 cli:status:json $.mismatches array(empty)|null
 cli:status:json $.mismatches_total null|number
@@ -2922,7 +2922,6 @@ mcp:status $.detail.filters object
 mcp:status $.detail.filters.max_bytes number
 mcp:status $.detail.filters.projects array|null
 mcp:status $.detail.filters.projects[] string
-mcp:status $.detail.git_root null|string
 mcp:status $.detail.latest_snapshot_id null|string
 mcp:status $.detail.manifest null|object
 mcp:status $.detail.manifest.assembly_names object
@@ -2986,12 +2985,13 @@ mcp:status $.detail.manifest.target_frameworks object
 mcp:status $.detail.manifest.target_frameworks.{*} string
 mcp:status $.detail.manifest.tool_version string
 mcp:status $.detail.manifest.workspace_id object
-mcp:status $.detail.manifest.workspace_id.git_root string
 mcp:status $.detail.manifest.workspace_id.solution_path string
+mcp:status $.detail.manifest.workspace_id.solution_root string
 mcp:status $.detail.manifest.workspace_id.value string
 mcp:status $.detail.note null|string
 mcp:status $.detail.schema_version null|number
 mcp:status $.detail.solution_path null|string
+mcp:status $.detail.solution_root null|string
 mcp:status $.document_freshness array|null
 mcp:status $.document_freshness[] object
 mcp:status $.document_freshness[].document string

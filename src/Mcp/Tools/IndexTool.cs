@@ -200,7 +200,7 @@ internal sealed class IndexTool
 
         public void WriteErrorLine(string message = "")
         {
-            _op.AppendProgress("[error] " + message);
+            _op.AppendProgress(message);
         }
     }
 }
