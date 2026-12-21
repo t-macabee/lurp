@@ -48,6 +48,30 @@ internal static class DocRenderers
 
     internal static string RenderReadOptions() => RenderFlagTable(SharedReadOptions);
 
+    internal static string RenderReadModes() =>
+        JoinNames(ModesWith(FlagCatalog.Freshness).Select(entry => $"`--mode={entry.Name}`"));
+
+    internal static string RenderOutputModes() =>
+        JoinNames(ModesWith(FlagCatalog.Freshness).Where(Takes(FlagCatalog.Output)).Select(entry => $"`{entry.Name}`"));
+
+    internal static string RenderIncludeGeneratedModes() =>
+        JoinNames(ModesWith(FlagCatalog.IncludeGenerated).Select(entry => $"`{entry.Name}`"));
+
+    internal static string RenderPinAwareModes() =>
+        JoinNames(ModesWith(FlagCatalog.Snapshot).Where(entry => entry.Name != "pin-snapshot").Select(entry => $"`{entry.Name}`"));
+
+    private static IEnumerable<Program.ModeRegistryEntry> ModesWith(FlagSpec flag) =>
+        Program.ModeRegistry.Where(Takes(flag));
+
+    private static Func<Program.ModeRegistryEntry, bool> Takes(FlagSpec flag) =>
+        entry => entry.Specs.Any(spec => spec.Name == flag.Name);
+
+    private static string JoinNames(IEnumerable<string> names)
+    {
+        var list = names.ToList();
+        return list.Count < 2 ? string.Join("", list) : string.Join(", ", list[..^1]) + " and " + list[^1];
+    }
+
     private static string RenderRow(FlagSpec spec) =>
         $"| {RenderArgument(spec)} | {RenderRequirement(spec)} | {RenderDescription(spec)} |";
 

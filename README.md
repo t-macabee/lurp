@@ -183,11 +183,11 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 | Measurement | Value |
 |---|---|
-| eNoteV2 (425 docs at `4ba9901`) full index | 19.7 s |
+| eNoteV2 (425 docs at `4ba9901`) full index | 18.2 s |
 | eNoteV2 incremental (no changes) | 0.2 s |
 | Capsule byte budget | `content_budget` and capsule `budget` are UTF-8 bytes of the compact serialized capsule |
 
-Measured on 2026-12-08 with a Release build of `a6859c9` (the code of the 4.4.1 release, which was never published; the project file then still said 4.4.0) and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
+Measured on 2026-12-21 with a Release build of 5.0.0 at `14c2f94` and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
 
 ## Status & roadmap
 

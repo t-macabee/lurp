@@ -69,7 +69,7 @@ internal static class FlagCatalog
 
     public static readonly FlagSpec IgnoreCase = new("--ignore-case", "Make the search case-insensitive (default: case-sensitive).");
 
-    public static readonly FlagSpec Direction = new("--direction=", "Traversal direction (default: `downstream`). Both directions exclude `Declares`, `Contains` and `TestedBy` by default. Use `--kinds=` to supply a different set.", AllowedValues: ["downstream", "upstream"]);
+    public static readonly FlagSpec Direction = new("--direction=", "Traversal direction (default: `downstream`). `downstream` follows outgoing edges (what the symbol uses); `upstream` follows incoming edges (callers, registrations and routes that reach it). Both directions exclude `Declares`, `Contains` and `TestedBy` by default. Use `--kinds=` to supply a different set.", AllowedValues: ["downstream", "upstream"]);
     public static readonly FlagSpec Relations = new("--relations=", "Comma-separated edge kinds to list and count, matched case-insensitively. An unknown kind is rejected with an error. Default: impact traversal kinds except the `StaticallyCalls` dispatch marker (all except `Declares`, `Contains`, `TestedBy` and `StaticallyCalls`).", "list", AllowedValues: ImpactRequest.EdgeKindNames);
     public static readonly FlagSpec Dispatch = new("--dispatch=", "Comma-separated dispatch routes to keep, matched case-insensitively: `direct` keeps rows with no bridge, `polymorphic` keeps rows reached through a bridge. Default: both.", "list", AllowedValues: ["direct", "polymorphic"]);
     public static readonly FlagSpec Projects = new("--projects=", "Comma-separated project or assembly names to keep, matched case-insensitively. An unknown name is an error listing the snapshot's projects.", "list");

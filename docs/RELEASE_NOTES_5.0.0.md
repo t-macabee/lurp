@@ -23,9 +23,9 @@ and `surrounding` views; `metadata` and `containing-type` remain CLI-only.
 Capsules list the nested siblings of a nested type in
 `surrounding_source` (querying the enclosing type with outgoing `Contains` and
 `signature` evidence), recover inherited dispatch candidates in
-`direct_callees` with the grade the evidence supports, warn about
-project-wide binding losses, and select candidates in a deterministic order
-that no longer follows stored edge order. Capsule content is bounded in UTF-8
+`direct_callees`, warn about project-wide binding losses, and list rows in
+the deterministic `GraphQueryEngine` order, which no longer follows stored
+edge order. Every row carries the stored provenance of its edge. Capsule content is bounded in UTF-8
 bytes of the compact serialized capsule, mapped sections fill in intent order
 and cut sections carry `continue_with` `lurp_query` requests, source cuts keep
 text intact, and budget enforcement stops at the first cut that fits.
@@ -348,21 +348,21 @@ test and name filters, group keys, evidence levels, paging, generated handling
 and the `max_bytes` ceiling. The tool is additive: this change does not move
 the CLI/MCP contract or the output schema, and no index run is needed.
 
-### Upstream impact from a type starts from its members, and caller tiers continue through framework entry points
+### Upstream impact from a type starts from its members, and caller sections continue through framework entry points
 
-Impact and the capsule caller tiers now share one traversal. An upstream search
+Impact and the capsule caller sections now share one traversal. An upstream search
 from a type anchor starts from the type's members as well as the type, so the
 members' callers are reached at depth one; with `Declares` selected, the type's
 incoming `Declares` edge still counts as an ordinary hop to its container. A
 property or event anchor likewise starts from its accessors in both directions.
-In the caller tiers, `Handles` and `RoutesTo` edges now cost one hop and
+In the caller sections, `Handles` and `RoutesTo` edges now cost one hop and
 traversal continues past them: the action that constructs a handled request and
 the route that reaches it appear at their own depths, and a route through a
 dispatch hop keeps its indirect evidence through those later hops. A dispatch
 source itself stays out of the caller lists but still counts as coverage for
 `relevant_tests`. `direct_callers` reads only the anchor's incoming edges via
 the shared walk. Accessor inheritance follows one
-role table in impact, the caller tiers and dead-candidate liveness. A getter
+role table in impact, the caller sections and dead-candidate liveness. A getter
 or raise accessor takes only `Reads` from its property or event, a setter,
 init, add or remove accessor takes only `Writes`, and every accessor also
 takes reflection edges that name its member; a dispatch marker takes nothing.
@@ -373,7 +373,7 @@ reflection name that covers a property now leaves its setter
 `uncertain_dead` instead of `proved_dead`. Event subscription stores both
 add and remove as `Writes`, so both accessors still take `Writes`
 conservatively. A dispatch hop now checks the access that led to it, in impact
-in both directions, in the caller tiers, at the impact frontier and in
+in both directions, in the caller sections, at the impact frontier and in
 `direct_callees`. A call needs its dispatch marker for the same source and
 static member plus usable receiver constraints that accept the implementation;
 a property or event access needs its marker and the matching accessor role,
@@ -382,9 +382,9 @@ not. A base call, an unmarked call or a call without usable receiver bounds
 still reaches the static member but no longer reaches a sibling override through
 it, and an unmarked constrained call no longer gains a dispatch candidate in
 `direct_callees`. A lone marker reaches only its own target. Method-group
-references still travel as references in impact and the caller tiers, but they
+references still travel as references in impact and the caller sections, but they
 still add no dispatch candidate in `direct_callees`. With generated evidence
-excluded, the capsule paths and caller tiers filter it before they walk:
+excluded, the capsule paths and caller sections filter it before they walk:
 generated-only seeds, accessor bridges, dispatch markers and receiver
 witnesses do not count, and a generated caller no longer bridges a path to a
 handwritten caller or its tests. A relation whose winning site is generated
@@ -443,29 +443,21 @@ enclosing type's members. A member anchor queries its containing type with
 outgoing `Declares`. A top-level type anchor queries itself with outgoing
 `Declares`.
 
-### `direct_callees` recovers inherited implementations and grades filtered candidates
+### `direct_callees` recovers inherited implementations
 
 A type can inherit an interface implementation from a base type that does not
 itself declare the interface. A call through the interface recorded that
 possible mapping, but capsule assembly checked only the declaring base type
 against the call site's receiver constraints. The base type does not satisfy
-them, so the candidate was missing from `direct_callees`. Every dispatch
-candidate that did appear also carried `global_implementation_relation`,
-even when the receiver constraints had filtered it or the underlying
-`MayDispatchTo` edge was only `possible`.
+them, so the candidate was missing from `direct_callees`.
 
 Capsule assembly now follows inheritance from the declaring type when a
 possible mapping fails the receiver check. One subtype must satisfy every
 constraint of one alternative on its own; sibling subtypes are never
-combined. The inclusion reason names that subtype witness separately from
-the declaring type. Accepted constrained candidates now carry
-`receiver_filtered_dispatch_candidate`. An unfiltered member access keeps
-the underlying grade: `possible` for a possible mapping and
-`global_implementation_relation` only for a compiler-proved mapping. The
-underlying grade stays in the inclusion reason. Both capsule grades remain
-outside the stored evidence ladder, so impact filters refuse them as
-`--provenance` (CLI) or `provenance` (MCP) values, as before for
-`global_implementation_relation`.
+combined. Each row carries the stored provenance of its edge, and capsule
+assembly adds no provenance grade of its own. `receiver_filtered_dispatch_candidate`
+and `global_implementation_relation` are not provenance values, so impact
+filters refuse them as `--provenance` (CLI) or `provenance` (MCP) values.
 
 ### Capsule warnings include project-wide binding losses
 
@@ -482,29 +474,19 @@ project name also carries the project's project-wide rows when no document
 list is stored. The warning keeps the existing reason rollup, counts and
 project names.
 
-### Capsule candidate order no longer follows stored edge order
+### Context rows follow the query engine order
 
 Capsule tiers kept the order of the stored edges they read. Reversing the
 insertion order of otherwise identical facts could change which item a
 budget cut kept first, and which edge kind or provenance a deduplicated
-item carried. `direct_callees` kept call-site order only as far as that
-stored order matched it.
+item carried.
 
-Capsule assembly now sorts candidates inside each existing semantic group
-before deduplication. The anchor scope stays anchor first, with declared
-members, accessors and declaring types in ordinal ID order. Contracts keep
-outgoing edges before proved incoming edges. Registrations keep scope
-order and incoming edges before outgoing edges. Siblings keep the group
-order of the nested-type correction above. Inside a group, edges sort by
-neighbor ID, edge kind, provenance and site, with a missing site last.
-Direct callees sort by call site, then target ID and edge kind, and
-dispatch candidates after them by dispatch site, source and candidate ID.
-Callers and relevant tests keep depth, then ID. Likely change sites finish
-ties with role and symbol ID. Uncertainties keep collector order and sort
-inside a collector by kind, symbol IDs and description.
-Suggested verification entries sort by normalized project path, then full
-ID, with a full-suite entry first when present. No stored edge order
-changes.
+Rows of the mapped sections now come from `GraphQueryEngine` and take its
+order: direction, route, relation, far symbol ID, source symbol ID and target
+symbol ID, each compared ordinally. The order does not depend on stored edge
+order or input order, so a budget cut or page boundary keeps the same rows
+however the facts were inserted. Dispatch candidates no longer sort by call
+site or by their dispatch source. No stored edge order changes.
 
 ### One byte budget, intact source cuts and a surface-neutral recovery reason
 
@@ -608,20 +590,6 @@ cut and re-bounded inside the same shared reserve. A warning that changed is
 shown in its updated form, and items already removed for the budget are never
 restored.
 
-### Tied dispatch candidates order by their dispatch source
-
-Direct callees keep their call-site order, but dispatch candidates whose call
-sites tie — most visibly when neither site has a location — were ordered by
-the direct target's ID. A call to one interface member and a read of a
-property therefore ordered by the property's ID, not by the accessor that
-actually dispatches the read, and the wrong implementation could win a budget
-or page boundary (with the grade of the winning projection).
-
-Dispatch candidates now sort by call site, then by the actual dispatch source
-ID (the accessor for a property or event access), then by mapped candidate
-ID, with ordinal tie-breaks after that. The order does not depend on stored
-edge order or input order.
-
 ### Shortened capsule-only sections state the larger-budget recovery
 
 A capsule cut only in a section with no `continue_with` continuation — incoming
@@ -685,7 +653,7 @@ normalization on both surfaces. The output does not change:
 
 `scope` (MCP) and `--scope=` (CLI) on `lurp_query` and `lurp_context` now
 reject empty, whitespace-only or slash-only values with the error
-`scope must name a document path prefix.` (or `--scope= must name a document path prefix.` on the CLI).
+`scope must name a document path prefix.` (or `ERROR: --scope must name a document path prefix.` on the CLI).
 Previously these values were silently ignored. `lurp_query` also checks its
 missing-direction guard against the raw `scope` argument so an empty scope
 without `direction` is rejected.
@@ -1306,8 +1274,7 @@ Example: a capsule of eNoteV2 at `0c47454` for
 callers. 4.4.0 recorded `direct_callers` as `summarized`. This release records
 `budget_exhausted`. The truncation marker of a cut source counts inside the cut,
 as described in "One byte budget, intact source cuts and a surface-neutral
-recovery reason" above. The CLI reference now states the sort order of each
-capsule tier; the behavior does not change.
+recovery reason" above.
 
 ## Versions
 
