@@ -325,6 +325,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Equal(McpErrorCode.InvalidParams, otherSnapshot.ErrorCode);
         Assert.Contains(snapshotA, otherSnapshot.Message, StringComparison.Ordinal);
         Assert.Contains(snapshotB, otherSnapshot.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Omit cursor to start again on this snapshot.", otherSnapshot.Message, StringComparison.Ordinal);
     }
 
     [Fact]

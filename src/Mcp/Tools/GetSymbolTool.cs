@@ -69,7 +69,7 @@ internal sealed class GetSymbolTool
             var cursorObj = McpSessionContext.DecodeCursor(cursor, SymbolBatchCursor.TryDecode);
             if (cursorObj is not null && !string.Equals(cursorObj.SnapshotId, snapshotId, StringComparison.Ordinal))
                 throw new McpProtocolException(
-                    $"Cursor was issued for snapshot '{cursorObj.SnapshotId}', not '{snapshotId}'.", McpErrorCode.InvalidParams);
+                    $"Cursor was issued for snapshot '{cursorObj.SnapshotId}', not '{snapshotId}'. Omit cursor to start again on this snapshot.", McpErrorCode.InvalidParams);
 
             var isSurrounding = false;
             var partsView = ViewKind.Declaration;

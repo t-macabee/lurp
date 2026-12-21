@@ -33,7 +33,7 @@ internal static class CursorUtils
     public static void RequireBinding(string issuedSnapshotId, string issuedFingerprint, string snapshotId, string fingerprint, string mismatchMessage)
     {
         if (!string.Equals(issuedSnapshotId, snapshotId, StringComparison.Ordinal))
-            throw new ArgumentException($"Cursor was issued for snapshot '{issuedSnapshotId}', not '{snapshotId}'.");
+            throw new ArgumentException($"Cursor was issued for snapshot '{issuedSnapshotId}', not '{snapshotId}'. Omit cursor to start again on this snapshot.");
         if (!string.Equals(issuedFingerprint, fingerprint, StringComparison.Ordinal))
             throw new ArgumentException(mismatchMessage);
     }

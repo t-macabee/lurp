@@ -410,7 +410,7 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.NotEqual(snapshot1, snapshot2);
         Assert.Equal(2L, Sql<long>("SELECT COUNT(*) FROM snapshots WHERE status = 'complete';"));
         await AssertFailureAsync([.. anchorArgs, $"--snapshot={snapshot2}", $"--cursor={anchorCursor}"],
-            $"ERROR: Cursor was issued for snapshot '{snapshot1}', not '{snapshot2}'.");
+            $"ERROR: Cursor was issued for snapshot '{snapshot1}', not '{snapshot2}'. Omit cursor to start again on this snapshot.");
         var oldResumed = await FetchAsync([.. anchorArgs, $"--snapshot={snapshot1}", $"--cursor={anchorCursor}"]);
         Assert.Single(RowsOf(oldResumed.Root));
         var snapshot2First = await FetchAsync([.. anchorArgs, $"--snapshot={snapshot2}"]);

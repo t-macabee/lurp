@@ -288,6 +288,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
                 SharedPath, "other-snapshot", includeGenerated, 10,
                 new OutlineCursor(SnapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd)));
             Assert.Contains("Cursor was issued for snapshot", wrongSnapshot.Message, StringComparison.Ordinal);
+            Assert.EndsWith("Omit cursor to start again on this snapshot.", wrongSnapshot.Message, StringComparison.Ordinal);
 
             var wrongFingerprint = Assert.Throws<ArgumentException>(() => store.GetDeclarationsOutline(
                 SharedPath, SnapshotId, includeGenerated, 10,
