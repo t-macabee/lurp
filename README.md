@@ -22,9 +22,9 @@ level of every edge, the DI, routing, MediatR and EF Core surfaces that the solu
 has, and the full edge ledgers behind them. A switcher at the top of each page opens
 the other pages. [`scripts/model-view/`](scripts/model-view/) regenerates them.
 
-- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 4.4.0 index (extractor 1.16.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
-- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 4.4.0 index (extractor 1.16.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
-- [Lurp](https://t-macabee.github.io/lurp/MODEL_VIEW_LURP.html): a Lurp 4.4.0 index (extractor 1.16.0) of [Lurp](https://github.com/t-macabee/lurp) itself (`Lurp.slnx` at `42a434d`, 9 projects). A CLI tool has few framework surfaces, so the survey shows only the MCP host registrations; the ledgers carry the full graph.
+- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 5.0.0 index (extractor 1.17.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
+- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 5.0.0 index (extractor 1.17.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
+- [Lurp](https://t-macabee.github.io/lurp/MODEL_VIEW_LURP.html): a Lurp 5.0.0 index (extractor 1.17.0) of [Lurp](https://github.com/t-macabee/lurp) itself (`Lurp.slnx` at `1f8f19e`, 10 projects). A CLI tool has few framework surfaces, so the survey shows only the MCP host registrations; the ledgers carry the full graph.
 
 ## Why this exists
 

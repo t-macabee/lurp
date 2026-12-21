@@ -395,50 +395,50 @@ footer.chart-footer .credit {
   <nav class="view-switch" aria-label="Indexed solutions"><span class="view-switch-label">Charts</span><a href="MODEL_VIEW.html">eNoteV2</a><a href="MODEL_VIEW_CLEAN_ARCHITECTURE.html" aria-current="page">CleanArchitecture</a><a href="MODEL_VIEW_LURP.html">Lurp</a></nav>
 
   <header class="cartouche">
-    <p class="eyebrow">A Lurp survey &middot; snapshot 71ff4c2e9733&hellip;</p>
+    <p class="eyebrow">A Lurp survey &middot; snapshot eb6dc556efd7&hellip;</p>
     <h1 class="hero">Chart of CleanArchitecture</h1>
     <p class="hero-sub">What a Roslyn semantic index sees when it looks at <strong>jasontaylordev/CleanArchitecture/CleanArchitecture.slnx</strong>: not a UML diagram, a graded record of proof. Every line below carries the evidence level Lurp assigned it, from &ldquo;the compiler checked this&rdquo; down to &ldquo;only known at run time.&rdquo; This page is a point-in-time demo of one snapshot, not living documentation. Run <code style="font-family:var(--mono);color:var(--brass)">lurp --version</code> to see which schema/extractor/contract versions <em>your</em> build reports.</p>
     <div class="meta-strip">
-      <span><b>built</b> 2026-12-08T16:23:49.1673942Z</span>
+      <span><b>built</b> 2026-12-21T15:42:14.5201598Z</span>
       <span><b>sdk</b> 10.0.404</span>
       <span><b>roslyn</b> 5.12.0.0</span>
-      <span><b>schema</b> v59</span>
-      <span><b>output schema</b> v9</span>
-      <span><b>extractor</b> 1.16.0</span>
-      <span><b>contract</b> v11</span>
+      <span><b>schema</b> v61</span>
+      <span><b>output schema</b> v10</span>
+      <span><b>extractor</b> 1.17.0</span>
+      <span><b>contract</b> v12</span>
       <span><b>ASP.NET Core</b> aspnetcore-v5</span>
       <span><b>Declares</b> declares-v3</span>
-      <span><b>Dependency Injection</b> di-v3</span>
+      <span><b>Dependency Injection</b> di-v4</span>
       <span><b>EF Core</b> efcore-v4</span>
       <span><b>Hides</b> hides-v2</span>
       <span><b>MediatR</b> mediatr-v3</span>
-      <span><b>OperationShapes</b> operation-shapes-v3</span>
+      <span><b>OperationShapes</b> operation-shapes-v4</span>
       <span><b>Overrides</b> overrides-v3</span>
       <span><b>ParameterDependencies</b> parameter-deps-v3</span>
-      <span><b>Polymorphism</b> polymorphism-v3</span>
-      <span><b>Reflection</b> reflection-v5</span>
+      <span><b>Polymorphism</b> polymorphism-v4</span>
+      <span><b>Reflection</b> reflection-v6</span>
       <span><b>Returns</b> returns-v3</span>
       <span><b>Serialization</b> serialization-v5</span>
-      <span><b>Structural</b> 1.16.0</span>
-      <span><b>Test</b> test-v6</span>
-      <span><b>tool</b> 4.4.0</span>
+      <span><b>Structural</b> 1.17.0</span>
+      <span><b>Test</b> test-v7</span>
+      <span><b>tool</b> 5.0.0</span>
       <span><b>projects</b> 13</span>
     </div>
   </header>
 
   <section>
     <h2 class="section-title">The evidence ladder</h2>
-    <p class="section-lede">Lurp never states a relationship without saying how sure it is. The ladder has 6 edge levels. This snapshot uses 4 across all 2,606 typed edges. Dimmed levels have no edges here.</p>
+    <p class="section-lede">Lurp never states a relationship without saying how sure it is. The ladder has 6 edge levels. This snapshot uses 4 across all 2,629 typed edges. Dimmed levels have no edges here.</p>
     <div class="ladder-grid">
       <div class="ladder-tier tier-compiler_proved">
         <span class="tier-name"><span class="tier-line"></span><span>compiler_<wbr>proved</span></span>
-        <span class="tier-count">2,337</span>
+        <span class="tier-count">2,360</span>
         <span class="tier-desc">The compiler resolves the relationship. Examples include calls, inheritance and field reads in source and generated documents. If the compiler resolves an interceptor for an invocation, Lurp records a <code>Calls</code> edge to the interceptor and keeps the edge to the bound method.</span>
       </div>
       <div class="ladder-tier tier-framework_derived">
         <span class="tier-name"><span class="tier-line"></span><span>framework_<wbr>derived</span></span>
-        <span class="tier-count">231</span>
-        <span class="tier-desc">A framework adapter records a relationship. The adapters record DI <code>Registers</code>, ASP.NET Core <code>RoutesTo</code> and middleware and endpoint filter <code>Calls</code>/<code>Constructs</code>, MediatR <code>Handles</code>, EF Core <code>MapsTo</code> and <code>References</code> to navigation targets and applied configurations, test <code>TestedBy</code> and reflected setup <code>References</code>, and serialization context <code>References</code>.</span>
+        <span class="tier-count">130</span>
+        <span class="tier-desc">A framework adapter records a relationship. The adapters record DI <code>Registers</code>, ASP.NET Core <code>RoutesTo</code> and middleware and endpoint filter <code>Calls</code>/<code>Constructs</code>, MediatR <code>Handles</code>, EF Core <code>MapsTo</code> and <code>References</code> to navigation targets and applied configurations, test <code>TestedBy</code> from execution paths and reflected setup <code>References</code>, and serialization context <code>References</code>.</span>
       </div>
       <div class="ladder-tier tier-possible tier-empty">
         <span class="tier-name"><span class="tier-line"></span><span>possible</span></span>
@@ -447,8 +447,8 @@ footer.chart-footer .credit {
       </div>
       <div class="ladder-tier tier-convention">
         <span class="tier-name"><span class="tier-line"></span><span>convention</span></span>
-        <span class="tier-count">22</span>
-        <span class="tier-desc">Lurp infers the relationship from a convention, not from a bound call. A DI assembly scan records an edge to the scanned assembly and a <code>Registers</code> edge from each interface to each matching type. A declared constructor activation records <code>Calls</code> and <code>Constructs</code> (see <code>Calls</code>).</span>
+        <span class="tier-count">125</span>
+        <span class="tier-desc">Lurp infers the relationship from a convention, not from a bound call. A DI assembly scan records an edge to the scanned assembly and a <code>Registers</code> edge from each interface to each matching type. A declared constructor activation records <code>Calls</code> and <code>Constructs</code> (see <code>Calls</code>). A test <code>TestedBy</code> edge is <code>convention</code> when the test reaches the type only through a type-only reference, construction, constructor call, mock mention, method group or a path through setup, fixtures, initializers or test data.</span>
       </div>
       <div class="ladder-tier tier-name_candidate tier-empty">
         <span class="tier-name"><span class="tier-line"></span><span>name_<wbr>candidate</span></span>
@@ -457,11 +457,11 @@ footer.chart-footer .credit {
       </div>
       <div class="ladder-tier tier-runtime_unknown">
         <span class="tier-name"><span class="tier-line"></span><span>runtime_<wbr>unknown</span></span>
-        <span class="tier-count">16</span>
+        <span class="tier-count">14</span>
         <span class="tier-desc">The target is only known at run time. Lurp records that it cannot resolve the target.</span>
       </div>
     </div>
-    <p class="ladder-note"><code>global_implementation_relation</code> is a capsule grade, never an edge: context assembly assigns it to an implementation of a called interface or virtual member, or of an accessed virtual property or event, projected through <code>MayDispatchTo</code> into <code>direct_callees</code>. The global relation is real; that the call or access reaches it at run time is not established.</p>
+    <p class="ladder-note">Every <code>GraphQueryEngine</code> row carries the stored <code>provenance</code> grade of its originating edge (one of the six levels above). Capsule assembly does not invent separate provenance grades.</p>
   </section>
 
   <section>
@@ -469,176 +469,114 @@ footer.chart-footer .credit {
     <p class="section-lede">A curated cross-section of the graph: the dependency-injection registration sites, the MediatR request handlers, and the EF Core mappings. <span class="mono-inline">Brass</span> lines are compiler-proved; <span class="mono-inline">verdigris</span> lines are framework-derived; dashed lines are convention; dotted lines are possible, name-candidate or runtime-unknown. Hover any point or line for its fully-qualified name.</p>
     <div class="chart-frame">
       <div class="chart-scroll">
-        <svg viewBox="0 0 1500 1012" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Semantic map of the indexed solution">
-<rect class="region" x="20" y="20" width="1460" height="568"/>
+        <svg viewBox="0 0 1500 696" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Semantic map of the indexed solution">
+<rect class="region" x="20" y="20" width="1460" height="252"/>
 <text class="region-label" x="40" y="52">Composition root · DI registration sites outside test projects</text>
 <text class="legend" x="1460" y="52" text-anchor="end">CleanArchitecture.Web (2)</text>
 <g class="node-common"><circle cx="1292.0" cy="48" r="4"/></g>
 <text class="legend" x="1274.0" y="52" text-anchor="end">CleanArchitecture.Infrastructure (6)</text>
 <g class="node-services"><circle cx="1035.6" cy="48" r="4"/></g>
 <text class="group-label" x="44" y="104">AddInfrastructureServices</text>
-<text class="annot" x="730" y="104" text-anchor="end">7 registrations · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices  |  CleanArchitecture.Infrastructure</title><circle cx="64" cy="190.0" r="11"/></g>
+<text class="annot" x="730" y="104" text-anchor="end">6 registrations</text>
+<g class="node-hub"><title>Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices  |  CleanArchitecture.Infrastructure</title><circle cx="64" cy="170.0" r="11"/></g>
 <g class="node-services"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext  |  CleanArchitecture.Infrastructure</title><circle cx="290" cy="120" r="6"/><text x="300" y="124" text-anchor="start">ApplicationDbContext</text></g>
-<path class="edge-rt" d="M75.0,190.0 C168.6,190.0 189.4,120.0 283.0,120.0"><title>Registers (runtime_unknown): AddInfrastructureServices -&gt; ApplicationDbContext</title></path>
+<path class="edge-fw" d="M75.0,170.0 C168.6,170.0 189.4,120.0 283.0,120.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; ApplicationDbContext</title></path>
+<line class="edge-cp" x1="297.0" y1="118.0" x2="530.0" y2="118.0"><title>Implements: ApplicationDbContext -&gt; IApplicationDbContext</title></line>
+<line class="edge-fw" x1="297.0" y1="122.0" x2="530.0" y2="122.0"><title>Registers: IApplicationDbContext -&gt; ApplicationDbContext</title></line>
+<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="535" cy="120" r="4"/><text x="543" y="124" text-anchor="start">IApplicationDbContext</text></g>
 <g class="node-services"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser  |  CleanArchitecture.Infrastructure</title><circle cx="290" cy="140" r="6"/><text x="300" y="144" text-anchor="start">ApplicationDbContextInitialiser</text></g>
-<path class="edge-fw" d="M75.0,190.0 C168.6,190.0 189.4,140.0 283.0,140.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; ApplicationDbContextInitialiser</title></path>
-<line class="edge-fw" x1="297.0" y1="142.0" x2="530.0" y2="142.0"><title>Registers: ApplicationDbContextInitialiser -&gt; ApplicationDbContextInitialiser</title></line>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser</title><circle cx="535" cy="140" r="4"/><text x="543" y="144" text-anchor="start">ApplicationDbContextInitialiser</text></g>
+<path class="edge-fw" d="M75.0,170.0 C168.6,170.0 189.4,140.0 283.0,140.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; ApplicationDbContextInitialiser</title></path>
 <g class="node-services"><title>CleanArchitecture.Infrastructure.Identity.ApplicationUser  |  CleanArchitecture.Infrastructure</title><circle cx="290" cy="160" r="6"/><text x="300" y="164" text-anchor="start">ApplicationUser</text></g>
-<path class="edge-rt" d="M75.0,190.0 C168.6,190.0 189.4,160.0 283.0,160.0"><title>Registers (runtime_unknown): AddInfrastructureServices -&gt; ApplicationUser</title></path>
+<path class="edge-rt" d="M75.0,170.0 C168.6,170.0 189.4,160.0 283.0,160.0"><title>Registers (runtime_unknown): AddInfrastructureServices -&gt; ApplicationUser</title></path>
 <g class="node-services"><title>CleanArchitecture.Infrastructure.Data.Interceptors.AuditableEntityInterceptor  |  CleanArchitecture.Infrastructure</title><circle cx="290" cy="180" r="6"/><text x="300" y="184" text-anchor="start">AuditableEntityInterceptor</text></g>
-<path class="edge-fw" d="M75.0,190.0 C168.6,190.0 189.4,180.0 283.0,180.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; AuditableEntityInterceptor</title></path>
+<path class="edge-fw" d="M75.0,170.0 C168.6,170.0 189.4,180.0 283.0,180.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; AuditableEntityInterceptor</title></path>
 <g class="node-services"><title>CleanArchitecture.Infrastructure.Data.Interceptors.DispatchDomainEventsInterceptor  |  CleanArchitecture.Infrastructure</title><circle cx="290" cy="200" r="6"/><text x="300" y="204" text-anchor="start">DispatchDomainEventsInterceptor</text></g>
-<path class="edge-fw" d="M75.0,190.0 C168.6,190.0 189.4,200.0 283.0,200.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; DispatchDomainEventsInterceptor</title></path>
+<path class="edge-fw" d="M75.0,170.0 C168.6,170.0 189.4,200.0 283.0,200.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; DispatchDomainEventsInterceptor</title></path>
 <g class="node-services"><title>CleanArchitecture.Infrastructure.Identity.IdentityService  |  CleanArchitecture.Infrastructure</title><circle cx="290" cy="220" r="6"/><text x="300" y="224" text-anchor="start">IdentityService</text></g>
-<path class="edge-fw" d="M75.0,190.0 C168.6,190.0 189.4,220.0 283.0,220.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; IdentityService</title></path>
+<path class="edge-fw" d="M75.0,170.0 C168.6,170.0 189.4,220.0 283.0,220.0"><title>Registers (framework_derived): AddInfrastructureServices -&gt; IdentityService</title></path>
 <line class="edge-cp" x1="297.0" y1="218.0" x2="530.0" y2="218.0"><title>Implements: IdentityService -&gt; IIdentityService</title></line>
 <line class="edge-fw" x1="297.0" y1="222.0" x2="530.0" y2="222.0"><title>Registers: IIdentityService -&gt; IdentityService</title></line>
 <g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IIdentityService</title><circle cx="535" cy="220" r="4"/><text x="543" y="224" text-anchor="start">IIdentityService</text></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="240" r="5"/><text x="299" y="244" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,190.0 C168.6,190.0 189.4,240.0 283.0,240.0"><title>Registers (runtime_unknown): AddInfrastructureServices -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="242.0" x2="530.0" y2="242.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="535" cy="240" r="4"/><text x="543" y="244" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="262.0" x2="530.0" y2="262.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="535" cy="260" r="4"/><text x="543" y="264" text-anchor="start">IUser</text></g>
 <text class="group-label" x="774" y="104">AddWebServices</text>
-<text class="annot" x="1460" y="104" text-anchor="end">3 registrations · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices  |  CleanArchitecture.Web</title><circle cx="794" cy="150.0" r="11"/></g>
+<text class="annot" x="1460" y="104" text-anchor="end">2 registrations</text>
+<g class="node-hub"><title>Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices  |  CleanArchitecture.Web</title><circle cx="794" cy="130.0" r="11"/></g>
 <g class="node-common"><title>CleanArchitecture.Web.Services.CurrentUser  |  CleanArchitecture.Web</title><circle cx="1020" cy="120" r="6"/><text x="1030" y="124" text-anchor="start">CurrentUser</text></g>
-<path class="edge-fw" d="M805.0,150.0 C898.6,150.0 919.4,120.0 1013.0,120.0"><title>Registers (framework_derived): AddWebServices -&gt; CurrentUser</title></path>
+<path class="edge-fw" d="M805.0,130.0 C898.6,130.0 919.4,120.0 1013.0,120.0"><title>Registers (framework_derived): AddWebServices -&gt; CurrentUser</title></path>
 <line class="edge-cp" x1="1027.0" y1="118.0" x2="1260.0" y2="118.0"><title>Implements: CurrentUser -&gt; IUser</title></line>
 <line class="edge-fw" x1="1027.0" y1="122.0" x2="1260.0" y2="122.0"><title>Registers: IUser -&gt; CurrentUser</title></line>
 <g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="1265" cy="120" r="4"/><text x="1273" y="124" text-anchor="start">IUser</text></g>
 <g class="node-common"><title>CleanArchitecture.Web.Infrastructure.ProblemDetailsExceptionHandler  |  CleanArchitecture.Web</title><circle cx="1020" cy="140" r="6"/><text x="1030" y="144" text-anchor="start">ProblemDetailsExceptionHandler</text></g>
-<path class="edge-rt" d="M805.0,150.0 C898.6,150.0 919.4,140.0 1013.0,140.0"><title>Registers (runtime_unknown): AddWebServices -&gt; ProblemDetailsExceptionHandler</title></path>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="160" r="5"/><text x="1029" y="164" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,150.0 C898.6,150.0 919.4,160.0 1013.0,160.0"><title>Registers (runtime_unknown): AddWebServices -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="162.0" x2="1260.0" y2="162.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="1265" cy="160" r="4"/><text x="1273" y="164" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="182.0" x2="1260.0" y2="182.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="1265" cy="180" r="4"/><text x="1273" y="184" text-anchor="start">IUser</text></g>
-<text class="group-label" x="774" y="236">AddApplicationServices</text>
-<text class="annot" x="1460" y="236" text-anchor="end">2 registrations · 2 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.DependencyInjection.DependencyInjection.AddApplicationServices  |  CleanArchitecture.Application</title><circle cx="794" cy="272.0" r="11"/></g>
-<g class="node-unknown"><title>assembly scan of CleanArchitecture.Application (convention)</title><circle cx="1020" cy="252" r="5"/><text x="1029" y="256" text-anchor="start">assembly scan: CleanArchitecture.Application</text></g>
-<path class="edge-cv" d="M805.0,272.0 C898.6,272.0 919.4,252.0 1013.0,252.0"><title>Registers (convention): AddApplicationServices -&gt; assembly scan: CleanArchitecture.Application</title></path>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="272" r="5"/><text x="1029" y="276" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,272.0 C898.6,272.0 919.4,272.0 1013.0,272.0"><title>Registers (runtime_unknown): AddApplicationServices -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="274.0" x2="1260.0" y2="274.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="1265" cy="272" r="4"/><text x="1273" y="276" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="294.0" x2="1260.0" y2="294.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="1265" cy="292" r="4"/><text x="1273" y="296" text-anchor="start">IUser</text></g>
-<text class="group-label" x="44" y="316">AddOpenApi</text>
-<text class="annot" x="730" y="316" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.AspNetCore.OpenApi.Generated.GeneratedServiceCollectionExtensions.AddOpenApi  |  CleanArchitecture.Web</title><circle cx="64" cy="342.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="332" r="5"/><text x="299" y="336" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,342.0 C168.6,342.0 189.4,332.0 283.0,332.0"><title>Registers (runtime_unknown): AddOpenApi -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="334.0" x2="530.0" y2="334.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="535" cy="332" r="4"/><text x="543" y="336" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="354.0" x2="530.0" y2="354.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="535" cy="352" r="4"/><text x="543" y="356" text-anchor="start">IUser</text></g>
-<text class="group-label" x="774" y="348">AddDefaultHealthChecks</text>
-<text class="annot" x="1460" y="348" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.Hosting.Extensions.AddDefaultHealthChecks&lt;TBuilder&gt;  |  CleanArchitecture.ServiceDefaults</title><circle cx="794" cy="374.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="364" r="5"/><text x="1029" y="368" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,374.0 C898.6,374.0 919.4,364.0 1013.0,364.0"><title>Registers (runtime_unknown): AddDefaultHealthChecks -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="366.0" x2="1260.0" y2="366.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="1265" cy="364" r="4"/><text x="1273" y="368" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="386.0" x2="1260.0" y2="386.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="1265" cy="384" r="4"/><text x="1273" y="388" text-anchor="start">IUser</text></g>
-<text class="group-label" x="44" y="408">AddOpenTelemetryExporters</text>
-<text class="annot" x="730" y="408" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.Hosting.Extensions.AddOpenTelemetryExporters&lt;TBuilder&gt;  |  CleanArchitecture.ServiceDefaults</title><circle cx="64" cy="434.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="424" r="5"/><text x="299" y="428" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,434.0 C168.6,434.0 189.4,424.0 283.0,424.0"><title>Registers (runtime_unknown): AddOpenTelemetryExporters -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="426.0" x2="530.0" y2="426.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="535" cy="424" r="4"/><text x="543" y="428" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="446.0" x2="530.0" y2="446.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="535" cy="444" r="4"/><text x="543" y="448" text-anchor="start">IUser</text></g>
-<text class="group-label" x="774" y="440">AddServiceDefaults</text>
-<text class="annot" x="1460" y="440" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.Hosting.Extensions.AddServiceDefaults&lt;TBuilder&gt;  |  CleanArchitecture.ServiceDefaults</title><circle cx="794" cy="466.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="456" r="5"/><text x="1029" y="460" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,466.0 C898.6,466.0 919.4,456.0 1013.0,456.0"><title>Registers (runtime_unknown): AddServiceDefaults -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="458.0" x2="1260.0" y2="458.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="1265" cy="456" r="4"/><text x="1273" y="460" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="478.0" x2="1260.0" y2="478.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="1265" cy="476" r="4"/><text x="1273" y="480" text-anchor="start">IUser</text></g>
-<text class="group-label" x="44" y="500">ConfigureOpenTelemetry</text>
-<text class="annot" x="730" y="500" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>Microsoft.Extensions.Hosting.Extensions.ConfigureOpenTelemetry&lt;TBuilder&gt;  |  CleanArchitecture.ServiceDefaults</title><circle cx="64" cy="526.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="516" r="5"/><text x="299" y="520" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,526.0 C168.6,526.0 189.4,516.0 283.0,516.0"><title>Registers (runtime_unknown): ConfigureOpenTelemetry -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="518.0" x2="530.0" y2="518.0"><title>Registers: IApplicationDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</title><circle cx="535" cy="516" r="4"/><text x="543" y="520" text-anchor="start">IApplicationDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="538.0" x2="530.0" y2="538.0"><title>Registers: IUser -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>CleanArchitecture.Application.Common.Interfaces.IUser</title><circle cx="535" cy="536" r="4"/><text x="543" y="540" text-anchor="start">IUser</text></g>
-<rect class="region" x="20" y="618" width="1460" height="196"/>
-<text class="region-label" x="40" y="650">Request pipeline · MediatR Handles, request to handler method</text>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand</title><circle cx="340" cy="684" r="4"/><text x="330" y="688" text-anchor="end">CreateTodoItemCommand</text></g>
-<line class="edge-fw" x1="345.0" y1="684.0" x2="413.0" y2="684.0"><title>Handles (framework_derived): CreateTodoItemCommand -&gt; CreateTodoItemCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler.Handle</title><circle cx="420" cy="684" r="6"/><text x="430" y="688" text-anchor="start">CreateTodoItemCommandHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand</title><circle cx="340" cy="708" r="4"/><text x="330" y="712" text-anchor="end">CreateTodoListCommand</text></g>
-<line class="edge-fw" x1="345.0" y1="708.0" x2="413.0" y2="708.0"><title>Handles (framework_derived): CreateTodoListCommand -&gt; CreateTodoListCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler.Handle</title><circle cx="420" cy="708" r="6"/><text x="430" y="712" text-anchor="start">CreateTodoListCommandHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand</title><circle cx="340" cy="732" r="4"/><text x="330" y="736" text-anchor="end">DeleteTodoItemCommand</text></g>
-<line class="edge-fw" x1="345.0" y1="732.0" x2="413.0" y2="732.0"><title>Handles (framework_derived): DeleteTodoItemCommand -&gt; DeleteTodoItemCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler.Handle</title><circle cx="420" cy="732" r="6"/><text x="430" y="736" text-anchor="start">DeleteTodoItemCommandHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand</title><circle cx="340" cy="756" r="4"/><text x="330" y="760" text-anchor="end">DeleteTodoListCommand</text></g>
-<line class="edge-fw" x1="345.0" y1="756.0" x2="413.0" y2="756.0"><title>Handles (framework_derived): DeleteTodoListCommand -&gt; DeleteTodoListCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler.Handle</title><circle cx="420" cy="756" r="6"/><text x="430" y="760" text-anchor="start">DeleteTodoListCommandHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery</title><circle cx="340" cy="780" r="4"/><text x="330" y="784" text-anchor="end">GetTodosQuery</text></g>
-<line class="edge-fw" x1="345.0" y1="780.0" x2="413.0" y2="780.0"><title>Handles (framework_derived): GetTodosQuery -&gt; GetTodosQueryHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler.Handle</title><circle cx="420" cy="780" r="6"/><text x="430" y="784" text-anchor="start">GetTodosQueryHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery</title><circle cx="1050" cy="684" r="4"/><text x="1040" y="688" text-anchor="end">GetWeatherForecastsQuery</text></g>
-<line class="edge-fw" x1="1055.0" y1="684.0" x2="1123.0" y2="684.0"><title>Handles (framework_derived): GetWeatherForecastsQuery -&gt; GetWeatherForecastsQueryHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQueryHandler.Handle</title><circle cx="1130" cy="684" r="6"/><text x="1140" y="688" text-anchor="start">GetWeatherForecastsQueryHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Domain.Events.TodoItemCompletedEvent</title><circle cx="1050" cy="708" r="4"/><text x="1040" y="712" text-anchor="end">TodoItemCompletedEvent</text></g>
-<line class="edge-fw" x1="1055.0" y1="708.0" x2="1123.0" y2="708.0"><title>Handles (framework_derived): TodoItemCompletedEvent -&gt; LogTodoItemCompleted.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoItems.EventHandlers.LogTodoItemCompleted.Handle</title><circle cx="1130" cy="708" r="6"/><text x="1140" y="712" text-anchor="start">LogTodoItemCompleted.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand</title><circle cx="1050" cy="732" r="4"/><text x="1040" y="736" text-anchor="end">UpdateTodoItemCommand</text></g>
-<line class="edge-fw" x1="1055.0" y1="732.0" x2="1123.0" y2="732.0"><title>Handles (framework_derived): UpdateTodoItemCommand -&gt; UpdateTodoItemCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler.Handle</title><circle cx="1130" cy="732" r="6"/><text x="1140" y="736" text-anchor="start">UpdateTodoItemCommandHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand</title><circle cx="1050" cy="756" r="4"/><text x="1040" y="760" text-anchor="end">UpdateTodoItemDetailCommand</text></g>
-<line class="edge-fw" x1="1055.0" y1="756.0" x2="1123.0" y2="756.0"><title>Handles (framework_derived): UpdateTodoItemDetailCommand -&gt; UpdateTodoItemDetailCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler.Handle</title><circle cx="1130" cy="756" r="6"/><text x="1140" y="760" text-anchor="start">UpdateTodoItemDetailCommandHandler.Handle</text></g>
-<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand</title><circle cx="1050" cy="780" r="4"/><text x="1040" y="784" text-anchor="end">UpdateTodoListCommand</text></g>
-<line class="edge-fw" x1="1055.0" y1="780.0" x2="1123.0" y2="780.0"><title>Handles (framework_derived): UpdateTodoListCommand -&gt; UpdateTodoListCommandHandler.Handle</title></line>
-<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler.Handle</title><circle cx="1130" cy="780" r="6"/><text x="1140" y="784" text-anchor="start">UpdateTodoListCommandHandler.Handle</text></g>
-<rect class="region" x="20" y="844" width="1460" height="148"/>
-<text class="region-label" x="40" y="876">Persistence bed · EF Core MapsTo, mapping source to entity</text>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="230" cy="910" r="4"/><text x="220" y="914" text-anchor="end">ApplicationDbContext</text></g>
-<line class="edge-fw" x1="235.0" y1="910.0" x2="301.0" y2="910.0"><title>MapsTo: ApplicationDbContext -&gt; ApplicationUser</title></line>
-<g class="node-db"><title>CleanArchitecture.Infrastructure.Identity.ApplicationUser</title><circle cx="308" cy="910" r="6"/><text x="318" y="914" text-anchor="start">ApplicationUser</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="230" cy="934" r="4"/><text x="220" y="938" text-anchor="end">ApplicationDbContext</text></g>
-<line class="edge-fw" x1="235.0" y1="934.0" x2="301.0" y2="934.0"><title>MapsTo: ApplicationDbContext -&gt; Colour</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.ValueObjects.Colour</title><circle cx="308" cy="934" r="6"/><text x="318" y="938" text-anchor="start">Colour</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.Configurations.TodoListConfiguration</title><circle cx="230" cy="958" r="4"/><text x="220" y="962" text-anchor="end">TodoListConfiguration</text></g>
-<line class="edge-fw" x1="235.0" y1="958.0" x2="301.0" y2="958.0"><title>MapsTo: TodoListConfiguration -&gt; Colour</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.ValueObjects.Colour</title><circle cx="308" cy="958" r="6"/><text x="318" y="962" text-anchor="start">Colour</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="703" cy="910" r="4"/><text x="693" y="914" text-anchor="end">ApplicationDbContext</text></g>
-<line class="edge-fw" x1="708.0" y1="910.0" x2="774.0" y2="910.0"><title>MapsTo: ApplicationDbContext -&gt; TodoItem</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoItem</title><circle cx="781" cy="910" r="6"/><text x="791" y="914" text-anchor="start">TodoItem</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.Configurations.TodoItemConfiguration</title><circle cx="703" cy="934" r="4"/><text x="693" y="938" text-anchor="end">TodoItemConfiguration</text></g>
-<line class="edge-fw" x1="708.0" y1="934.0" x2="774.0" y2="934.0"><title>MapsTo: TodoItemConfiguration -&gt; TodoItem</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoItem</title><circle cx="781" cy="934" r="6"/><text x="791" y="938" text-anchor="start">TodoItem</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext.TodoItems</title><circle cx="703" cy="958" r="4"/><text x="693" y="962" text-anchor="end">TodoItems</text></g>
-<line class="edge-fw" x1="708.0" y1="958.0" x2="774.0" y2="958.0"><title>MapsTo: TodoItems -&gt; TodoItem</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoItem</title><circle cx="781" cy="958" r="6"/><text x="791" y="962" text-anchor="start">TodoItem</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="1176" cy="910" r="4"/><text x="1166" y="914" text-anchor="end">ApplicationDbContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="910.0" x2="1247.0" y2="910.0"><title>MapsTo: ApplicationDbContext -&gt; TodoList</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoList</title><circle cx="1254" cy="910" r="6"/><text x="1264" y="914" text-anchor="start">TodoList</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.Configurations.TodoListConfiguration</title><circle cx="1176" cy="934" r="4"/><text x="1166" y="938" text-anchor="end">TodoListConfiguration</text></g>
-<line class="edge-fw" x1="1181.0" y1="934.0" x2="1247.0" y2="934.0"><title>MapsTo: TodoListConfiguration -&gt; TodoList</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoList</title><circle cx="1254" cy="934" r="6"/><text x="1264" y="938" text-anchor="start">TodoList</text></g>
-<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext.TodoLists</title><circle cx="1176" cy="958" r="4"/><text x="1166" y="962" text-anchor="end">TodoLists</text></g>
-<line class="edge-fw" x1="1181.0" y1="958.0" x2="1247.0" y2="958.0"><title>MapsTo: TodoLists -&gt; TodoList</title></line>
-<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoList</title><circle cx="1254" cy="958" r="6"/><text x="1264" y="962" text-anchor="start">TodoList</text></g>
+<path class="edge-rt" d="M805.0,130.0 C898.6,130.0 919.4,140.0 1013.0,140.0"><title>Registers (runtime_unknown): AddWebServices -&gt; ProblemDetailsExceptionHandler</title></path>
+<text class="group-label" x="774" y="196">AddApplicationServices</text>
+<text class="annot" x="1460" y="196" text-anchor="end">1 registration · 1 without a type target</text>
+<g class="node-hub"><title>Microsoft.Extensions.DependencyInjection.DependencyInjection.AddApplicationServices  |  CleanArchitecture.Application</title><circle cx="794" cy="212.0" r="11"/></g>
+<g class="node-unknown"><title>assembly scan of CleanArchitecture.Application (convention)</title><circle cx="1020" cy="212" r="5"/><text x="1029" y="216" text-anchor="start">assembly scan: CleanArchitecture.Application</text></g>
+<path class="edge-cv" d="M805.0,212.0 C898.6,212.0 919.4,212.0 1013.0,212.0"><title>Registers (convention): AddApplicationServices -&gt; assembly scan: CleanArchitecture.Application</title></path>
+<rect class="region" x="20" y="302" width="1460" height="196"/>
+<text class="region-label" x="40" y="334">Request pipeline · MediatR Handles, request to handler method</text>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand</title><circle cx="340" cy="368" r="4"/><text x="330" y="372" text-anchor="end">CreateTodoItemCommand</text></g>
+<line class="edge-fw" x1="345.0" y1="368.0" x2="413.0" y2="368.0"><title>Handles (framework_derived): CreateTodoItemCommand -&gt; CreateTodoItemCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler.Handle</title><circle cx="420" cy="368" r="6"/><text x="430" y="372" text-anchor="start">CreateTodoItemCommandHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand</title><circle cx="340" cy="392" r="4"/><text x="330" y="396" text-anchor="end">CreateTodoListCommand</text></g>
+<line class="edge-fw" x1="345.0" y1="392.0" x2="413.0" y2="392.0"><title>Handles (framework_derived): CreateTodoListCommand -&gt; CreateTodoListCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler.Handle</title><circle cx="420" cy="392" r="6"/><text x="430" y="396" text-anchor="start">CreateTodoListCommandHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand</title><circle cx="340" cy="416" r="4"/><text x="330" y="420" text-anchor="end">DeleteTodoItemCommand</text></g>
+<line class="edge-fw" x1="345.0" y1="416.0" x2="413.0" y2="416.0"><title>Handles (framework_derived): DeleteTodoItemCommand -&gt; DeleteTodoItemCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler.Handle</title><circle cx="420" cy="416" r="6"/><text x="430" y="420" text-anchor="start">DeleteTodoItemCommandHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand</title><circle cx="340" cy="440" r="4"/><text x="330" y="444" text-anchor="end">DeleteTodoListCommand</text></g>
+<line class="edge-fw" x1="345.0" y1="440.0" x2="413.0" y2="440.0"><title>Handles (framework_derived): DeleteTodoListCommand -&gt; DeleteTodoListCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler.Handle</title><circle cx="420" cy="440" r="6"/><text x="430" y="444" text-anchor="start">DeleteTodoListCommandHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery</title><circle cx="340" cy="464" r="4"/><text x="330" y="468" text-anchor="end">GetTodosQuery</text></g>
+<line class="edge-fw" x1="345.0" y1="464.0" x2="413.0" y2="464.0"><title>Handles (framework_derived): GetTodosQuery -&gt; GetTodosQueryHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler.Handle</title><circle cx="420" cy="464" r="6"/><text x="430" y="468" text-anchor="start">GetTodosQueryHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery</title><circle cx="1050" cy="368" r="4"/><text x="1040" y="372" text-anchor="end">GetWeatherForecastsQuery</text></g>
+<line class="edge-fw" x1="1055.0" y1="368.0" x2="1123.0" y2="368.0"><title>Handles (framework_derived): GetWeatherForecastsQuery -&gt; GetWeatherForecastsQueryHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQueryHandler.Handle</title><circle cx="1130" cy="368" r="6"/><text x="1140" y="372" text-anchor="start">GetWeatherForecastsQueryHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Domain.Events.TodoItemCompletedEvent</title><circle cx="1050" cy="392" r="4"/><text x="1040" y="396" text-anchor="end">TodoItemCompletedEvent</text></g>
+<line class="edge-fw" x1="1055.0" y1="392.0" x2="1123.0" y2="392.0"><title>Handles (framework_derived): TodoItemCompletedEvent -&gt; LogTodoItemCompleted.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoItems.EventHandlers.LogTodoItemCompleted.Handle</title><circle cx="1130" cy="392" r="6"/><text x="1140" y="396" text-anchor="start">LogTodoItemCompleted.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand</title><circle cx="1050" cy="416" r="4"/><text x="1040" y="420" text-anchor="end">UpdateTodoItemCommand</text></g>
+<line class="edge-fw" x1="1055.0" y1="416.0" x2="1123.0" y2="416.0"><title>Handles (framework_derived): UpdateTodoItemCommand -&gt; UpdateTodoItemCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler.Handle</title><circle cx="1130" cy="416" r="6"/><text x="1140" y="420" text-anchor="start">UpdateTodoItemCommandHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand</title><circle cx="1050" cy="440" r="4"/><text x="1040" y="444" text-anchor="end">UpdateTodoItemDetailCommand</text></g>
+<line class="edge-fw" x1="1055.0" y1="440.0" x2="1123.0" y2="440.0"><title>Handles (framework_derived): UpdateTodoItemDetailCommand -&gt; UpdateTodoItemDetailCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler.Handle</title><circle cx="1130" cy="440" r="6"/><text x="1140" y="444" text-anchor="start">UpdateTodoItemDetailCommandHandler.Handle</text></g>
+<g class="node-iface"><title>CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand</title><circle cx="1050" cy="464" r="4"/><text x="1040" y="468" text-anchor="end">UpdateTodoListCommand</text></g>
+<line class="edge-fw" x1="1055.0" y1="464.0" x2="1123.0" y2="464.0"><title>Handles (framework_derived): UpdateTodoListCommand -&gt; UpdateTodoListCommandHandler.Handle</title></line>
+<g class="node-services"><title>CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler.Handle</title><circle cx="1130" cy="464" r="6"/><text x="1140" y="468" text-anchor="start">UpdateTodoListCommandHandler.Handle</text></g>
+<rect class="region" x="20" y="528" width="1460" height="148"/>
+<text class="region-label" x="40" y="560">Persistence bed · EF Core MapsTo, mapping source to entity</text>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="230" cy="594" r="4"/><text x="220" y="598" text-anchor="end">ApplicationDbContext</text></g>
+<line class="edge-fw" x1="235.0" y1="594.0" x2="301.0" y2="594.0"><title>MapsTo: ApplicationDbContext -&gt; ApplicationUser</title></line>
+<g class="node-db"><title>CleanArchitecture.Infrastructure.Identity.ApplicationUser</title><circle cx="308" cy="594" r="6"/><text x="318" y="598" text-anchor="start">ApplicationUser</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="230" cy="618" r="4"/><text x="220" y="622" text-anchor="end">ApplicationDbContext</text></g>
+<line class="edge-fw" x1="235.0" y1="618.0" x2="301.0" y2="618.0"><title>MapsTo: ApplicationDbContext -&gt; Colour</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.ValueObjects.Colour</title><circle cx="308" cy="618" r="6"/><text x="318" y="622" text-anchor="start">Colour</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.Configurations.TodoListConfiguration</title><circle cx="230" cy="642" r="4"/><text x="220" y="646" text-anchor="end">TodoListConfiguration</text></g>
+<line class="edge-fw" x1="235.0" y1="642.0" x2="301.0" y2="642.0"><title>MapsTo: TodoListConfiguration -&gt; Colour</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.ValueObjects.Colour</title><circle cx="308" cy="642" r="6"/><text x="318" y="646" text-anchor="start">Colour</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="703" cy="594" r="4"/><text x="693" y="598" text-anchor="end">ApplicationDbContext</text></g>
+<line class="edge-fw" x1="708.0" y1="594.0" x2="774.0" y2="594.0"><title>MapsTo: ApplicationDbContext -&gt; TodoItem</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoItem</title><circle cx="781" cy="594" r="6"/><text x="791" y="598" text-anchor="start">TodoItem</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.Configurations.TodoItemConfiguration</title><circle cx="703" cy="618" r="4"/><text x="693" y="622" text-anchor="end">TodoItemConfiguration</text></g>
+<line class="edge-fw" x1="708.0" y1="618.0" x2="774.0" y2="618.0"><title>MapsTo: TodoItemConfiguration -&gt; TodoItem</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoItem</title><circle cx="781" cy="618" r="6"/><text x="791" y="622" text-anchor="start">TodoItem</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext.TodoItems</title><circle cx="703" cy="642" r="4"/><text x="693" y="646" text-anchor="end">TodoItems</text></g>
+<line class="edge-fw" x1="708.0" y1="642.0" x2="774.0" y2="642.0"><title>MapsTo: TodoItems -&gt; TodoItem</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoItem</title><circle cx="781" cy="642" r="6"/><text x="791" y="646" text-anchor="start">TodoItem</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext</title><circle cx="1176" cy="594" r="4"/><text x="1166" y="598" text-anchor="end">ApplicationDbContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="594.0" x2="1247.0" y2="594.0"><title>MapsTo: ApplicationDbContext -&gt; TodoList</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoList</title><circle cx="1254" cy="594" r="6"/><text x="1264" y="598" text-anchor="start">TodoList</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.Configurations.TodoListConfiguration</title><circle cx="1176" cy="618" r="4"/><text x="1166" y="622" text-anchor="end">TodoListConfiguration</text></g>
+<line class="edge-fw" x1="1181.0" y1="618.0" x2="1247.0" y2="618.0"><title>MapsTo: TodoListConfiguration -&gt; TodoList</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoList</title><circle cx="1254" cy="618" r="6"/><text x="1264" y="622" text-anchor="start">TodoList</text></g>
+<g class="node-iface"><title>CleanArchitecture.Infrastructure.Data.ApplicationDbContext.TodoLists</title><circle cx="1176" cy="642" r="4"/><text x="1166" y="646" text-anchor="end">TodoLists</text></g>
+<line class="edge-fw" x1="1181.0" y1="642.0" x2="1247.0" y2="642.0"><title>MapsTo: TodoLists -&gt; TodoList</title></line>
+<g class="node-db"><title>CleanArchitecture.Domain.Entities.TodoList</title><circle cx="1254" cy="642" r="6"/><text x="1264" y="646" text-anchor="start">TodoList</text></g>
 </svg>
       </div>
     </div>
-    <p class="chart-footnote">This view draws 46 of the 1,022 indexed symbols: the registration sites outside test projects and the types they register, the requests with the methods that handle them, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
+    <p class="chart-footnote">This view draws 41 of the 1,022 indexed symbols: the registration sites outside test projects and the types they register, the requests with the methods that handle them, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
   </section>
 
   <section class="stats-grid">
@@ -648,7 +586,7 @@ footer.chart-footer .credit {
     </div>
     <div class="panel">
       <h3>Evidence, by tier</h3>
-      <table class="data-table"><thead><tr><th>Evidence tier</th><th class="num">Edges</th><th class="num">Share</th></tr></thead><tbody><tr><td><span class="tier-swatch tier-compiler_proved"></span>compiler_<wbr>proved</td><td class="num">2,337</td><td class="num">89.7%</td></tr><tr><td><span class="tier-swatch tier-framework_derived"></span>framework_<wbr>derived</td><td class="num">231</td><td class="num">8.9%</td></tr><tr><td><span class="tier-swatch tier-possible"></span>possible</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-convention"></span>convention</td><td class="num">22</td><td class="num">0.8%</td></tr><tr><td><span class="tier-swatch tier-name_candidate"></span>name_<wbr>candidate</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-runtime_unknown"></span>runtime_<wbr>unknown</td><td class="num">16</td><td class="num">0.6%</td></tr><tr class="total-row"><td>Total typed edges</td><td class="num">2,606</td><td class="num">100%</td></tr></tbody></table>
+      <table class="data-table"><thead><tr><th>Evidence tier</th><th class="num">Edges</th><th class="num">Share</th></tr></thead><tbody><tr><td><span class="tier-swatch tier-compiler_proved"></span>compiler_<wbr>proved</td><td class="num">2,360</td><td class="num">89.8%</td></tr><tr><td><span class="tier-swatch tier-framework_derived"></span>framework_<wbr>derived</td><td class="num">130</td><td class="num">4.9%</td></tr><tr><td><span class="tier-swatch tier-possible"></span>possible</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-convention"></span>convention</td><td class="num">125</td><td class="num">4.8%</td></tr><tr><td><span class="tier-swatch tier-name_candidate"></span>name_<wbr>candidate</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-runtime_unknown"></span>runtime_<wbr>unknown</td><td class="num">14</td><td class="num">0.5%</td></tr><tr class="total-row"><td>Total typed edges</td><td class="num">2,629</td><td class="num">100%</td></tr></tbody></table>
     </div>
     <div class="panel">
       <h3>Diagnostics</h3>
@@ -658,14 +596,14 @@ footer.chart-footer .credit {
 
   <section>
     <h2 class="section-title">Per-project extraction</h2>
-    <p class="section-lede">Raw figures from the index run, one row per project, before cross-project dedup collapses them into the snapshot's 2,606 kept edges.</p>
-    <div class="panel"><table class="data-table"><thead><tr><th>Project</th><th class="num">Symbols</th><th class="num">Edges extracted</th><th class="num">Diagnostics</th></tr></thead><tbody><tr><td>AppHost</td><td class="num">14</td><td class="num">110</td><td class="num">2</td></tr><tr><td>Application</td><td class="num">330</td><td class="num">2,182</td><td class="num">17</td></tr><tr><td>Domain</td><td class="num">101</td><td class="num">323</td><td class="num">2</td></tr><tr><td>Infrastructure</td><td class="num">53</td><td class="num">861</td><td class="num">5</td></tr><tr><td>ServiceDefaults</td><td class="num">6</td><td class="num">106</td><td class="num">2</td></tr><tr><td>Shared</td><td class="num">5</td><td class="num">8</td><td class="num">3</td></tr><tr><td>Web</td><td class="num">161</td><td class="num">1,746</td><td class="num">2</td></tr><tr><td>Application.FunctionalTests</td><td class="num">169</td><td class="num">2,265</td><td class="num">3</td></tr><tr><td>Application.UnitTests</td><td class="num">22</td><td class="num">301</td><td class="num">7</td></tr><tr><td>Domain.UnitTests</td><td class="num">9</td><td class="num">82</td><td class="num">2</td></tr><tr><td>Infrastructure.IntegrationTests</td><td class="num">2</td><td class="num">4</td><td class="num">2</td></tr><tr><td>TestAppHost</td><td class="num">6</td><td class="num">24</td><td class="num">2</td></tr><tr><td>Web.AcceptanceTests</td><td class="num">146</td><td class="num">1,756</td><td class="num">3</td></tr><tr class="total-row"><td>13 projects (raw, pre-dedup)</td><td class="num">1,024</td><td class="num">9,768</td><td class="num">52</td></tr><tr class="muted-row"><td colspan="4">After cross-project dedup: 7,483 edges. Scope filtering then drops 4,877 (4,870 to external symbols, 7 compiler-synthesized, 0 other), so 2,606 edges are kept in the snapshot.</td></tr></tbody></table></div>
+    <p class="section-lede">Raw figures from the index run, one row per project, before cross-project dedup collapses them into the snapshot's 2,629 kept edges.</p>
+    <div class="panel"><table class="data-table"><thead><tr><th>Project</th><th class="num">Symbols</th><th class="num">Edges extracted</th><th class="num">Diagnostics</th></tr></thead><tbody><tr><td>AppHost</td><td class="num">14</td><td class="num">110</td><td class="num">2</td></tr><tr><td>Application</td><td class="num">330</td><td class="num">1,842</td><td class="num">17</td></tr><tr><td>Domain</td><td class="num">101</td><td class="num">322</td><td class="num">2</td></tr><tr><td>Infrastructure</td><td class="num">53</td><td class="num">813</td><td class="num">5</td></tr><tr><td>ServiceDefaults</td><td class="num">6</td><td class="num">106</td><td class="num">2</td></tr><tr><td>Shared</td><td class="num">5</td><td class="num">8</td><td class="num">3</td></tr><tr><td>Web</td><td class="num">161</td><td class="num">1,748</td><td class="num">2</td></tr><tr><td>Application.FunctionalTests</td><td class="num">169</td><td class="num">2,265</td><td class="num">3</td></tr><tr><td>Application.UnitTests</td><td class="num">22</td><td class="num">301</td><td class="num">7</td></tr><tr><td>Domain.UnitTests</td><td class="num">9</td><td class="num">82</td><td class="num">2</td></tr><tr><td>Infrastructure.IntegrationTests</td><td class="num">2</td><td class="num">4</td><td class="num">2</td></tr><tr><td>TestAppHost</td><td class="num">6</td><td class="num">24</td><td class="num">2</td></tr><tr><td>Web.AcceptanceTests</td><td class="num">146</td><td class="num">1,756</td><td class="num">3</td></tr><tr class="total-row"><td>13 projects (raw, pre-dedup)</td><td class="num">1,024</td><td class="num">9,381</td><td class="num">52</td></tr><tr class="muted-row"><td colspan="4">After cross-project dedup: 7,333 edges. Scope filtering then drops 4,704 (4,697 to external symbols, 7 compiler-synthesized, 0 other), so 2,629 edges are kept in the snapshot.</td></tr></tbody></table></div>
   </section>
 
   <section>
     <h2 class="section-title">Edge kinds, complete</h2>
-    <p class="section-lede">All 22 relationship kinds Lurp extracted from this solution, with the evidence tier attached to each.</p>
-    <div class="panel"><table class="data-table"><thead><tr><th>Edge kind</th><th>Provenance</th><th class="num">Count</th></tr></thead><tbody><tr><td>Declares</td><td class="muted">compiler_proved</td><td class="num">873</td></tr><tr><td>References</td><td class="muted">compiler_proved</td><td class="num">425</td></tr><tr><td>Reads</td><td class="muted">compiler_proved</td><td class="num">331</td></tr><tr><td>Calls</td><td class="muted">compiler_proved</td><td class="num">242</td></tr><tr><td>TestedBy</td><td class="muted">framework_derived</td><td class="num">171</td></tr><tr><td>Writes</td><td class="muted">compiler_proved</td><td class="num">141</td></tr><tr><td>Constructs</td><td class="muted">compiler_proved</td><td class="num">80</td></tr><tr><td>Implements</td><td class="muted">compiler_proved</td><td class="num">59</td></tr><tr><td>Inherits</td><td class="muted">compiler_proved</td><td class="num">36</td></tr><tr><td>StaticallyCalls</td><td class="muted">compiler_proved</td><td class="num">36</td></tr><tr><td>References</td><td class="muted">framework_derived</td><td class="num">33</td></tr><tr><td>Returns</td><td class="muted">compiler_proved</td><td class="num">33</td></tr><tr><td>MayDispatchTo</td><td class="muted">compiler_proved</td><td class="num">26</td></tr><tr><td>ReflectionTypeRef</td><td class="muted">compiler_proved</td><td class="num">15</td></tr><tr><td>Constructs</td><td class="muted">convention</td><td class="num">14</td></tr><tr><td>Registers</td><td class="muted">runtime_unknown</td><td class="num">14</td></tr><tr><td>MethodGroupRef</td><td class="muted">compiler_proved</td><td class="num">12</td></tr><tr><td>ReflectionMemberRef</td><td class="muted">compiler_proved</td><td class="num">12</td></tr><tr><td>Handles</td><td class="muted">framework_derived</td><td class="num">10</td></tr><tr><td>MapsTo</td><td class="muted">framework_derived</td><td class="num">9</td></tr><tr><td>Overrides</td><td class="muted">compiler_proved</td><td class="num">9</td></tr><tr><td>Registers</td><td class="muted">framework_derived</td><td class="num">8</td></tr><tr><td>Calls</td><td class="muted">convention</td><td class="num">7</td></tr><tr><td>Throws</td><td class="muted">compiler_proved</td><td class="num">4</td></tr><tr><td>Contains</td><td class="muted">compiler_proved</td><td class="num">3</td></tr><tr><td>ReflectionTargetUnknown</td><td class="muted">runtime_unknown</td><td class="num">2</td></tr><tr><td>Registers</td><td class="muted">convention</td><td class="num">1</td></tr><tr class="total-row"><td>Total</td><td></td><td class="num">2,606</td></tr></tbody></table></div>
+    <p class="section-lede">All 23 relationship kinds Lurp extracted from this solution, with the evidence tier attached to each.</p>
+    <div class="panel"><table class="data-table"><thead><tr><th>Edge kind</th><th>Provenance</th><th class="num">Count</th></tr></thead><tbody><tr><td>Declares</td><td class="muted">compiler_proved</td><td class="num">873</td></tr><tr><td>References</td><td class="muted">compiler_proved</td><td class="num">425</td></tr><tr><td>Reads</td><td class="muted">compiler_proved</td><td class="num">331</td></tr><tr><td>Calls</td><td class="muted">compiler_proved</td><td class="num">242</td></tr><tr><td>Writes</td><td class="muted">compiler_proved</td><td class="num">141</td></tr><tr><td>TestedBy</td><td class="muted">convention</td><td class="num">103</td></tr><tr><td>Constructs</td><td class="muted">compiler_proved</td><td class="num">80</td></tr><tr><td>TestedBy</td><td class="muted">framework_derived</td><td class="num">68</td></tr><tr><td>Implements</td><td class="muted">compiler_proved</td><td class="num">59</td></tr><tr><td>Inherits</td><td class="muted">compiler_proved</td><td class="num">36</td></tr><tr><td>StaticallyCalls</td><td class="muted">compiler_proved</td><td class="num">36</td></tr><tr><td>References</td><td class="muted">framework_derived</td><td class="num">33</td></tr><tr><td>Returns</td><td class="muted">compiler_proved</td><td class="num">33</td></tr><tr><td>MayDispatchTo</td><td class="muted">compiler_proved</td><td class="num">26</td></tr><tr><td>Throws</td><td class="muted">compiler_proved</td><td class="num">22</td></tr><tr><td>ReflectionTypeRef</td><td class="muted">compiler_proved</td><td class="num">15</td></tr><tr><td>Constructs</td><td class="muted">convention</td><td class="num">14</td></tr><tr><td>MethodGroupRef</td><td class="muted">compiler_proved</td><td class="num">12</td></tr><tr><td>ReflectionMemberRef</td><td class="muted">compiler_proved</td><td class="num">12</td></tr><tr><td>Registers</td><td class="muted">runtime_unknown</td><td class="num">12</td></tr><tr><td>Handles</td><td class="muted">framework_derived</td><td class="num">10</td></tr><tr><td>Registers</td><td class="muted">framework_derived</td><td class="num">10</td></tr><tr><td>MapsTo</td><td class="muted">framework_derived</td><td class="num">9</td></tr><tr><td>Overrides</td><td class="muted">compiler_proved</td><td class="num">9</td></tr><tr><td>Calls</td><td class="muted">convention</td><td class="num">7</td></tr><tr><td>Catches</td><td class="muted">compiler_proved</td><td class="num">5</td></tr><tr><td>Contains</td><td class="muted">compiler_proved</td><td class="num">3</td></tr><tr><td>ReflectionTargetUnknown</td><td class="muted">runtime_unknown</td><td class="num">2</td></tr><tr><td>Registers</td><td class="muted">convention</td><td class="num">1</td></tr><tr class="total-row"><td>Total</td><td></td><td class="num">2,629</td></tr></tbody></table></div>
   </section>
 
   <section style="display:flex; flex-direction:column; gap:0.9rem;">
@@ -673,8 +611,8 @@ footer.chart-footer .credit {
     <p class="section-lede" style="margin-bottom:0;">Every edge of the 6 kinds that the survey draws from, unabridged, including the ones the diagram leaves out (test projects, external bases), and every indexed file.</p>
 
     <details class="ledger">
-      <summary><span>Registers: dependency injection (23)</span></summary>
-      <div class="ledger-body"><table class="data-table ledger-table"><thead><tr><th>Source</th><th></th><th>Target</th><th>Provenance</th></tr></thead><tbody><tr><td class="mono">IApplicationDbContext<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">IIdentityService<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IIdentityService</span></td><td class="arrow">&#8594;</td><td class="mono">IdentityService<span class="fqn">CleanArchitecture.Infrastructure.Identity.IdentityService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IUser<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IUser</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUser<span class="fqn">CleanArchitecture.Web.Services.CurrentUser</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IUser<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IUser</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ApplicationDbContextInitialiser<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationDbContextInitialiser<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">OneTimeSetup<span class="fqn">CleanArchitecture.Web.AcceptanceTests.AspireSetup.OneTimeSetup</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddOpenApi<span class="fqn">Microsoft.AspNetCore.OpenApi.Generated.GeneratedServiceCollectionExtensions.AddOpenApi</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: CleanArchitecture.Application<span class="fqn">assembly scan of CleanArchitecture.Application</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationDbContext<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContext</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationDbContextInitialiser<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">AuditableEntityInterceptor<span class="fqn">CleanArchitecture.Infrastructure.Data.Interceptors.AuditableEntityInterceptor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">DispatchDomainEventsInterceptor<span class="fqn">CleanArchitecture.Infrastructure.Data.Interceptors.DispatchDomainEventsInterceptor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationUser<span class="fqn">CleanArchitecture.Infrastructure.Identity.ApplicationUser</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">IdentityService<span class="fqn">CleanArchitecture.Infrastructure.Identity.IdentityService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddWebServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices</span></td><td class="arrow">&#8594;</td><td class="mono">ProblemDetailsExceptionHandler<span class="fqn">CleanArchitecture.Web.Infrastructure.ProblemDetailsExceptionHandler</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddWebServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUser<span class="fqn">CleanArchitecture.Web.Services.CurrentUser</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddWebServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddDefaultHealthChecks<span class="fqn">Microsoft.Extensions.Hosting.Extensions.AddDefaultHealthChecks&lt;TBuilder&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddOpenTelemetryExporters<span class="fqn">Microsoft.Extensions.Hosting.Extensions.AddOpenTelemetryExporters&lt;TBuilder&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddServiceDefaults<span class="fqn">Microsoft.Extensions.Hosting.Extensions.AddServiceDefaults&lt;TBuilder&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ConfigureOpenTelemetry<span class="fqn">Microsoft.Extensions.Hosting.Extensions.ConfigureOpenTelemetry&lt;TBuilder&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr></tbody></table></div>
+      <summary><span>Registers: dependency injection (12)</span></summary>
+      <div class="ledger-body"><table class="data-table ledger-table"><thead><tr><th>Source</th><th></th><th>Target</th><th>Provenance</th></tr></thead><tbody><tr><td class="mono">IApplicationDbContext<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationDbContext<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IIdentityService<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IIdentityService</span></td><td class="arrow">&#8594;</td><td class="mono">IdentityService<span class="fqn">CleanArchitecture.Infrastructure.Identity.IdentityService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IUser<span class="fqn">CleanArchitecture.Application.Common.Interfaces.IUser</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUser<span class="fqn">CleanArchitecture.Web.Services.CurrentUser</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: CleanArchitecture.Application<span class="fqn">assembly scan of CleanArchitecture.Application</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationDbContext<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationDbContextInitialiser<span class="fqn">CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">AuditableEntityInterceptor<span class="fqn">CleanArchitecture.Infrastructure.Data.Interceptors.AuditableEntityInterceptor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">DispatchDomainEventsInterceptor<span class="fqn">CleanArchitecture.Infrastructure.Data.Interceptors.DispatchDomainEventsInterceptor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">ApplicationUser<span class="fqn">CleanArchitecture.Infrastructure.Identity.ApplicationUser</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddInfrastructureServices</span></td><td class="arrow">&#8594;</td><td class="mono">IdentityService<span class="fqn">CleanArchitecture.Infrastructure.Identity.IdentityService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddWebServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices</span></td><td class="arrow">&#8594;</td><td class="mono">ProblemDetailsExceptionHandler<span class="fqn">CleanArchitecture.Web.Infrastructure.ProblemDetailsExceptionHandler</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddWebServices<span class="fqn">Microsoft.Extensions.DependencyInjection.DependencyInjection.AddWebServices</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUser<span class="fqn">CleanArchitecture.Web.Services.CurrentUser</span></td><td class="muted">framework_derived</td></tr></tbody></table></div>
     </details>
     <details class="ledger">
       <summary><span>Inherits: class hierarchy (36)</span></summary>
@@ -703,10 +641,10 @@ footer.chart-footer .credit {
   </section>
 
   <footer class="chart-footer">
-    <p>Built by running Lurp 4.4.0 from source against <code>jasontaylordev/CleanArchitecture/CleanArchitecture.slnx</code> at commit <code>cee5565</code>:</p>
+    <p>Built by running Lurp 5.0.0 from source against <code>jasontaylordev/CleanArchitecture/CleanArchitecture.slnx</code> at commit <code>cee5565</code>:</p>
     <p><code>dotnet build src/Lurp.csproj -c Release</code><br>
     <code>python scripts/model-view/generate.py --lurp src/bin/Release/net10.0/Lurp --solution &lt;path&gt;/CleanArchitecture.slnx --work-dir &lt;empty folder&gt; --out docs/MODEL_VIEW_CLEAN_ARCHITECTURE.html</code></p>
-    <p>Full index took 10.9s into an empty output folder. Snapshot <code>71ff4c2e97330eff481341aa96599357</code>, schema v59. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
+    <p>Full index took 12.0s into an empty output folder. Snapshot <code>eb6dc556efd70f3900db3ad2779d6c66</code>, schema v61. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
     <p class="credit">Lurp &middot; MIT &middot; github.com/t-macabee/lurp</p>
   </footer>
 

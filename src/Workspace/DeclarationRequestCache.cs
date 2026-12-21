@@ -57,7 +57,7 @@ internal sealed class DeclarationRequestCache
 
     internal IReadOnlySet<string> GetSynthesizedRecordBoilerplate(IEnumerable<string> symbolIds, CancellationToken cancellationToken)
     {
-        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).Where(SynthesizedRecordMembers.MayBeBoilerplate).ToList();
         PrepareSymbols(ids, cancellationToken);
         return ids.Where(id => SynthesizedRecordMembers.IsBoilerplate(GetLoadedSymbolInfo(id)))
             .ToHashSet(StringComparer.Ordinal);

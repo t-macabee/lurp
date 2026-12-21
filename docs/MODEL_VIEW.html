@@ -395,50 +395,50 @@ footer.chart-footer .credit {
   <nav class="view-switch" aria-label="Indexed solutions"><span class="view-switch-label">Charts</span><a href="MODEL_VIEW.html" aria-current="page">eNoteV2</a><a href="MODEL_VIEW_CLEAN_ARCHITECTURE.html">CleanArchitecture</a><a href="MODEL_VIEW_LURP.html">Lurp</a></nav>
 
   <header class="cartouche">
-    <p class="eyebrow">A Lurp survey &middot; snapshot 1b7bdb8d63c6&hellip;</p>
+    <p class="eyebrow">A Lurp survey &middot; snapshot 15c59179da6f&hellip;</p>
     <h1 class="hero">Chart of eNote</h1>
     <p class="hero-sub">What a Roslyn semantic index sees when it looks at <strong>t-macabee/eNoteV2/eNote/eNote.sln</strong>: not a UML diagram, a graded record of proof. Every line below carries the evidence level Lurp assigned it, from &ldquo;the compiler checked this&rdquo; down to &ldquo;only known at run time.&rdquo; This page is a point-in-time demo of one snapshot, not living documentation. Run <code style="font-family:var(--mono);color:var(--brass)">lurp --version</code> to see which schema/extractor/contract versions <em>your</em> build reports.</p>
     <div class="meta-strip">
-      <span><b>built</b> 2026-12-08T16:23:31.1016957Z</span>
+      <span><b>built</b> 2026-12-21T15:41:54.1546890Z</span>
       <span><b>sdk</b> 10.0.404</span>
       <span><b>roslyn</b> 5.12.0.0</span>
-      <span><b>schema</b> v59</span>
-      <span><b>output schema</b> v9</span>
-      <span><b>extractor</b> 1.16.0</span>
-      <span><b>contract</b> v11</span>
+      <span><b>schema</b> v61</span>
+      <span><b>output schema</b> v10</span>
+      <span><b>extractor</b> 1.17.0</span>
+      <span><b>contract</b> v12</span>
       <span><b>ASP.NET Core</b> aspnetcore-v5</span>
       <span><b>Declares</b> declares-v3</span>
-      <span><b>Dependency Injection</b> di-v3</span>
+      <span><b>Dependency Injection</b> di-v4</span>
       <span><b>EF Core</b> efcore-v4</span>
       <span><b>Hides</b> hides-v2</span>
       <span><b>MediatR</b> mediatr-v3</span>
-      <span><b>OperationShapes</b> operation-shapes-v3</span>
+      <span><b>OperationShapes</b> operation-shapes-v4</span>
       <span><b>Overrides</b> overrides-v3</span>
       <span><b>ParameterDependencies</b> parameter-deps-v3</span>
-      <span><b>Polymorphism</b> polymorphism-v3</span>
-      <span><b>Reflection</b> reflection-v5</span>
+      <span><b>Polymorphism</b> polymorphism-v4</span>
+      <span><b>Reflection</b> reflection-v6</span>
       <span><b>Returns</b> returns-v3</span>
       <span><b>Serialization</b> serialization-v5</span>
-      <span><b>Structural</b> 1.16.0</span>
-      <span><b>Test</b> test-v6</span>
-      <span><b>tool</b> 4.4.0</span>
+      <span><b>Structural</b> 1.17.0</span>
+      <span><b>Test</b> test-v7</span>
+      <span><b>tool</b> 5.0.0</span>
       <span><b>projects</b> 7</span>
     </div>
   </header>
 
   <section>
     <h2 class="section-title">The evidence ladder</h2>
-    <p class="section-lede">Lurp never states a relationship without saying how sure it is. The ladder has 6 edge levels. This snapshot uses 5 across all 15,306 typed edges. Dimmed levels have no edges here.</p>
+    <p class="section-lede">Lurp never states a relationship without saying how sure it is. The ladder has 6 edge levels. This snapshot uses 5 across all 15,347 typed edges. Dimmed levels have no edges here.</p>
     <div class="ladder-grid">
       <div class="ladder-tier tier-compiler_proved">
         <span class="tier-name"><span class="tier-line"></span><span>compiler_<wbr>proved</span></span>
-        <span class="tier-count">13,234</span>
+        <span class="tier-count">13,270</span>
         <span class="tier-desc">The compiler resolves the relationship. Examples include calls, inheritance and field reads in source and generated documents. If the compiler resolves an interceptor for an invocation, Lurp records a <code>Calls</code> edge to the interceptor and keeps the edge to the bound method.</span>
       </div>
       <div class="ladder-tier tier-framework_derived">
         <span class="tier-name"><span class="tier-line"></span><span>framework_<wbr>derived</span></span>
-        <span class="tier-count">1,739</span>
-        <span class="tier-desc">A framework adapter records a relationship. The adapters record DI <code>Registers</code>, ASP.NET Core <code>RoutesTo</code> and middleware and endpoint filter <code>Calls</code>/<code>Constructs</code>, MediatR <code>Handles</code>, EF Core <code>MapsTo</code> and <code>References</code> to navigation targets and applied configurations, test <code>TestedBy</code> and reflected setup <code>References</code>, and serialization context <code>References</code>.</span>
+        <span class="tier-count">1,193</span>
+        <span class="tier-desc">A framework adapter records a relationship. The adapters record DI <code>Registers</code>, ASP.NET Core <code>RoutesTo</code> and middleware and endpoint filter <code>Calls</code>/<code>Constructs</code>, MediatR <code>Handles</code>, EF Core <code>MapsTo</code> and <code>References</code> to navigation targets and applied configurations, test <code>TestedBy</code> from execution paths and reflected setup <code>References</code>, and serialization context <code>References</code>.</span>
       </div>
       <div class="ladder-tier tier-possible tier-empty">
         <span class="tier-name"><span class="tier-line"></span><span>possible</span></span>
@@ -447,8 +447,8 @@ footer.chart-footer .credit {
       </div>
       <div class="ladder-tier tier-convention">
         <span class="tier-name"><span class="tier-line"></span><span>convention</span></span>
-        <span class="tier-count">289</span>
-        <span class="tier-desc">Lurp infers the relationship from a convention, not from a bound call. A DI assembly scan records an edge to the scanned assembly and a <code>Registers</code> edge from each interface to each matching type. A declared constructor activation records <code>Calls</code> and <code>Constructs</code> (see <code>Calls</code>).</span>
+        <span class="tier-count">846</span>
+        <span class="tier-desc">Lurp infers the relationship from a convention, not from a bound call. A DI assembly scan records an edge to the scanned assembly and a <code>Registers</code> edge from each interface to each matching type. A declared constructor activation records <code>Calls</code> and <code>Constructs</code> (see <code>Calls</code>). A test <code>TestedBy</code> edge is <code>convention</code> when the test reaches the type only through a type-only reference, construction, constructor call, mock mention, method group or a path through setup, fixtures, initializers or test data.</span>
       </div>
       <div class="ladder-tier tier-name_candidate">
         <span class="tier-name"><span class="tier-line"></span><span>name_<wbr>candidate</span></span>
@@ -457,11 +457,11 @@ footer.chart-footer .credit {
       </div>
       <div class="ladder-tier tier-runtime_unknown">
         <span class="tier-name"><span class="tier-line"></span><span>runtime_<wbr>unknown</span></span>
-        <span class="tier-count">29</span>
+        <span class="tier-count">23</span>
         <span class="tier-desc">The target is only known at run time. Lurp records that it cannot resolve the target.</span>
       </div>
     </div>
-    <p class="ladder-note"><code>global_implementation_relation</code> is a capsule grade, never an edge: context assembly assigns it to an implementation of a called interface or virtual member, or of an accessed virtual property or event, projected through <code>MayDispatchTo</code> into <code>direct_callees</code>. The global relation is real; that the call or access reaches it at run time is not established.</p>
+    <p class="ladder-note">Every <code>GraphQueryEngine</code> row carries the stored <code>provenance</code> grade of its originating edge (one of the six levels above). Capsule assembly does not invent separate provenance grades.</p>
   </section>
 
   <section>
@@ -469,8 +469,8 @@ footer.chart-footer .credit {
     <p class="section-lede">A curated cross-section of the graph: the dependency-injection registration sites, the ASP.NET routing surface, and the EF Core mappings. <span class="mono-inline">Brass</span> lines are compiler-proved; <span class="mono-inline">verdigris</span> lines are framework-derived; dashed lines are convention; dotted lines are possible, name-candidate or runtime-unknown. Hover any point or line for its fully-qualified name.</p>
     <div class="chart-frame">
       <div class="chart-scroll">
-        <svg viewBox="0 0 1500 2368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Semantic map of the indexed solution">
-<rect class="region" x="20" y="20" width="1460" height="1304"/>
+        <svg viewBox="0 0 1500 1460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Semantic map of the indexed solution">
+<rect class="region" x="20" y="20" width="1460" height="396"/>
 <text class="region-label" x="40" y="52">Composition root · DI registration sites outside test projects</text>
 <text class="legend" x="1460" y="52" text-anchor="end">eNote.API (1)</text>
 <g class="node-db"><circle cx="1368.8" cy="48" r="4"/></g>
@@ -481,497 +481,305 @@ footer.chart-footer .credit {
 <text class="legend" x="1061.9999999999998" y="52" text-anchor="end">eNote.Infrastructure (6)</text>
 <g class="node-services"><circle cx="900.3999999999997" cy="48" r="4"/></g>
 <text class="group-label" x="44" y="104">AddInfrastructure</text>
-<text class="annot" x="730" y="104" text-anchor="end">8 registrations · 2 without a type target</text>
-<g class="node-hub"><title>eNote.Infrastructure.DependencyInjection.AddInfrastructure  |  eNote.Infrastructure</title><circle cx="64" cy="230.0" r="11"/></g>
+<text class="annot" x="730" y="104" text-anchor="end">7 registrations · 1 without a type target</text>
+<g class="node-hub"><title>eNote.Infrastructure.DependencyInjection.AddInfrastructure  |  eNote.Infrastructure</title><circle cx="64" cy="180.0" r="11"/></g>
 <g class="node-unknown"><title>assembly scan of eNote.Infrastructure (convention)</title><circle cx="290" cy="120" r="5"/><text x="299" y="124" text-anchor="start">assembly scan: eNote.Infrastructure</text></g>
-<path class="edge-cv" d="M75.0,230.0 C168.6,230.0 189.4,120.0 283.0,120.0"><title>Registers (convention): AddInfrastructure -&gt; assembly scan: eNote.Infrastructure</title></path>
+<path class="edge-cv" d="M75.0,180.0 C168.6,180.0 189.4,120.0 283.0,120.0"><title>Registers (convention): AddInfrastructure -&gt; assembly scan: eNote.Infrastructure</title></path>
 <g class="node-services"><title>eNote.Infrastructure.Health.DatabaseHealthProbe  |  eNote.Infrastructure</title><circle cx="290" cy="140" r="6"/><text x="300" y="144" text-anchor="start">DatabaseHealthProbe</text></g>
-<path class="edge-fw" d="M75.0,230.0 C168.6,230.0 189.4,140.0 283.0,140.0"><title>Registers (framework_derived): AddInfrastructure -&gt; DatabaseHealthProbe</title></path>
+<path class="edge-fw" d="M75.0,180.0 C168.6,180.0 189.4,140.0 283.0,140.0"><title>Registers (framework_derived): AddInfrastructure -&gt; DatabaseHealthProbe</title></path>
 <line class="edge-cp" x1="297.0" y1="138.0" x2="530.0" y2="138.0"><title>Implements: DatabaseHealthProbe -&gt; IDatabaseHealthProbe</title></line>
 <line class="edge-fw" x1="297.0" y1="142.0" x2="530.0" y2="142.0"><title>Registers: IDatabaseHealthProbe -&gt; DatabaseHealthProbe</title></line>
 <g class="node-iface"><title>eNote.Application.Common.Persistence.IDatabaseHealthProbe</title><circle cx="535" cy="140" r="4"/><text x="543" y="144" text-anchor="start">IDatabaseHealthProbe</text></g>
 <g class="node-services"><title>eNote.Infrastructure.Data.ENoteContext  |  eNote.Infrastructure</title><circle cx="290" cy="160" r="6"/><text x="300" y="164" text-anchor="start">ENoteContext</text></g>
-<path class="edge-rt" d="M75.0,230.0 C168.6,230.0 189.4,160.0 283.0,160.0"><title>Registers (runtime_unknown): AddInfrastructure -&gt; ENoteContext</title></path>
+<path class="edge-fw" d="M75.0,180.0 C168.6,180.0 189.4,160.0 283.0,160.0"><title>Registers (framework_derived): AddInfrastructure -&gt; ENoteContext</title></path>
+<line class="edge-cp" x1="297.0" y1="158.0" x2="530.0" y2="158.0"><title>Implements: ENoteContext -&gt; IAppDbContext</title></line>
+<line class="edge-fw" x1="297.0" y1="162.0" x2="530.0" y2="162.0"><title>Registers: IAppDbContext -&gt; ENoteContext</title></line>
+<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="160" r="4"/><text x="543" y="164" text-anchor="start">IAppDbContext</text></g>
 <g class="node-services"><title>eNote.Infrastructure.Data.MigrationRunner  |  eNote.Infrastructure</title><circle cx="290" cy="180" r="6"/><text x="300" y="184" text-anchor="start">MigrationRunner</text></g>
-<path class="edge-fw" d="M75.0,230.0 C168.6,230.0 189.4,180.0 283.0,180.0"><title>Registers (framework_derived): AddInfrastructure -&gt; MigrationRunner</title></path>
+<path class="edge-fw" d="M75.0,180.0 C168.6,180.0 189.4,180.0 283.0,180.0"><title>Registers (framework_derived): AddInfrastructure -&gt; MigrationRunner</title></path>
 <line class="edge-cp" x1="297.0" y1="178.0" x2="530.0" y2="178.0"><title>Implements: MigrationRunner -&gt; IMigrationRunner</title></line>
 <line class="edge-fw" x1="297.0" y1="182.0" x2="530.0" y2="182.0"><title>Registers: IMigrationRunner -&gt; MigrationRunner</title></line>
 <g class="node-iface"><title>eNote.Application.Common.Persistence.IMigrationRunner</title><circle cx="535" cy="180" r="4"/><text x="543" y="184" text-anchor="start">IMigrationRunner</text></g>
 <g class="node-services"><title>eNote.Infrastructure.Messaging.RentalNotificationDispatcher  |  eNote.Infrastructure</title><circle cx="290" cy="200" r="6"/><text x="300" y="204" text-anchor="start">RentalNotificationDispatcher</text></g>
-<path class="edge-fw" d="M75.0,230.0 C168.6,230.0 189.4,200.0 283.0,200.0"><title>Registers (framework_derived): AddInfrastructure -&gt; RentalNotificationDispatcher</title></path>
+<path class="edge-fw" d="M75.0,180.0 C168.6,180.0 189.4,200.0 283.0,200.0"><title>Registers (framework_derived): AddInfrastructure -&gt; RentalNotificationDispatcher</title></path>
 <line class="edge-cp" x1="297.0" y1="198.0" x2="530.0" y2="198.0"><title>Implements: RentalNotificationDispatcher -&gt; IRentalNotificationDispatcher</title></line>
 <line class="edge-fw" x1="297.0" y1="202.0" x2="530.0" y2="202.0"><title>Registers: IRentalNotificationDispatcher -&gt; RentalNotificationDispatcher</title></line>
 <g class="node-iface"><title>eNote.Application.Common.Interfaces.IRentalNotificationDispatcher</title><circle cx="535" cy="200" r="4"/><text x="543" y="204" text-anchor="start">IRentalNotificationDispatcher</text></g>
 <g class="node-services"><title>eNote.Infrastructure.Messaging.RentalNotificationOutboxPublisher  |  eNote.Infrastructure</title><circle cx="290" cy="220" r="6"/><text x="300" y="224" text-anchor="start">RentalNotificationOutboxPublisher</text></g>
-<path class="edge-rt" d="M75.0,230.0 C168.6,230.0 189.4,220.0 283.0,220.0"><title>Registers (runtime_unknown): AddInfrastructure -&gt; RentalNotificationOutboxPublisher</title></path>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="240" r="5"/><text x="299" y="244" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,230.0 C168.6,230.0 189.4,240.0 283.0,240.0"><title>Registers (runtime_unknown): AddInfrastructure -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="242.0" x2="530.0" y2="242.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="240" r="4"/><text x="543" y="244" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="262.0" x2="530.0" y2="262.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="260" r="4"/><text x="543" y="264" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="282.0" x2="530.0" y2="282.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="280" r="4"/><text x="543" y="284" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="302.0" x2="530.0" y2="302.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="300" r="4"/><text x="543" y="304" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="322.0" x2="530.0" y2="322.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="320" r="4"/><text x="543" y="324" text-anchor="start">IUserConfirmation`1</text></g>
-<g class="node-common"><title>eNote.Application.Common.Time.SystemClock  |  eNote.Application</title><circle cx="290" cy="340" r="6"/><text x="300" y="344" text-anchor="start">SystemClock</text></g>
-<path class="edge-fw" d="M75.0,230.0 C168.6,230.0 189.4,340.0 283.0,340.0"><title>Registers (framework_derived): AddInfrastructure -&gt; SystemClock</title></path>
-<line class="edge-cp" x1="297.0" y1="338.0" x2="530.0" y2="338.0"><title>Implements: SystemClock -&gt; IClock</title></line>
-<line class="edge-fw" x1="297.0" y1="342.0" x2="530.0" y2="342.0"><title>Registers: IClock -&gt; SystemClock</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Time.IClock</title><circle cx="535" cy="340" r="4"/><text x="543" y="344" text-anchor="start">IClock</text></g>
+<path class="edge-rt" d="M75.0,180.0 C168.6,180.0 189.4,220.0 283.0,220.0"><title>Registers (runtime_unknown): AddInfrastructure -&gt; RentalNotificationOutboxPublisher</title></path>
+<g class="node-common"><title>eNote.Application.Common.Time.SystemClock  |  eNote.Application</title><circle cx="290" cy="240" r="6"/><text x="300" y="244" text-anchor="start">SystemClock</text></g>
+<path class="edge-fw" d="M75.0,180.0 C168.6,180.0 189.4,240.0 283.0,240.0"><title>Registers (framework_derived): AddInfrastructure -&gt; SystemClock</title></path>
+<line class="edge-cp" x1="297.0" y1="238.0" x2="530.0" y2="238.0"><title>Implements: SystemClock -&gt; IClock</title></line>
+<line class="edge-fw" x1="297.0" y1="242.0" x2="530.0" y2="242.0"><title>Registers: IClock -&gt; SystemClock</title></line>
+<g class="node-iface"><title>eNote.Application.Common.Time.IClock</title><circle cx="535" cy="240" r="4"/><text x="543" y="244" text-anchor="start">IClock</text></g>
 <text class="group-label" x="774" y="104">AddApplicationServices</text>
-<text class="annot" x="1460" y="104" text-anchor="end">6 registrations · 2 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices  |  eNote.API</title><circle cx="794" cy="210.0" r="11"/></g>
+<text class="annot" x="1460" y="104" text-anchor="end">5 registrations · 1 without a type target</text>
+<g class="node-hub"><title>eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices  |  eNote.API</title><circle cx="794" cy="160.0" r="11"/></g>
 <g class="node-unknown"><title>assembly scan of eNote.Application (convention)</title><circle cx="1020" cy="120" r="5"/><text x="1029" y="124" text-anchor="start">assembly scan: eNote.Application</text></g>
-<path class="edge-cv" d="M805.0,210.0 C898.6,210.0 919.4,120.0 1013.0,120.0"><title>Registers (convention): AddApplicationServices -&gt; assembly scan: eNote.Application</title></path>
+<path class="edge-cv" d="M805.0,160.0 C898.6,160.0 919.4,120.0 1013.0,120.0"><title>Registers (convention): AddApplicationServices -&gt; assembly scan: eNote.Application</title></path>
 <g class="node-common"><title>eNote.Application.Features.Identity.Users.Services.CurrentActor  |  eNote.Application</title><circle cx="1020" cy="140" r="6"/><text x="1030" y="144" text-anchor="start">CurrentActor</text></g>
-<path class="edge-fw" d="M805.0,210.0 C898.6,210.0 919.4,140.0 1013.0,140.0"><title>Registers (framework_derived): AddApplicationServices -&gt; CurrentActor</title></path>
+<path class="edge-fw" d="M805.0,160.0 C898.6,160.0 919.4,140.0 1013.0,140.0"><title>Registers (framework_derived): AddApplicationServices -&gt; CurrentActor</title></path>
 <line class="edge-cp" x1="1027.0" y1="138.0" x2="1260.0" y2="138.0"><title>Implements: CurrentActor -&gt; ICurrentActor</title></line>
 <line class="edge-fw" x1="1027.0" y1="142.0" x2="1260.0" y2="142.0"><title>Registers: ICurrentActor -&gt; CurrentActor</title></line>
 <g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="140" r="4"/><text x="1273" y="144" text-anchor="start">ICurrentActor</text></g>
 <g class="node-db"><title>eNote.API.Services.CurrentUserService  |  eNote.API</title><circle cx="1020" cy="160" r="6"/><text x="1030" y="164" text-anchor="start">CurrentUserService</text></g>
-<path class="edge-fw" d="M805.0,210.0 C898.6,210.0 919.4,160.0 1013.0,160.0"><title>Registers (framework_derived): AddApplicationServices -&gt; CurrentUserService</title></path>
+<path class="edge-fw" d="M805.0,160.0 C898.6,160.0 919.4,160.0 1013.0,160.0"><title>Registers (framework_derived): AddApplicationServices -&gt; CurrentUserService</title></path>
 <line class="edge-cp" x1="1027.0" y1="158.0" x2="1260.0" y2="158.0"><title>Implements: CurrentUserService -&gt; ICurrentUserService</title></line>
 <line class="edge-fw" x1="1027.0" y1="162.0" x2="1260.0" y2="162.0"><title>Registers: ICurrentUserService -&gt; CurrentUserService</title></line>
 <g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentUserService</title><circle cx="1265" cy="160" r="4"/><text x="1273" y="164" text-anchor="start">ICurrentUserService</text></g>
 <g class="node-common"><title>eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.RentalStateMachine  |  eNote.Application</title><circle cx="1020" cy="180" r="6"/><text x="1030" y="184" text-anchor="start">RentalStateMachine</text></g>
-<path class="edge-fw" d="M805.0,210.0 C898.6,210.0 919.4,180.0 1013.0,180.0"><title>Registers (framework_derived): AddApplicationServices -&gt; RentalStateMachine</title></path>
+<path class="edge-fw" d="M805.0,160.0 C898.6,160.0 919.4,180.0 1013.0,180.0"><title>Registers (framework_derived): AddApplicationServices -&gt; RentalStateMachine</title></path>
 <line class="edge-cp" x1="1027.0" y1="178.0" x2="1260.0" y2="178.0"><title>Implements: RentalStateMachine -&gt; IRentalStateMachine</title></line>
 <line class="edge-fw" x1="1027.0" y1="182.0" x2="1260.0" y2="182.0"><title>Registers: IRentalStateMachine -&gt; RentalStateMachine</title></line>
 <g class="node-iface"><title>eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.IRentalStateMachine</title><circle cx="1265" cy="180" r="4"/><text x="1273" y="184" text-anchor="start">IRentalStateMachine</text></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="200" r="5"/><text x="1029" y="204" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,210.0 C898.6,210.0 919.4,200.0 1013.0,200.0"><title>Registers (runtime_unknown): AddApplicationServices -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="202.0" x2="1260.0" y2="202.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="200" r="4"/><text x="1273" y="204" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="222.0" x2="1260.0" y2="222.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="220" r="4"/><text x="1273" y="224" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="242.0" x2="1260.0" y2="242.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="240" r="4"/><text x="1273" y="244" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="262.0" x2="1260.0" y2="262.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="260" r="4"/><text x="1273" y="264" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="282.0" x2="1260.0" y2="282.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="280" r="4"/><text x="1273" y="284" text-anchor="start">IUserConfirmation`1</text></g>
-<g class="node-common"><title>eNote.Application.Features.Identity.Users.Services.UserProfileLookup  |  eNote.Application</title><circle cx="1020" cy="300" r="6"/><text x="1030" y="304" text-anchor="start">UserProfileLookup</text></g>
-<path class="edge-fw" d="M805.0,210.0 C898.6,210.0 919.4,300.0 1013.0,300.0"><title>Registers (framework_derived): AddApplicationServices -&gt; UserProfileLookup</title></path>
-<line class="edge-cp" x1="1027.0" y1="298.0" x2="1260.0" y2="298.0"><title>Implements: UserProfileLookup -&gt; IUserProfileLookup</title></line>
-<line class="edge-fw" x1="1027.0" y1="302.0" x2="1260.0" y2="302.0"><title>Registers: IUserProfileLookup -&gt; UserProfileLookup</title></line>
-<g class="node-iface"><title>eNote.Application.Features.Identity.Users.Services.IUserProfileLookup</title><circle cx="1265" cy="300" r="4"/><text x="1273" y="304" text-anchor="start">IUserProfileLookup</text></g>
-<text class="group-label" x="774" y="356">Program</text>
-<text class="annot" x="1460" y="356" text-anchor="end">3 registrations · 1 without a type target</text>
-<g class="node-hub"><title>Program.&lt;top-level-statements-entry-point&gt;  |  eNote.Worker</title><circle cx="794" cy="432.0" r="11"/></g>
-<g class="node-webapi"><title>eNote.Worker.Health.DatabaseHeartbeatService  |  eNote.Worker</title><circle cx="1020" cy="372" r="6"/><text x="1030" y="376" text-anchor="start">DatabaseHeartbeatService</text></g>
-<path class="edge-rt" d="M805.0,432.0 C898.6,432.0 919.4,372.0 1013.0,372.0"><title>Registers (runtime_unknown): Program -&gt; DatabaseHeartbeatService</title></path>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="392" r="5"/><text x="1029" y="396" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,432.0 C898.6,432.0 919.4,392.0 1013.0,392.0"><title>Registers (runtime_unknown): Program -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="394.0" x2="1260.0" y2="394.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="392" r="4"/><text x="1273" y="396" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="414.0" x2="1260.0" y2="414.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="412" r="4"/><text x="1273" y="416" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="434.0" x2="1260.0" y2="434.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="432" r="4"/><text x="1273" y="436" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="454.0" x2="1260.0" y2="454.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="452" r="4"/><text x="1273" y="456" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="474.0" x2="1260.0" y2="474.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="472" r="4"/><text x="1273" y="476" text-anchor="start">IUserConfirmation`1</text></g>
-<g class="node-webapi"><title>eNote.Worker.WorkerActor  |  eNote.Worker</title><circle cx="1020" cy="492" r="6"/><text x="1030" y="496" text-anchor="start">WorkerActor</text></g>
-<path class="edge-fw" d="M805.0,432.0 C898.6,432.0 919.4,492.0 1013.0,492.0"><title>Registers (framework_derived): Program -&gt; WorkerActor</title></path>
-<line class="edge-cp" x1="1027.0" y1="490.0" x2="1260.0" y2="490.0"><title>Implements: WorkerActor -&gt; ICurrentActor</title></line>
-<line class="edge-fw" x1="1027.0" y1="494.0" x2="1260.0" y2="494.0"><title>Registers: ICurrentActor -&gt; WorkerActor</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="492" r="4"/><text x="1273" y="496" text-anchor="start">ICurrentActor</text></g>
-<text class="group-label" x="44" y="396">AddApplicationValidation</text>
-<text class="annot" x="730" y="396" text-anchor="end">2 registrations · 2 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.ValidationExtensions.AddApplicationValidation  |  eNote.API</title><circle cx="64" cy="462.0" r="11"/></g>
-<g class="node-unknown"><title>assembly scan of eNote.Application (convention)</title><circle cx="290" cy="412" r="5"/><text x="299" y="416" text-anchor="start">assembly scan: eNote.Application</text></g>
-<path class="edge-cv" d="M75.0,462.0 C168.6,462.0 189.4,412.0 283.0,412.0"><title>Registers (convention): AddApplicationValidation -&gt; assembly scan: eNote.Application</title></path>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="432" r="5"/><text x="299" y="436" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,462.0 C168.6,462.0 189.4,432.0 283.0,432.0"><title>Registers (runtime_unknown): AddApplicationValidation -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="434.0" x2="530.0" y2="434.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="432" r="4"/><text x="543" y="436" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="454.0" x2="530.0" y2="454.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="452" r="4"/><text x="543" y="456" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="474.0" x2="530.0" y2="474.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="472" r="4"/><text x="543" y="476" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="494.0" x2="530.0" y2="494.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="492" r="4"/><text x="543" y="496" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="514.0" x2="530.0" y2="514.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="512" r="4"/><text x="543" y="516" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="774" y="548">AddInfrastructureIdentity</text>
-<text class="annot" x="1460" y="548" text-anchor="end">2 registrations · 1 without a type target</text>
-<g class="node-hub"><title>eNote.Infrastructure.DependencyInjection.AddInfrastructureIdentity  |  eNote.Infrastructure</title><circle cx="794" cy="614.0" r="11"/></g>
-<g class="node-services"><title>eNote.Infrastructure.Identity.AppUser  |  eNote.Infrastructure</title><circle cx="1020" cy="564" r="6"/><text x="1030" y="568" text-anchor="start">AppUser</text></g>
-<path class="edge-rt" d="M805.0,614.0 C898.6,614.0 919.4,564.0 1013.0,564.0"><title>Registers (runtime_unknown): AddInfrastructureIdentity -&gt; AppUser</title></path>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="584" r="5"/><text x="1029" y="588" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,614.0 C898.6,614.0 919.4,584.0 1013.0,584.0"><title>Registers (runtime_unknown): AddInfrastructureIdentity -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="586.0" x2="1260.0" y2="586.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="584" r="4"/><text x="1273" y="588" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="606.0" x2="1260.0" y2="606.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="604" r="4"/><text x="1273" y="608" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="626.0" x2="1260.0" y2="626.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="624" r="4"/><text x="1273" y="628" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="646.0" x2="1260.0" y2="646.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="644" r="4"/><text x="1273" y="648" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="666.0" x2="1260.0" y2="666.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="664" r="4"/><text x="1273" y="668" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="44" y="568">Program</text>
-<text class="annot" x="730" y="568" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>Program.&lt;top-level-statements-entry-point&gt;  |  eNote.API</title><circle cx="64" cy="624.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="584" r="5"/><text x="299" y="588" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,624.0 C168.6,624.0 189.4,584.0 283.0,584.0"><title>Registers (runtime_unknown): Program -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="586.0" x2="530.0" y2="586.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="584" r="4"/><text x="543" y="588" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="606.0" x2="530.0" y2="606.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="604" r="4"/><text x="543" y="608" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="626.0" x2="530.0" y2="626.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="624" r="4"/><text x="543" y="628" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="646.0" x2="530.0" y2="646.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="644" r="4"/><text x="543" y="648" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="666.0" x2="530.0" y2="666.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="664" r="4"/><text x="543" y="668" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="44" y="720">AddApplicationApiVersioning</text>
-<text class="annot" x="730" y="720" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.ApiVersioningExtensions.AddApplicationApiVersioning  |  eNote.API</title><circle cx="64" cy="776.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="736" r="5"/><text x="299" y="740" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,776.0 C168.6,776.0 189.4,736.0 283.0,736.0"><title>Registers (runtime_unknown): AddApplicationApiVersioning -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="738.0" x2="530.0" y2="738.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="736" r="4"/><text x="543" y="740" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="758.0" x2="530.0" y2="758.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="756" r="4"/><text x="543" y="760" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="778.0" x2="530.0" y2="778.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="776" r="4"/><text x="543" y="780" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="798.0" x2="530.0" y2="798.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="796" r="4"/><text x="543" y="800" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="818.0" x2="530.0" y2="818.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="816" r="4"/><text x="543" y="820" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="774" y="720">AddApplicationCors</text>
-<text class="annot" x="1460" y="720" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.CorsExtensions.AddApplicationCors  |  eNote.API</title><circle cx="794" cy="776.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="736" r="5"/><text x="1029" y="740" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,776.0 C898.6,776.0 919.4,736.0 1013.0,736.0"><title>Registers (runtime_unknown): AddApplicationCors -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="738.0" x2="1260.0" y2="738.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="736" r="4"/><text x="1273" y="740" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="758.0" x2="1260.0" y2="758.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="756" r="4"/><text x="1273" y="760" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="778.0" x2="1260.0" y2="778.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="776" r="4"/><text x="1273" y="780" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="798.0" x2="1260.0" y2="798.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="796" r="4"/><text x="1273" y="800" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="818.0" x2="1260.0" y2="818.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="816" r="4"/><text x="1273" y="820" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="44" y="872">AddJwtAuthentication</text>
-<text class="annot" x="730" y="872" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.IdentityExtensions.AddJwtAuthentication  |  eNote.API</title><circle cx="64" cy="928.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="888" r="5"/><text x="299" y="892" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,928.0 C168.6,928.0 189.4,888.0 283.0,888.0"><title>Registers (runtime_unknown): AddJwtAuthentication -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="890.0" x2="530.0" y2="890.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="888" r="4"/><text x="543" y="892" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="910.0" x2="530.0" y2="910.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="908" r="4"/><text x="543" y="912" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="930.0" x2="530.0" y2="930.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="928" r="4"/><text x="543" y="932" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="950.0" x2="530.0" y2="950.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="948" r="4"/><text x="543" y="952" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="970.0" x2="530.0" y2="970.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="968" r="4"/><text x="543" y="972" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="774" y="872">AddMapsterMappings</text>
-<text class="annot" x="1460" y="872" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.MapsterExtensions.AddMapsterMappings  |  eNote.API</title><circle cx="794" cy="928.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="888" r="5"/><text x="1029" y="892" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,928.0 C898.6,928.0 919.4,888.0 1013.0,888.0"><title>Registers (runtime_unknown): AddMapsterMappings -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="890.0" x2="1260.0" y2="890.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="888" r="4"/><text x="1273" y="892" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="910.0" x2="1260.0" y2="910.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="908" r="4"/><text x="1273" y="912" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="930.0" x2="1260.0" y2="930.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="928" r="4"/><text x="1273" y="932" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="950.0" x2="1260.0" y2="950.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="948" r="4"/><text x="1273" y="952" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="970.0" x2="1260.0" y2="970.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="968" r="4"/><text x="1273" y="972" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="44" y="1024">AddApplicationRateLimiting</text>
-<text class="annot" x="730" y="1024" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.API.Extensions.RateLimitingExtensions.AddApplicationRateLimiting  |  eNote.API</title><circle cx="64" cy="1080.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="1040" r="5"/><text x="299" y="1044" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,1080.0 C168.6,1080.0 189.4,1040.0 283.0,1040.0"><title>Registers (runtime_unknown): AddApplicationRateLimiting -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="1042.0" x2="530.0" y2="1042.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="1040" r="4"/><text x="543" y="1044" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="1062.0" x2="530.0" y2="1062.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="1060" r="4"/><text x="543" y="1064" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="1082.0" x2="530.0" y2="1082.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="1080" r="4"/><text x="543" y="1084" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="1102.0" x2="530.0" y2="1102.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="1100" r="4"/><text x="543" y="1104" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="1122.0" x2="530.0" y2="1122.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="1120" r="4"/><text x="543" y="1124" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="774" y="1024">AddInfrastructureHealthChecks</text>
-<text class="annot" x="1460" y="1024" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.Infrastructure.DependencyInjection.AddInfrastructureHealthChecks  |  eNote.Infrastructure</title><circle cx="794" cy="1080.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="1040" r="5"/><text x="1029" y="1044" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,1080.0 C898.6,1080.0 919.4,1040.0 1013.0,1040.0"><title>Registers (runtime_unknown): AddInfrastructureHealthChecks -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="1042.0" x2="1260.0" y2="1042.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="1040" r="4"/><text x="1273" y="1044" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="1062.0" x2="1260.0" y2="1062.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="1060" r="4"/><text x="1273" y="1064" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="1082.0" x2="1260.0" y2="1082.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="1080" r="4"/><text x="1273" y="1084" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="1102.0" x2="1260.0" y2="1102.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="1100" r="4"/><text x="1273" y="1104" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="1122.0" x2="1260.0" y2="1122.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="1120" r="4"/><text x="1273" y="1124" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="44" y="1176">AddRabbitMqMassTransit</text>
-<text class="annot" x="730" y="1176" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.Infrastructure.Messaging.MassTransitServiceExtensions.AddRabbitMqMassTransit  |  eNote.Infrastructure</title><circle cx="64" cy="1232.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="290" cy="1192" r="5"/><text x="299" y="1196" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M75.0,1232.0 C168.6,1232.0 189.4,1192.0 283.0,1192.0"><title>Registers (runtime_unknown): AddRabbitMqMassTransit -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="297.0" y1="1194.0" x2="530.0" y2="1194.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="535" cy="1192" r="4"/><text x="543" y="1196" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="297.0" y1="1214.0" x2="530.0" y2="1214.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="535" cy="1212" r="4"/><text x="543" y="1216" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="297.0" y1="1234.0" x2="530.0" y2="1234.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="535" cy="1232" r="4"/><text x="543" y="1236" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="297.0" y1="1254.0" x2="530.0" y2="1254.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="535" cy="1252" r="4"/><text x="543" y="1256" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="297.0" y1="1274.0" x2="530.0" y2="1274.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="535" cy="1272" r="4"/><text x="543" y="1276" text-anchor="start">IUserConfirmation`1</text></g>
-<text class="group-label" x="774" y="1176">AddApplicationLogging</text>
-<text class="annot" x="1460" y="1176" text-anchor="end">1 registration · 1 without a type target</text>
-<g class="node-hub"><title>eNote.Worker.Extensions.LoggingExtensions.AddApplicationLogging  |  eNote.Worker</title><circle cx="794" cy="1232.0" r="11"/></g>
-<g class="node-unknown"><title>runtime:unknown (runtime_unknown)</title><circle cx="1020" cy="1192" r="5"/><text x="1029" y="1196" text-anchor="start">runtime:unknown</text></g>
-<path class="edge-rt" d="M805.0,1232.0 C898.6,1232.0 919.4,1192.0 1013.0,1192.0"><title>Registers (runtime_unknown): AddApplicationLogging -&gt; runtime:unknown</title></path>
-<line class="edge-fw" x1="1027.0" y1="1194.0" x2="1260.0" y2="1194.0"><title>Registers: IAppDbContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Persistence.IAppDbContext</title><circle cx="1265" cy="1192" r="4"/><text x="1273" y="1196" text-anchor="start">IAppDbContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="1214.0" x2="1260.0" y2="1214.0"><title>Registers: ICurrentActor -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="1212" r="4"/><text x="1273" y="1216" text-anchor="start">ICurrentActor</text></g>
-<line class="edge-fw" x1="1027.0" y1="1234.0" x2="1260.0" y2="1234.0"><title>Registers: ENoteContext -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1265" cy="1232" r="4"/><text x="1273" y="1236" text-anchor="start">ENoteContext</text></g>
-<line class="edge-fw" x1="1027.0" y1="1254.0" x2="1260.0" y2="1254.0"><title>Registers: IAuthenticationSchemeProvider -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</title><circle cx="1265" cy="1252" r="4"/><text x="1273" y="1256" text-anchor="start">IAuthenticationSchemeProvider</text></g>
-<line class="edge-fw" x1="1027.0" y1="1274.0" x2="1260.0" y2="1274.0"><title>Registers: IUserConfirmation`1 -&gt; runtime:unknown</title></line>
-<g class="node-iface"><title>Microsoft.AspNetCore.Identity.IUserConfirmation`1</title><circle cx="1265" cy="1272" r="4"/><text x="1273" y="1276" text-anchor="start">IUserConfirmation`1</text></g>
-<rect class="region" x="20" y="1354" width="1460" height="528"/>
-<text class="region-label" x="40" y="1386">Routing surface · types that own route handlers, under their in-solution bases</text>
-<g class="node-base"><title>eNote.API.Controllers.Base.CoreController  |  0 own routes</title><circle cx="70" cy="1424" r="8"/><text x="82" y="1428" text-anchor="start">CoreController</text></g>
-<g class="node-webapi"><title>eNote.API.Controllers.Admin.AdminInstructorController  |  2 own routes</title><circle cx="90" cy="1488" r="7"/><text x="101" y="1492" text-anchor="start">AdminInstructorController</text></g>
-<text class="route-count" x="74" y="1492" text-anchor="end">2</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Admin.AdminUsersController  |  3 own routes</title><circle cx="90" cy="1520" r="7"/><text x="101" y="1524" text-anchor="start">AdminUsersController</text></g>
-<text class="route-count" x="74" y="1524" text-anchor="end">3</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Auth.AuthController  |  5 own routes</title><circle cx="90" cy="1552" r="7"/><text x="101" y="1556" text-anchor="start">AuthController</text></g>
-<text class="route-count" x="74" y="1556" text-anchor="end">5</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Announcements.InstructorAnnouncementController  |  6 own routes</title><circle cx="90" cy="1584" r="7"/><text x="101" y="1588" text-anchor="start">InstructorAnnouncementController</text></g>
-<text class="route-count" x="74" y="1588" text-anchor="end">6</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Assignments.InstructorAssignmentController  |  5 own routes</title><circle cx="90" cy="1616" r="7"/><text x="101" y="1620" text-anchor="start">InstructorAssignmentController</text></g>
-<text class="route-count" x="74" y="1620" text-anchor="end">5</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Assignments.InstructorAssignmentSubmissionController  |  2 own routes</title><circle cx="90" cy="1648" r="7"/><text x="101" y="1652" text-anchor="start">InstructorAssignmentSubmissionController</text></g>
-<text class="route-count" x="74" y="1652" text-anchor="end">2</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Courses.InstructorCourseController  |  5 own routes</title><circle cx="90" cy="1680" r="7"/><text x="101" y="1684" text-anchor="start">InstructorCourseController</text></g>
-<text class="route-count" x="74" y="1684" text-anchor="end">5</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Lectures.InstructorLectureController  |  9 own routes</title><circle cx="90" cy="1712" r="7"/><text x="101" y="1716" text-anchor="start">InstructorLectureController</text></g>
-<text class="route-count" x="74" y="1716" text-anchor="end">9</text>
-<g class="node-webapi"><title>eNote.API.Controllers.LectureNotes.InstructorLectureNoteController  |  5 own routes</title><circle cx="90" cy="1744" r="7"/><text x="101" y="1748" text-anchor="start">InstructorLectureNoteController</text></g>
-<text class="route-count" x="74" y="1748" text-anchor="end">5</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Courses.InstructorRankingController  |  2 own routes</title><circle cx="90" cy="1776" r="7"/><text x="101" y="1780" text-anchor="start">InstructorRankingController</text></g>
-<text class="route-count" x="74" y="1780" text-anchor="end">2</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Base.ReferenceCrudController&lt;TDto, TRequest, TSearch&gt;  |  15 own routes</title><circle cx="90" cy="1808" r="7"/><text x="101" y="1812" text-anchor="start">ReferenceCrudController</text></g>
-<text class="route-count" x="74" y="1812" text-anchor="end">15</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Announcements.StoreAnnouncementController  |  6 own routes</title><circle cx="90" cy="1840" r="7"/><text x="101" y="1844" text-anchor="start">StoreAnnouncementController</text></g>
-<text class="route-count" x="74" y="1844" text-anchor="end">6</text>
-<g class="node-iface"><title>eNote.API.Controllers.Base.CoreController (continued)</title><circle cx="543" cy="1424" r="3"/></g>
-<g class="node-webapi"><title>eNote.API.Controllers.Instruments.StoreInstrumentController  |  6 own routes</title><circle cx="563" cy="1488" r="7"/><text x="574" y="1492" text-anchor="start">StoreInstrumentController</text></g>
-<text class="route-count" x="547" y="1492" text-anchor="end">6</text>
-<g class="node-webapi"><title>eNote.API.Controllers.InstrumentRentals.StoreRentalController  |  8 own routes</title><circle cx="563" cy="1520" r="7"/><text x="574" y="1524" text-anchor="start">StoreRentalController</text></g>
-<text class="route-count" x="547" y="1524" text-anchor="end">8</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Announcements.StudentAnnouncementController  |  1 own route</title><circle cx="563" cy="1552" r="7"/><text x="574" y="1556" text-anchor="start">StudentAnnouncementController</text></g>
-<text class="route-count" x="547" y="1556" text-anchor="end">1</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Assignments.StudentAssignmentController  |  2 own routes</title><circle cx="563" cy="1584" r="7"/><text x="574" y="1588" text-anchor="start">StudentAssignmentController</text></g>
-<text class="route-count" x="547" y="1588" text-anchor="end">2</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Assignments.StudentAssignmentSubmissionController  |  1 own route</title><circle cx="563" cy="1616" r="7"/><text x="574" y="1620" text-anchor="start">StudentAssignmentSubmissionController</text></g>
-<text class="route-count" x="547" y="1620" text-anchor="end">1</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Courses.StudentCourseController  |  4 own routes</title><circle cx="563" cy="1648" r="7"/><text x="574" y="1652" text-anchor="start">StudentCourseController</text></g>
-<text class="route-count" x="547" y="1652" text-anchor="end">4</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Instruments.StudentInstrumentController  |  2 own routes</title><circle cx="563" cy="1680" r="7"/><text x="574" y="1684" text-anchor="start">StudentInstrumentController</text></g>
-<text class="route-count" x="547" y="1684" text-anchor="end">2</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Lectures.StudentLectureController  |  3 own routes</title><circle cx="563" cy="1712" r="7"/><text x="574" y="1716" text-anchor="start">StudentLectureController</text></g>
-<text class="route-count" x="547" y="1716" text-anchor="end">3</text>
-<g class="node-webapi"><title>eNote.API.Controllers.LectureNotes.StudentLectureNoteController  |  2 own routes</title><circle cx="563" cy="1744" r="7"/><text x="574" y="1748" text-anchor="start">StudentLectureNoteController</text></g>
-<text class="route-count" x="547" y="1748" text-anchor="end">2</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Notifications.StudentNotificationController  |  4 own routes</title><circle cx="563" cy="1776" r="7"/><text x="574" y="1780" text-anchor="start">StudentNotificationController</text></g>
-<text class="route-count" x="547" y="1780" text-anchor="end">4</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Courses.StudentRankingController  |  1 own route</title><circle cx="563" cy="1808" r="7"/><text x="574" y="1812" text-anchor="start">StudentRankingController</text></g>
-<text class="route-count" x="547" y="1812" text-anchor="end">1</text>
-<g class="node-webapi"><title>eNote.API.Controllers.InstrumentRentals.StudentRentalController  |  4 own routes</title><circle cx="563" cy="1840" r="7"/><text x="574" y="1844" text-anchor="start">StudentRentalController</text></g>
-<text class="route-count" x="547" y="1844" text-anchor="end">4</text>
-<g class="node-iface"><title>eNote.API.Controllers.Base.CoreController (continued)</title><circle cx="1016" cy="1424" r="3"/></g>
-<g class="node-webapi"><title>eNote.API.Controllers.Files.UploadsController  |  3 own routes</title><circle cx="1036" cy="1488" r="7"/><text x="1047" y="1492" text-anchor="start">UploadsController</text></g>
-<text class="route-count" x="1020" y="1492" text-anchor="end">3</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Users.UsersController  |  6 own routes</title><circle cx="1036" cy="1520" r="7"/><text x="1047" y="1524" text-anchor="start">UsersController</text></g>
-<text class="route-count" x="1020" y="1524" text-anchor="end">6</text>
-<text class="annot" x="996" y="1588">no in-solution base</text>
-<g class="node-webapi"><title>eNote.API.Controllers.Instruments.PublicInstrumentController  |  2 own routes</title><circle cx="1036" cy="1648" r="7"/><text x="1047" y="1652" text-anchor="start">PublicInstrumentController</text></g>
-<text class="route-count" x="1020" y="1652" text-anchor="end">2</text>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1488.0 83.0,1488.0"><title>Inherits: AdminInstructorController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1520.0 83.0,1520.0"><title>Inherits: AdminUsersController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1552.0 83.0,1552.0"><title>Inherits: AuthController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1584.0 83.0,1584.0"><title>Inherits: InstructorAnnouncementController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1616.0 83.0,1616.0"><title>Inherits: InstructorAssignmentController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1648.0 83.0,1648.0"><title>Inherits: InstructorAssignmentSubmissionController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1680.0 83.0,1680.0"><title>Inherits: InstructorCourseController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1712.0 83.0,1712.0"><title>Inherits: InstructorLectureController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1744.0 83.0,1744.0"><title>Inherits: InstructorLectureNoteController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1776.0 83.0,1776.0"><title>Inherits: InstructorRankingController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1808.0 83.0,1808.0"><title>Inherits: ReferenceCrudController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70.0,1432.0 C72.0,1432.0 81.0,1840.0 83.0,1840.0"><title>Inherits: StoreAnnouncementController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1488.0 556.0,1488.0"><title>Inherits: StoreInstrumentController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1520.0 556.0,1520.0"><title>Inherits: StoreRentalController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1552.0 556.0,1552.0"><title>Inherits: StudentAnnouncementController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1584.0 556.0,1584.0"><title>Inherits: StudentAssignmentController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1616.0 556.0,1616.0"><title>Inherits: StudentAssignmentSubmissionController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1648.0 556.0,1648.0"><title>Inherits: StudentCourseController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1680.0 556.0,1680.0"><title>Inherits: StudentInstrumentController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1712.0 556.0,1712.0"><title>Inherits: StudentLectureController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1744.0 556.0,1744.0"><title>Inherits: StudentLectureNoteController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1776.0 556.0,1776.0"><title>Inherits: StudentNotificationController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1808.0 556.0,1808.0"><title>Inherits: StudentRankingController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M543.0,1427.0 C545.0,1427.0 554.0,1840.0 556.0,1840.0"><title>Inherits: StudentRentalController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M1016.0,1427.0 C1018.0,1427.0 1027.0,1488.0 1029.0,1488.0"><title>Inherits: UploadsController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M1016.0,1427.0 C1018.0,1427.0 1027.0,1520.0 1029.0,1520.0"><title>Inherits: UsersController -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70,1416 V1404 H543 V1421"><title>Inherits: more controllers -&gt; CoreController</title></path>
-<path class="edge-cp" d="M70,1416 V1404 H1016 V1421"><title>Inherits: more controllers -&gt; CoreController</title></path>
-<rect class="region" x="20" y="1912" width="1460" height="436"/>
-<text class="region-label" x="40" y="1944">Persistence bed · EF Core MapsTo, mapping source to entity</text>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AddressConfig</title><circle cx="230" cy="1978" r="4"/><text x="220" y="1982" text-anchor="end">AddressConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="1978.0" x2="301.0" y2="1978.0"><title>MapsTo: AddressConfig -&gt; Address</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Shared.Address</title><circle cx="308" cy="1978" r="6"/><text x="318" y="1982" text-anchor="start">Address</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2002" r="4"/><text x="220" y="2006" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2002.0" x2="301.0" y2="2002.0"><title>MapsTo: ENoteContext -&gt; Address</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Shared.Address</title><circle cx="308" cy="2002" r="6"/><text x="318" y="2006" text-anchor="start">Address</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AnnouncementConfig</title><circle cx="230" cy="2026" r="4"/><text x="220" y="2030" text-anchor="end">AnnouncementConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="2026.0" x2="301.0" y2="2026.0"><title>MapsTo: AnnouncementConfig -&gt; Announcement</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Communication.Announcement</title><circle cx="308" cy="2026" r="6"/><text x="318" y="2030" text-anchor="start">Announcement</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2050" r="4"/><text x="220" y="2054" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2050.0" x2="301.0" y2="2050.0"><title>MapsTo: ENoteContext -&gt; Announcement</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Communication.Announcement</title><circle cx="308" cy="2050" r="6"/><text x="318" y="2054" text-anchor="start">Announcement</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2074" r="4"/><text x="220" y="2078" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2074.0" x2="301.0" y2="2074.0"><title>MapsTo: ENoteContext -&gt; AppRole</title></line>
-<g class="node-db"><title>eNote.Infrastructure.Identity.AppRole</title><circle cx="308" cy="2074" r="6"/><text x="318" y="2078" text-anchor="start">AppRole</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AppUserConfig</title><circle cx="230" cy="2098" r="4"/><text x="220" y="2102" text-anchor="end">AppUserConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="2098.0" x2="301.0" y2="2098.0"><title>MapsTo: AppUserConfig -&gt; AppUser</title></line>
-<g class="node-db"><title>eNote.Infrastructure.Identity.AppUser</title><circle cx="308" cy="2098" r="6"/><text x="318" y="2102" text-anchor="start">AppUser</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2122" r="4"/><text x="220" y="2126" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2122.0" x2="301.0" y2="2122.0"><title>MapsTo: ENoteContext -&gt; AppUser</title></line>
-<g class="node-db"><title>eNote.Infrastructure.Identity.AppUser</title><circle cx="308" cy="2122" r="6"/><text x="318" y="2126" text-anchor="start">AppUser</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AssignmentConfig</title><circle cx="230" cy="2146" r="4"/><text x="220" y="2150" text-anchor="end">AssignmentConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="2146.0" x2="301.0" y2="2146.0"><title>MapsTo: AssignmentConfig -&gt; Assignment</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Assignments.Assignment</title><circle cx="308" cy="2146" r="6"/><text x="318" y="2150" text-anchor="start">Assignment</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2170" r="4"/><text x="220" y="2174" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2170.0" x2="301.0" y2="2170.0"><title>MapsTo: ENoteContext -&gt; Assignment</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Assignments.Assignment</title><circle cx="308" cy="2170" r="6"/><text x="318" y="2174" text-anchor="start">Assignment</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AssignmentSubmissionConfig</title><circle cx="230" cy="2194" r="4"/><text x="220" y="2198" text-anchor="end">AssignmentSubmissionConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="2194.0" x2="301.0" y2="2194.0"><title>MapsTo: AssignmentSubmissionConfig -&gt; AssignmentSubmission</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Assignments.AssignmentSubmission</title><circle cx="308" cy="2194" r="6"/><text x="318" y="2198" text-anchor="start">AssignmentSubmission</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2218" r="4"/><text x="220" y="2222" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2218.0" x2="301.0" y2="2218.0"><title>MapsTo: ENoteContext -&gt; AssignmentSubmission</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Assignments.AssignmentSubmission</title><circle cx="308" cy="2218" r="6"/><text x="318" y="2222" text-anchor="start">AssignmentSubmission</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AttendanceConfig</title><circle cx="230" cy="2242" r="4"/><text x="220" y="2246" text-anchor="end">AttendanceConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="2242.0" x2="301.0" y2="2242.0"><title>MapsTo: AttendanceConfig -&gt; Attendance</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Attendance</title><circle cx="308" cy="2242" r="6"/><text x="318" y="2246" text-anchor="start">Attendance</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2266" r="4"/><text x="220" y="2270" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2266.0" x2="301.0" y2="2266.0"><title>MapsTo: ENoteContext -&gt; Attendance</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Attendance</title><circle cx="308" cy="2266" r="6"/><text x="318" y="2270" text-anchor="start">Attendance</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.CourseConfig</title><circle cx="230" cy="2290" r="4"/><text x="220" y="2294" text-anchor="end">CourseConfig</text></g>
-<line class="edge-fw" x1="235.0" y1="2290.0" x2="301.0" y2="2290.0"><title>MapsTo: CourseConfig -&gt; Course</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Course</title><circle cx="308" cy="2290" r="6"/><text x="318" y="2294" text-anchor="start">Course</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="2314" r="4"/><text x="220" y="2318" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="235.0" y1="2314.0" x2="301.0" y2="2314.0"><title>MapsTo: ENoteContext -&gt; Course</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Course</title><circle cx="308" cy="2314" r="6"/><text x="318" y="2318" text-anchor="start">Course</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1978" r="4"/><text x="693" y="1982" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="1978.0" x2="774.0" y2="1978.0"><title>MapsTo: ENoteContext -&gt; Enrollment</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Enrollment</title><circle cx="781" cy="1978" r="6"/><text x="791" y="1982" text-anchor="start">Enrollment</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.EnrollmentConfig</title><circle cx="703" cy="2002" r="4"/><text x="693" y="2006" text-anchor="end">EnrollmentConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2002.0" x2="774.0" y2="2002.0"><title>MapsTo: EnrollmentConfig -&gt; Enrollment</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Enrollment</title><circle cx="781" cy="2002" r="6"/><text x="791" y="2006" text-anchor="start">Enrollment</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2026" r="4"/><text x="693" y="2030" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2026.0" x2="774.0" y2="2026.0"><title>MapsTo: ENoteContext -&gt; Instructor</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.Instructor</title><circle cx="781" cy="2026" r="6"/><text x="791" y="2030" text-anchor="start">Instructor</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstructorConfig</title><circle cx="703" cy="2050" r="4"/><text x="693" y="2054" text-anchor="end">InstructorConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2050.0" x2="774.0" y2="2050.0"><title>MapsTo: InstructorConfig -&gt; Instructor</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.Instructor</title><circle cx="781" cy="2050" r="6"/><text x="791" y="2054" text-anchor="start">Instructor</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2074" r="4"/><text x="693" y="2078" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2074.0" x2="774.0" y2="2074.0"><title>MapsTo: ENoteContext -&gt; Instrument</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.Instrument</title><circle cx="781" cy="2074" r="6"/><text x="791" y="2078" text-anchor="start">Instrument</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentConfig</title><circle cx="703" cy="2098" r="4"/><text x="693" y="2102" text-anchor="end">InstrumentConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2098.0" x2="774.0" y2="2098.0"><title>MapsTo: InstrumentConfig -&gt; Instrument</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.Instrument</title><circle cx="781" cy="2098" r="6"/><text x="791" y="2102" text-anchor="start">Instrument</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2122" r="4"/><text x="693" y="2126" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2122.0" x2="774.0" y2="2122.0"><title>MapsTo: ENoteContext -&gt; InstrumentRental</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentRental</title><circle cx="781" cy="2122" r="6"/><text x="791" y="2126" text-anchor="start">InstrumentRental</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentRentalConfig</title><circle cx="703" cy="2146" r="4"/><text x="693" y="2150" text-anchor="end">InstrumentRentalConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2146.0" x2="774.0" y2="2146.0"><title>MapsTo: InstrumentRentalConfig -&gt; InstrumentRental</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentRental</title><circle cx="781" cy="2146" r="6"/><text x="791" y="2150" text-anchor="start">InstrumentRental</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2170" r="4"/><text x="693" y="2174" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2170.0" x2="774.0" y2="2170.0"><title>MapsTo: ENoteContext -&gt; InstrumentType</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentType</title><circle cx="781" cy="2170" r="6"/><text x="791" y="2174" text-anchor="start">InstrumentType</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentTypeConfig</title><circle cx="703" cy="2194" r="4"/><text x="693" y="2198" text-anchor="end">InstrumentTypeConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2194.0" x2="774.0" y2="2194.0"><title>MapsTo: InstrumentTypeConfig -&gt; InstrumentType</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentType</title><circle cx="781" cy="2194" r="6"/><text x="791" y="2198" text-anchor="start">InstrumentType</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2218" r="4"/><text x="693" y="2222" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2218.0" x2="774.0" y2="2218.0"><title>MapsTo: ENoteContext -&gt; InstrumentView</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentView</title><circle cx="781" cy="2218" r="6"/><text x="791" y="2222" text-anchor="start">InstrumentView</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentViewConfig</title><circle cx="703" cy="2242" r="4"/><text x="693" y="2246" text-anchor="end">InstrumentViewConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2242.0" x2="774.0" y2="2242.0"><title>MapsTo: InstrumentViewConfig -&gt; InstrumentView</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentView</title><circle cx="781" cy="2242" r="6"/><text x="791" y="2246" text-anchor="start">InstrumentView</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2266" r="4"/><text x="693" y="2270" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2266.0" x2="774.0" y2="2266.0"><title>MapsTo: ENoteContext -&gt; Lecture</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Lecture</title><circle cx="781" cy="2266" r="6"/><text x="791" y="2270" text-anchor="start">Lecture</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.LectureConfig</title><circle cx="703" cy="2290" r="4"/><text x="693" y="2294" text-anchor="end">LectureConfig</text></g>
-<line class="edge-fw" x1="708.0" y1="2290.0" x2="774.0" y2="2290.0"><title>MapsTo: LectureConfig -&gt; Lecture</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.Lecture</title><circle cx="781" cy="2290" r="6"/><text x="791" y="2294" text-anchor="start">Lecture</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="2314" r="4"/><text x="693" y="2318" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="708.0" y1="2314.0" x2="774.0" y2="2314.0"><title>MapsTo: ENoteContext -&gt; LectureNote</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.LectureNote</title><circle cx="781" cy="2314" r="6"/><text x="791" y="2318" text-anchor="start">LectureNote</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.LectureNoteConfig</title><circle cx="1176" cy="1978" r="4"/><text x="1166" y="1982" text-anchor="end">LectureNoteConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="1978.0" x2="1247.0" y2="1978.0"><title>MapsTo: LectureNoteConfig -&gt; LectureNote</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Academic.LectureNote</title><circle cx="1254" cy="1978" r="6"/><text x="1264" y="1982" text-anchor="start">LectureNote</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="2002" r="4"/><text x="1166" y="2006" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="2002.0" x2="1247.0" y2="2002.0"><title>MapsTo: ENoteContext -&gt; MusicStore</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.MusicStore</title><circle cx="1254" cy="2002" r="6"/><text x="1264" y="2006" text-anchor="start">MusicStore</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.MusicStoreConfig</title><circle cx="1176" cy="2026" r="4"/><text x="1166" y="2030" text-anchor="end">MusicStoreConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="2026.0" x2="1247.0" y2="2026.0"><title>MapsTo: MusicStoreConfig -&gt; MusicStore</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Rentals.MusicStore</title><circle cx="1254" cy="2026" r="6"/><text x="1264" y="2030" text-anchor="start">MusicStore</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="2050" r="4"/><text x="1166" y="2054" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="2050.0" x2="1247.0" y2="2050.0"><title>MapsTo: ENoteContext -&gt; MusicStoreEmployee</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.MusicStoreEmployee</title><circle cx="1254" cy="2050" r="6"/><text x="1264" y="2054" text-anchor="start">MusicStoreEmployee</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.MusicStoreEmployeeConfig</title><circle cx="1176" cy="2074" r="4"/><text x="1166" y="2078" text-anchor="end">MusicStoreEmployeeConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="2074.0" x2="1247.0" y2="2074.0"><title>MapsTo: MusicStoreEmployeeConfig -&gt; MusicStoreEmployee</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.MusicStoreEmployee</title><circle cx="1254" cy="2074" r="6"/><text x="1264" y="2078" text-anchor="start">MusicStoreEmployee</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="2098" r="4"/><text x="1166" y="2102" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="2098.0" x2="1247.0" y2="2098.0"><title>MapsTo: ENoteContext -&gt; Notification</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Communication.Notification</title><circle cx="1254" cy="2098" r="6"/><text x="1264" y="2102" text-anchor="start">Notification</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.NotificationConfig</title><circle cx="1176" cy="2122" r="4"/><text x="1166" y="2126" text-anchor="end">NotificationConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="2122.0" x2="1247.0" y2="2122.0"><title>MapsTo: NotificationConfig -&gt; Notification</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Communication.Notification</title><circle cx="1254" cy="2122" r="6"/><text x="1264" y="2126" text-anchor="start">Notification</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="2146" r="4"/><text x="1166" y="2150" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="2146.0" x2="1247.0" y2="2146.0"><title>MapsTo: ENoteContext -&gt; RentalNotificationOutbox</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Communication.RentalNotificationOutbox</title><circle cx="1254" cy="2146" r="6"/><text x="1264" y="2150" text-anchor="start">RentalNotificationOutbox</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.RentalNotificationOutboxConfig</title><circle cx="1176" cy="2170" r="4"/><text x="1166" y="2174" text-anchor="end">RentalNotificationOutboxConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="2170.0" x2="1247.0" y2="2170.0"><title>MapsTo: RentalNotificationOutboxConfig -&gt; RentalNotificationOutbox</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Communication.RentalNotificationOutbox</title><circle cx="1254" cy="2170" r="6"/><text x="1264" y="2174" text-anchor="start">RentalNotificationOutbox</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="2194" r="4"/><text x="1166" y="2198" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="2194.0" x2="1247.0" y2="2194.0"><title>MapsTo: ENoteContext -&gt; RevokedToken</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.RevokedToken</title><circle cx="1254" cy="2194" r="6"/><text x="1264" y="2198" text-anchor="start">RevokedToken</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.RevokedTokenConfig</title><circle cx="1176" cy="2218" r="4"/><text x="1166" y="2222" text-anchor="end">RevokedTokenConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="2218.0" x2="1247.0" y2="2218.0"><title>MapsTo: RevokedTokenConfig -&gt; RevokedToken</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.RevokedToken</title><circle cx="1254" cy="2218" r="6"/><text x="1264" y="2222" text-anchor="start">RevokedToken</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="2242" r="4"/><text x="1166" y="2246" text-anchor="end">ENoteContext</text></g>
-<line class="edge-fw" x1="1181.0" y1="2242.0" x2="1247.0" y2="2242.0"><title>MapsTo: ENoteContext -&gt; Student</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.Student</title><circle cx="1254" cy="2242" r="6"/><text x="1264" y="2246" text-anchor="start">Student</text></g>
-<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.StudentConfig</title><circle cx="1176" cy="2266" r="4"/><text x="1166" y="2270" text-anchor="end">StudentConfig</text></g>
-<line class="edge-fw" x1="1181.0" y1="2266.0" x2="1247.0" y2="2266.0"><title>MapsTo: StudentConfig -&gt; Student</title></line>
-<g class="node-db"><title>eNote.Domain.Entities.Identity.Student</title><circle cx="1254" cy="2266" r="6"/><text x="1264" y="2270" text-anchor="start">Student</text></g>
+<g class="node-common"><title>eNote.Application.Features.Identity.Users.Services.UserProfileLookup  |  eNote.Application</title><circle cx="1020" cy="200" r="6"/><text x="1030" y="204" text-anchor="start">UserProfileLookup</text></g>
+<path class="edge-fw" d="M805.0,160.0 C898.6,160.0 919.4,200.0 1013.0,200.0"><title>Registers (framework_derived): AddApplicationServices -&gt; UserProfileLookup</title></path>
+<line class="edge-cp" x1="1027.0" y1="198.0" x2="1260.0" y2="198.0"><title>Implements: UserProfileLookup -&gt; IUserProfileLookup</title></line>
+<line class="edge-fw" x1="1027.0" y1="202.0" x2="1260.0" y2="202.0"><title>Registers: IUserProfileLookup -&gt; UserProfileLookup</title></line>
+<g class="node-iface"><title>eNote.Application.Features.Identity.Users.Services.IUserProfileLookup</title><circle cx="1265" cy="200" r="4"/><text x="1273" y="204" text-anchor="start">IUserProfileLookup</text></g>
+<text class="group-label" x="774" y="256">Program</text>
+<text class="annot" x="1460" y="256" text-anchor="end">2 registrations</text>
+<g class="node-hub"><title>Program.&lt;top-level-statements-entry-point&gt;  |  eNote.Worker</title><circle cx="794" cy="282.0" r="11"/></g>
+<g class="node-webapi"><title>eNote.Worker.Health.DatabaseHeartbeatService  |  eNote.Worker</title><circle cx="1020" cy="272" r="6"/><text x="1030" y="276" text-anchor="start">DatabaseHeartbeatService</text></g>
+<path class="edge-rt" d="M805.0,282.0 C898.6,282.0 919.4,272.0 1013.0,272.0"><title>Registers (runtime_unknown): Program -&gt; DatabaseHeartbeatService</title></path>
+<g class="node-webapi"><title>eNote.Worker.WorkerActor  |  eNote.Worker</title><circle cx="1020" cy="292" r="6"/><text x="1030" y="296" text-anchor="start">WorkerActor</text></g>
+<path class="edge-fw" d="M805.0,282.0 C898.6,282.0 919.4,292.0 1013.0,292.0"><title>Registers (framework_derived): Program -&gt; WorkerActor</title></path>
+<line class="edge-cp" x1="1027.0" y1="290.0" x2="1260.0" y2="290.0"><title>Implements: WorkerActor -&gt; ICurrentActor</title></line>
+<line class="edge-fw" x1="1027.0" y1="294.0" x2="1260.0" y2="294.0"><title>Registers: ICurrentActor -&gt; WorkerActor</title></line>
+<g class="node-iface"><title>eNote.Application.Common.Interfaces.ICurrentActor</title><circle cx="1265" cy="292" r="4"/><text x="1273" y="296" text-anchor="start">ICurrentActor</text></g>
+<text class="group-label" x="44" y="296">AddApplicationValidation</text>
+<text class="annot" x="730" y="296" text-anchor="end">1 registration · 1 without a type target</text>
+<g class="node-hub"><title>eNote.API.Extensions.ValidationExtensions.AddApplicationValidation  |  eNote.API</title><circle cx="64" cy="312.0" r="11"/></g>
+<g class="node-unknown"><title>assembly scan of eNote.Application (convention)</title><circle cx="290" cy="312" r="5"/><text x="299" y="316" text-anchor="start">assembly scan: eNote.Application</text></g>
+<path class="edge-cv" d="M75.0,312.0 C168.6,312.0 189.4,312.0 283.0,312.0"><title>Registers (convention): AddApplicationValidation -&gt; assembly scan: eNote.Application</title></path>
+<text class="group-label" x="774" y="348">AddInfrastructureIdentity</text>
+<text class="annot" x="1460" y="348" text-anchor="end">1 registration</text>
+<g class="node-hub"><title>eNote.Infrastructure.DependencyInjection.AddInfrastructureIdentity  |  eNote.Infrastructure</title><circle cx="794" cy="364.0" r="11"/></g>
+<g class="node-services"><title>eNote.Infrastructure.Identity.AppUser  |  eNote.Infrastructure</title><circle cx="1020" cy="364" r="6"/><text x="1030" y="368" text-anchor="start">AppUser</text></g>
+<path class="edge-rt" d="M805.0,364.0 C898.6,364.0 919.4,364.0 1013.0,364.0"><title>Registers (runtime_unknown): AddInfrastructureIdentity -&gt; AppUser</title></path>
+<rect class="region" x="20" y="446" width="1460" height="528"/>
+<text class="region-label" x="40" y="478">Routing surface · types that own route handlers, under their in-solution bases</text>
+<g class="node-base"><title>eNote.API.Controllers.Base.CoreController  |  0 own routes</title><circle cx="70" cy="516" r="8"/><text x="82" y="520" text-anchor="start">CoreController</text></g>
+<g class="node-webapi"><title>eNote.API.Controllers.Admin.AdminInstructorController  |  2 own routes</title><circle cx="90" cy="580" r="7"/><text x="101" y="584" text-anchor="start">AdminInstructorController</text></g>
+<text class="route-count" x="74" y="584" text-anchor="end">2</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Admin.AdminUsersController  |  3 own routes</title><circle cx="90" cy="612" r="7"/><text x="101" y="616" text-anchor="start">AdminUsersController</text></g>
+<text class="route-count" x="74" y="616" text-anchor="end">3</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Auth.AuthController  |  5 own routes</title><circle cx="90" cy="644" r="7"/><text x="101" y="648" text-anchor="start">AuthController</text></g>
+<text class="route-count" x="74" y="648" text-anchor="end">5</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Announcements.InstructorAnnouncementController  |  6 own routes</title><circle cx="90" cy="676" r="7"/><text x="101" y="680" text-anchor="start">InstructorAnnouncementController</text></g>
+<text class="route-count" x="74" y="680" text-anchor="end">6</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Assignments.InstructorAssignmentController  |  5 own routes</title><circle cx="90" cy="708" r="7"/><text x="101" y="712" text-anchor="start">InstructorAssignmentController</text></g>
+<text class="route-count" x="74" y="712" text-anchor="end">5</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Assignments.InstructorAssignmentSubmissionController  |  2 own routes</title><circle cx="90" cy="740" r="7"/><text x="101" y="744" text-anchor="start">InstructorAssignmentSubmissionController</text></g>
+<text class="route-count" x="74" y="744" text-anchor="end">2</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Courses.InstructorCourseController  |  5 own routes</title><circle cx="90" cy="772" r="7"/><text x="101" y="776" text-anchor="start">InstructorCourseController</text></g>
+<text class="route-count" x="74" y="776" text-anchor="end">5</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Lectures.InstructorLectureController  |  9 own routes</title><circle cx="90" cy="804" r="7"/><text x="101" y="808" text-anchor="start">InstructorLectureController</text></g>
+<text class="route-count" x="74" y="808" text-anchor="end">9</text>
+<g class="node-webapi"><title>eNote.API.Controllers.LectureNotes.InstructorLectureNoteController  |  5 own routes</title><circle cx="90" cy="836" r="7"/><text x="101" y="840" text-anchor="start">InstructorLectureNoteController</text></g>
+<text class="route-count" x="74" y="840" text-anchor="end">5</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Courses.InstructorRankingController  |  2 own routes</title><circle cx="90" cy="868" r="7"/><text x="101" y="872" text-anchor="start">InstructorRankingController</text></g>
+<text class="route-count" x="74" y="872" text-anchor="end">2</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Base.ReferenceCrudController&lt;TDto, TRequest, TSearch&gt;  |  15 own routes</title><circle cx="90" cy="900" r="7"/><text x="101" y="904" text-anchor="start">ReferenceCrudController</text></g>
+<text class="route-count" x="74" y="904" text-anchor="end">15</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Announcements.StoreAnnouncementController  |  6 own routes</title><circle cx="90" cy="932" r="7"/><text x="101" y="936" text-anchor="start">StoreAnnouncementController</text></g>
+<text class="route-count" x="74" y="936" text-anchor="end">6</text>
+<g class="node-iface"><title>eNote.API.Controllers.Base.CoreController (continued)</title><circle cx="543" cy="516" r="3"/></g>
+<g class="node-webapi"><title>eNote.API.Controllers.Instruments.StoreInstrumentController  |  6 own routes</title><circle cx="563" cy="580" r="7"/><text x="574" y="584" text-anchor="start">StoreInstrumentController</text></g>
+<text class="route-count" x="547" y="584" text-anchor="end">6</text>
+<g class="node-webapi"><title>eNote.API.Controllers.InstrumentRentals.StoreRentalController  |  8 own routes</title><circle cx="563" cy="612" r="7"/><text x="574" y="616" text-anchor="start">StoreRentalController</text></g>
+<text class="route-count" x="547" y="616" text-anchor="end">8</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Announcements.StudentAnnouncementController  |  1 own route</title><circle cx="563" cy="644" r="7"/><text x="574" y="648" text-anchor="start">StudentAnnouncementController</text></g>
+<text class="route-count" x="547" y="648" text-anchor="end">1</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Assignments.StudentAssignmentController  |  2 own routes</title><circle cx="563" cy="676" r="7"/><text x="574" y="680" text-anchor="start">StudentAssignmentController</text></g>
+<text class="route-count" x="547" y="680" text-anchor="end">2</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Assignments.StudentAssignmentSubmissionController  |  1 own route</title><circle cx="563" cy="708" r="7"/><text x="574" y="712" text-anchor="start">StudentAssignmentSubmissionController</text></g>
+<text class="route-count" x="547" y="712" text-anchor="end">1</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Courses.StudentCourseController  |  4 own routes</title><circle cx="563" cy="740" r="7"/><text x="574" y="744" text-anchor="start">StudentCourseController</text></g>
+<text class="route-count" x="547" y="744" text-anchor="end">4</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Instruments.StudentInstrumentController  |  2 own routes</title><circle cx="563" cy="772" r="7"/><text x="574" y="776" text-anchor="start">StudentInstrumentController</text></g>
+<text class="route-count" x="547" y="776" text-anchor="end">2</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Lectures.StudentLectureController  |  3 own routes</title><circle cx="563" cy="804" r="7"/><text x="574" y="808" text-anchor="start">StudentLectureController</text></g>
+<text class="route-count" x="547" y="808" text-anchor="end">3</text>
+<g class="node-webapi"><title>eNote.API.Controllers.LectureNotes.StudentLectureNoteController  |  2 own routes</title><circle cx="563" cy="836" r="7"/><text x="574" y="840" text-anchor="start">StudentLectureNoteController</text></g>
+<text class="route-count" x="547" y="840" text-anchor="end">2</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Notifications.StudentNotificationController  |  4 own routes</title><circle cx="563" cy="868" r="7"/><text x="574" y="872" text-anchor="start">StudentNotificationController</text></g>
+<text class="route-count" x="547" y="872" text-anchor="end">4</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Courses.StudentRankingController  |  1 own route</title><circle cx="563" cy="900" r="7"/><text x="574" y="904" text-anchor="start">StudentRankingController</text></g>
+<text class="route-count" x="547" y="904" text-anchor="end">1</text>
+<g class="node-webapi"><title>eNote.API.Controllers.InstrumentRentals.StudentRentalController  |  4 own routes</title><circle cx="563" cy="932" r="7"/><text x="574" y="936" text-anchor="start">StudentRentalController</text></g>
+<text class="route-count" x="547" y="936" text-anchor="end">4</text>
+<g class="node-iface"><title>eNote.API.Controllers.Base.CoreController (continued)</title><circle cx="1016" cy="516" r="3"/></g>
+<g class="node-webapi"><title>eNote.API.Controllers.Files.UploadsController  |  3 own routes</title><circle cx="1036" cy="580" r="7"/><text x="1047" y="584" text-anchor="start">UploadsController</text></g>
+<text class="route-count" x="1020" y="584" text-anchor="end">3</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Users.UsersController  |  6 own routes</title><circle cx="1036" cy="612" r="7"/><text x="1047" y="616" text-anchor="start">UsersController</text></g>
+<text class="route-count" x="1020" y="616" text-anchor="end">6</text>
+<text class="annot" x="996" y="680">no in-solution base</text>
+<g class="node-webapi"><title>eNote.API.Controllers.Instruments.PublicInstrumentController  |  2 own routes</title><circle cx="1036" cy="740" r="7"/><text x="1047" y="744" text-anchor="start">PublicInstrumentController</text></g>
+<text class="route-count" x="1020" y="744" text-anchor="end">2</text>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,580.0 83.0,580.0"><title>Inherits: AdminInstructorController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,612.0 83.0,612.0"><title>Inherits: AdminUsersController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,644.0 83.0,644.0"><title>Inherits: AuthController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,676.0 83.0,676.0"><title>Inherits: InstructorAnnouncementController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,708.0 83.0,708.0"><title>Inherits: InstructorAssignmentController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,740.0 83.0,740.0"><title>Inherits: InstructorAssignmentSubmissionController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,772.0 83.0,772.0"><title>Inherits: InstructorCourseController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,804.0 83.0,804.0"><title>Inherits: InstructorLectureController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,836.0 83.0,836.0"><title>Inherits: InstructorLectureNoteController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,868.0 83.0,868.0"><title>Inherits: InstructorRankingController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,900.0 83.0,900.0"><title>Inherits: ReferenceCrudController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70.0,524.0 C72.0,524.0 81.0,932.0 83.0,932.0"><title>Inherits: StoreAnnouncementController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,580.0 556.0,580.0"><title>Inherits: StoreInstrumentController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,612.0 556.0,612.0"><title>Inherits: StoreRentalController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,644.0 556.0,644.0"><title>Inherits: StudentAnnouncementController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,676.0 556.0,676.0"><title>Inherits: StudentAssignmentController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,708.0 556.0,708.0"><title>Inherits: StudentAssignmentSubmissionController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,740.0 556.0,740.0"><title>Inherits: StudentCourseController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,772.0 556.0,772.0"><title>Inherits: StudentInstrumentController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,804.0 556.0,804.0"><title>Inherits: StudentLectureController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,836.0 556.0,836.0"><title>Inherits: StudentLectureNoteController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,868.0 556.0,868.0"><title>Inherits: StudentNotificationController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,900.0 556.0,900.0"><title>Inherits: StudentRankingController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M543.0,519.0 C545.0,519.0 554.0,932.0 556.0,932.0"><title>Inherits: StudentRentalController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M1016.0,519.0 C1018.0,519.0 1027.0,580.0 1029.0,580.0"><title>Inherits: UploadsController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M1016.0,519.0 C1018.0,519.0 1027.0,612.0 1029.0,612.0"><title>Inherits: UsersController -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70,508 V496 H543 V513"><title>Inherits: more controllers -&gt; CoreController</title></path>
+<path class="edge-cp" d="M70,508 V496 H1016 V513"><title>Inherits: more controllers -&gt; CoreController</title></path>
+<rect class="region" x="20" y="1004" width="1460" height="436"/>
+<text class="region-label" x="40" y="1036">Persistence bed · EF Core MapsTo, mapping source to entity</text>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AddressConfig</title><circle cx="230" cy="1070" r="4"/><text x="220" y="1074" text-anchor="end">AddressConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1070.0" x2="301.0" y2="1070.0"><title>MapsTo: AddressConfig -&gt; Address</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Shared.Address</title><circle cx="308" cy="1070" r="6"/><text x="318" y="1074" text-anchor="start">Address</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1094" r="4"/><text x="220" y="1098" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1094.0" x2="301.0" y2="1094.0"><title>MapsTo: ENoteContext -&gt; Address</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Shared.Address</title><circle cx="308" cy="1094" r="6"/><text x="318" y="1098" text-anchor="start">Address</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AnnouncementConfig</title><circle cx="230" cy="1118" r="4"/><text x="220" y="1122" text-anchor="end">AnnouncementConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1118.0" x2="301.0" y2="1118.0"><title>MapsTo: AnnouncementConfig -&gt; Announcement</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Communication.Announcement</title><circle cx="308" cy="1118" r="6"/><text x="318" y="1122" text-anchor="start">Announcement</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1142" r="4"/><text x="220" y="1146" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1142.0" x2="301.0" y2="1142.0"><title>MapsTo: ENoteContext -&gt; Announcement</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Communication.Announcement</title><circle cx="308" cy="1142" r="6"/><text x="318" y="1146" text-anchor="start">Announcement</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1166" r="4"/><text x="220" y="1170" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1166.0" x2="301.0" y2="1166.0"><title>MapsTo: ENoteContext -&gt; AppRole</title></line>
+<g class="node-db"><title>eNote.Infrastructure.Identity.AppRole</title><circle cx="308" cy="1166" r="6"/><text x="318" y="1170" text-anchor="start">AppRole</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AppUserConfig</title><circle cx="230" cy="1190" r="4"/><text x="220" y="1194" text-anchor="end">AppUserConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1190.0" x2="301.0" y2="1190.0"><title>MapsTo: AppUserConfig -&gt; AppUser</title></line>
+<g class="node-db"><title>eNote.Infrastructure.Identity.AppUser</title><circle cx="308" cy="1190" r="6"/><text x="318" y="1194" text-anchor="start">AppUser</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1214" r="4"/><text x="220" y="1218" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1214.0" x2="301.0" y2="1214.0"><title>MapsTo: ENoteContext -&gt; AppUser</title></line>
+<g class="node-db"><title>eNote.Infrastructure.Identity.AppUser</title><circle cx="308" cy="1214" r="6"/><text x="318" y="1218" text-anchor="start">AppUser</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AssignmentConfig</title><circle cx="230" cy="1238" r="4"/><text x="220" y="1242" text-anchor="end">AssignmentConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1238.0" x2="301.0" y2="1238.0"><title>MapsTo: AssignmentConfig -&gt; Assignment</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Assignments.Assignment</title><circle cx="308" cy="1238" r="6"/><text x="318" y="1242" text-anchor="start">Assignment</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1262" r="4"/><text x="220" y="1266" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1262.0" x2="301.0" y2="1262.0"><title>MapsTo: ENoteContext -&gt; Assignment</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Assignments.Assignment</title><circle cx="308" cy="1262" r="6"/><text x="318" y="1266" text-anchor="start">Assignment</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AssignmentSubmissionConfig</title><circle cx="230" cy="1286" r="4"/><text x="220" y="1290" text-anchor="end">AssignmentSubmissionConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1286.0" x2="301.0" y2="1286.0"><title>MapsTo: AssignmentSubmissionConfig -&gt; AssignmentSubmission</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Assignments.AssignmentSubmission</title><circle cx="308" cy="1286" r="6"/><text x="318" y="1290" text-anchor="start">AssignmentSubmission</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1310" r="4"/><text x="220" y="1314" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1310.0" x2="301.0" y2="1310.0"><title>MapsTo: ENoteContext -&gt; AssignmentSubmission</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Assignments.AssignmentSubmission</title><circle cx="308" cy="1310" r="6"/><text x="318" y="1314" text-anchor="start">AssignmentSubmission</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.AttendanceConfig</title><circle cx="230" cy="1334" r="4"/><text x="220" y="1338" text-anchor="end">AttendanceConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1334.0" x2="301.0" y2="1334.0"><title>MapsTo: AttendanceConfig -&gt; Attendance</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Attendance</title><circle cx="308" cy="1334" r="6"/><text x="318" y="1338" text-anchor="start">Attendance</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1358" r="4"/><text x="220" y="1362" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1358.0" x2="301.0" y2="1358.0"><title>MapsTo: ENoteContext -&gt; Attendance</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Attendance</title><circle cx="308" cy="1358" r="6"/><text x="318" y="1362" text-anchor="start">Attendance</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.CourseConfig</title><circle cx="230" cy="1382" r="4"/><text x="220" y="1386" text-anchor="end">CourseConfig</text></g>
+<line class="edge-fw" x1="235.0" y1="1382.0" x2="301.0" y2="1382.0"><title>MapsTo: CourseConfig -&gt; Course</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Course</title><circle cx="308" cy="1382" r="6"/><text x="318" y="1386" text-anchor="start">Course</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="230" cy="1406" r="4"/><text x="220" y="1410" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="235.0" y1="1406.0" x2="301.0" y2="1406.0"><title>MapsTo: ENoteContext -&gt; Course</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Course</title><circle cx="308" cy="1406" r="6"/><text x="318" y="1410" text-anchor="start">Course</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1070" r="4"/><text x="693" y="1074" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1070.0" x2="774.0" y2="1070.0"><title>MapsTo: ENoteContext -&gt; Enrollment</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Enrollment</title><circle cx="781" cy="1070" r="6"/><text x="791" y="1074" text-anchor="start">Enrollment</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.EnrollmentConfig</title><circle cx="703" cy="1094" r="4"/><text x="693" y="1098" text-anchor="end">EnrollmentConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1094.0" x2="774.0" y2="1094.0"><title>MapsTo: EnrollmentConfig -&gt; Enrollment</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Enrollment</title><circle cx="781" cy="1094" r="6"/><text x="791" y="1098" text-anchor="start">Enrollment</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1118" r="4"/><text x="693" y="1122" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1118.0" x2="774.0" y2="1118.0"><title>MapsTo: ENoteContext -&gt; Instructor</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.Instructor</title><circle cx="781" cy="1118" r="6"/><text x="791" y="1122" text-anchor="start">Instructor</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstructorConfig</title><circle cx="703" cy="1142" r="4"/><text x="693" y="1146" text-anchor="end">InstructorConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1142.0" x2="774.0" y2="1142.0"><title>MapsTo: InstructorConfig -&gt; Instructor</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.Instructor</title><circle cx="781" cy="1142" r="6"/><text x="791" y="1146" text-anchor="start">Instructor</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1166" r="4"/><text x="693" y="1170" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1166.0" x2="774.0" y2="1166.0"><title>MapsTo: ENoteContext -&gt; Instrument</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.Instrument</title><circle cx="781" cy="1166" r="6"/><text x="791" y="1170" text-anchor="start">Instrument</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentConfig</title><circle cx="703" cy="1190" r="4"/><text x="693" y="1194" text-anchor="end">InstrumentConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1190.0" x2="774.0" y2="1190.0"><title>MapsTo: InstrumentConfig -&gt; Instrument</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.Instrument</title><circle cx="781" cy="1190" r="6"/><text x="791" y="1194" text-anchor="start">Instrument</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1214" r="4"/><text x="693" y="1218" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1214.0" x2="774.0" y2="1214.0"><title>MapsTo: ENoteContext -&gt; InstrumentRental</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentRental</title><circle cx="781" cy="1214" r="6"/><text x="791" y="1218" text-anchor="start">InstrumentRental</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentRentalConfig</title><circle cx="703" cy="1238" r="4"/><text x="693" y="1242" text-anchor="end">InstrumentRentalConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1238.0" x2="774.0" y2="1238.0"><title>MapsTo: InstrumentRentalConfig -&gt; InstrumentRental</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentRental</title><circle cx="781" cy="1238" r="6"/><text x="791" y="1242" text-anchor="start">InstrumentRental</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1262" r="4"/><text x="693" y="1266" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1262.0" x2="774.0" y2="1262.0"><title>MapsTo: ENoteContext -&gt; InstrumentType</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentType</title><circle cx="781" cy="1262" r="6"/><text x="791" y="1266" text-anchor="start">InstrumentType</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentTypeConfig</title><circle cx="703" cy="1286" r="4"/><text x="693" y="1290" text-anchor="end">InstrumentTypeConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1286.0" x2="774.0" y2="1286.0"><title>MapsTo: InstrumentTypeConfig -&gt; InstrumentType</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentType</title><circle cx="781" cy="1286" r="6"/><text x="791" y="1290" text-anchor="start">InstrumentType</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1310" r="4"/><text x="693" y="1314" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1310.0" x2="774.0" y2="1310.0"><title>MapsTo: ENoteContext -&gt; InstrumentView</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentView</title><circle cx="781" cy="1310" r="6"/><text x="791" y="1314" text-anchor="start">InstrumentView</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.InstrumentViewConfig</title><circle cx="703" cy="1334" r="4"/><text x="693" y="1338" text-anchor="end">InstrumentViewConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1334.0" x2="774.0" y2="1334.0"><title>MapsTo: InstrumentViewConfig -&gt; InstrumentView</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.InstrumentView</title><circle cx="781" cy="1334" r="6"/><text x="791" y="1338" text-anchor="start">InstrumentView</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1358" r="4"/><text x="693" y="1362" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1358.0" x2="774.0" y2="1358.0"><title>MapsTo: ENoteContext -&gt; Lecture</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Lecture</title><circle cx="781" cy="1358" r="6"/><text x="791" y="1362" text-anchor="start">Lecture</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.LectureConfig</title><circle cx="703" cy="1382" r="4"/><text x="693" y="1386" text-anchor="end">LectureConfig</text></g>
+<line class="edge-fw" x1="708.0" y1="1382.0" x2="774.0" y2="1382.0"><title>MapsTo: LectureConfig -&gt; Lecture</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.Lecture</title><circle cx="781" cy="1382" r="6"/><text x="791" y="1386" text-anchor="start">Lecture</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="703" cy="1406" r="4"/><text x="693" y="1410" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="708.0" y1="1406.0" x2="774.0" y2="1406.0"><title>MapsTo: ENoteContext -&gt; LectureNote</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.LectureNote</title><circle cx="781" cy="1406" r="6"/><text x="791" y="1410" text-anchor="start">LectureNote</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.LectureNoteConfig</title><circle cx="1176" cy="1070" r="4"/><text x="1166" y="1074" text-anchor="end">LectureNoteConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1070.0" x2="1247.0" y2="1070.0"><title>MapsTo: LectureNoteConfig -&gt; LectureNote</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Academic.LectureNote</title><circle cx="1254" cy="1070" r="6"/><text x="1264" y="1074" text-anchor="start">LectureNote</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="1094" r="4"/><text x="1166" y="1098" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="1094.0" x2="1247.0" y2="1094.0"><title>MapsTo: ENoteContext -&gt; MusicStore</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.MusicStore</title><circle cx="1254" cy="1094" r="6"/><text x="1264" y="1098" text-anchor="start">MusicStore</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.MusicStoreConfig</title><circle cx="1176" cy="1118" r="4"/><text x="1166" y="1122" text-anchor="end">MusicStoreConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1118.0" x2="1247.0" y2="1118.0"><title>MapsTo: MusicStoreConfig -&gt; MusicStore</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Rentals.MusicStore</title><circle cx="1254" cy="1118" r="6"/><text x="1264" y="1122" text-anchor="start">MusicStore</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="1142" r="4"/><text x="1166" y="1146" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="1142.0" x2="1247.0" y2="1142.0"><title>MapsTo: ENoteContext -&gt; MusicStoreEmployee</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.MusicStoreEmployee</title><circle cx="1254" cy="1142" r="6"/><text x="1264" y="1146" text-anchor="start">MusicStoreEmployee</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.MusicStoreEmployeeConfig</title><circle cx="1176" cy="1166" r="4"/><text x="1166" y="1170" text-anchor="end">MusicStoreEmployeeConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1166.0" x2="1247.0" y2="1166.0"><title>MapsTo: MusicStoreEmployeeConfig -&gt; MusicStoreEmployee</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.MusicStoreEmployee</title><circle cx="1254" cy="1166" r="6"/><text x="1264" y="1170" text-anchor="start">MusicStoreEmployee</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="1190" r="4"/><text x="1166" y="1194" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="1190.0" x2="1247.0" y2="1190.0"><title>MapsTo: ENoteContext -&gt; Notification</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Communication.Notification</title><circle cx="1254" cy="1190" r="6"/><text x="1264" y="1194" text-anchor="start">Notification</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.NotificationConfig</title><circle cx="1176" cy="1214" r="4"/><text x="1166" y="1218" text-anchor="end">NotificationConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1214.0" x2="1247.0" y2="1214.0"><title>MapsTo: NotificationConfig -&gt; Notification</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Communication.Notification</title><circle cx="1254" cy="1214" r="6"/><text x="1264" y="1218" text-anchor="start">Notification</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="1238" r="4"/><text x="1166" y="1242" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="1238.0" x2="1247.0" y2="1238.0"><title>MapsTo: ENoteContext -&gt; RentalNotificationOutbox</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Communication.RentalNotificationOutbox</title><circle cx="1254" cy="1238" r="6"/><text x="1264" y="1242" text-anchor="start">RentalNotificationOutbox</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.RentalNotificationOutboxConfig</title><circle cx="1176" cy="1262" r="4"/><text x="1166" y="1266" text-anchor="end">RentalNotificationOutboxConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1262.0" x2="1247.0" y2="1262.0"><title>MapsTo: RentalNotificationOutboxConfig -&gt; RentalNotificationOutbox</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Communication.RentalNotificationOutbox</title><circle cx="1254" cy="1262" r="6"/><text x="1264" y="1266" text-anchor="start">RentalNotificationOutbox</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="1286" r="4"/><text x="1166" y="1290" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="1286.0" x2="1247.0" y2="1286.0"><title>MapsTo: ENoteContext -&gt; RevokedToken</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.RevokedToken</title><circle cx="1254" cy="1286" r="6"/><text x="1264" y="1290" text-anchor="start">RevokedToken</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.RevokedTokenConfig</title><circle cx="1176" cy="1310" r="4"/><text x="1166" y="1314" text-anchor="end">RevokedTokenConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1310.0" x2="1247.0" y2="1310.0"><title>MapsTo: RevokedTokenConfig -&gt; RevokedToken</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.RevokedToken</title><circle cx="1254" cy="1310" r="6"/><text x="1264" y="1314" text-anchor="start">RevokedToken</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.ENoteContext</title><circle cx="1176" cy="1334" r="4"/><text x="1166" y="1338" text-anchor="end">ENoteContext</text></g>
+<line class="edge-fw" x1="1181.0" y1="1334.0" x2="1247.0" y2="1334.0"><title>MapsTo: ENoteContext -&gt; Student</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.Student</title><circle cx="1254" cy="1334" r="6"/><text x="1264" y="1338" text-anchor="start">Student</text></g>
+<g class="node-iface"><title>eNote.Infrastructure.Data.Configurations.StudentConfig</title><circle cx="1176" cy="1358" r="4"/><text x="1166" y="1362" text-anchor="end">StudentConfig</text></g>
+<line class="edge-fw" x1="1181.0" y1="1358.0" x2="1247.0" y2="1358.0"><title>MapsTo: StudentConfig -&gt; Student</title></line>
+<g class="node-db"><title>eNote.Domain.Entities.Identity.Student</title><circle cx="1254" cy="1358" r="6"/><text x="1264" y="1362" text-anchor="start">Student</text></g>
 </svg>
       </div>
     </div>
-    <p class="chart-footnote">This view draws 106 of the 3,658 indexed symbols: the registration sites outside test projects and the types they register, the types that own route handlers and their in-solution bases, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
+    <p class="chart-footnote">This view draws 97 of the 3,658 indexed symbols: the registration sites outside test projects and the types they register, the types that own route handlers and their in-solution bases, and the mapped entities with their mapping sources. The full counts are below; nothing here replaces them.</p>
   </section>
 
   <section class="stats-grid">
@@ -981,7 +789,7 @@ footer.chart-footer .credit {
     </div>
     <div class="panel">
       <h3>Evidence, by tier</h3>
-      <table class="data-table"><thead><tr><th>Evidence tier</th><th class="num">Edges</th><th class="num">Share</th></tr></thead><tbody><tr><td><span class="tier-swatch tier-compiler_proved"></span>compiler_<wbr>proved</td><td class="num">13,234</td><td class="num">86.5%</td></tr><tr><td><span class="tier-swatch tier-framework_derived"></span>framework_<wbr>derived</td><td class="num">1,739</td><td class="num">11.4%</td></tr><tr><td><span class="tier-swatch tier-possible"></span>possible</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-convention"></span>convention</td><td class="num">289</td><td class="num">1.9%</td></tr><tr><td><span class="tier-swatch tier-name_candidate"></span>name_<wbr>candidate</td><td class="num">15</td><td class="num">0.1%</td></tr><tr><td><span class="tier-swatch tier-runtime_unknown"></span>runtime_<wbr>unknown</td><td class="num">29</td><td class="num">0.2%</td></tr><tr class="total-row"><td>Total typed edges</td><td class="num">15,306</td><td class="num">100%</td></tr></tbody></table>
+      <table class="data-table"><thead><tr><th>Evidence tier</th><th class="num">Edges</th><th class="num">Share</th></tr></thead><tbody><tr><td><span class="tier-swatch tier-compiler_proved"></span>compiler_<wbr>proved</td><td class="num">13,270</td><td class="num">86.5%</td></tr><tr><td><span class="tier-swatch tier-framework_derived"></span>framework_<wbr>derived</td><td class="num">1,193</td><td class="num">7.8%</td></tr><tr><td><span class="tier-swatch tier-possible"></span>possible</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-convention"></span>convention</td><td class="num">846</td><td class="num">5.5%</td></tr><tr><td><span class="tier-swatch tier-name_candidate"></span>name_<wbr>candidate</td><td class="num">15</td><td class="num">0.1%</td></tr><tr><td><span class="tier-swatch tier-runtime_unknown"></span>runtime_<wbr>unknown</td><td class="num">23</td><td class="num">0.1%</td></tr><tr class="total-row"><td>Total typed edges</td><td class="num">15,347</td><td class="num">100%</td></tr></tbody></table>
     </div>
     <div class="panel">
       <h3>Diagnostics</h3>
@@ -991,14 +799,14 @@ footer.chart-footer .credit {
 
   <section>
     <h2 class="section-title">Per-project extraction</h2>
-    <p class="section-lede">Raw figures from the index run, one row per project, before cross-project dedup collapses them into the snapshot's 15,306 kept edges.</p>
-    <div class="panel"><table class="data-table"><thead><tr><th>Project</th><th class="num">Symbols</th><th class="num">Edges extracted</th><th class="num">Diagnostics</th></tr></thead><tbody><tr><td>eNote.API</td><td class="num">239</td><td class="num">4,033</td><td class="num">9</td></tr><tr><td>eNote.Infrastructure</td><td class="num">281</td><td class="num">20,578</td><td class="num">36</td></tr><tr><td>eNote.Domain</td><td class="num">550</td><td class="num">1,494</td><td class="num">7</td></tr><tr><td>eNote.Application</td><td class="num">1,830</td><td class="num">13,578</td><td class="num">22</td></tr><tr><td>eNote.Contracts</td><td class="num">35</td><td class="num">109</td><td class="num">2</td></tr><tr><td>eNote.Worker</td><td class="num">26</td><td class="num">271</td><td class="num">8</td></tr><tr><td>eNote.Tests</td><td class="num">703</td><td class="num">14,930</td><td class="num">202</td></tr><tr class="total-row"><td>7 projects (raw, pre-dedup)</td><td class="num">3,664</td><td class="num">54,993</td><td class="num">286</td></tr><tr class="muted-row"><td colspan="4">After cross-project dedup: 30,573 edges. Scope filtering then drops 15,267 (15,077 to external symbols, 190 compiler-synthesized, 0 other), so 15,306 edges are kept in the snapshot.</td></tr></tbody></table></div>
+    <p class="section-lede">Raw figures from the index run, one row per project, before cross-project dedup collapses them into the snapshot's 15,347 kept edges.</p>
+    <div class="panel"><table class="data-table"><thead><tr><th>Project</th><th class="num">Symbols</th><th class="num">Edges extracted</th><th class="num">Diagnostics</th></tr></thead><tbody><tr><td>eNote.API</td><td class="num">239</td><td class="num">4,033</td><td class="num">9</td></tr><tr><td>eNote.Infrastructure</td><td class="num">281</td><td class="num">20,551</td><td class="num">36</td></tr><tr><td>eNote.Domain</td><td class="num">550</td><td class="num">1,440</td><td class="num">7</td></tr><tr><td>eNote.Application</td><td class="num">1,830</td><td class="num">13,436</td><td class="num">22</td></tr><tr><td>eNote.Contracts</td><td class="num">35</td><td class="num">109</td><td class="num">2</td></tr><tr><td>eNote.Worker</td><td class="num">26</td><td class="num">270</td><td class="num">8</td></tr><tr><td>eNote.Tests</td><td class="num">703</td><td class="num">14,935</td><td class="num">202</td></tr><tr class="total-row"><td>7 projects (raw, pre-dedup)</td><td class="num">3,664</td><td class="num">54,774</td><td class="num">286</td></tr><tr class="muted-row"><td colspan="4">After cross-project dedup: 30,547 edges. Scope filtering then drops 15,200 (15,010 to external symbols, 190 compiler-synthesized, 0 other), so 15,347 edges are kept in the snapshot.</td></tr></tbody></table></div>
   </section>
 
   <section>
     <h2 class="section-title">Edge kinds, complete</h2>
-    <p class="section-lede">All 24 relationship kinds Lurp extracted from this solution, with the evidence tier attached to each.</p>
-    <div class="panel"><table class="data-table"><thead><tr><th>Edge kind</th><th>Provenance</th><th class="num">Count</th></tr></thead><tbody><tr><td>Declares</td><td class="muted">compiler_proved</td><td class="num">3,212</td></tr><tr><td>References</td><td class="muted">compiler_proved</td><td class="num">2,975</td></tr><tr><td>Reads</td><td class="muted">compiler_proved</td><td class="num">2,095</td></tr><tr><td>Calls</td><td class="muted">compiler_proved</td><td class="num">1,933</td></tr><tr><td>TestedBy</td><td class="muted">framework_derived</td><td class="num">1,514</td></tr><tr><td>Constructs</td><td class="muted">compiler_proved</td><td class="num">705</td></tr><tr><td>Writes</td><td class="muted">compiler_proved</td><td class="num">694</td></tr><tr><td>StaticallyCalls</td><td class="muted">compiler_proved</td><td class="num">563</td></tr><tr><td>MayDispatchTo</td><td class="muted">compiler_proved</td><td class="num">315</td></tr><tr><td>Calls</td><td class="muted">convention</td><td class="num">213</td></tr><tr><td>Implements</td><td class="muted">compiler_proved</td><td class="num">148</td></tr><tr><td>Returns</td><td class="muted">compiler_proved</td><td class="num">145</td></tr><tr><td>Inherits</td><td class="muted">compiler_proved</td><td class="num">117</td></tr><tr><td>RoutesTo</td><td class="muted">framework_derived</td><td class="num">114</td></tr><tr><td>ReflectionTypeRef</td><td class="muted">compiler_proved</td><td class="num">95</td></tr><tr><td>Throws</td><td class="muted">compiler_proved</td><td class="num">94</td></tr><tr><td>Constructs</td><td class="muted">convention</td><td class="num">73</td></tr><tr><td>ReflectionMemberRef</td><td class="muted">compiler_proved</td><td class="num">73</td></tr><tr><td>References</td><td class="muted">framework_derived</td><td class="num">46</td></tr><tr><td>MapsTo</td><td class="muted">framework_derived</td><td class="num">43</td></tr><tr><td>Contains</td><td class="muted">compiler_proved</td><td class="num">37</td></tr><tr><td>Registers</td><td class="muted">runtime_unknown</td><td class="num">27</td></tr><tr><td>Overrides</td><td class="muted">compiler_proved</td><td class="num">24</td></tr><tr><td>Registers</td><td class="muted">framework_derived</td><td class="num">19</td></tr><tr><td>ReflectionNameCandidate</td><td class="muted">name_candidate</td><td class="num">15</td></tr><tr><td>MethodGroupRef</td><td class="muted">compiler_proved</td><td class="num">6</td></tr><tr><td>ExtensionReceiver</td><td class="muted">compiler_proved</td><td class="num">3</td></tr><tr><td>Registers</td><td class="muted">convention</td><td class="num">3</td></tr><tr><td>Calls</td><td class="muted">framework_derived</td><td class="num">2</td></tr><tr><td>ReflectionTargetUnknown</td><td class="muted">runtime_unknown</td><td class="num">2</td></tr><tr><td>Constructs</td><td class="muted">framework_derived</td><td class="num">1</td></tr><tr class="total-row"><td>Total</td><td></td><td class="num">15,306</td></tr></tbody></table></div>
+    <p class="section-lede">All 25 relationship kinds Lurp extracted from this solution, with the evidence tier attached to each.</p>
+    <div class="panel"><table class="data-table"><thead><tr><th>Edge kind</th><th>Provenance</th><th class="num">Count</th></tr></thead><tbody><tr><td>Declares</td><td class="muted">compiler_proved</td><td class="num">3,212</td></tr><tr><td>References</td><td class="muted">compiler_proved</td><td class="num">2,975</td></tr><tr><td>Reads</td><td class="muted">compiler_proved</td><td class="num">2,095</td></tr><tr><td>Calls</td><td class="muted">compiler_proved</td><td class="num">1,933</td></tr><tr><td>TestedBy</td><td class="muted">framework_derived</td><td class="num">957</td></tr><tr><td>Constructs</td><td class="muted">compiler_proved</td><td class="num">705</td></tr><tr><td>Writes</td><td class="muted">compiler_proved</td><td class="num">694</td></tr><tr><td>StaticallyCalls</td><td class="muted">compiler_proved</td><td class="num">563</td></tr><tr><td>TestedBy</td><td class="muted">convention</td><td class="num">557</td></tr><tr><td>MayDispatchTo</td><td class="muted">compiler_proved</td><td class="num">315</td></tr><tr><td>Calls</td><td class="muted">convention</td><td class="num">213</td></tr><tr><td>Implements</td><td class="muted">compiler_proved</td><td class="num">148</td></tr><tr><td>Returns</td><td class="muted">compiler_proved</td><td class="num">145</td></tr><tr><td>Throws</td><td class="muted">compiler_proved</td><td class="num">119</td></tr><tr><td>Inherits</td><td class="muted">compiler_proved</td><td class="num">117</td></tr><tr><td>RoutesTo</td><td class="muted">framework_derived</td><td class="num">114</td></tr><tr><td>ReflectionTypeRef</td><td class="muted">compiler_proved</td><td class="num">95</td></tr><tr><td>Constructs</td><td class="muted">convention</td><td class="num">73</td></tr><tr><td>ReflectionMemberRef</td><td class="muted">compiler_proved</td><td class="num">73</td></tr><tr><td>References</td><td class="muted">framework_derived</td><td class="num">46</td></tr><tr><td>MapsTo</td><td class="muted">framework_derived</td><td class="num">43</td></tr><tr><td>Contains</td><td class="muted">compiler_proved</td><td class="num">37</td></tr><tr><td>Registers</td><td class="muted">framework_derived</td><td class="num">30</td></tr><tr><td>Overrides</td><td class="muted">compiler_proved</td><td class="num">24</td></tr><tr><td>Registers</td><td class="muted">runtime_unknown</td><td class="num">21</td></tr><tr><td>ReflectionNameCandidate</td><td class="muted">name_candidate</td><td class="num">15</td></tr><tr><td>Catches</td><td class="muted">compiler_proved</td><td class="num">11</td></tr><tr><td>MethodGroupRef</td><td class="muted">compiler_proved</td><td class="num">6</td></tr><tr><td>ExtensionReceiver</td><td class="muted">compiler_proved</td><td class="num">3</td></tr><tr><td>Registers</td><td class="muted">convention</td><td class="num">3</td></tr><tr><td>Calls</td><td class="muted">framework_derived</td><td class="num">2</td></tr><tr><td>ReflectionTargetUnknown</td><td class="muted">runtime_unknown</td><td class="num">2</td></tr><tr><td>Constructs</td><td class="muted">framework_derived</td><td class="num">1</td></tr><tr class="total-row"><td>Total</td><td></td><td class="num">15,347</td></tr></tbody></table></div>
   </section>
 
   <section style="display:flex; flex-direction:column; gap:0.9rem;">
@@ -1006,8 +814,8 @@ footer.chart-footer .credit {
     <p class="section-lede" style="margin-bottom:0;">Every edge of the 6 kinds that the survey draws from, unabridged, including the ones the diagram leaves out (test projects, external bases), and every indexed file.</p>
 
     <details class="ledger">
-      <summary><span>Registers: dependency injection (49)</span></summary>
-      <div class="ledger-body"><table class="data-table ledger-table"><thead><tr><th>Source</th><th></th><th>Target</th><th>Provenance</th></tr></thead><tbody><tr><td class="mono">AddApplicationApiVersioning<span class="fqn">eNote.API.Extensions.ApiVersioningExtensions.AddApplicationApiVersioning</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: eNote.Application<span class="fqn">assembly scan of eNote.Application</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUserService<span class="fqn">eNote.API.Services.CurrentUserService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentActor<span class="fqn">eNote.Application.Features.Identity.Users.Services.CurrentActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">UserProfileLookup<span class="fqn">eNote.Application.Features.Identity.Users.Services.UserProfileLookup</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">RentalStateMachine<span class="fqn">eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.RentalStateMachine</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddApplicationCors<span class="fqn">eNote.API.Extensions.CorsExtensions.AddApplicationCors</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddJwtAuthentication<span class="fqn">eNote.API.Extensions.IdentityExtensions.AddJwtAuthentication</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddMapsterMappings<span class="fqn">eNote.API.Extensions.MapsterExtensions.AddMapsterMappings</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddApplicationRateLimiting<span class="fqn">eNote.API.Extensions.RateLimitingExtensions.AddApplicationRateLimiting</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddApplicationValidation<span class="fqn">eNote.API.Extensions.ValidationExtensions.AddApplicationValidation</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: eNote.Application<span class="fqn">assembly scan of eNote.Application</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddApplicationValidation<span class="fqn">eNote.API.Extensions.ValidationExtensions.AddApplicationValidation</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ICurrentActor<span class="fqn">eNote.Application.Common.Interfaces.ICurrentActor</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentActor<span class="fqn">eNote.Application.Features.Identity.Users.Services.CurrentActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ICurrentActor<span class="fqn">eNote.Application.Common.Interfaces.ICurrentActor</span></td><td class="arrow">&#8594;</td><td class="mono">WorkerActor<span class="fqn">eNote.Worker.WorkerActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ICurrentActor<span class="fqn">eNote.Application.Common.Interfaces.ICurrentActor</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ICurrentUserService<span class="fqn">eNote.Application.Common.Interfaces.ICurrentUserService</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUserService<span class="fqn">eNote.API.Services.CurrentUserService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IRentalNotificationDispatcher<span class="fqn">eNote.Application.Common.Interfaces.IRentalNotificationDispatcher</span></td><td class="arrow">&#8594;</td><td class="mono">RentalNotificationDispatcher<span class="fqn">eNote.Infrastructure.Messaging.RentalNotificationDispatcher</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IAppDbContext<span class="fqn">eNote.Application.Common.Persistence.IAppDbContext</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">IDatabaseHealthProbe<span class="fqn">eNote.Application.Common.Persistence.IDatabaseHealthProbe</span></td><td class="arrow">&#8594;</td><td class="mono">DatabaseHealthProbe<span class="fqn">eNote.Infrastructure.Health.DatabaseHealthProbe</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IMigrationRunner<span class="fqn">eNote.Application.Common.Persistence.IMigrationRunner</span></td><td class="arrow">&#8594;</td><td class="mono">MigrationRunner<span class="fqn">eNote.Infrastructure.Data.MigrationRunner</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IClock<span class="fqn">eNote.Application.Common.Time.IClock</span></td><td class="arrow">&#8594;</td><td class="mono">SystemClock<span class="fqn">eNote.Application.Common.Time.SystemClock</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IUserProfileLookup<span class="fqn">eNote.Application.Features.Identity.Users.Services.IUserProfileLookup</span></td><td class="arrow">&#8594;</td><td class="mono">UserProfileLookup<span class="fqn">eNote.Application.Features.Identity.Users.Services.UserProfileLookup</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IRentalStateMachine<span class="fqn">eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.IRentalStateMachine</span></td><td class="arrow">&#8594;</td><td class="mono">RentalStateMachine<span class="fqn">eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.RentalStateMachine</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ENoteContext<span class="fqn">eNote.Infrastructure.Data.ENoteContext</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: eNote.Infrastructure<span class="fqn">assembly scan of eNote.Infrastructure</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">SystemClock<span class="fqn">eNote.Application.Common.Time.SystemClock</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">ENoteContext<span class="fqn">eNote.Infrastructure.Data.ENoteContext</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">MigrationRunner<span class="fqn">eNote.Infrastructure.Data.MigrationRunner</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">DatabaseHealthProbe<span class="fqn">eNote.Infrastructure.Health.DatabaseHealthProbe</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">RentalNotificationDispatcher<span class="fqn">eNote.Infrastructure.Messaging.RentalNotificationDispatcher</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">RentalNotificationOutboxPublisher<span class="fqn">eNote.Infrastructure.Messaging.RentalNotificationOutboxPublisher</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureHealthChecks<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructureHealthChecks</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureIdentity<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructureIdentity</span></td><td class="arrow">&#8594;</td><td class="mono">AppUser<span class="fqn">eNote.Infrastructure.Identity.AppUser</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureIdentity<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructureIdentity</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddRabbitMqMassTransit<span class="fqn">eNote.Infrastructure.Messaging.MassTransitServiceExtensions.AddRabbitMqMassTransit</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ResolveIAppDbContext_DoesNotThrowCircularDependency<span class="fqn">eNote.Tests.Data.DiResolutionTests.ResolveIAppDbContext_DoesNotThrowCircularDependency</span></td><td class="arrow">&#8594;</td><td class="mono">SystemClock<span class="fqn">eNote.Application.Common.Time.SystemClock</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ResolveIAppDbContext_DoesNotThrowCircularDependency<span class="fqn">eNote.Tests.Data.DiResolutionTests.ResolveIAppDbContext_DoesNotThrowCircularDependency</span></td><td class="arrow">&#8594;</td><td class="mono">ENoteContext<span class="fqn">eNote.Infrastructure.Data.ENoteContext</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ResolveIAppDbContext_DoesNotThrowCircularDependency<span class="fqn">eNote.Tests.Data.DiResolutionTests.ResolveIAppDbContext_DoesNotThrowCircularDependency</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Create<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.Create</span></td><td class="arrow">&#8594;</td><td class="mono">AppUser<span class="fqn">eNote.Infrastructure.Identity.AppUser</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Create<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.Create</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddApplicationLogging<span class="fqn">eNote.Worker.Extensions.LoggingExtensions.AddApplicationLogging</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">IAuthenticationSchemeProvider<span class="fqn">Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">IUserConfirmation`1<span class="fqn">Microsoft.AspNetCore.Identity.IUserConfirmation`1</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Program<span class="fqn">Program.&lt;top-level-statements-entry-point&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">DatabaseHeartbeatService<span class="fqn">eNote.Worker.Health.DatabaseHeartbeatService</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Program<span class="fqn">Program.&lt;top-level-statements-entry-point&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">WorkerActor<span class="fqn">eNote.Worker.WorkerActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">Program<span class="fqn">Program.&lt;top-level-statements-entry-point&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Program<span class="fqn">Program.&lt;top-level-statements-entry-point&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">runtime:unknown<span class="fqn">runtime:unknown</span></td><td class="muted">runtime_unknown</td></tr></tbody></table></div>
+      <summary><span>Registers: dependency injection (37)</span></summary>
+      <div class="ledger-body"><table class="data-table ledger-table"><thead><tr><th>Source</th><th></th><th>Target</th><th>Provenance</th></tr></thead><tbody><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: eNote.Application<span class="fqn">assembly scan of eNote.Application</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUserService<span class="fqn">eNote.API.Services.CurrentUserService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentActor<span class="fqn">eNote.Application.Features.Identity.Users.Services.CurrentActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">UserProfileLookup<span class="fqn">eNote.Application.Features.Identity.Users.Services.UserProfileLookup</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationServices<span class="fqn">eNote.API.Extensions.ApplicationServiceExtensions.AddApplicationServices</span></td><td class="arrow">&#8594;</td><td class="mono">RentalStateMachine<span class="fqn">eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.RentalStateMachine</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddApplicationValidation<span class="fqn">eNote.API.Extensions.ValidationExtensions.AddApplicationValidation</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: eNote.Application<span class="fqn">assembly scan of eNote.Application</span></td><td class="muted">convention</td></tr><tr><td class="mono">ICurrentActor<span class="fqn">eNote.Application.Common.Interfaces.ICurrentActor</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentActor<span class="fqn">eNote.Application.Features.Identity.Users.Services.CurrentActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ICurrentActor<span class="fqn">eNote.Application.Common.Interfaces.ICurrentActor</span></td><td class="arrow">&#8594;</td><td class="mono">StubCurrentActor<span class="fqn">eNote.Tests.Data.DiResolutionTests.StubCurrentActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ICurrentActor<span class="fqn">eNote.Application.Common.Interfaces.ICurrentActor</span></td><td class="arrow">&#8594;</td><td class="mono">WorkerActor<span class="fqn">eNote.Worker.WorkerActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ICurrentUserService<span class="fqn">eNote.Application.Common.Interfaces.ICurrentUserService</span></td><td class="arrow">&#8594;</td><td class="mono">CurrentUserService<span class="fqn">eNote.API.Services.CurrentUserService</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IRentalNotificationDispatcher<span class="fqn">eNote.Application.Common.Interfaces.IRentalNotificationDispatcher</span></td><td class="arrow">&#8594;</td><td class="mono">RentalNotificationDispatcher<span class="fqn">eNote.Infrastructure.Messaging.RentalNotificationDispatcher</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IAppDbContext<span class="fqn">eNote.Application.Common.Persistence.IAppDbContext</span></td><td class="arrow">&#8594;</td><td class="mono">ENoteContext<span class="fqn">eNote.Infrastructure.Data.ENoteContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IAppDbContext<span class="fqn">eNote.Application.Common.Persistence.IAppDbContext</span></td><td class="arrow">&#8594;</td><td class="mono">ThrowingDbContext<span class="fqn">eNote.Tests.Users.CurrentActorTests.ThrowingDbContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IDatabaseHealthProbe<span class="fqn">eNote.Application.Common.Persistence.IDatabaseHealthProbe</span></td><td class="arrow">&#8594;</td><td class="mono">DatabaseHealthProbe<span class="fqn">eNote.Infrastructure.Health.DatabaseHealthProbe</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IMigrationRunner<span class="fqn">eNote.Application.Common.Persistence.IMigrationRunner</span></td><td class="arrow">&#8594;</td><td class="mono">MigrationRunner<span class="fqn">eNote.Infrastructure.Data.MigrationRunner</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IClock<span class="fqn">eNote.Application.Common.Time.IClock</span></td><td class="arrow">&#8594;</td><td class="mono">SystemClock<span class="fqn">eNote.Application.Common.Time.SystemClock</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IUserProfileLookup<span class="fqn">eNote.Application.Features.Identity.Users.Services.IUserProfileLookup</span></td><td class="arrow">&#8594;</td><td class="mono">UserProfileLookup<span class="fqn">eNote.Application.Features.Identity.Users.Services.UserProfileLookup</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IRentalStateMachine<span class="fqn">eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.IRentalStateMachine</span></td><td class="arrow">&#8594;</td><td class="mono">RentalStateMachine<span class="fqn">eNote.Application.Features.Rentals.InstrumentRentals.StateMachine.RentalStateMachine</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">assembly scan: eNote.Infrastructure<span class="fqn">assembly scan of eNote.Infrastructure</span></td><td class="muted">convention</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">SystemClock<span class="fqn">eNote.Application.Common.Time.SystemClock</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">ENoteContext<span class="fqn">eNote.Infrastructure.Data.ENoteContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">MigrationRunner<span class="fqn">eNote.Infrastructure.Data.MigrationRunner</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">DatabaseHealthProbe<span class="fqn">eNote.Infrastructure.Health.DatabaseHealthProbe</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">RentalNotificationDispatcher<span class="fqn">eNote.Infrastructure.Messaging.RentalNotificationDispatcher</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">AddInfrastructure<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructure</span></td><td class="arrow">&#8594;</td><td class="mono">RentalNotificationOutboxPublisher<span class="fqn">eNote.Infrastructure.Messaging.RentalNotificationOutboxPublisher</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">AddInfrastructureIdentity<span class="fqn">eNote.Infrastructure.DependencyInjection.AddInfrastructureIdentity</span></td><td class="arrow">&#8594;</td><td class="mono">AppUser<span class="fqn">eNote.Infrastructure.Identity.AppUser</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">ResolveIAppDbContext_DoesNotThrowCircularDependency<span class="fqn">eNote.Tests.Data.DiResolutionTests.ResolveIAppDbContext_DoesNotThrowCircularDependency</span></td><td class="arrow">&#8594;</td><td class="mono">SystemClock<span class="fqn">eNote.Application.Common.Time.SystemClock</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ResolveIAppDbContext_DoesNotThrowCircularDependency<span class="fqn">eNote.Tests.Data.DiResolutionTests.ResolveIAppDbContext_DoesNotThrowCircularDependency</span></td><td class="arrow">&#8594;</td><td class="mono">ENoteContext<span class="fqn">eNote.Infrastructure.Data.ENoteContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">ResolveIAppDbContext_DoesNotThrowCircularDependency<span class="fqn">eNote.Tests.Data.DiResolutionTests.ResolveIAppDbContext_DoesNotThrowCircularDependency</span></td><td class="arrow">&#8594;</td><td class="mono">StubCurrentActor<span class="fqn">eNote.Tests.Data.DiResolutionTests.StubCurrentActor</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">Create<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.Create</span></td><td class="arrow">&#8594;</td><td class="mono">AppUser<span class="fqn">eNote.Infrastructure.Identity.AppUser</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Create<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.Create</span></td><td class="arrow">&#8594;</td><td class="mono">ConfirmedUserConfirmation<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.ConfirmedUserConfirmation</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">Create<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.Create</span></td><td class="arrow">&#8594;</td><td class="mono">StubAuthenticationSchemeProvider<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.StubAuthenticationSchemeProvider</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">GetStudentAsync_ResolvesStudentOnlyOnce<span class="fqn">eNote.Tests.Users.CurrentActorTests.GetStudentAsync_ResolvesStudentOnlyOnce</span></td><td class="arrow">&#8594;</td><td class="mono">ThrowingDbContext<span class="fqn">eNote.Tests.Users.CurrentActorTests.ThrowingDbContext</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IAuthenticationSchemeProvider<span class="fqn">Microsoft.AspNetCore.Authentication.IAuthenticationSchemeProvider</span></td><td class="arrow">&#8594;</td><td class="mono">StubAuthenticationSchemeProvider<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.StubAuthenticationSchemeProvider</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">IUserConfirmation`1<span class="fqn">Microsoft.AspNetCore.Identity.IUserConfirmation`1</span></td><td class="arrow">&#8594;</td><td class="mono">ConfirmedUserConfirmation<span class="fqn">eNote.Tests.TestUtils.IdentityTestHarness.ConfirmedUserConfirmation</span></td><td class="muted">framework_derived</td></tr><tr><td class="mono">Program<span class="fqn">Program.&lt;top-level-statements-entry-point&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">DatabaseHeartbeatService<span class="fqn">eNote.Worker.Health.DatabaseHeartbeatService</span></td><td class="muted">runtime_unknown</td></tr><tr><td class="mono">Program<span class="fqn">Program.&lt;top-level-statements-entry-point&gt;</span></td><td class="arrow">&#8594;</td><td class="mono">WorkerActor<span class="fqn">eNote.Worker.WorkerActor</span></td><td class="muted">framework_derived</td></tr></tbody></table></div>
     </details>
     <details class="ledger">
       <summary><span>Inherits: class hierarchy (117)</span></summary>
@@ -1036,10 +844,10 @@ footer.chart-footer .credit {
   </section>
 
   <footer class="chart-footer">
-    <p>Built by running Lurp 4.4.0 from source against <code>t-macabee/eNoteV2/eNote/eNote.sln</code> at commit <code>4ba9901</code>:</p>
+    <p>Built by running Lurp 5.0.0 from source against <code>t-macabee/eNoteV2/eNote/eNote.sln</code> at commit <code>4ba9901</code>:</p>
     <p><code>dotnet build src/Lurp.csproj -c Release</code><br>
     <code>python scripts/model-view/generate.py --lurp src/bin/Release/net10.0/Lurp --solution &lt;path&gt;/eNote/eNote.sln --work-dir &lt;empty folder&gt; --out docs/MODEL_VIEW.html</code></p>
-    <p>Full index took 15.7s into an empty output folder. Snapshot <code>1b7bdb8d63c6676c522eb51a74700c05</code>, schema v59. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
+    <p>Full index took 18.2s into an empty output folder. Snapshot <code>15c59179da6fcf18ff3c695c188e6bc2</code>, schema v61. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
     <p class="credit">Lurp &middot; MIT &middot; github.com/t-macabee/lurp</p>
   </footer>
 
