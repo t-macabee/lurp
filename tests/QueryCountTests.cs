@@ -617,7 +617,7 @@ public sealed class QueryCountTests : QueryFixture
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT MAX(version) FROM schema_metadata;";
-            Assert.Equal(61L, Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal(62L, Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
             command.CommandText = "SELECT registration_json FROM edge_sites WHERE registration_json IS NOT NULL;";
             Assert.Equal(0L, Convert.ToInt64(command.ExecuteScalar() ?? 0L, System.Globalization.CultureInfo.InvariantCulture));
         }

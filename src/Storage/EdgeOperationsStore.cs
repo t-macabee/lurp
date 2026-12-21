@@ -31,6 +31,8 @@ internal sealed class EdgeOperationsStore
 
     private const int BatchChunkSize = 2000;
 
+    internal const int SitePayloadSchemaVersion = 61;
+
     private static readonly string WinnerGuard =
         $"(@keepUnlocated = 0 OR edges.source_document_path IS NOT NULL OR lurp_provenance_rank(winner.provenance) >= lurp_provenance_rank(edges.provenance))";
 
@@ -1028,7 +1030,7 @@ internal sealed class EdgeOperationsStore
             UNION ALL
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind, COALESCE(e.provenance, '') AS provenance,
                    CASE WHEN e.kind = '{nameof(EdgeKind.Calls)}' THEN
-                       CASE WHEN COALESCE((SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId), 0) >= {MigrationRunner.MinimumFactGeneration} THEN
+                       CASE WHEN COALESCE((SELECT database_schema_version FROM snapshots WHERE snapshot_id = @snapshotId), 0) >= {SitePayloadSchemaVersion} THEN
                            lurp_finalize_receiver_constraints(
                                (SELECT lurp_collect_receiver_constraints(s.receiver_type_constraints_json)
                                 FROM edge_sites s
@@ -1533,8 +1535,8 @@ internal sealed class EdgeOperationsStore
             var generation = reader.IsDBNull(25) ? 0 : reader.GetInt32(25);
             var siteTypeArguments = reader.IsDBNull(22) ? null : reader.GetString(22);
             var siteConstraints = reader.IsDBNull(23) ? null : reader.GetString(23);
-            var typeArguments = generation < MigrationRunner.MinimumFactGeneration ? relation.TypeArgumentsJson : siteTypeArguments;
-            var constraints = generation < MigrationRunner.MinimumFactGeneration ? relation.ReceiverTypeConstraintsJson : siteConstraints;
+            var typeArguments = generation < SitePayloadSchemaVersion ? relation.TypeArgumentsJson : siteTypeArguments;
+            var constraints = generation < SitePayloadSchemaVersion ? relation.ReceiverTypeConstraintsJson : siteConstraints;
             var evidence = new EdgeSiteEvidence(
                 site,
                 reader.IsDBNull(19) ? string.Empty : reader.GetString(19),

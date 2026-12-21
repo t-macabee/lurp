@@ -37,12 +37,13 @@ public static class SnapshotComparison
              "type_arguments_json", "receiver_type_constraints_json"],
             ["edge_id", "snapshot_id"]),
         ["edge_sites"] = (["provenance", "document_path", "start_line", "start_column", "end_line", "end_column", "extractor_version", "is_cross_generated",
-            "catch_filter_json", "registration_json", "type_arguments_json", "receiver_type_constraints_json"], ["edge_id"]),
+            "catch_filter_json", "registration_json", "type_arguments_json", "receiver_type_constraints_json",
+            "in_attribute_argument", "target_assembly_identities_json"], ["edge_id"]),
         ["diagnostics"] = (
             ["project_name", "document_path", "severity", "id", "message", "start_line", "start_column", "end_line", "end_column"],
             ["diagnostic_id", "snapshot_id"]),
         ["binding_incompleteness"] = (
-            ["project_name", "document_path", "reason", "occurrence_count", "extractor_version"], ["snapshot_id"]),
+            ["project_name", "document_path", "reason", "occurrence_count", "extractor_version", "detail"], ["snapshot_id"]),
         ["annotations"] = (["symbol_id", "kind", "value", "document_path"], ["annotation_id", "snapshot_id"]),
         ["source_fts"] = (["document_path", "content"], ["snapshot_id", "document_version_id"]),
         ["symbol_fts"] = (
@@ -90,8 +91,8 @@ public static class SnapshotComparison
         CompareRows("edges", ReadEdges(storeA, snapshotA), ReadEdges(storeB, snapshotB));
         CompareRows("edge_sites", ReadEdgeSites(dbPathA, snapshotA), ReadEdgeSites(dbPathB, snapshotB));
         CompareRows("diagnostics", ReadDiagnostics(storeA, snapshotA), ReadDiagnostics(storeB, snapshotB));
-        CompareRows("binding_incompleteness", storeA.GetBindingIncompleteness(snapshotA),
-            storeB.GetBindingIncompleteness(snapshotB));
+        CompareRows("binding_incompleteness", ReadBindingIncompleteness(dbPathA, snapshotA),
+            ReadBindingIncompleteness(dbPathB, snapshotB));
         CompareRows("annotations", ReadAnnotations(dbPathA, snapshotA), ReadAnnotations(dbPathB, snapshotB));
         CompareRows("source_fts", ReadSourceFts(dbPathA, snapshotA), ReadSourceFts(dbPathB, snapshotB));
         CompareRows("symbol_fts", ReadSymbolFts(dbPathA, snapshotA), ReadSymbolFts(dbPathB, snapshotB));
@@ -396,7 +397,8 @@ public static class SnapshotComparison
             SELECT e.source_symbol_id, e.target_symbol_id, e.kind,
                    es.document_path, es.start_line, es.start_column, es.end_line, es.end_column,
                    es.provenance, es.extractor_version, es.is_cross_generated,
-                   es.catch_filter_json, es.registration_json, es.type_arguments_json, es.receiver_type_constraints_json
+                   es.catch_filter_json, es.registration_json, es.type_arguments_json, es.receiver_type_constraints_json,
+                   es.in_attribute_argument, es.target_assembly_identities_json
             FROM edge_sites es
             JOIN edges e ON e.edge_id = es.edge_id
             WHERE e.snapshot_id = @snapshotId
@@ -423,7 +425,35 @@ public static class SnapshotComparison
                 reader.IsDBNull(11) ? null : reader.GetString(11),
                 reader.IsDBNull(12) ? null : reader.GetString(12),
                 reader.IsDBNull(13) ? null : reader.GetString(13),
-                reader.IsDBNull(14) ? null : reader.GetString(14)));
+                reader.IsDBNull(14) ? null : reader.GetString(14),
+                reader.IsDBNull(15) ? null : reader.GetInt64(15),
+                reader.IsDBNull(16) ? null : reader.GetString(16)));
+        return result;
+    }
+
+    public static List<BindingIncompletenessSnapshot> ReadBindingIncompleteness(string dbPath, string snapshotId)
+    {
+        using var connection = OpenConnection(dbPath);
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT project_name, document_path, reason, occurrence_count, extractor_version, detail
+            FROM binding_incompleteness
+            WHERE snapshot_id = @snapshotId
+            ORDER BY project_name, document_path, reason;
+            """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+
+        var result = new List<BindingIncompletenessSnapshot>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add(new BindingIncompletenessSnapshot(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetInt32(3),
+                reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5)));
         return result;
     }
 
@@ -693,7 +723,17 @@ public static class SnapshotComparison
         string? CatchFilterJson,
         string? RegistrationJson,
         string? TypeArgumentsJson,
-        string? ReceiverTypeConstraintsJson);
+        string? ReceiverTypeConstraintsJson,
+        long? InAttributeArgument,
+        string? TargetAssemblyIdentitiesJson);
+
+    public sealed record BindingIncompletenessSnapshot(
+        string ProjectName,
+        string DocumentPath,
+        string Reason,
+        int OccurrenceCount,
+        string ExtractorVersion,
+        string? Detail);
 
     public sealed record ProjectSnapshot(
         string Name,

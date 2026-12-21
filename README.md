@@ -191,7 +191,7 @@ Measured on 2026-12-21 with a Release build of 5.0.0 at `14c2f94` and eNoteV2 at
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v61, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
 [Documentation & license](#documentation--license). The 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
 and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
 GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit

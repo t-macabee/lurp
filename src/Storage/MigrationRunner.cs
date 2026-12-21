@@ -6,7 +6,7 @@ namespace Lurp.Storage;
 
 public class MigrationRunner
 {
-    internal const int MinimumFactGeneration = 61;
+    internal const int MinimumFactGeneration = 62;
 
     private readonly string _dbPath;
 
@@ -218,7 +218,8 @@ public class MigrationRunner
             new Migration_058_DocumentOriginAndGeneratedCompleteness(),
             new Migration_059_QueryIndexes(),
             new Migration_060_StorageIndexes(),
-            new Migration_061_ExtractionFacts()
+            new Migration_061_ExtractionFacts(),
+            new Migration_062_FailureSitesAndBoundaryIdentity()
         ];
     }
 }

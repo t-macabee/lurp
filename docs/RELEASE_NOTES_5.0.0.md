@@ -1,7 +1,7 @@
 # Lurp 5.0.0
 
 5.0.0 corrects capsule assembly, MCP, cleanup and storage behavior, and
-extraction. The database schema moves from v59 to v61, the CLI/MCP contract
+extraction. The database schema moves from v59 to v62, the CLI/MCP contract
 moves from 11 to 12, and the output schema moves from 9 to 10.
 
 The changes are listed against 4.4.0, the last published release. 4.4.1 was
@@ -82,18 +82,18 @@ snapshot.
 Back up `index.db` and make sure there is free disk space for the rebuilt
 indexes and write-ahead log before upgrading. Install 5.0.0. Opening a schema
 59 database through `--mode=index`, `--mode=pin-snapshot` or MCP
-`lurp_index` runs migrations 060 and 061, and a schema 60 database runs
-migration 061; the whole pending list runs in one SQLite transaction with one
+`lurp_index` runs migrations 060, 061 and 062, a schema 60 database runs
+migrations 061 and 062, and a schema 61 database runs migration 062; the whole pending list runs in one SQLite transaction with one
 final foreign-key check. All retained rows and historical
 `database_schema_version` values are preserved. A lock, interruption or disk
 error rolls every pending migration back, and the whole upgrade can be
-retried. Read commands never migrate, and older Lurp builds refuse a schema 61
+retried. Read commands never migrate, and older Lurp builds refuse a schema 62
 database, so update every reader before running a writable upgrade.
 
 The extractor version moves from 1.16.0 to 1.17.0, which changes the snapshot
 identity: the next index run of an existing workspace rebuilds one new
 snapshot. The rebuild also runs once for any snapshot whose stored
-`database_schema_version` is below the minimum fact generation 61, independent
+`database_schema_version` is below the minimum fact generation 62, independent
 of the live schema and future migrations, because missing exception facts stay
 unknown. This rebuild is separate from the schema upgrade and triggers no
 re-extraction by itself. An existing snapshot stays readable in the upgraded
@@ -972,12 +972,14 @@ target-framework map and the unserved indexes and adds the child-key indexes.
 Schema 61 adds four nullable site columns for catch filters, registration
 descriptors, type arguments and receiver constraints, and replaces the
 declaration unique index with the full span key so unchanged constructors keep
-separate historical ranges. A writable open runs every pending migration from
-schema 59 or 60 in one transaction, preserving every retained row and
+separate historical ranges. Schema 62 adds the extractor-failure `detail`
+column and two nullable site columns, `in_attribute_argument` and
+`target_assembly_identities_json`. A writable open runs every pending migration from
+schema 59, 60 or 61 in one transaction, preserving every retained row and
 historical `database_schema_version` value. A lock, interruption or disk error
 rolls the whole pending list back, and the upgrade can be retried. Read
-commands do not migrate, and older Lurp builds refuse a schema 61 database.
-The next index run rebuilds once for snapshots below fact generation 61; the
+commands do not migrate, and older Lurp builds refuse a schema 62 database.
+The next index run rebuilds once for snapshots below fact generation 62; the
 storage upgrade itself requires no re-extraction.
 
 The eNoteV2 eleven-cycle verification script separates correctness from timing.
@@ -1164,7 +1166,7 @@ retained unlocated winner no longer blocks that shrink, and a genuinely siteless
 merge keeps its canonical edge-only union. Reads that exclude generated evidence
 use the visible sites' type arguments and receiver constraints rather than the
 relation-wide union, including scoped Calls uncertainty evidence. Snapshots
-below fact generation 61 keep their stored relation payload as the fallback.
+below schema 61, which introduced the site payloads, keep their stored relation payload as the fallback.
 The wire contract and output schema do not change.
 
 ### Exception edges, catch filters and external exception boundaries (schema 61)
@@ -1205,7 +1207,7 @@ extraction writes per-site type arguments and receiver constraints. The declarat
 offset, so an unchanged constructor keeps separate historical ranges and
 matching spans reuse one row through `RETURNING`. `MigrationRunner` runs the
 whole pending list in one transaction with each marker in order and one final
-foreign-key check. Snapshots below the minimum fact generation 61 stay directly
+foreign-key check. Snapshots below the minimum fact generation 62 stay directly
 readable with their stored facts and stamps; the next index run rebuilds once,
 including when no DI edges exist, adapters are disabled, the aggregate extractor
 version matches or a workspace load would otherwise skip, and a pin blocks that
@@ -1237,7 +1239,7 @@ no stored fact or version changes.
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with `di-v3` to `di-v4`,
 reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4 and
 test-v6 to v7. Structural shares the aggregate label. The database schema move
-to 61 is separate from this extractor change; this change does not move the
+to 62 is separate from this extractor change; this change does not move the
 CLI/MCP contract or output schema.
 OperationShapes stays at operation-shapes-v4 while its rows gain
 `Catches` and the external exception boundary; the extractor gate records the
@@ -1299,7 +1301,7 @@ recovery reason" above.
 | Component | 4.4.0 | 5.0.0 |
 | --- | --- | --- |
 | Tool | 4.4.0 | 5.0.0 |
-| Database schema | v59 | v61 |
+| Database schema | v59 | v62 |
 | Extractor | 1.16.0 | 1.17.0 |
 | CLI/MCP contract | v11 | v12 |
 | Output schema | v9 | v10 |

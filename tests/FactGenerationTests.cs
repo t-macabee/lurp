@@ -61,7 +61,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
         {
             snapshotId = store.GetSelectedLatestSnapshotId(Workspace)!;
             var metadata = store.LoadSnapshotMetadata(snapshotId)!;
-            Assert.Equal(61, metadata.DatabaseSchemaVersion);
+            Assert.Equal(62, metadata.DatabaseSchemaVersion);
             Assert.Equal(VersionConstants.ExtractorVersion, metadata.ExtractorVersion);
             Assert.Contains("Dependency Injection", metadata.SkippedAdapters);
             var edges = store.GetEdges(snapshotId);
@@ -103,7 +103,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
         {
             var metadata = store.LoadSnapshotMetadata(snapshotId)!;
-            Assert.Equal(61, metadata.DatabaseSchemaVersion);
+            Assert.Equal(62, metadata.DatabaseSchemaVersion);
             Assert.Equal(edgeCount, store.GetEdges(snapshotId).Count);
             var widgetId = Assert.Single(store.GetSymbolIdsInSnapshot(snapshotId), id => id.StartsWith("T:Core.Widget|", StringComparison.Ordinal));
             Assert.NotNull(store.GetSymbolSource(widgetId, snapshotId, ViewKind.Declaration));
@@ -119,7 +119,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
         Assert.Contains("No changes detected. Skipping incremental index.", skipOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("Loading solution...", skipOutput, StringComparison.Ordinal);
         Assert.Contains($"Index complete. Snapshot: {snapshotId}", skipOutput, StringComparison.Ordinal);
-        Assert.Equal(61L, Convert.ToInt64(Scalar(DbPath, "SELECT database_schema_version FROM snapshots WHERE snapshot_id = @id;", ("@id", snapshotId)), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(62L, Convert.ToInt64(Scalar(DbPath, "SELECT database_schema_version FROM snapshots WHERE snapshot_id = @id;", ("@id", snapshotId)), System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
         Assert.Contains("lacks a configuration hash", output, StringComparison.Ordinal);
         using var verify = OpenStore(DbPath);
         var metadata = verify.LoadSnapshotMetadata(snapshotId)!;
-        Assert.Equal(61, metadata.DatabaseSchemaVersion);
+        Assert.Equal(62, metadata.DatabaseSchemaVersion);
         Assert.NotNull(metadata.ConfigurationHash);
     }
 
@@ -179,7 +179,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
         Assert.Contains("was built before the minimum extraction fact generation; rebuilding", output, StringComparison.Ordinal);
         using (var store = OpenStore(DbPath))
         {
-            Assert.Equal(61, store.LoadSnapshotMetadata(snapshotId)!.DatabaseSchemaVersion);
+            Assert.Equal(62, store.LoadSnapshotMetadata(snapshotId)!.DatabaseSchemaVersion);
             Assert.Equal(edgeCount, store.GetEdges(snapshotId).Count);
             Assert.NotNull(store.GetSource("src/Core/Widget.cs", snapshotId));
         }
@@ -220,7 +220,7 @@ public sealed class FactGenerationTests : IntegrationTestBase
         Assert.Contains("Index complete. Snapshot:", retryOutput, StringComparison.Ordinal);
         using (var store = OpenStore(DbPath))
         {
-            Assert.Equal(61, store.LoadSnapshotMetadata(snapshotId)!.DatabaseSchemaVersion);
+            Assert.Equal(62, store.LoadSnapshotMetadata(snapshotId)!.DatabaseSchemaVersion);
             Assert.Equal(edgeCount, store.GetEdges(snapshotId).Count);
         }
     }
@@ -252,6 +252,6 @@ public sealed class FactGenerationTests : IntegrationTestBase
         Assert.DoesNotContain("Workspace load skipped", output, StringComparison.Ordinal);
         Assert.Contains("Full rebuild required", output, StringComparison.Ordinal);
         using var verify = OpenStore(DbPath);
-        Assert.Equal(61, verify.LoadSnapshotMetadata(snapshotId)!.DatabaseSchemaVersion);
+        Assert.Equal(62, verify.LoadSnapshotMetadata(snapshotId)!.DatabaseSchemaVersion);
     }
 }

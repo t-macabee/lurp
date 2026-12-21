@@ -461,7 +461,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         }
         Assert.Equal(60L, Sql<long>("SELECT MAX(version) FROM schema_metadata;"));
         new MigrationRunner(seeded).RunMigrations();
-        Assert.Equal(61L, Sql<long>("SELECT MAX(version) FROM schema_metadata;"));
+        Assert.Equal(62L, Sql<long>("SELECT MAX(version) FROM schema_metadata;"));
 
         await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"]);
         using var document = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new()

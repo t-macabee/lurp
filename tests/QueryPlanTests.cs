@@ -65,7 +65,7 @@ public sealed class QueryPlanTests(ITestOutputHelper output) : IDisposable
         new MigrationRunner(upgraded).RunMigrations();
         using (var connection = TestDatabase.Open(upgraded))
         {
-            Assert.Equal(61L, ScalarCount(connection, "SELECT MAX(version) FROM schema_metadata;"));
+            Assert.Equal(62L, ScalarCount(connection, "SELECT MAX(version) FROM schema_metadata;"));
             assertPlans(connection, upgraded);
         }
     }

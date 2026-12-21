@@ -2,7 +2,7 @@
 
 **Status:** Design reference. The architecture described here is fully implemented.
 See `notes/TRUST_KERNEL.md` for verification evidence and known deviations.
-**Current:** <!-- generated:versions -->tool 5.0.0, schema v61, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->
+**Current:** <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->
 **Scope:** C#/.NET through Roslyn; local, compiler-grounded, read-only analysis
 
 ---
@@ -74,11 +74,13 @@ a workspace is the one that the most recent successful index run built or reused
 Extractor version 1.17.0 moves the single aggregate label and the changed
 producer labels, so the next index run of an existing workspace builds a new
 snapshot once; the old 1.16.0 snapshot remains readable after the in-place
-upgrade to schema 61, and a persistent pin remains on that snapshot until it is
+upgrade to schema 62, and a persistent pin remains on that snapshot until it is
 deliberately advanced or cleared. Schema 61 adds the catch-filter, registration,
 type-argument and receiver-constraint site columns and the full declaration-key
-index. A snapshot whose stored `database_schema_version` is below the minimum
-fact generation 61 is rebuilt once on the next index even when its extractor
+index. Schema 62 adds the extractor-failure `detail` column, the site flag for a
+`typeof` inside an attribute argument and the site column for the assembly
+identities of an external target. A snapshot whose stored `database_schema_version` is below the minimum
+fact generation 62 is rebuilt once on the next index even when its extractor
 labels match, because missing exception facts stay unknown. A completed snapshot whose aggregate extractor version or any producer
 edge label is stale is rebuilt in place even when its deterministic snapshot id
 matches, including the historical snapshot selected for reuse; a pin blocks
@@ -186,7 +188,7 @@ disappears. Type arguments and receiver constraints are stored on every site. Th
 payload is the union of its surviving site payloads, so removing a site recomputes both
 columns and a last non-NULL contribution clears the column. Visible reads and the scoped
 Calls projection use the union of visible sites instead of a relation-wide union; a
-snapshot below fact generation 61 falls back to the relation payload it stored.
+snapshot below schema 61, which introduced the site payloads, falls back to the relation payload it stored.
 
 ### 4.1 Framework adapters
 

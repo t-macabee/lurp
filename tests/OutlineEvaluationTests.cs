@@ -129,7 +129,7 @@ public sealed class OutlineEvaluationTests : IDisposable
         CreateSeededDatabase(upgraded, 59, 64);
         ApplyProductStatistics(upgraded);
         new MigrationRunner(upgraded).RunMigrations();
-        Assert.Equal(61, new MigrationRunner(upgraded).GetCurrentSchemaVersion());
+        Assert.Equal(62, new MigrationRunner(upgraded).GetCurrentSchemaVersion());
 
         var states = new[]
         {

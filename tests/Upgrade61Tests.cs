@@ -179,7 +179,7 @@ public sealed class Upgrade61Tests : IDisposable
 
         var runner = new MigrationRunner(path);
         runner.RunMigrations();
-        Assert.Equal(61, runner.GetCurrentSchemaVersion());
+        Assert.Equal(62, runner.GetCurrentSchemaVersion());
 
         using (var upgraded = new SqliteIndexStore(path))
         {
@@ -211,12 +211,12 @@ public sealed class Upgrade61Tests : IDisposable
                 while (reader.Read()) markers.Add((reader.GetInt64(0), reader.GetString(1)));
             }
             Assert.Equal(startVersion, markers[0].Item1);
-            Assert.Equal("Migration_061_ExtractionFacts", markers[^1].Item2);
+            Assert.Equal("Migration_062_FailureSitesAndBoundaryIdentity", markers[^1].Item2);
             Assert.Equal(1, markers.Count(m => m.Item1 == 61));
             if (startVersion == 60)
-                Assert.Equal(2, markers.Count);
-            else
                 Assert.Equal(3, markers.Count);
+            else
+                Assert.Equal(4, markers.Count);
         }
 
         var fresh = NewPath();
@@ -227,7 +227,7 @@ public sealed class Upgrade61Tests : IDisposable
         var dumpAfterFirst = DumpHistorical(path, new HashSet<string>(StringComparer.Ordinal) { "schema_metadata" });
         var schemaAfterFirst = SchemaObjects(path);
         runner.RunMigrations();
-        Assert.Equal(61, runner.GetCurrentSchemaVersion());
+        Assert.Equal(62, runner.GetCurrentSchemaVersion());
         Assert.Equal(markerCount, ScalarPath(path, "SELECT COUNT(*) FROM schema_metadata;"));
         Assert.Equal(dumpAfterFirst, DumpHistorical(path, new HashSet<string>(StringComparer.Ordinal) { "schema_metadata" }));
         Assert.Equal(schemaAfterFirst, SchemaObjects(path));
@@ -303,9 +303,9 @@ public sealed class Upgrade61Tests : IDisposable
         SeedHistorical(path, 59);
         var runner = new MigrationRunner(path);
         runner.RunMigrations();
-        Assert.Equal(61, runner.GetCurrentSchemaVersion());
+        Assert.Equal(62, runner.GetCurrentSchemaVersion());
         Assert.Single(MigrationRunner.MigrationVersions, v => v == 61);
-        Assert.Equal(Enumerable.Range(1, 61), MigrationRunner.MigrationVersions.Order());
+        Assert.Equal(Enumerable.Range(1, 62), MigrationRunner.MigrationVersions.Order());
 
         using var connection = TestDatabase.OpenReadOnly(path);
         var columns = new List<(string Name, string Type, long NotNull)>();
@@ -396,7 +396,7 @@ public sealed class Upgrade61Tests : IDisposable
         }
         SqliteConnection.ClearAllPools();
         new MigrationRunner(path).RunMigrations();
-        Assert.Equal(61, new MigrationRunner(path).GetCurrentSchemaVersion());
+        Assert.Equal(62, new MigrationRunner(path).GetCurrentSchemaVersion());
         using var verify = TestDatabase.OpenReadOnly(path);
         Assert.Equal(0L, Scalar(verify, "SELECT COUNT(*) FROM pragma_foreign_key_check;"));
         Assert.Equal("ok", Scalar(verify, "PRAGMA integrity_check;"));
@@ -514,7 +514,7 @@ public sealed class Upgrade61Tests : IDisposable
         }
         SqliteConnection.ClearAllPools();
         new MigrationRunner(path).RunMigrations();
-        Assert.Equal(61, new MigrationRunner(path).GetCurrentSchemaVersion());
+        Assert.Equal(62, new MigrationRunner(path).GetCurrentSchemaVersion());
     }
 
     [Fact]
@@ -528,20 +528,20 @@ public sealed class Upgrade61Tests : IDisposable
         using (var connection = TestDatabase.Open(path))
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES (62, '2030-01-01T00:00:00Z', 'Future_062');";
+            command.CommandText = $"INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES ({MigrationRunner.LatestVersion + 1}, '2030-01-01T00:00:00Z', 'Future_{MigrationRunner.LatestVersion + 1:D3}');";
             command.ExecuteNonQuery();
             command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
             command.ExecuteNonQuery();
         }
         SqliteConnection.ClearAllPools();
         var hash = SHA256.HashData(File.ReadAllBytes(path));
-        var expected = SchemaVersionMessages.Newer(path, 62, MigrationRunner.LatestVersion);
+        var expected = SchemaVersionMessages.Newer(path, MigrationRunner.LatestVersion + 1, MigrationRunner.LatestVersion);
         var handlerMessage = "ERROR: " + expected;
 
         var ex = Assert.Throws<NewerSchemaException>(() => new MigrationRunner(path).RunMigrations());
         Assert.Equal(expected, ex.Message);
         Assert.Equal(hash, SHA256.HashData(File.ReadAllBytes(path)));
-        Assert.Equal(62, new MigrationRunner(path).GetCurrentSchemaVersion());
+        Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(path).GetCurrentSchemaVersion());
 
         var readEx = Assert.Throws<CliExitException>(() =>
             GrepHandler.Run([$"--output-dir={dir}", "--query=Foo"], new CapturingOutputSink()));
@@ -558,7 +558,7 @@ public sealed class Upgrade61Tests : IDisposable
         var sessionEx = Assert.Throws<CliExitException>(() => McpSessionContext.Create([$"--output-dir={dir}"]));
         Assert.Equal(handlerMessage, sessionEx.Message);
         Assert.Equal(hash, SHA256.HashData(File.ReadAllBytes(path)));
-        Assert.Equal(62, new MigrationRunner(path).GetCurrentSchemaVersion());
+        Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(path).GetCurrentSchemaVersion());
     }
 
     private static bool IsWriteLocked(string path)

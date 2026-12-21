@@ -592,7 +592,7 @@ public sealed class QueryAnchorTests : QueryFixture
             Assert.False(facet.GetProperty("sites_exact").GetBoolean());
         }
 
-        Assert.Equal(61L, Sql<long>("SELECT MAX(version) FROM schema_metadata;"));
+        Assert.Equal(62L, Sql<long>("SELECT MAX(version) FROM schema_metadata;"));
         SnapshotAssertions.CompareSnapshotsAreEquivalent(before, "s10", seeded, "s10");
     }
 }
