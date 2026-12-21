@@ -249,7 +249,18 @@ internal sealed class GetSymbolTool
             if (TryCutItem(start, 0, out var firstCut))
                 return McpToolResult.Success(firstCut, budget);
 
-            return McpToolResult.Success(ComposeItems(start < total ? 1 : 0), budget);
+            return McpToolResult.Success(SmallestCutItem(start) ?? ComposeItems(start < total ? 1 : 0), budget);
+
+            JsonElement? SmallestCutItem(int entryIndex)
+            {
+                var entry = entries[entryIndex];
+                if (entry.Error is not null || entry.Source is null)
+                    return null;
+                var cuts = BuildCutCandidates(entry.Source);
+                if (cuts.Count == 0)
+                    return null;
+                return ComposeWithCut(0, BuildCutItem(entry, CutAt(entry.Source, cuts[0])));
+            }
 
             bool TryCutItem(int entryIndex, int itemsBefore, out JsonElement composed)
             {

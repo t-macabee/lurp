@@ -337,6 +337,34 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task SizeErrorNamesTheSmallestOneLineReply()
+    {
+        var longLine = "// " + new string('z', 3000) + "\n";
+        CreateProject("CapMin", new Dictionary<string, string>
+        {
+            ["Long.cs"] = "namespace CapMin {\n    public class Holder {\n        public void Long() {\n            " + longLine + "            " + longLine + "        }\n    }\n}\n"
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var symbol = ResolveSymbolId(snapshot, "global::CapMin.Holder.Long");
+        using var server = await StartServerAsync();
+
+        var tooSmall = await CallErrorAsync(server, "lurp_get_symbol", new { symbol, view = "source", max_bytes = 100 });
+        var reported = int.Parse(System.Text.RegularExpressions.Regex.Match(tooSmall, @"the payload is (\d+) UTF-8 bytes").Groups[1].Value, CultureInfo.InvariantCulture);
+        Assert.True(reported > 100, tooSmall);
+
+        var (text, structured) = await CallOkAsync(server, "lurp_get_symbol", new { symbol, view = "source", max_bytes = reported });
+        Assert.Equal(reported, Utf8(text));
+        var item = Assert.Single(structured.GetProperty("items").EnumerateArray());
+        Assert.True(item.TryGetProperty("source_truncated", out var truncated) && truncated.GetBoolean(), text);
+        Assert.Equal("public void Long() {\n", item.GetProperty("source").GetString());
+        Assert.Equal(4, item.GetProperty("continue_with").GetProperty("start_line").GetInt32());
+
+        var belowReported = await CallErrorAsync(server, "lurp_get_symbol", new { symbol, view = "source", max_bytes = reported - 1 });
+        Assert.Contains($"the payload is {reported} UTF-8 bytes", belowReported, StringComparison.Ordinal);
+        Assert.Equal(0, server.Close(5000));
+    }
+
+    [Fact]
     public async Task SmallRepliesUnchanged()
     {
         CreateProject("CapSmall", new Dictionary<string, string>
