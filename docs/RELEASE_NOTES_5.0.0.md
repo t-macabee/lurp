@@ -238,6 +238,11 @@ ungrouped and grouped pages; if the dropped page still exceeds the budget, it
 is returned so the size error reports the mandatory metadata bytes.
 Replies under 40000 bytes stay byte-identical.
 
+`lurp_get_source` `truncated` now means only that the reply was cut at
+`max_bytes`. Before, a line window reported `truncated: true` even when it fit
+the budget. A window that fits now reports `false`; to tell that it is partial,
+compare `start_line`, `end_line` and `total_lines`.
+
 ### Context tier continuation is removed (CLI/MCP contract version 12)
 
 The offset-based tier continuation on `lurp_context` and `--mode=context`

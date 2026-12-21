@@ -8,8 +8,7 @@ public sealed record SourceSlice(
     string Source,
     int StartLine,
     int EndLine,
-    int TotalLines,
-    bool Truncated);
+    int TotalLines);
 
 internal sealed class SnapshotDocumentStore(SqliteConnection connection)
 {
@@ -69,7 +68,7 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
         if (startLine == null && endLine == null && contextLines == null)
         {
             var whole = Encoding.UTF8.GetString(bytes);
-            return new SourceSlice(whole, 1, totalLines, totalLines, false);
+            return new SourceSlice(whole, 1, totalLines, totalLines);
         }
 
         // Resolve requested range: defaults to whole file when one bound is absent.
@@ -93,8 +92,7 @@ internal sealed class SnapshotDocumentStore(SqliteConnection connection)
 
         var expandedStart = LineNumbers.ToOneBased(firstLineIndex);
         var expandedEnd = LineNumbers.ToOneBased(lastLineIndex);
-        var truncated = expandedStart != 1 || expandedEnd != totalLines;
-        return new SourceSlice(sliced, expandedStart, expandedEnd, totalLines, truncated);
+        return new SourceSlice(sliced, expandedStart, expandedEnd, totalLines);
     }
 
 

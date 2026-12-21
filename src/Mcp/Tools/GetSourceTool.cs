@@ -101,7 +101,7 @@ internal sealed class GetSourceTool
                 var text = slice.Source[..lineEnds[lineCount - 1]];
                 var endLine = full ? slice.EndLine : slice.StartLine + lineCount - 1;
                 return new GetSourceResponse(snapshotId, freshness, pinned: true,
-                    text, normalized, slice.StartLine, endLine, slice.TotalLines, full ? slice.Truncated : true,
+                    text, normalized, slice.StartLine, endLine, slice.TotalLines, !full,
                     outlinePayload, outlinePageEnvelope);
             }
 

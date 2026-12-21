@@ -377,7 +377,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
             // The store slices at byte offsets including the trailing newline of line 8.
             var expected = string.Join("\n", fullContent.Split('\n').Skip(4).Take(4)) + "\n";
             Assert.Equal(expected, source);
-            Assert.True(doc.RootElement.GetProperty("truncated").GetBoolean(), "windowed read should be truncated");
+            Assert.False(doc.RootElement.GetProperty("truncated").GetBoolean(), "a window that fits max_bytes is not truncated");
         }
     }
 
