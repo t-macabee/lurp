@@ -6,7 +6,8 @@ namespace Lurp.Workspace;
 internal static class SnapshotManifestJson
 {
     private const string BindingRowsPart = "completeness.binding_incompleteness";
-    private const string FittedPartNote = "Omitted to fit the response size cap; see omitted_note.";
+    private const string FittedDocumentVersionsNote = "document_versions summarized to document_count to fit the response size cap; see omitted_note.";
+    private const string FittedReferencesNote = "metadata_reference_identities summarized to metadata_reference_counts to fit the response size cap; see omitted_note.";
 
     private static readonly string[] _summarizableParts =
     [
@@ -166,13 +167,13 @@ internal static class SnapshotManifestJson
         switch (path)
         {
             case "document_versions":
-                SummarizeDocumentVersions(manifest, FittedPartNote);
+                SummarizeDocumentVersions(manifest, FittedDocumentVersionsNote);
                 break;
             case "project_documents":
                 SummarizeProjectDocuments(manifest);
                 break;
             default:
-                SummarizeReferences(manifest, FittedPartNote);
+                SummarizeReferences(manifest, FittedReferencesNote);
                 break;
         }
     }

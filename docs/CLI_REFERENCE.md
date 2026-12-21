@@ -615,7 +615,9 @@ Without `--detail=documents` (or `all`), the manifest summarizes both document
 maps: `document_count` replaces `document_versions`, `project_document_counts`
 (project name to document count) replaces `project_documents`, and
 `documents_note` names the flag that restores both maps. In MCP, `lurp_status`
-with `sections=documents` (or `all`) restores them.
+with `sections=documents` (or `all`) restores them. The paths in `project_documents`
+are relative to the git root, so a file outside the git root (for example a compile
+input from a NuGet package cache) has a path that starts with parent-directory segments.
 
 The manifest always carries a completeness block (`binding_incompleteness_summary`
 plus `binding_incompleteness_total`); `--detail=completeness` (or `all`) adds the

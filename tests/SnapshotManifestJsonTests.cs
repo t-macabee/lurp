@@ -294,6 +294,27 @@ public sealed class SnapshotManifestJsonTests
     }
 
     [Fact]
+    public void FitToSize_SummarizedDocumentVersions_NoteNamesThatPart()
+    {
+        var manifest = BuildManifestJson(referenceCount: 0, rowCount: 0);
+        var versions = new JsonObject();
+        for (var i = 0; i < 50; i++)
+            versions[$"A/File{i:D3}.cs"] = "hash";
+        manifest["document_versions"] = versions;
+
+        var entries = SnapshotManifestJson.FitToSize(manifest, () => true, "the note");
+
+        var entry = Assert.Single(entries);
+        Assert.Equal("document_versions", entry.Category);
+        Assert.Equal("summarized", entry.Reason);
+        Assert.Equal(50, (int)manifest["document_count"]!);
+        Assert.Equal(
+            "document_versions summarized to document_count to fit the response size cap; see omitted_note.",
+            (string)manifest["documents_note"]!);
+        Assert.NotNull(manifest["project_documents"]);
+    }
+
+    [Fact]
     public void FitToSize_NoteAndEntries_HaveTheNoteAndExactEntryShape()
     {
         var manifest = BuildManifestJson(referenceCount: 5, rowCount: 5);
