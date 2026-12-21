@@ -155,21 +155,27 @@
         "symbol_id": "T:CapSmall.Foo|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
         "fully_qualified_name": "global::CapSmall.Foo",
         "kind": "Type",
-        "doc_comment_id": "T:CapSmall.Foo"
+        "doc_comment_id": "T:CapSmall.Foo",
+        "document_path": "src/CapSmall/Small.cs",
+        "start_line": 2
       },
       {
         "type": "symbol",
         "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
         "fully_qualified_name": "global::CapSmall.Foo.Bar",
         "kind": "Method",
-        "doc_comment_id": "M:CapSmall.Foo.Bar"
+        "doc_comment_id": "M:CapSmall.Foo.Bar",
+        "document_path": "src/CapSmall/Small.cs",
+        "start_line": 3
       },
       {
         "type": "symbol",
         "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
         "fully_qualified_name": "global::CapSmall.Foo.Caller",
         "kind": "Method",
-        "doc_comment_id": "M:CapSmall.Foo.Caller"
+        "doc_comment_id": "M:CapSmall.Foo.Caller",
+        "document_path": "src/CapSmall/Small.cs",
+        "start_line": 4
       }
     ],
     "page": {
@@ -233,6 +239,7 @@
       "project": null,
       "document": null,
       "kind": null,
+      "status": null,
       "include_public": false,
       "include_generated": false,
       "include_tests": false

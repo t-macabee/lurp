@@ -26,6 +26,15 @@ public sealed class SymbolSearchResult
     public string FullyQualifiedName { get; }
     public string Kind { get; }
     public string DocCommentId { get; }
+    public string? DocumentPath { get; private init; }
+    public int? StartLine { get; private init; }
+
+    public SymbolSearchResult WithLocation(DeclarationLocation? location) =>
+        new(SymbolId, FullyQualifiedName, Kind, DocCommentId)
+        {
+            DocumentPath = location?.DocumentPath,
+            StartLine = location?.StartLine
+        };
 }
 
 public enum ViewKind

@@ -62,6 +62,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec Query = new("--query=", "Search term. Symbol search ranks exact simple names, name tokens or prefixes, simple-name substrings, then containing names or fully qualified names. Within each tier, production symbols sort first, with types ahead of members. `--cursor` continues the ranked list.", "term");
     public static readonly FlagSpec Type = new("--type=", "Search scope (default: `all`). An unknown value is an error.", AllowedValues: ["all", "source", "symbol"]);
     public static readonly FlagSpec Kind = new("--kind=", "Filter symbol results by kind (case-insensitive). An unknown value is an error.", AllowedValues: DeadCandidateLiveness.CandidateKinds);
+    public static readonly FlagSpec DeadStatus = new("--status=", "Filter dead candidates by status (case-insensitive). An unknown value is an error. `dead_count`, `uncertain_count`, `unresolved_count` and `page.total` then count only that status.", AllowedValues: DeadCandidateStatus.All);
     public static readonly FlagSpec SnippetTokens = new("--snippet-tokens=", $"Tokens in the window around the first match for source snippets (default: {SearchHandler.DefaultSnippetTokens}). The window always holds the whole match.", "n");
 
     public static readonly FlagSpec Limit = new("--limit=", $"Max declarations per page (default: {OutlineHandler.DefaultLimit}).", "n");

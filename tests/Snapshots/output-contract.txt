@@ -419,6 +419,7 @@ cli:dead-candidates:json $.filters.include_public boolean
 cli:dead-candidates:json $.filters.include_tests boolean
 cli:dead-candidates:json $.filters.kind null
 cli:dead-candidates:json $.filters.project null
+cli:dead-candidates:json $.filters.status null
 cli:dead-candidates:json $.freshness object
 cli:dead-candidates:json $.freshness.changed_document_count number
 cli:dead-candidates:json $.freshness.changed_documents_sample array(empty)
@@ -492,6 +493,7 @@ cli:dead-candidates:jsonl:meta $.meta.filters.include_public boolean
 cli:dead-candidates:jsonl:meta $.meta.filters.include_tests boolean
 cli:dead-candidates:jsonl:meta $.meta.filters.kind null
 cli:dead-candidates:jsonl:meta $.meta.filters.project null
+cli:dead-candidates:jsonl:meta $.meta.filters.status null
 cli:dead-candidates:jsonl:meta $.meta.freshness object
 cli:dead-candidates:jsonl:meta $.meta.freshness.changed_document_count number
 cli:dead-candidates:jsonl:meta $.meta.freshness.changed_documents_sample array(empty)
@@ -1748,6 +1750,7 @@ cli:search:json $.results[].document_path string
 cli:search:json $.results[].fully_qualified_name string
 cli:search:json $.results[].kind string
 cli:search:json $.results[].snippet string
+cli:search:json $.results[].start_line number
 cli:search:json $.results[].symbol_id string
 cli:search:json $.results[].type string
 cli:search:json $.snapshot_id string
@@ -1780,6 +1783,7 @@ cli:search:jsonl:result $.result.document_path string
 cli:search:jsonl:result $.result.fully_qualified_name string
 cli:search:jsonl:result $.result.kind string
 cli:search:jsonl:result $.result.snippet string
+cli:search:jsonl:result $.result.start_line number
 cli:search:jsonl:result $.result.symbol_id string
 cli:search:jsonl:result $.result.type string
 cli:search:jsonl:result $.type string
@@ -2313,6 +2317,7 @@ mcp:dead_candidates $.filters.include_public boolean
 mcp:dead_candidates $.filters.include_tests boolean
 mcp:dead_candidates $.filters.kind null
 mcp:dead_candidates $.filters.project null
+mcp:dead_candidates $.filters.status null
 mcp:dead_candidates $.freshness object
 mcp:dead_candidates $.freshness.changed_document_count number
 mcp:dead_candidates $.freshness.changed_documents_sample array(empty)
@@ -2906,6 +2911,7 @@ mcp:search $.results[].document_path string
 mcp:search $.results[].fully_qualified_name string
 mcp:search $.results[].kind string
 mcp:search $.results[].snippet string
+mcp:search $.results[].start_line number
 mcp:search $.results[].symbol_id string
 mcp:search $.results[].type string
 mcp:search $.snapshot_id string

@@ -9,6 +9,7 @@ internal static class DeadCandidatesHandler
         var projectArg = HandlerBootstrap.GetArgValue(args, "--project=");
         var documentArg = HandlerBootstrap.NormalizeDocumentPath(HandlerBootstrap.GetArgValue(args, "--document="));
         var kindArg = HandlerBootstrap.GetArgValue(args, "--kind=");
+        var statusArg = HandlerBootstrap.GetArgValue(args, "--status=");
         var cursorArg = HandlerBootstrap.GetArgValue(args, "--cursor=");
         var includePublic = args.Contains("--include-public");
         var includeGenerated = args.Contains("--include-generated");
@@ -17,6 +18,10 @@ internal static class DeadCandidatesHandler
 
         if (!string.IsNullOrEmpty(kindArg) && !DeadCandidateLiveness.IsCandidateKind(kindArg))
             HandlerBootstrap.Fail($"ERROR: --kind must be one of: {DeadCandidateLiveness.CandidateKindsText} (case-insensitive). Got '{kindArg}'.");
+
+        string? statusFilter = null;
+        if (!string.IsNullOrEmpty(statusArg) && !DeadCandidateStatus.TryGetCanonical(statusArg, out statusFilter))
+            HandlerBootstrap.Fail($"ERROR: --status must be one of: {DeadCandidateStatus.AllText} (case-insensitive). Got '{statusArg}'.");
 
         var limit = HandlerBootstrap.ParsePositiveIntArg(args, "--limit=", DeadCandidateLiveness.DefaultPageSize);
         if (limit > DeadCandidateLiveness.MaxPageSize)
@@ -33,7 +38,7 @@ internal static class DeadCandidatesHandler
             DeadCandidatePage page;
             try
             {
-                page = store.GetDeadCandidatesPage(snapshotId, projectFilter, documentFilter, kindFilter, includePublic, includeGenerated, includeTests, limit, cursor);
+                page = store.GetDeadCandidatesPage(snapshotId, projectFilter, documentFilter, kindFilter, includePublic, includeGenerated, includeTests, limit, cursor, statusFilter);
             }
             catch (ArgumentException ex)
             {
@@ -42,7 +47,7 @@ internal static class DeadCandidatesHandler
             }
 
             var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
-            var filters = DeadCandidatePayload.Filters(projectFilter, documentFilter, kindFilter, includePublic, includeGenerated, includeTests);
+            var filters = DeadCandidatePayload.Filters(projectFilter, documentFilter, kindFilter, includePublic, includeGenerated, includeTests, statusFilter);
             var freshnessJson = FreshnessJson.Cheap(freshness);
             var itemType = CliOutputWriter.JsonlItemTypes["dead-candidates"];
             page = DeadCandidatePayload.Fit(page, candidate => CliOutputWriter.MeasureBytes(outputMode,

@@ -18,6 +18,8 @@ public sealed class CursorFingerprintTests
         Assert.Equal("workspace-annotations-v57\u0001S\u0001\u0001note", AnnotationCursor.ComputeFingerprint("S", null, "note"));
         Assert.Equal("P\u0001\u0001Method\u0001True\u0001False\u0001True",
             DeadCandidateCursor.ComputeFingerprint("P", null, "Method", true, false, true));
+        Assert.Equal("P\u0001\u0001Method\u0001True\u0001False\u0001True\u0001proved_dead",
+            DeadCandidateCursor.ComputeFingerprint("P", null, "Method", true, false, true, "proved_dead"));
         Assert.Equal("\u0001a.cs\u0001Warning\u0001True\u0001False\u0001CS0219",
             DiagnosticsCursor.ComputeFingerprint(null, "a.cs", "Warning", true, false, "CS0219"));
         Assert.Equal("span\u0001a.cs\u0001True", OutlineCursor.ComputeFingerprint("a.cs", true));

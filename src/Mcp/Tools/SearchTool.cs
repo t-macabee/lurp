@@ -77,7 +77,7 @@ internal sealed class SearchTool
             for (var i = 0; i < combined.Symbols.Count; i++)
             {
                 var r = combined.Symbols[i];
-                results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
+                results.Add(SearchHandler.SymbolResult(r));
                 resultCursors.Add(i < (combined.SymbolCursors?.Count ?? 0) ? combined.SymbolCursors![i] : null);
             }
 

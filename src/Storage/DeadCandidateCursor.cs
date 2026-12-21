@@ -6,9 +6,11 @@ namespace Lurp.Storage;
 /// </summary>
 public sealed record DeadCandidateCursor(string SnapshotId, string Fingerprint, string LastSymbolId)
 {
-    public static string ComputeFingerprint(string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests)
+    public static string ComputeFingerprint(string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests, string? status = null)
     {
-        return CursorUtils.JoinFingerprint(project, document, kind, includePublic, includeGenerated, includeTests);
+        return string.IsNullOrEmpty(status)
+            ? CursorUtils.JoinFingerprint(project, document, kind, includePublic, includeGenerated, includeTests)
+            : CursorUtils.JoinFingerprint(project, document, kind, includePublic, includeGenerated, includeTests, status);
     }
 
     public string Encode()
@@ -24,7 +26,7 @@ public sealed record DeadCandidateCursor(string SnapshotId, string Fingerprint, 
     public void Validate(string snapshotId, string fingerprint)
     {
         CursorUtils.RequireBinding(SnapshotId, Fingerprint, snapshotId, fingerprint,
-            "Cursor does not match the current project/document/kind/include_* filters; request a fresh page instead of resuming with a different query.");
+            "Cursor does not match the current project/document/kind/status/include_* filters; request a fresh page instead of resuming with a different query.");
     }
 }
 

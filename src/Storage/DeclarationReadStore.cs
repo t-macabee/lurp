@@ -486,6 +486,56 @@ internal sealed class DeclarationReadStore
         return results;
     }
 
+    internal Dictionary<string, DeclarationLocation> GetFirstDeclarationLocations(string snapshotId, IReadOnlyCollection<string> symbolIds)
+    {
+        var result = new Dictionary<string, DeclarationLocation>(StringComparer.Ordinal);
+        if (symbolIds.Count == 0)
+            return result;
+
+        using var command = _connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT d.symbol_id, doc.relative_path, d.full_start, d.full_end,
+                   COALESCE(d.is_generated, 0), d.document_version_id
+            FROM declarations d
+            CROSS {SnapshotDeclarationLink.Join("d", "sdecl")}
+            JOIN document_versions dv ON dv.document_version_id = d.document_version_id
+            JOIN documents doc ON doc.document_id = dv.document_id
+            WHERE d.symbol_id IN (SELECT value FROM json_each(@symbolIds))
+            ORDER BY d.symbol_id, COALESCE(d.is_generated, 0), doc.relative_path, d.full_start, d.full_end;
+            """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        SqlIdList.Bind(command, "@symbolIds", symbolIds);
+
+        var rows = new List<(string SymbolId, string Path, int? FullStart, int? FullEnd, bool IsGenerated, string DocumentVersionId)>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                rows.Add((
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    reader.GetInt32(4) == 1,
+                    reader.GetString(5)));
+            }
+        }
+
+        var documents = DocumentLineData.Load(_connection, rows.Select(static r => r.DocumentVersionId).Distinct(StringComparer.Ordinal).ToList());
+        foreach (var row in rows)
+        {
+            if (result.ContainsKey(row.SymbolId) || !documents.TryGetValue(row.DocumentVersionId, out var document))
+                continue;
+            var location = SourceLineMap.MapDeclaration(
+                row.Path, row.FullStart, row.FullEnd, document.LineStarts, document.Content, row.IsGenerated,
+                row.DocumentVersionId, row.SymbolId);
+            if (location != null)
+                result[row.SymbolId] = location;
+        }
+
+        return result;
+    }
+
     internal Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

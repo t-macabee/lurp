@@ -30,6 +30,7 @@ internal sealed class DeadCandidatesTool
         bool? include_public = null,
         bool? include_generated = null,
         bool? include_tests = null,
+        [Description("Filter by status: proved_dead, uncertain_dead, unresolved, uncertain (case-insensitive). dead_count, uncertain_count, unresolved_count and page.total then count only that status.")] string? status = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
@@ -38,6 +39,10 @@ internal sealed class DeadCandidatesTool
         {
             if (!string.IsNullOrEmpty(kind) && !DeadCandidateLiveness.IsCandidateKind(kind!))
                 throw new McpProtocolException($"kind must be one of: {DeadCandidateLiveness.CandidateKindsText}. Got '{kind}'.", McpErrorCode.InvalidParams);
+
+            string? statusFilter = null;
+            if (!string.IsNullOrEmpty(status) && !DeadCandidateStatus.TryGetCanonical(status, out statusFilter))
+                throw new McpProtocolException($"status must be one of: {DeadCandidateStatus.AllText}. Got '{status}'.", McpErrorCode.InvalidParams);
 
             string? normalizedDocument = null;
             if (!string.IsNullOrEmpty(document))
@@ -60,7 +65,7 @@ internal sealed class DeadCandidatesTool
             DeadCandidatePage page;
             try
             {
-                page = store.GetDeadCandidatesPage(snapshotId, projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests, limitVal, cursorObj);
+                page = store.GetDeadCandidatesPage(snapshotId, projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests, limitVal, cursorObj, statusFilter);
             }
             catch (ArgumentException ex)
             {
@@ -68,7 +73,7 @@ internal sealed class DeadCandidatesTool
             }
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests);
+            var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests, statusFilter);
             page = DeadCandidatePayload.Fit(page, candidate => PageByteCap.Utf8Bytes(
                 JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)), budget);
             var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);

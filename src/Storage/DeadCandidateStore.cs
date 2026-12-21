@@ -81,13 +81,16 @@ internal sealed class DeadCandidateStore
         bool includeGenerated,
         bool includeTests,
         int limit,
-        DeadCandidateCursor? cursor)
+        DeadCandidateCursor? cursor,
+        string? status = null)
     {
         if (string.IsNullOrEmpty(snapshotId))
             throw new ArgumentException("snapshotId is required.", nameof(snapshotId));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (!string.IsNullOrEmpty(status) && !DeadCandidateStatus.TryGetCanonical(status, out status))
+            throw new ArgumentException($"status must be one of: {DeadCandidateStatus.AllText}.", nameof(status));
 
-        var fingerprint = DeadCandidateCursor.ComputeFingerprint(project, document, kind, includePublic, includeGenerated, includeTests);
+        var fingerprint = DeadCandidateCursor.ComputeFingerprint(project, document, kind, includePublic, includeGenerated, includeTests, status);
         if (cursor != null)
         {
             cursor.Validate(snapshotId, fingerprint);
@@ -281,6 +284,9 @@ internal sealed class DeadCandidateStore
                 overlapsBinding, bindingRecords, projectFacts,
                 factsById, subtreeByType, conventions, assemblyScanOwners);
             if (verdict is null)
+                continue;
+
+            if (!string.IsNullOrEmpty(status) && verdict.Status != status)
                 continue;
 
             evaluated.Add(new EvaluatedCandidate(cand, decl, verdict, summary));
@@ -934,25 +940,7 @@ internal sealed class DeadCandidateStore
             .Select(static row => row.DocVersionId)
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var documents = new Dictionary<string, (int[]? LineStarts, byte[]? Content)>(StringComparer.Ordinal);
-        if (documentVersionIds.Count > 0)
-        {
-            using var command = _connection.CreateCommand();
-            command.CommandText = """
-                SELECT document_version_id, line_starts, content
-                FROM document_versions
-                WHERE document_version_id IN (SELECT value FROM json_each(@documentVersionIds));
-                """;
-            SqlIdList.Bind(command, "@documentVersionIds", documentVersionIds);
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                var documentVersionId = reader.GetString(0);
-                documents[documentVersionId] = (
-                    SourceLineMap.ParseLineStarts(reader.IsDBNull(1) ? null : reader.GetString(1), documentVersionId),
-                    reader.IsDBNull(2) ? null : (byte[])reader[2]);
-            }
-        }
+        var documents = DocumentLineData.Load(_connection, documentVersionIds);
 
         var result = new Dictionary<string, List<DeclarationLocation>>(StringComparer.Ordinal);
         foreach (var item in pageItems)

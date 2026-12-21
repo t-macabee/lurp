@@ -14,11 +14,13 @@ internal static class DeadCandidatePayload
         string? kind,
         bool includePublic,
         bool includeGenerated,
-        bool includeTests) => new
+        bool includeTests,
+        string? status = null) => new
     {
         project,
         document,
         kind,
+        status,
         include_public = includePublic,
         include_generated = includeGenerated,
         include_tests = includeTests

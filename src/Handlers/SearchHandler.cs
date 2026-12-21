@@ -51,8 +51,9 @@ internal static class SearchHandler
             }
             foreach (var r in combined.Symbols)
             {
-                results.Add(new { type = "symbol", symbol_id = r.SymbolId, fully_qualified_name = r.FullyQualifiedName, kind = r.Kind, doc_comment_id = r.DocCommentId });
-                summaryLines.Add($"symbol  {r.SymbolId}  {r.FullyQualifiedName}  ({r.Kind})");
+                results.Add(SymbolResult(r));
+                var where = r.DocumentPath == null ? "" : r.StartLine is { } line ? $"  {r.DocumentPath}:{line}" : $"  {r.DocumentPath}";
+                summaryLines.Add($"symbol  {r.SymbolId}  {r.FullyQualifiedName}  ({r.Kind}){where}");
             }
 
             var nextCursor = combined.NextCursor;
@@ -134,7 +135,10 @@ internal static class SearchHandler
                 includeGenerated,
                 canonicalKind,
                 typeArg == "symbol" ? cursor : null);
-            symbols = page.Items;
+            var locations = store.GetFirstDeclarationLocations(snapshotId, page.Items.Select(static item => item.SymbolId).ToList());
+            symbols = page.Items
+                .Select(item => item.WithLocation(locations.GetValueOrDefault(item.SymbolId)))
+                .ToList();
             symbolCursors = page.ItemCursors;
             symbolOverflow = page.NextCursor != null;
             if (typeArg == "symbol")
@@ -144,6 +148,17 @@ internal static class SearchHandler
         bool? truncated = typeArg == "all" ? sourceOverflow || symbolOverflow : null;
         return new CombinedResult(sources, symbols, nextCursor, truncated, symbolCursors);
     }
+
+    internal static object SymbolResult(SymbolSearchResult r) => new
+    {
+        type = "symbol",
+        symbol_id = r.SymbolId,
+        fully_qualified_name = r.FullyQualifiedName,
+        kind = r.Kind,
+        doc_comment_id = r.DocCommentId,
+        document_path = r.DocumentPath,
+        start_line = r.StartLine
+    };
 
     private sealed record SearchJsonPayload(
         string snapshot_id,

@@ -612,6 +612,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _declReader!.GetDeclarationLocations(symbolId, snapshotId, includeGenerated);
     }
 
+    public Dictionary<string, DeclarationLocation> GetFirstDeclarationLocations(string snapshotId, IReadOnlyCollection<string> symbolIds)
+    {
+        EnsureOpen();
+        return _declReader!.GetFirstDeclarationLocations(snapshotId, symbolIds);
+    }
+
     public Dictionary<string, List<string>> GetDocumentVersionIdsBySymbol(string snapshotId, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
@@ -899,10 +905,10 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _textSearch!.SearchTextPage(query, snapshotId, limit, includeGenerated, ignoreCase, cursor);
     }
 
-    public DeadCandidatePage GetDeadCandidatesPage(string snapshotId, string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests, int limit, DeadCandidateCursor? cursor)
+    public DeadCandidatePage GetDeadCandidatesPage(string snapshotId, string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests, int limit, DeadCandidateCursor? cursor, string? status = null)
     {
         EnsureOpen();
-        return _deadCandidates!.GetDeadCandidatesPage(snapshotId, project, document, kind, includePublic, includeGenerated, includeTests, limit, cursor);
+        return _deadCandidates!.GetDeadCandidatesPage(snapshotId, project, document, kind, includePublic, includeGenerated, includeTests, limit, cursor, status);
     }
 
     // ── Semantic diff reads ────────────────────────────────────────────

@@ -190,6 +190,7 @@ public static class Program
                 FlagCatalog.Project with { Description = "Filter to this project (assembly simple name, e.g. `eNote.API`)." },
                 FlagCatalog.Document with { Description = "Filter to symbols declared in this document (forward-slash, relative to the solution root, not the repo root)." },
                 FlagCatalog.Kind with { Description = "Filter by symbol kind (case-insensitive)." },
+                FlagCatalog.DeadStatus,
                 FlagCatalog.Limit with { Description = $"Max dead candidates per page (default: {DeadCandidateLiveness.DefaultPageSize}, max: {DeadCandidateLiveness.MaxPageSize}). A JSON or JSONL page also ends before it passes {PageByteCap.MaxBytes} bytes; `page.page_end` says which bound ended it." },
                 FlagCatalog.Cursor,
                 FlagCatalog.Snapshot,

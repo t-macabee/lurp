@@ -315,6 +315,25 @@ carried in `continue_with`; query cursors issued before this change are
 rejected, so request a fresh page. To migrate, read `section.rows` instead of
 a flat item array and follow `continue_with` for omitted rows.
 
+### Symbol search results carry the first declaration
+
+A symbol result of `search` and `lurp_search` has the new fields `document_path`
+and `start_line`: the first declaration of the symbol by document path, then
+start position. A non-generated declaration comes before any generated one.
+Both are null when the symbol has no declaration in the
+snapshot. This is an additive field, so the contract version does not move. The
+summary output appends `document_path:start_line` to each symbol line.
+
+### `dead-candidates` filters by status
+
+`--mode=dead-candidates` has the new optional flag `--status=`, and
+`lurp_dead_candidates` has the new optional parameter `status`. The values are
+`proved_dead`, `uncertain_dead`, `unresolved` and `uncertain`, matched without
+regard to case. An unknown value is an error. Without it, behavior is unchanged.
+With it, `dead_count`, `uncertain_count`, `unresolved_count` and `page.total`
+count only that status, and `filters.status` echoes it. This is additive, so the
+contract version does not move.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

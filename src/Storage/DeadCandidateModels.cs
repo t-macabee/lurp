@@ -25,6 +25,16 @@ public static class DeadCandidateStatus
     public const string UncertainDead = "uncertain_dead";
     public const string Unresolved = "unresolved";
     public const string Uncertain = "uncertain";
+
+    public static IReadOnlyList<string> All { get; } = [ProvedDead, UncertainDead, Unresolved, Uncertain];
+
+    public static string AllText { get; } = string.Join(", ", All);
+
+    public static bool TryGetCanonical(string? input, out string? canonical)
+    {
+        canonical = All.FirstOrDefault(status => string.Equals(status, input, StringComparison.OrdinalIgnoreCase));
+        return canonical != null;
+    }
 }
 
 public sealed class DeadCandidateEntry
