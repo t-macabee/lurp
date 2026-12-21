@@ -84,14 +84,17 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
             () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", max_hops: 0)));
     }
 
-    private const string RetiredTierMessage =
+    private const string RetiredTierMcpMessage =
         "lurp_context tier continuation was removed in contract 12; use a section's continue_with lurp_query request instead.";
+
+    private const string RetiredTierCliMessage =
+        "ERROR: lurp_context tier continuation was removed in contract 12; continue a cut section with --mode=query, using the arguments in its continue_with lurp_query request.";
 
     [Theory]
     [InlineData("--tier=direct_callers", "tier", "direct_callers")]
     [InlineData("--tier-limit=5", "tier_limit", 5)]
     [InlineData("--cursor=abc", "cursor", "abc")]
-    public async Task Context_RetiredTierArguments_GiveTheSameErrorOnBothSurfaces(string flag, string property, object value)
+    public async Task Context_RetiredTierArguments_NameTheReplacementOnBothSurfaces(string flag, string property, object value)
     {
         await IndexFixtureAsync();
         var outputDir = Path.GetDirectoryName(DbPath)!;
@@ -99,7 +102,7 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
         var cli = TestProcess.Run(argv[0], argv[1..], TimeSpan.FromMinutes(2));
         Assert.Equal(1, cli.ExitCode);
         Assert.Equal(string.Empty, cli.Stdout);
-        Assert.Equal(RetiredTierMessage, cli.Stderr.Trim());
+        Assert.Equal(RetiredTierCliMessage, cli.Stderr.Trim());
 
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--solution={SolutionPath}", $"--output-dir={outputDir}"));
         await server.Client.InitializeAsync("retired-tier", TimeSpan.FromSeconds(30));
@@ -108,7 +111,7 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
             new { name = "lurp_context", arguments }, TimeSpan.FromSeconds(30));
         var result = response.GetProperty("result");
         Assert.True(result.GetProperty("isError").GetBoolean());
-        Assert.Equal(RetiredTierMessage, Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString());
+        Assert.Equal(RetiredTierMcpMessage, Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString());
     }
 
     [Fact]

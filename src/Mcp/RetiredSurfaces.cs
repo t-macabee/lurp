@@ -23,6 +23,9 @@ internal static class RetiredSurfaces
     internal const string ContextContinuationMessage =
         "lurp_context tier continuation was removed in contract 12; use a section's continue_with lurp_query request instead.";
 
+    internal const string ContextCliContinuationMessage =
+        "lurp_context tier continuation was removed in contract 12; continue a cut section with --mode=query, using the arguments in its continue_with lurp_query request.";
+
     internal static readonly IReadOnlySet<string> ContextRetiredParameters = new HashSet<string>(StringComparer.Ordinal)
     {
         "tier", "tier_limit", "cursor"
@@ -48,7 +51,7 @@ internal static class RetiredSurfaces
         mode == "context" && ContextRetiredFlags.Any(flag =>
             string.Equals(arg, flag, StringComparison.Ordinal) ||
             arg.StartsWith(flag + "=", StringComparison.Ordinal))
-            ? ContextContinuationMessage
+            ? ContextCliContinuationMessage
             : null;
 
     internal static string? ParameterMessage(string tool, string parameter, string value) =>

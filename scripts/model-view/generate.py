@@ -52,7 +52,7 @@ EDGE_CLASS = {
 ASSEMBLY_NODE_CLASSES = ["node-services", "node-common", "node-webapi", "node-db"]
 
 EXTRA_CSS = """
-.capsule-grade { margin: 0.9rem 0 0; padding-left: 0.8rem; border-left: 2px solid var(--brass-soft); color: var(--ink-dim); }
+.ladder-note { margin: 0.9rem 0 0; padding-left: 0.8rem; border-left: 2px solid var(--brass-soft); color: var(--ink-dim); }
 .tier-convention .tier-line { border-top-style: dashed; border-color: var(--verdigris-soft); }
 .tier-runtime_unknown .tier-line { border-top-style: dotted; border-color: var(--ink-dim); }
 .tier-swatch.tier-name_candidate { background: var(--ink-dim); }
@@ -115,10 +115,10 @@ def read_evidence_ladder():
 
     if not rows:
         sys.exit(f"ERROR: {doc} has no level rows in the evidence ladder table.")
-    grade = " ".join(paragraph)
-    if not re.search(r"`[a-z_]+`", grade):
-        sys.exit(f"ERROR: {doc} has no capsule-grade paragraph after the evidence ladder table.")
-    return rows, grade
+    note = " ".join(paragraph)
+    if not note:
+        sys.exit(f"ERROR: {doc} has no ladder note paragraph after the evidence ladder table.")
+    return rows, note
 
 
 def num(value):
@@ -704,7 +704,7 @@ def render(index, log, info, style, out_path, contract, pages, current):
     sid = index.snapshot_id
     total_edges = len(index.edges)
     prov_counts = Counter(p for _, _, _, p in index.edges)
-    tiers, capsule_grade = read_evidence_ladder()
+    tiers, ladder_note = read_evidence_ladder()
     unknown = prov_counts.keys() - dict(tiers).keys()
     if unknown:
         values = ", ".join(repr(value) for value in sorted(unknown))
@@ -822,7 +822,7 @@ def render(index, log, info, style, out_path, contract, pages, current):
     <div class="ladder-grid">
 {ladder}
     </div>
-    <p class="capsule-grade">{inline_code(capsule_grade)}</p>
+    <p class="ladder-note">{inline_code(ladder_note)}</p>
   </section>
 
   <section>

@@ -255,7 +255,7 @@ public static class Program
             {
                 if (RetiredSurfaces.ModeMessage(requestedMode["--mode=".Length..]) is { } retiredHelp)
                 {
-                    output.WriteErrorLine(retiredHelp);
+                    output.WriteErrorLine($"ERROR: {retiredHelp}");
                     Environment.Exit(1);
                 }
                 HelpText.PrintUnknownModeError(output);
@@ -282,7 +282,7 @@ public static class Program
                 {
                     if (RetiredSurfaces.CliFlagMessage(mode, arg) is { } retiredFlag)
                     {
-                        output.WriteErrorLine(retiredFlag);
+                        output.WriteErrorLine($"ERROR: {retiredFlag}");
                         Environment.Exit(1);
                     }
                 }
@@ -343,7 +343,7 @@ public static class Program
         {
             if (RetiredSurfaces.ModeMessage(mode) is { } retiredMode)
             {
-                output.WriteErrorLine(retiredMode);
+                output.WriteErrorLine($"ERROR: {retiredMode}");
                 Environment.Exit(1);
             }
             HelpText.PrintUnknownModeError(output);

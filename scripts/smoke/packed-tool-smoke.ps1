@@ -417,8 +417,21 @@ $pageLevels = [regex]::Matches($page, '<div class="ladder-tier tier-([a-z_]+)[ "
     ForEach-Object { $_.Groups[1].Value }
 $actualLevels = $pageLevels -join ','
 Assert-True ($expectedLevels -ne '' -and $actualLevels -ceq $expectedLevels) "model-view ladder expected '$expectedLevels' from --help, got '$actualLevels'"
-$capsuleGrade = [regex]::Match($page, '<p class="capsule-grade">\s*<code>([^<]+)</code> is a capsule grade, never an edge').Groups[1].Value
-Assert-True ($capsuleGrade -ceq 'global_implementation_relation') "model-view capsule grade expected 'global_implementation_relation', got '$capsuleGrade'"
+$architecture = @(Get-Content -LiteralPath (Join-Path $RepoRoot 'docs' 'ARCHITECTURE.md') -Encoding utf8)
+$ladderStart = [array]::IndexOf($architecture, '### 4.2 Evidence ladder')
+Assert-True ($ladderStart -ge 0) 'docs/ARCHITECTURE.md has no evidence ladder section'
+$ladderNoteLines = @()
+$inLadderTable = $false
+for ($i = $ladderStart + 1; $i -lt $architecture.Count -and -not $architecture[$i].StartsWith('#'); $i++) {
+    $line = $architecture[$i]
+    if ($line.StartsWith('|')) { $inLadderTable = $true }
+    elseif ($inLadderTable -and $line.Trim() -ne '') { $ladderNoteLines += $line.Trim() }
+    elseif ($inLadderTable -and $ladderNoteLines.Count -gt 0) { break }
+}
+$expectedLadderNote = ($ladderNoteLines -join ' ') -replace '`', ''
+$pageLadderNoteHtml = [regex]::Match($page, '<p class="ladder-note">(.*?)</p>', 'Singleline').Groups[1].Value
+$pageLadderNote = [System.Net.WebUtility]::HtmlDecode(($pageLadderNoteHtml -replace '<[^>]+>', ''))
+Assert-True ($expectedLadderNote -ne '' -and $pageLadderNote -ceq $expectedLadderNote) "model-view ladder note expected the paragraph after the evidence ladder in docs/ARCHITECTURE.md, got '$pageLadderNote'"
 
 $source = Invoke-Lurp @('--mode=get-source', '--document=App/Lib.cs', "--output-dir=$DbDir", '--quiet')
 Assert-True ($source.Text -match 'Greet') 'get-source output does not contain Greet'

@@ -138,7 +138,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             Assert.Equal(1, result.ExitCode);
             Assert.Equal(string.Empty, result.Stdout);
             var lines = result.Stderr.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Split('\n');
-            Assert.Equal(ModeMessage, Assert.Single(lines));
+            Assert.Equal("ERROR: " + ModeMessage, Assert.Single(lines));
         }
     }
 
