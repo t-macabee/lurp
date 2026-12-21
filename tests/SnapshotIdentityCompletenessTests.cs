@@ -116,6 +116,20 @@ public sealed class SnapshotIdentityCompletenessTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task DeletingLastDocument_KeepsRootEditorConfigInIdentity()
+    {
+        CreateProject("P", new Dictionary<string, string> { ["X.cs"] = "public class X { }" });
+        File.WriteAllText(Path.Combine(TestDir, ".editorconfig"), "root = true\n[*.cs]\nindent_size = 4\n");
+        var before = await LoadWorkspaceInfoAsync();
+        Assert.Contains(before.AnalyzerConfigHashes["P"].Keys, k => k.EndsWith(".editorconfig", StringComparison.Ordinal));
+
+        TestFiles.DeleteFile(Path.Combine(TestDir, "src", "P", "X.cs"));
+        var after = await LoadWorkspaceInfoAsync();
+
+        Assert.Equal(before.AnalyzerConfigHashes["P"], after.AnalyzerConfigHashes["P"]);
+    }
+
+    [Fact]
     public async Task AnalyzerReferenceContentChange_ChangesSnapshot()
     {
         CreateProject("P", new Dictionary<string, string> { ["X.cs"] = "public class X { }" });
