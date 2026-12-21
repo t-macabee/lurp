@@ -19,7 +19,7 @@ internal sealed class VirtualOverrideExtractor(PolymorphismExtractionContext con
         foreach (var type in allTypes)
             foreach (var member in type.GetMembers())
             {
-                if (!ExtractionUtils.HasStructuralFacts(member))
+                if (member is IMethodSymbol { AssociatedSymbol: not null } || !ExtractionUtils.HasStructuralFacts(member))
                     continue;
 
                 for (var ancestor = ExtractionUtils.OverriddenMember(member); ancestor != null;

@@ -33,7 +33,8 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
             {
                 foreach (var member in type.GetMembers())
                 {
-                    if (member.IsStatic || member.IsAbstract || !HasImplementation(member) ||
+                    if (member is IMethodSymbol { AssociatedSymbol: not null } ||
+                        member.IsStatic || member.IsAbstract || !HasImplementation(member) ||
                         member is not (IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation } or
                         IPropertySymbol or IEventSymbol))
                         continue;
@@ -127,7 +128,8 @@ internal sealed class InterfaceDispatchExtractor(PolymorphismExtractionContext c
     private void EmitInterfaceDispatchEdge(INamedTypeSymbol type, INamedTypeSymbol iface, ISymbol member,
         List<EdgeRecord> edges, HashSet<EdgeRecord> seen, string? typeArgumentsJson)
     {
-        if (member is not IMethodSymbol and not IPropertySymbol and not IEventSymbol)
+        if (member is not IMethodSymbol and not IPropertySymbol and not IEventSymbol ||
+            member is IMethodSymbol { AssociatedSymbol: not null })
             return;
 
         var ifaceMemberId = context.MakeSymbolId(member);

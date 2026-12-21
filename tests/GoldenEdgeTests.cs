@@ -980,9 +980,6 @@ public sealed class GoldenEdgeTests : InMemoryTestBase
             ("global::N.V0.P", "global::N.V1.P"),
             ("global::N.V0.P", "global::N.V2.P"),
             ("global::N.V1.P", "global::N.V2.P"),
-            ("global::N.V0.P.get", "global::N.V1.P.get"),
-            ("global::N.V0.P.get", "global::N.V2.P.get"),
-            ("global::N.V1.P.get", "global::N.V2.P.get"),
             ("global::N.V0.Ev", "global::N.V2.Ev"));
     }
 

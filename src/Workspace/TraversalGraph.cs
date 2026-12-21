@@ -799,8 +799,23 @@ internal sealed class TraversalGraph
         {
             var accessorEdges = ReadEdges(accessor.AssociatedId, direction, _expansionKinds, token);
             _cache.PrepareSymbols(accessorEdges.Select(static edge => edge.SourceSymbolId), token);
+            var dispatchSources = accessorEdges
+                .Where(edge => policy == ReachabilityWalk.Policy.Impact && edge.Kind == nameof(EdgeKind.MayDispatchTo))
+                .Select(static edge => edge.SourceSymbolId)
+                .ToList();
+            if (dispatchSources.Count > 0)
+                _cache.PrepareAccessors(dispatchSources, token);
             foreach (var edge in accessorEdges)
             {
+                if (policy == ReachabilityWalk.Policy.Impact && edge.Kind == nameof(EdgeKind.MayDispatchTo))
+                {
+                    foreach (var (sourceAccessor, sourceRole) in GetAccessors(edge.SourceSymbolId, token))
+                        if (sourceRole == accessor.Role && sourceAccessor != symbolId)
+                            yield return new ReachabilityWalk.Expansion(
+                                edge.WithEndpoints(sourceAccessor, symbolId));
+                    continue;
+                }
+
                 if (policy == ReachabilityWalk.Policy.Impact)
                 {
                     if (edge.SourceSymbolId != symbolId && edge.SourceSymbolId != accessor.AssociatedId &&

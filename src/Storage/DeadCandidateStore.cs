@@ -231,6 +231,7 @@ internal sealed class DeadCandidateStore
 
         // Batched LIVE incoming edges for fetchIds
         var incomingByTarget = FetchIncomingEdgesBatched(snapshotId, fetchIds.ToList(), DeadCandidateLiveness.LiveEdgeKinds);
+        var dispatchSourceAccessorKinds = FetchDispatchSourceAccessorKinds(snapshotId, factsById.Values, incomingByTarget);
 
         // B25: type-use edges are not LIVE kinds, so they are one extra batched query for the
         // Type candidates only.
@@ -260,13 +261,14 @@ internal sealed class DeadCandidateStore
             var decl = declInfo.TryGetValue(cand.SymbolId, out var d) ? d : DeclInfo.Empty();
             var assemblyName = cand.AssemblyName;
 
-            var incoming = BuildEffectiveIncoming(cand, incomingByTarget, typeUseByTarget, subtreeByType, accessorsByAssociatedSymbol);
+            var incoming = BuildEffectiveIncoming(cand, incomingByTarget, typeUseByTarget, subtreeByType, accessorsByAssociatedSymbol,
+                dispatchSourceAccessorKinds);
             if (coDeclaredPeers.TryGetValue(cand.SymbolId, out var peers))
             {
                 // Apply each compilation's own self-source and accessor-role filters before merging.
                 foreach (var peerId in peers)
                     incoming.AddRange(BuildEffectiveIncoming(factsById[peerId], incomingByTarget, typeUseByTarget,
-                        subtreeByType, accessorsByAssociatedSymbol));
+                        subtreeByType, accessorsByAssociatedSymbol, dispatchSourceAccessorKinds));
                 incoming = incoming.Distinct().ToList();
             }
             var hasStrong = incoming.Any(e => StrongProvenance.Contains(e.Provenance));
@@ -1063,6 +1065,40 @@ internal sealed class DeadCandidateStore
         return self;
     }
 
+    private static bool InheritsDispatch(string accessorKind, EdgeRecord edge,
+        Dictionary<string, HashSet<string>> dispatchSourceAccessorKinds)
+    {
+        return edge.Kind == nameof(EdgeKind.MayDispatchTo) &&
+               dispatchSourceAccessorKinds.TryGetValue(edge.SourceSymbolId, out var sourceKinds) &&
+               sourceKinds.Contains(accessorKind);
+    }
+
+    private Dictionary<string, HashSet<string>> FetchDispatchSourceAccessorKinds(
+        string snapshotId,
+        IEnumerable<CandidateFacts> facts,
+        Dictionary<string, List<EdgeRecord>> incomingByTarget)
+    {
+        var sources = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var fact in facts)
+        {
+            if (fact.AccessorKind == null || fact.AssociatedSymbolId == null ||
+                !incomingByTarget.TryGetValue(fact.AssociatedSymbolId, out var edges))
+                continue;
+            foreach (var edge in edges)
+                if (edge.Kind == nameof(EdgeKind.MayDispatchTo))
+                    sources.Add(edge.SourceSymbolId);
+        }
+
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        if (sources.Count == 0)
+            return result;
+
+        var accessors = new DeclarationReadStore(_connection).GetAccessorsBySymbol(snapshotId, sources);
+        foreach (var (sourceId, list) in accessors)
+            result[sourceId] = list.Select(static accessor => accessor.AccessorKind).ToHashSet(StringComparer.Ordinal);
+        return result;
+    }
+
     /// <summary>
     ///     The effective incoming LIVE list for a candidate: its own live edges plus the edges
     ///     it inherits under design decision 1 (an accessor from its property or event by role;
@@ -1075,7 +1111,8 @@ internal sealed class DeadCandidateStore
         Dictionary<string, List<EdgeRecord>> incomingByTarget,
         Dictionary<string, List<EdgeRecord>> typeUseByTarget,
         Dictionary<string, TypeSubtree> subtreeByType,
-        Dictionary<string, List<string>> accessorsByAssociatedSymbol)
+        Dictionary<string, List<string>> accessorsByAssociatedSymbol,
+        Dictionary<string, HashSet<string>> dispatchSourceAccessorKinds)
     {
         var selfSources = BuildSelfSources(cand, subtreeByType, accessorsByAssociatedSymbol);
 
@@ -1095,7 +1132,9 @@ internal sealed class DeadCandidateStore
             if (incomingByTarget.TryGetValue(cand.AssociatedSymbolId, out var associated))
             {
                 foreach (var edge in associated)
-                    if (!selfSources.Contains(edge.SourceSymbolId) && AccessorEdges.Inherits(cand.AccessorKind, edge.Kind))
+                    if (!selfSources.Contains(edge.SourceSymbolId) &&
+                        (AccessorEdges.Inherits(cand.AccessorKind, edge.Kind) ||
+                         InheritsDispatch(cand.AccessorKind, edge, dispatchSourceAccessorKinds)))
                         effective.Add(edge);
             }
         }

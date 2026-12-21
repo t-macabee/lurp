@@ -298,7 +298,7 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.Equal(1L, otherFixture.Sql<long>(
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
             ("@s", propertySnapshot), ("@src", baseProperty), ("@dst", propertyAnchor)));
-        Assert.Equal(1L, otherFixture.Sql<long>(
+        Assert.Equal(0L, otherFixture.Sql<long>(
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND source_symbol_id = @src AND target_symbol_id = @dst AND kind = 'MayDispatchTo';",
             ("@s", propertySnapshot), ("@src", baseGet), ("@dst", derivedGet)));
 
@@ -330,7 +330,6 @@ public sealed class QueryPagingTests : QueryFixture
         }
 
         Assert.Contains(propertyExpected, key => key.Contains(baseProperty, StringComparison.Ordinal));
-        Assert.Contains(propertyExpected, key => key.Contains(baseGet, StringComparison.Ordinal));
         var propertyPages = await otherFixture.WalkIncomingAsync(propertyAnchor, "--limit=1");
         var propertyRows = propertyPages.SelectMany(page => RowsOf(page.Root)).ToList();
         Assert.Equal(propertyExpected.Order(StringComparer.Ordinal),

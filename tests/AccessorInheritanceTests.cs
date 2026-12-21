@@ -210,8 +210,10 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
             e.Kind == nameof(EdgeKind.Reads));
         Assert.Contains(stored, e => e.SourceSymbolId == compound && e.TargetSymbolId == shapeValue &&
             e.Kind == nameof(EdgeKind.Writes));
-        Assert.Contains(stored, e => e.SourceSymbolId == shapeGet && e.TargetSymbolId == squareGet &&
+        Assert.Contains(stored, e => e.SourceSymbolId == shapeValue && e.TargetSymbolId == R("Square.Value") &&
             e.Kind == nameof(EdgeKind.MayDispatchTo) && e.Provenance == Provenance.CompilerProved);
+        Assert.DoesNotContain(stored, e => e.SourceSymbolId == shapeGet && e.TargetSymbolId == squareGet &&
+            e.Kind == nameof(EdgeKind.MayDispatchTo));
         Assert.Contains(stored, e => e.SourceSymbolId == make && e.TargetSymbolId == initValue &&
             e.Kind == nameof(EdgeKind.Writes));
         Assert.Contains(stored, e => e.SourceSymbolId == subscribe && e.TargetSymbolId == changed &&
