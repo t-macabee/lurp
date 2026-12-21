@@ -10,6 +10,7 @@ public static class CompilationFactExtractor
 {
     internal static readonly AsyncLocal<Action<string>?> DeclarationTestFault = new();
     internal static readonly AsyncLocal<Action<ISymbol, SyntaxNode>?> BodyRootTestFault = new();
+    internal static readonly AsyncLocal<Func<IReadOnlySet<string>?, IFrameworkAdapter[]>?> AdapterProviderTestOverride = new();
     /// <summary>
     ///     Shared factory for the pipeline options : one WARNING console format
     ///     (line-oriented, no padding) used by every indexing pipeline (full,
@@ -20,13 +21,15 @@ public static class CompilationFactExtractor
         IReadOnlySet<string>? skipAdapters = null,
         IReadOnlySet<DocumentId>? scopeDocuments = null,
         IOutputSink? output = null,
-        bool skipAnalyzers = false)
+        bool skipAnalyzers = false,
+        string? projectName = null)
     {
         var sink = output ?? ConsoleOutputSink.Instance;
+        var prefix = projectName == null ? "" : $"  [{projectName}] ";
         return new ExtractionOptions(
             skipAdapters,
             ScopeDocuments: scopeDocuments,
-            LogWarning: msg => sink.WriteErrorLine($"WARNING: {msg}"),
+            LogWarning: msg => sink.WriteErrorLine($"{prefix}WARNING: {msg}"),
             SkipAnalyzers: skipAnalyzers);
     }
 
@@ -53,8 +56,14 @@ public static class CompilationFactExtractor
         {
             log?.Invoke(describeFailure(ex.Message));
             ctx.Failures.Add(new ExtractionFailure(stageName, ctx.ProjectName, adapterName, ex.Message, ex));
-            ctx.Incompleteness.RecordExtractorFailure(adapterName == null ? stageName : $"{stageName}:{adapterName}", ctx.Documents);
+            RecordStageFailure(ctx, stageName, adapterName);
         }
+    }
+
+    private static void RecordStageFailure(StageContext ctx, string stageName, string? adapterName)
+    {
+        var stage = adapterName == null ? stageName : $"{stageName}:{adapterName}";
+        ctx.Incompleteness.RecordExtractorFailure(stage, $"{stage} ({ctx.AssemblyIdentity})", ctx.Documents);
     }
 
     /// <inheritdoc cref="RunStage(StageContext, string, string?, Action{string}?, Func{string, string}, Action)" />
@@ -76,7 +85,7 @@ public static class CompilationFactExtractor
         {
             log?.Invoke(describeFailure(ex.Message));
             ctx.Failures.Add(new ExtractionFailure(stageName, ctx.ProjectName, adapterName, ex.Message, ex));
-            ctx.Incompleteness.RecordExtractorFailure(adapterName == null ? stageName : $"{stageName}:{adapterName}", ctx.Documents);
+            RecordStageFailure(ctx, stageName, adapterName);
             return onFailure;
         }
     }
@@ -97,7 +106,7 @@ public static class CompilationFactExtractor
         var skipAdapters = options?.SkipAdapters;
         var logWarning = options?.LogWarning;
         var scopeDocuments = options?.ScopeDocuments;
-        var adapterProvider = options?.AdapterProvider ?? AdapterRegistry.GetAdapters;
+        var adapterProvider = options?.AdapterProvider ?? AdapterProviderTestOverride.Value ?? AdapterRegistry.GetAdapters;
 
         var failures = new List<ExtractionFailure>();
         var measurements = new List<ExtractionMeasurement>();
@@ -111,7 +120,7 @@ public static class CompilationFactExtractor
             .Where(id => scopeDocuments == null || scopeDocuments.Contains(id))
             .Distinct()
             .ToList();
-        var ctx = new StageContext(projectName, failures, incompleteness, documents);
+        var ctx = new StageContext(projectName, failures, incompleteness, documents, compilation.Assembly.Identity.GetDisplayName());
 
         var inputs = new ProjectExtractionInputs(
             compilation, snapshotId, locations,
@@ -429,5 +438,5 @@ public static class CompilationFactExtractor
     ///     binding-incompleteness collector, and the in-scope document IDs that
     ///     receive the <c>extractor_failure</c> site.
     /// </summary>
-    internal sealed record StageContext(string ProjectName, List<ExtractionFailure> Failures, BindingIncompletenessCollector Incompleteness, IReadOnlyList<DocumentId> Documents);
+    internal sealed record StageContext(string ProjectName, List<ExtractionFailure> Failures, BindingIncompletenessCollector Incompleteness, IReadOnlyList<DocumentId> Documents, string AssemblyIdentity);
 }

@@ -46,8 +46,19 @@ public sealed record SnapshotCompleteness
         return [.. records
             .GroupBy(static record => (record.ProjectName, record.Reason))
             .Select(static group => new BindingIncompletenessSummary(
-                group.Key.ProjectName, group.Key.Reason, group.Sum(static record => record.Count)))
+                group.Key.ProjectName, group.Key.Reason, group.Sum(static record => record.Count), SummaryStages(group)))
             .OrderBy(static summary => summary.ProjectName, StringComparer.Ordinal)
             .ThenBy(static summary => summary.Reason, StringComparer.Ordinal)];
+    }
+
+    private static List<string>? SummaryStages(IEnumerable<BindingIncompletenessRecord> records)
+    {
+        var stages = records
+            .Where(static record => record.Detail != null)
+            .SelectMany(static record => record.Detail!.Split("; ", StringSplitOptions.RemoveEmptyEntries))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        return stages.Count == 0 ? null : stages;
     }
 }

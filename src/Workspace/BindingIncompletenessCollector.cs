@@ -11,6 +11,7 @@ public sealed class BindingIncompletenessCollector(string projectName, EdgeLocat
     // in its document (or, for an extractor failure, the failed stage), so a site that
     // several extractors see counts once.
     private readonly Dictionary<(string? documentPath, string reason), HashSet<string>> _sites = [];
+    private readonly Dictionary<(string? documentPath, string reason), SortedSet<string>> _details = [];
 
     internal void RecordUnresolved(SymbolInfo symbolInfo, SyntaxNode node, SemanticModel semanticModel)
     {
@@ -51,16 +52,25 @@ public sealed class BindingIncompletenessCollector(string projectName, EdgeLocat
     ///     capsule, a dead candidate and an incremental pass see it per document. A project
     ///     with no document keeps one project-level row.
     /// </summary>
-    internal void RecordExtractorFailure(string stage, IReadOnlyList<DocumentId> documents)
+    internal void RecordExtractorFailure(string stage, string descriptor, IReadOnlyList<DocumentId> documents)
     {
         if (documents.Count == 0)
         {
-            Record(BindingIncompletenessReason.ExtractorFailure, null, stage);
+            RecordFailure(null, stage, descriptor);
             return;
         }
 
         foreach (var document in documents)
-            Record(BindingIncompletenessReason.ExtractorFailure, document.RelativePath, stage);
+            RecordFailure(document.RelativePath, stage, descriptor);
+    }
+
+    private void RecordFailure(string? documentPath, string stage, string descriptor)
+    {
+        Record(BindingIncompletenessReason.ExtractorFailure, documentPath, stage);
+        var key = (documentPath, BindingIncompletenessReason.ExtractorFailure);
+        if (!_details.TryGetValue(key, out var descriptors))
+            _details[key] = descriptors = new SortedSet<string>(StringComparer.Ordinal);
+        descriptors.Add(descriptor);
     }
 
     /// <summary>
@@ -90,7 +100,8 @@ public sealed class BindingIncompletenessCollector(string projectName, EdgeLocat
         return [.. _sites
             .OrderBy(static pair => pair.Key.documentPath, StringComparer.Ordinal)
             .ThenBy(static pair => pair.Key.reason, StringComparer.Ordinal)
-            .Select(pair => new BindingIncompletenessRecord(projectName, pair.Key.documentPath, pair.Key.reason, pair.Value.Count, VersionConstants.ExtractorVersion))];
+            .Select(pair => new BindingIncompletenessRecord(projectName, pair.Key.documentPath, pair.Key.reason, pair.Value.Count, VersionConstants.ExtractorVersion,
+                _details.TryGetValue(pair.Key, out var descriptors) ? string.Join("; ", descriptors) : null))];
     }
 
     private static string Classify(SymbolInfo symbolInfo, SyntaxNode node, SemanticModel semanticModel)

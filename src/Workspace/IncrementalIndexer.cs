@@ -422,8 +422,6 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         foreach (var (project, compilation) in affectedCompilations.Values)
         {
             var projectName = project.Name;
-            _output.Write($"  [{projectName}] ");
-
             if (WorkspaceLoadGate.Classify(compilation) == CompilationReadability.Blind)
             {
                 throw new FullRebuildRequiredException(
@@ -433,7 +431,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
                 ]);
             }
 
-            var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScope, _output, skipAnalyzers);
+            var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScope, _output, skipAnalyzers, projectName);
             CompilationFactExtractor.ExtractionResult result;
             try
             {
@@ -441,7 +439,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             }
             catch (Exception ex) when (ex is not (OperationCanceledException or InvalidFileLocalDocumentException))
             {
-                _output.WriteErrorLine($"FAILED: {ex.Message}");
+                _output.WriteErrorLine($"  [{projectName}] FAILED: {ex.Message}");
                 throw new FullRebuildRequiredException(
                 [
                     new SnapshotMismatch(MismatchKind.VersionChanged,
@@ -466,7 +464,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             foreach (var measurement in result.Measurements.Where(_ => verbose))
                 _output.WriteErrorLine($"    [measure] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
 
-            _output.WriteLine($"{result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
+            _output.WriteLine($"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
         }
 
         return new ExtractedFacts(totalDecl, totalEdge, totalDiag, rawEdges, diagnostics, bindingIncompleteness, annotations);

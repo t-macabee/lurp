@@ -1014,7 +1014,8 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             [],
             new BindingIncompletenessCollector("App", new EdgeLocationResolver(
                 new Dictionary<Microsoft.CodeAnalysis.SyntaxTree, DocumentId>(), new HashSet<DocumentId>())),
-            []);
+            [],
+            "App, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null");
 
         CompilationFactExtractor.RunStage(
             ctx, "Polymorphism", null, null,

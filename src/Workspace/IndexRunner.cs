@@ -239,8 +239,6 @@ public static class IndexRunner
                 if (workspaceInfo.ExcludedDocuments.ContainsKey(project.Id))
                     await ExcludedDocumentSymbols.CollectIntoAsync(excludedByProject, project, compilation, workspaceInfo, cancellationToken);
 
-                sink.Write($"  [{projectName}] ");
-
                 // A blind compilation yields declarations with almost no edges. Indexing
                 // it would publish that emptiness as a proved absence of callers, so the
                 // project is recorded as unreadable and skipped instead.
@@ -250,11 +248,11 @@ public static class IndexRunner
                     store.SaveBindingIncompleteness(
                         buildSnapshotId,
                         WorkspaceLoadGate.DescribeBlindProject(projectName, workspaceInfo.GetDocumentIds(compilation, project.Id)));
-                    sink.WriteLine("UNREADABLE: no metadata references resolved; skipped.");
+                    sink.WriteLine($"  [{projectName}] UNREADABLE: no metadata references resolved; skipped.");
                     continue;
                 }
 
-                var options = CompilationFactExtractor.CreateOptions(skipAdapters, output: sink, skipAnalyzers: skipAnalyzers);
+                var options = CompilationFactExtractor.CreateOptions(skipAdapters, output: sink, skipAnalyzers: skipAnalyzers, projectName: projectName);
                 CompilationFactExtractor.ExtractionResult result;
                 try
                 {
@@ -267,7 +265,7 @@ public static class IndexRunner
                     // one unreadable project. The failure is recorded against this
                     // project's documents so capsules anchored there report unresolved
                     // rather than empty.
-                    sink.WriteErrorLine($"FAILED: {ex.Message}");
+                    sink.WriteErrorLine($"  [{projectName}] FAILED: {ex.Message}");
                     blindProjects.Add(projectName);
                     store.SaveBindingIncompleteness(
                         buildSnapshotId,
@@ -286,7 +284,7 @@ public static class IndexRunner
                     sink.WriteErrorLine($"    [measure] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
 
                 extractedProjects++;
-                sink.WriteLine($"{result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
+                sink.WriteLine($"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
             }
 
             // Step: drop the relations with an endpoint outside the snapshot before any edge

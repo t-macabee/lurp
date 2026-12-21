@@ -13,7 +13,8 @@ public sealed class CompilationFactExtractorRunStageTests
         return new CompilationFactExtractor.StageContext(projectName,
             [],
             new BindingIncompletenessCollector(projectName, EmptyLocations()),
-            [new("src/A.cs"), new("src/B.cs")]);
+            [new("src/A.cs"), new("src/B.cs")],
+            "TestAsm, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
     }
 
     [Fact]
@@ -93,7 +94,7 @@ public sealed class CompilationFactExtractorRunStageTests
     public void RunStage_ProjectWithNoDocument_RecordsOneProjectLevelRow()
     {
         var ctx = new CompilationFactExtractor.StageContext("TestProject", [],
-            new BindingIncompletenessCollector("TestProject", EmptyLocations()), []);
+            new BindingIncompletenessCollector("TestProject", EmptyLocations()), [], "TestAsm, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
 
         CompilationFactExtractor.RunStage(ctx, "Reflection", null, null, msg => msg,
             () => throw new InvalidOperationException("boom"));

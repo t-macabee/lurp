@@ -40,6 +40,30 @@ public sealed class TestAdapter : IFrameworkAdapter
             observer(PathNormalizer.ToForwardSlash(node.SyntaxTree.FilePath));
     }
 
+    internal static IReadOnlyList<Compilation> DiscoverReachable(Compilation root)
+    {
+        var discovered = new List<Compilation> { root };
+        var reachable = new HashSet<Compilation>(ReferenceEqualityComparer.Instance) { root };
+        for (var index = 0; index < discovered.Count; index++)
+        {
+            foreach (var reference in discovered[index].References.OfType<CompilationReference>())
+            {
+                if (reachable.Add(reference.Compilation))
+                    discovered.Add(reference.Compilation);
+            }
+        }
+
+        return discovered;
+    }
+
+    internal static Dictionary<AssemblyIdentity, Compilation> FirstByIdentity(IEnumerable<Compilation> discovered)
+    {
+        var first = new Dictionary<AssemblyIdentity, Compilation>();
+        foreach (var compilation in discovered)
+            first.TryAdd(compilation.Assembly.Identity, compilation);
+        return first;
+    }
+
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
     {
         var edges = new List<EdgeRecord>();
@@ -48,7 +72,6 @@ public sealed class TestAdapter : IFrameworkAdapter
             return edges;
 
         var readers = new Dictionary<Compilation, CompilationReader>(ReferenceEqualityComparer.Instance);
-        var readersByIdentity = new Dictionary<AssemblyIdentity, CompilationReader>();
         var testAssemblyIdentities = new HashSet<AssemblyIdentity>();
 
         CompilationReader GetReader(Compilation compilation)
@@ -57,36 +80,23 @@ public sealed class TestAdapter : IFrameworkAdapter
             {
                 reader = new CompilationReader(context.CreateCompilationInputs(compilation));
                 readers.Add(compilation, reader);
-                readersByIdentity.Add(compilation.Assembly.Identity, reader);
             }
 
             return reader;
         }
 
-        var reachable = new HashSet<Compilation>(ReferenceEqualityComparer.Instance) { context.Compilation };
-        var pending = new Queue<Compilation>();
-        pending.Enqueue(context.Compilation);
-        while (pending.TryDequeue(out var current))
+        var solutionCompilations = DiscoverReachable(context.Compilation)
+            .Where(compilation => context.IsSolutionAssembly(compilation.Assembly))
+            .ToList();
+        foreach (var compilation in solutionCompilations)
         {
-            foreach (var reference in current.References.OfType<CompilationReference>())
-            {
-                var referenced = reference.Compilation;
-                if (!reachable.Add(referenced))
-                    continue;
-
-                pending.Enqueue(referenced);
-            }
-        }
-
-        foreach (var compilation in reachable)
-        {
-            if (!context.IsSolutionAssembly(compilation.Assembly))
-                continue;
-
             GetReader(compilation);
             if (TestFrameworks.IsTestProjectReferenceSet(compilation.ReferencedAssemblyNames.Select(static name => name.Name)))
                 testAssemblyIdentities.Add(compilation.Assembly.Identity);
         }
+
+        var readerByIdentity = FirstByIdentity(solutionCompilations)
+            .ToDictionary(static pair => pair.Key, pair => readers[pair.Value]);
 
         var currentReader = GetReader(context.Compilation);
         var factoryDefinition = context.Compilation.GetTypeByMetadataName(WebApplicationFactoryMetadataName);
@@ -101,7 +111,7 @@ public sealed class TestAdapter : IFrameworkAdapter
             }
 
             if (symbol.ContainingAssembly is { } assembly &&
-                readersByIdentity.TryGetValue(assembly.Identity, out var byIdentity))
+                readerByIdentity.TryGetValue(assembly.Identity, out var byIdentity))
                 return byIdentity;
 
             return currentReader;

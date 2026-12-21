@@ -142,7 +142,13 @@ unreadable (`project_unreadable`). Every other stage (structural edges, member
 edges, polymorphism, reflection, each framework adapter) degrades: the facts of
 the stages that succeeded are saved, each document of the project gets an
 `extractor_failure` binding-incompleteness row, and the run prints a warning. The
-full and incremental pipelines follow the same rule.
+row's `detail` names each failed stage and the assembly identity of the
+compilation, as `<stage>:<adapter> (<assembly identity>)` for an adapter and
+`<stage> (<assembly identity>)` otherwise, joined by `; `. The completeness
+summary lists these descriptors in `stages`. The warning is its own stderr line,
+`  [<project>] WARNING: <message>`, and the project's progress, `UNREADABLE:` and
+`FAILED:` lines each carry the same `  [<project>] ` prefix. The full and
+incremental pipelines follow the same rule.
 
 Incremental indexing (`IncrementalIndexer.RunIncrementalAsync`) re-extracts the
 changed documents, every part of the types that they declare, and the documents

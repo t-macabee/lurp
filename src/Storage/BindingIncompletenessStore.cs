@@ -27,11 +27,12 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO binding_incompleteness
-                (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version)
-            VALUES (@snapshotId, @projectName, @documentPath, @reason, @count, @extractorVersion)
+                (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version, detail)
+            VALUES (@snapshotId, @projectName, @documentPath, @reason, @count, @extractorVersion, @detail)
             ON CONFLICT(snapshot_id, project_name, document_path, reason)
             DO UPDATE SET occurrence_count = excluded.occurrence_count,
-                          extractor_version = excluded.extractor_version;
+                          extractor_version = excluded.extractor_version,
+                          detail = excluded.detail;
             """;
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         var projectName = command.Parameters.Add("@projectName", SqliteType.Text);
@@ -39,6 +40,7 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
         var reason = command.Parameters.Add("@reason", SqliteType.Text);
         var count = command.Parameters.Add("@count", SqliteType.Integer);
         var extractorVersion = command.Parameters.Add("@extractorVersion", SqliteType.Text);
+        var detail = command.Parameters.Add("@detail", SqliteType.Text);
 
         foreach (var record in records)
         {
@@ -47,6 +49,7 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
             reason.Value = record.Reason;
             count.Value = record.Count;
             extractorVersion.Value = record.ExtractorVersion;
+            detail.Value = (object?)record.Detail ?? DBNull.Value;
             command.ExecuteNonQuery();
         }
     }
@@ -56,12 +59,12 @@ internal sealed class BindingIncompletenessStore(SqliteConnection connection) : 
         using var command = _connection.CreateCommand();
         command.CommandText = projectName == null
             ? """
-SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extractor_version
+SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extractor_version, detail
                 FROM binding_incompleteness WHERE snapshot_id = @snapshotId
                 ORDER BY project_name, document_path, reason;
 """
             : """
-SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extractor_version
+SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extractor_version, detail
                 FROM binding_incompleteness WHERE snapshot_id = @snapshotId AND project_name = @projectName
                 ORDER BY document_path, reason;
 """;
@@ -77,14 +80,15 @@ SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extrac
                 reader.IsDBNull(1) ? null : reader.GetString(1),
                 reader.GetString(2),
                 reader.GetInt32(3),
-                reader.GetString(4)));
+                reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5)));
         return result;
     }
 
     internal static string CopyBindingIncompletenessExcludingDocumentsSql() => """
         INSERT INTO binding_incompleteness
-            (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version)
-        SELECT @toSnapshotId, project_name, document_path, reason, occurrence_count, extractor_version
+            (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version, detail)
+        SELECT @toSnapshotId, project_name, document_path, reason, occurrence_count, extractor_version, detail
         FROM binding_incompleteness
         WHERE snapshot_id = @fromSnapshotId
           AND document_path NOT IN (SELECT value FROM json_each(@scopeDocumentPaths));

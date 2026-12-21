@@ -238,9 +238,23 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
         using var store = OpenStore(DbPath);
         var field = typeof(SqliteIndexStore).GetField("_connection", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var connection = Assert.IsType<SqliteConnection>(field.GetValue(store));
-        using var sink = new ProjectWriteLockSink(connection, DbPath, afterFirstProject ? "Second" : "First");
-        var failure = await Record.ExceptionAsync(() => IndexRunner.RunAsync(
-            store, SolutionPath, [], "full", output: sink));
+        var lockedProject = afterFirstProject ? "Second" : "First";
+        using var sink = new ProjectWriteLockSink(connection, DbPath);
+        CompilationFactExtractor.DeclarationTestFault.Value = project =>
+        {
+            if (project == lockedProject)
+                sink.AcquireLock();
+        };
+        Exception? failure;
+        try
+        {
+            failure = await Record.ExceptionAsync(() => IndexRunner.RunAsync(
+                store, SolutionPath, [], "full", output: sink));
+        }
+        finally
+        {
+            CompilationFactExtractor.DeclarationTestFault.Value = null;
+        }
         Assert.True(sink.WriteBlocked, "No store write met the project lock.");
 
         var sqlite = Assert.IsType<SqliteException>(failure);
@@ -279,9 +293,11 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
         public bool LimitApplied { get; private set; }
         public List<string> Errors { get; } = [];
 
-        public void Write(string message)
+        public void Write(string message) { }
+
+        public void WriteLine(string message = "")
         {
-            if (message != "  [Second] ")
+            if (!message.StartsWith("  [First] ", StringComparison.Ordinal))
                 return;
 
             using var command = connection.CreateCommand();
@@ -292,12 +308,10 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
             LimitApplied = true;
         }
 
-        public void WriteLine(string message = "") { }
-
         public void WriteErrorLine(string message = "")
         {
             Errors.Add(message);
-            if (!message.StartsWith("FAILED:", StringComparison.Ordinal))
+            if (!message.StartsWith("  [Second] FAILED:", StringComparison.Ordinal))
                 return;
 
             // After observing the baseline swallow SQLITE_FULL, let it finish the run.
@@ -342,7 +356,7 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
     // that exception, and before the run's catch block records the failure, the sink
     // releases the lock and restores the store's timeouts, so the failure record can
     // write.
-    private sealed class ProjectWriteLockSink(SqliteConnection store, string dbPath, string projectName)
+    private sealed class ProjectWriteLockSink(SqliteConnection store, string dbPath)
         : IOutputSink, IDisposable
     {
         private SqliteConnection? _lock;
@@ -353,9 +367,13 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
 
         public bool WriteBlocked { get; private set; }
 
-        public void Write(string message)
+        public void Write(string message) { }
+
+        public void WriteLine(string message = "") { }
+
+        public void AcquireLock()
         {
-            if (message != $"  [{projectName}] " || _lock != null)
+            if (_lock != null)
                 return;
 
             using (var command = store.CreateCommand())
@@ -400,7 +418,6 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
 
         public void Dispose() => ReleaseLock();
 
-        public void WriteLine(string message = "") { }
         public void WriteErrorLine(string message = "") { }
     }
 }

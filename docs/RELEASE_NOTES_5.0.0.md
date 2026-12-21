@@ -463,6 +463,29 @@ assembly adds no provenance grade of its own. `receiver_filtered_dispatch_candid
 and `global_implementation_relation` are not provenance values, so impact
 filters refuse them as `--provenance` (CLI) or `provenance` (MCP) values.
 
+### A test project keeps its `TestedBy` edges in a multi-target diamond
+
+A test project could reach one library through two target frameworks: one
+directly, and one through a helper project. Both compilations have the same
+assembly identity. The test adapter failed for the whole project, recorded
+`extractor_failure` on each of its documents and lost every `TestedBy` edge.
+
+The adapter now keeps one reader per compilation. For a symbol with no
+declaring syntax, the first compilation with its identity in breadth-first
+reference order wins, so a direct reference beats one reached through a helper.
+
+### Extractor failures name the stage and the assembly
+
+An `extractor_failure` row has a new `detail` field. It names each failed
+stage and the assembly identity, for example
+`Adapter:Test (Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null)`.
+The entry in `binding_incompleteness_summary` lists them in `stages`. Both
+fields are omitted when empty.
+
+An extraction warning is now its own stderr line, `  [<project>] WARNING: ...`.
+It no longer lands inside the project's progress line. The progress line,
+`UNREADABLE:` and `FAILED:` lines carry the project prefix.
+
 ### Capsule warnings include project-wide binding losses
 
 A project can lose bindings for the whole project, with no document row.

@@ -619,7 +619,9 @@ input from a NuGet package cache) has a path that starts with parent-directory s
 
 The manifest always carries a completeness block (`binding_incompleteness_summary`
 plus `binding_incompleteness_total`); `--detail=completeness` (or `all`) adds the
-per-document `binding_incompleteness` rows. In MCP, `lurp_status` with
+per-document `binding_incompleteness` rows. An `extractor_failure` row carries
+`detail`, the failed stages with the assembly identity, and its summary entry
+carries `stages`, the distinct descriptors. In MCP, `lurp_status` with
 `sections=completeness` also adds those rows. See [MCP server](#mcp-server---modeserve)
 for the accepted `sections` values.
 

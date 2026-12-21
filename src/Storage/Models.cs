@@ -219,13 +219,19 @@ public sealed record BindingIncompletenessRecord(
     [property: JsonPropertyName("reason")] string Reason,
     [property: JsonPropertyName("count")] int Count,
     [property: JsonPropertyName("extractor_version")]
-    string ExtractorVersion);
+    string ExtractorVersion,
+    [property: JsonPropertyName("detail")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Detail = null);
 
 public sealed record BindingIncompletenessSummary(
     [property: JsonPropertyName("project_name")]
     string ProjectName,
     [property: JsonPropertyName("reason")] string Reason,
-    [property: JsonPropertyName("count")] int Count);
+    [property: JsonPropertyName("count")] int Count,
+    [property: JsonPropertyName("stages")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? Stages = null);
 
 public sealed class AnnotationRecord
 {
