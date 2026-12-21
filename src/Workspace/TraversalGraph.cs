@@ -24,6 +24,7 @@ internal sealed class TraversalGraph
         internal Dictionary<(ImpactDirection Direction, string Owner), OwnerEdges> Owners { get; } = [];
         internal Dictionary<(ImpactDirection Direction, string Owner, string Kind), List<EdgeRecord>> Visible { get; } = [];
         internal Dictionary<string, bool> GeneratedOnly { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, bool> RecordBoilerplate { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, ScopedEvidenceCache> ScopedEvidence { get; } = new(StringComparer.Ordinal);
     }
 
@@ -414,6 +415,8 @@ internal sealed class TraversalGraph
         if (pending.Count == 0)
             return;
 
+        DropRecordBoilerplate(pending, direction, token);
+
         if (IncludeGenerated)
         {
             foreach (var (key, value) in pending)
@@ -600,6 +603,51 @@ internal sealed class TraversalGraph
             }
         EnsureGeneratedOnly(ensureIds, token);
         ReadEdges(owners, direction, _expansionKinds, token);
+    }
+
+    private static bool KeepsBoilerplateNeighbors(string kind) =>
+        kind is nameof(EdgeKind.Declares) or nameof(EdgeKind.Contains);
+
+    private void EnsureRecordBoilerplate(IEnumerable<string> symbolIds, CancellationToken token)
+    {
+        if (!_cache.HasStore)
+            return;
+        var candidates = symbolIds.Distinct(StringComparer.Ordinal)
+            .Where(id => !_state.RecordBoilerplate.ContainsKey(id))
+            .ToList();
+        if (candidates.Count == 0)
+            return;
+        var boilerplate = _cache.GetSynthesizedRecordBoilerplate(candidates, token);
+        foreach (var candidate in candidates)
+            _state.RecordBoilerplate[candidate] = boilerplate.Contains(candidate);
+    }
+
+    private void DropRecordBoilerplate(
+        Dictionary<(ImpactDirection Direction, string Owner, string Kind), List<EdgeRecord>> pending,
+        ImpactDirection direction, CancellationToken token)
+    {
+        if (!_cache.HasStore)
+            return;
+        var neighbors = pending
+            .Where(static pair => !KeepsBoilerplateNeighbors(pair.Key.Kind))
+            .SelectMany(static pair => pair.Value)
+            .Select(edge => NeighborOf(edge, direction))
+            .ToList();
+        EnsureRecordBoilerplate(neighbors, token);
+        foreach (var key in pending.Keys.ToList())
+        {
+            if (KeepsBoilerplateNeighbors(key.Kind))
+                continue;
+            pending[key] = pending[key]
+                .Where(edge => !_state.RecordBoilerplate.GetValueOrDefault(NeighborOf(edge, direction)))
+                .ToList();
+        }
+    }
+
+    internal void RemoveRecordBoilerplate(HashSet<string> symbolIds, CancellationToken token)
+    {
+        EnsureRecordBoilerplate(symbolIds, token);
+        symbolIds.RemoveWhere(id => _state.RecordBoilerplate.GetValueOrDefault(id));
     }
 
     internal void RemoveGeneratedOnly(HashSet<string> symbolIds, CancellationToken token)

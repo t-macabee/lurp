@@ -32,6 +32,7 @@ internal static class SeedResolver
                     additional.Add(accessor.SymbolId);
         }
 
+        graph.RemoveRecordBoilerplate(additional, token);
         if (!graph.IncludeGenerated)
             graph.RemoveGeneratedOnly(additional, token);
 

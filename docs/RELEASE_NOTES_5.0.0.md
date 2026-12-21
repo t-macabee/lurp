@@ -117,6 +117,21 @@ database column keeps the name `git_root`.
 The `--freshness` flag description now says "solution folder" where it said
 "git root", because the new-file scan runs under the solution folder.
 
+### `query`, `impact` and `context` skip synthesized record members
+
+`--mode=query`, `--mode=impact`, `--mode=context` and their MCP tools no longer
+list the members that the compiler writes for a record: `Equals`, `GetHashCode`,
+`ToString`, `PrintMembers`, `op_Equality`, `op_Inequality`, `<Clone>$` (stored
+as `{Clone}$`) and `EqualityContract`. Each record type added four or five such
+rows, for example `Equals(CreateTodoItemCommand)` and `<Clone>$` as signature
+references to the record, and a `with` expression as a call to `<Clone>$`.
+They are reachable through the containing type. The rule applies to every
+relation except `Declares` and `Contains`, so the type still declares them. The
+rule does not hide other compiler-made symbols, such as the accessors of a
+positional record property or `Deconstruct`. A member that you name as the
+anchor is still analyzed, so `--symbol=<op_Equality of a record>` lists its
+callers. The stored facts do not change.
+
 ### The gap capsule reports no topology (CLI/MCP contract version 12)
 
 `lurp_context` and `--mode=context` now serialize `topology` as `null` when no

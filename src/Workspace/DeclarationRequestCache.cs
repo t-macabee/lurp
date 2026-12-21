@@ -55,6 +55,14 @@ internal sealed class DeclarationRequestCache
         return _symbols.GetValueOrDefault(symbolId);
     }
 
+    internal IReadOnlySet<string> GetSynthesizedRecordBoilerplate(IEnumerable<string> symbolIds, CancellationToken cancellationToken)
+    {
+        var ids = symbolIds.Distinct(StringComparer.Ordinal).ToList();
+        PrepareSymbols(ids, cancellationToken);
+        return ids.Where(id => SynthesizedRecordMembers.IsBoilerplate(GetLoadedSymbolInfo(id)))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
     internal IndexedSymbolInfo? GetLoadedSymbolInfo(string symbolId) => _symbols.GetValueOrDefault(symbolId);
 
     internal JsonElement? GetMetadata(string symbolId, CancellationToken cancellationToken)
