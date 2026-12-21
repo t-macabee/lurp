@@ -124,7 +124,8 @@ public static class CompilationFactExtractor
 
         var inputs = new ProjectExtractionInputs(
             compilation, snapshotId, locations,
-            scopeDocuments, incompleteness, [], GetSolutionAssemblyIdentities(compilation, workspaceInfo));
+            scopeDocuments, incompleteness, [], GetSolutionAssemblyIdentities(compilation, workspaceInfo),
+            workspaceInfo.AssemblyNames.Values.ToHashSet(StringComparer.Ordinal));
 
         var symbolExtractor = new SymbolExtractor(inputs, workspaceInfo);
 

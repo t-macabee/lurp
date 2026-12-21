@@ -56,6 +56,45 @@ internal static class CanonicalSetJson
         }
     }
 
+    internal static string SerializeFlat(IEnumerable<string> values) =>
+        JsonSerializer.Serialize(Normalize(values));
+
+    internal static List<string> DeserializeFlat(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return [];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return [];
+
+            var values = new List<string>();
+            foreach (var element in doc.RootElement.EnumerateArray())
+            {
+                if (element.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(element.GetString()))
+                    return [];
+                values.Add(element.GetString()!);
+            }
+
+            return Normalize(values);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    internal static string? MergeFlat(string? leftJson, string? rightJson) =>
+        MergeFlatMany([leftJson, rightJson]);
+
+    internal static string? MergeFlatMany(IEnumerable<string?> jsons)
+    {
+        var values = Normalize(jsons.SelectMany(DeserializeFlat));
+        return values.Count == 0 ? null : JsonSerializer.Serialize(values);
+    }
+
     internal static string? Merge(string? leftJson, string? rightJson) =>
         MergeMany([leftJson, rightJson]);
 

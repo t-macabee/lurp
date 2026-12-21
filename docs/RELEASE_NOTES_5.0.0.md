@@ -474,6 +474,20 @@ The adapter now keeps one reader per compilation. For a symbol with no
 declaring syntax, the first compilation with its identity in breadth-first
 reference order wins, so a direct reference beats one reached through a helper.
 
+### One boundary node per external type
+
+A type outside the solution was keyed by its assembly identity. A project
+built for three target frameworks saw `System.Exception` as three nodes, and
+one `catch` clause gave three `Catches` relations.
+
+The `Throws`, `Catches`, `Inherits` and `Implements` targets of such a type
+are now one node, `<docCommentId>|external`, for example
+`T:System.IDisposable|external`. Each edge site stores the assembly identity
+it saw. The node's identities are the union over its sites, so an incremental
+index drops an identity when the last site that used it goes. A type declared
+in the solution keeps its declared id, also when a project reaches it through
+a DLL reference instead of a project reference.
+
 ### Extractor failures name the stage and the assembly
 
 An `extractor_failure` row has a new `detail` field. It names each failed

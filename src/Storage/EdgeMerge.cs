@@ -79,12 +79,14 @@ public static class EdgeMerge
         private EdgeRecord? _unlocated;
         private string? _typeArguments;
         private string? _constraints;
+        private string? _identities;
 
         public BatchEdgeBuilder(EdgeRecord first)
         {
             _first = first;
             _typeArguments = first.TypeArgumentsJson;
             _constraints = first.ReceiverTypeConstraintsJson;
+            _identities = first.TargetAssemblyIdentitiesJson;
             AddEvidence(first);
         }
 
@@ -92,6 +94,7 @@ public static class EdgeMerge
         {
             _typeArguments = MergeTypeArguments(_typeArguments, edge.TypeArgumentsJson);
             _constraints = CanonicalSetJson.Merge(_constraints, edge.ReceiverTypeConstraintsJson);
+            _identities = CanonicalSetJson.MergeFlat(_identities, edge.TargetAssemblyIdentitiesJson);
             AddEvidence(edge);
         }
 
@@ -124,13 +127,13 @@ public static class EdgeMerge
 
             if (_unlocated != null && (_evidence.Count == 0 ||
                 ProvenanceRank(_unlocated.Provenance) > ProvenanceRank(_evidence[0].Provenance)))
-                return _unlocated.WithSites([], typeArguments, constraints, _evidence, null);
+                return _unlocated.WithSites([], typeArguments, constraints, _evidence, null, _identities);
 
             var winner = _evidence[0];
             var sites = _evidence.Count == 1
                 ? [winner.Site]
                 : _evidence.Where(e => e.Provenance == winner.Provenance).Select(e => e.Site).ToArray();
-            return _first.WithSites(sites, typeArguments, constraints, _evidence, winner);
+            return _first.WithSites(sites, typeArguments, constraints, _evidence, winner, _identities);
         }
 
         private void AddEvidence(EdgeRecord edge)
@@ -160,7 +163,8 @@ public static class EdgeMerge
         private void AddSite(EdgeRecord edge, EdgeSite site, bool primary) =>
             _evidence.Add(new EdgeSiteEvidence(site, edge.Provenance ?? "", edge.ExtractorVersion ?? "", edge.IsCrossGenerated,
                 primary ? edge.CatchFilterJson : null, primary ? edge.RegistrationJson : null,
-                primary ? edge.TypeArgumentsJson : null, primary ? edge.ReceiverTypeConstraintsJson : null));
+                primary ? edge.TypeArgumentsJson : null, primary ? edge.ReceiverTypeConstraintsJson : null,
+                edge.TargetAssemblyIdentitiesJson));
 
         private static EdgeSiteEvidence MergeSitePayload(EdgeSiteEvidence left, EdgeSiteEvidence right) =>
             left with
@@ -168,7 +172,8 @@ public static class EdgeMerge
                 CatchFilterJson = Coalesce(left.CatchFilterJson, right.CatchFilterJson),
                 RegistrationJson = RegistrationFacts.Merge(left.RegistrationJson, right.RegistrationJson),
                 TypeArgumentsJson = MergeTypeArguments(left.TypeArgumentsJson, right.TypeArgumentsJson),
-                ReceiverTypeConstraintsJson = CanonicalSetJson.Merge(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson)
+                ReceiverTypeConstraintsJson = CanonicalSetJson.Merge(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson),
+                TargetAssemblyIdentitiesJson = CanonicalSetJson.MergeFlat(left.TargetAssemblyIdentitiesJson, right.TargetAssemblyIdentitiesJson)
             };
 
         private static string? Coalesce(string? left, string? right)

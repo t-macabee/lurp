@@ -86,7 +86,8 @@ internal readonly record struct EdgeSiteEvidence(
     string? CatchFilterJson = null,
     string? RegistrationJson = null,
     string? TypeArgumentsJson = null,
-    string? ReceiverTypeConstraintsJson = null);
+    string? ReceiverTypeConstraintsJson = null,
+    string? TargetAssemblyIdentitiesJson = null);
 
 public sealed class EdgeRecord
 {
@@ -121,6 +122,7 @@ public sealed class EdgeRecord
     internal int? MarkerVisibility { get; init; }
     internal string? RegistrationJson { get; init; }
     internal string? CatchFilterJson { get; init; }
+    internal string? TargetAssemblyIdentitiesJson { get; init; }
 
     /// <summary>
     ///     Returns a copy of this edge with <see cref="Sites" /> (and the primary location
@@ -140,14 +142,15 @@ public sealed class EdgeRecord
         IReadOnlyList<EdgeSite> sites,
         string? typeArgumentsJson,
         string? receiverTypeConstraintsJson) =>
-        WithSites(sites, typeArgumentsJson, receiverTypeConstraintsJson, Evidence, null);
+        WithSites(sites, typeArgumentsJson, receiverTypeConstraintsJson, Evidence, null, TargetAssemblyIdentitiesJson);
 
     internal EdgeRecord WithSites(
         IReadOnlyList<EdgeSite> sites,
         string? typeArgumentsJson,
         string? receiverTypeConstraintsJson,
         IReadOnlyList<EdgeSiteEvidence> evidence,
-        EdgeSiteEvidence? winner)
+        EdgeSiteEvidence? winner,
+        string? targetAssemblyIdentitiesJson)
     {
         ArgumentNullException.ThrowIfNull(sites);
 
@@ -155,6 +158,7 @@ public sealed class EdgeRecord
         if (winner == null && ReferenceEquals(Evidence, evidence) &&
             string.Equals(typeArgumentsJson, TypeArgumentsJson, StringComparison.Ordinal) &&
             string.Equals(receiverTypeConstraintsJson, ReceiverTypeConstraintsJson, StringComparison.Ordinal) &&
+            string.Equals(targetAssemblyIdentitiesJson, TargetAssemblyIdentitiesJson, StringComparison.Ordinal) &&
             Sites.SequenceEqual(sites) &&
             (first == null || (
                 string.Equals(SourceDocumentPath, first.DocumentPath, StringComparison.Ordinal) &&
@@ -184,6 +188,7 @@ public sealed class EdgeRecord
             TargetIsBoundary = TargetIsBoundary,
             CatchFilterJson = CatchFilterJson,
             RegistrationJson = RegistrationJson,
+            TargetAssemblyIdentitiesJson = targetAssemblyIdentitiesJson,
             Evidence = evidence,
             Sites = sites
         };

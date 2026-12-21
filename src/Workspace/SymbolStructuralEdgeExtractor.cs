@@ -36,19 +36,13 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         if (typeSymbol.BaseType != null && typeSymbol.BaseType.SpecialType != SpecialType.System_Object && typeSymbol.BaseType.SpecialType != SpecialType.System_ValueType)
         {
             context.RecordFilteredExternal(typeSymbol.BaseType, sourceSyntax);
-            var targetId = context.MakeSymbolId(typeSymbol.BaseType);
-            if (targetId != null)
-                edges.Add(MakeEdge(sourceId, targetId, nameof(EdgeKind.Inherits), typeSymbol,
-                    ExtractionUtils.IsOutsideCompilation(typeSymbol.BaseType, context.Compilation)));
+            AddTypeEdge(sourceId, typeSymbol, typeSymbol.BaseType, nameof(EdgeKind.Inherits), edges);
         }
 
         foreach (var iface in typeSymbol.Interfaces)
         {
             context.RecordFilteredExternal(iface, sourceSyntax);
-            var targetId = context.MakeSymbolId(iface);
-            if (targetId != null)
-                edges.Add(MakeEdge(sourceId, targetId, nameof(EdgeKind.Implements), typeSymbol,
-                    ExtractionUtils.IsOutsideCompilation(iface, context.Compilation)));
+            AddTypeEdge(sourceId, typeSymbol, iface, nameof(EdgeKind.Implements), edges);
         }
 
         AddWrittenSignatureReferences(sourceId, typeSymbol, sourceSyntax, edges);
@@ -159,12 +153,28 @@ internal sealed class SymbolStructuralEdgeExtractor(SymbolExtractionContext cont
         }
     }
 
-    private EdgeRecord MakeEdge(string sourceId, string targetId, string kind, ISymbol sourceSymbol, bool targetIsBoundary = false)
+    private void AddTypeEdge(string sourceId, INamedTypeSymbol sourceType, INamedTypeSymbol targetType, string kind,
+        List<EdgeRecord> edges)
+    {
+        if (context.ExternalTypeTarget(targetType) is { } external)
+        {
+            edges.Add(MakeEdge(sourceId, external.NodeId, kind, sourceType, true, external.AssemblyIdentity));
+            return;
+        }
+
+        var targetId = context.MakeSymbolId(targetType);
+        if (targetId != null)
+            edges.Add(MakeEdge(sourceId, targetId, kind, sourceType,
+                ExtractionUtils.IsOutsideCompilation(targetType, context.Compilation)));
+    }
+
+    private EdgeRecord MakeEdge(string sourceId, string targetId, string kind, ISymbol sourceSymbol, bool targetIsBoundary = false,
+        string? targetAssemblyIdentity = null)
     {
         var syntax = context.LocationResolver.PrimaryDeclaration(sourceSymbol)?.GetSyntax();
         return context.MakeEdge(
             sourceId, targetId, kind, VersionConstants.ExtractorVersion,
             syntax == null ? null : context.GetLocationInfo(syntax.GetLocation()),
-            targetIsBoundary: targetIsBoundary);
+            targetIsBoundary: targetIsBoundary, targetAssemblyIdentity: targetAssemblyIdentity);
     }
 }

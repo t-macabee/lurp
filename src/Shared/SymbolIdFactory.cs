@@ -12,6 +12,21 @@ internal static class SymbolIdFactory
         ISymbol symbol, string ambientAssemblyIdentity, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
         Func<SyntaxTree, DocumentId?>? workspaceDocumentLookup = null)
     {
+        symbol = NormalizeForId(symbol);
+        var docCommentId = GetDocCommentId(symbol, documentIds, workspaceDocumentLookup);
+        if (docCommentId == null)
+            return null;
+        var identity = symbol.ContainingAssembly?.Identity.GetDisplayName() ?? ambientAssemblyIdentity;
+        return SymbolId.Compose(docCommentId, identity);
+    }
+
+    internal static string? MakeDocCommentId(
+        ISymbol symbol, IReadOnlyDictionary<SyntaxTree, DocumentId> documentIds,
+        Func<SyntaxTree, DocumentId?>? workspaceDocumentLookup = null) =>
+        GetDocCommentId(NormalizeForId(symbol), documentIds, workspaceDocumentLookup);
+
+    private static ISymbol NormalizeForId(ISymbol symbol)
+    {
         // Normalize constructed symbols (closed generics like ReferenceCrudController<X,Y,Z>,
         // instantiated generic methods) to their original definition. Only definitions are
         // snapshot members, so an edge endpoint carrying an instantiated ID can never match
@@ -24,12 +39,7 @@ internal static class SymbolIdFactory
         if (symbol is IMethodSymbol { ReducedFrom: not null } reducedMethod)
             symbol = reducedMethod.ReducedFrom;
         symbol = symbol.OriginalDefinition;
-        symbol = NormalizeExtensionBlockMember(symbol);
-        var docCommentId = GetDocCommentId(symbol, documentIds, workspaceDocumentLookup);
-        if (docCommentId == null)
-            return null;
-        var identity = symbol.ContainingAssembly?.Identity.GetDisplayName() ?? ambientAssemblyIdentity;
-        return SymbolId.Compose(docCommentId, identity);
+        return NormalizeExtensionBlockMember(symbol);
     }
 
     internal static string? GetDocCommentId(

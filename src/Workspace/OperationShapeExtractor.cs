@@ -560,10 +560,12 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         if (thrown.Type is not INamedTypeSymbol { TypeKind: not TypeKind.Error } exceptionType)
             return;
 
-        var targetId = context.MakeSymbolId(exceptionType);
+        var external = context.ExternalTypeTarget(exceptionType);
+        var targetId = external?.NodeId ?? context.MakeSymbolId(exceptionType);
         if (targetId != null)
             Emit(edges, ownerId, targetId, nameof(EdgeKind.Throws), throwSyntax, exceptionType,
-                targetIsBoundary: context.IsOutsideSolution(exceptionType));
+                targetIsBoundary: external != null || context.IsOutsideSolution(exceptionType),
+                targetAssemblyIdentity: external?.AssemblyIdentity);
     }
 
     private void AddCatch(
@@ -579,7 +581,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             return;
         if (model.GetSymbolInfo(typeSyntax).Symbol is not INamedTypeSymbol { TypeKind: not TypeKind.Error })
             return;
-        var targetId = context.MakeSymbolId(exceptionType);
+        var external = context.ExternalTypeTarget(exceptionType);
+        var targetId = external?.NodeId ?? context.MakeSymbolId(exceptionType);
         if (targetId == null)
             return;
 
@@ -597,7 +600,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         }
 
         Emit(edges, ownerId, targetId, nameof(EdgeKind.Catches), catchSyntax, exceptionType,
-            targetIsBoundary: context.IsOutsideSolution(exceptionType), catchFilterJson: catchFilterJson);
+            targetIsBoundary: external != null || context.IsOutsideSolution(exceptionType), catchFilterJson: catchFilterJson,
+            targetAssemblyIdentity: external?.AssemblyIdentity);
     }
 
     /// <summary>
@@ -1078,7 +1082,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         AccessorAccess accessorAccess = AccessorAccess.None,
         bool targetIsBoundary = false,
         string? catchFilterJson = null,
-        string? typeArgumentsJson = null)
+        string? typeArgumentsJson = null,
+        string? targetAssemblyIdentity = null)
     {
         _bodyTargetObserver?.Invoke(kind, targetSymbol, accessorAccess);
         if (_suppressEdgeConstruction)
@@ -1090,7 +1095,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             sourceId, targetId, kind, ExtractorConstants.OperationShapesExtractor, location, provenance,
             typeArgumentsJson: typeArgumentsJson,
             targetIsBoundary: targetIsBoundary, receiverTypeConstraintsJson: receiverConstraintsJson,
-            catchFilterJson: catchFilterJson));
+            catchFilterJson: catchFilterJson, targetAssemblyIdentity: targetAssemblyIdentity));
     }
 }
 

@@ -721,6 +721,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.GetEdgesAtSites(snapshotId, edges, includeGenerated);
     }
 
+    public IReadOnlyList<string> ReadBoundaryIdentities(string snapshotId, string nodeId)
+    {
+        EnsureOpen();
+        return _edgeOps!.ReadBoundaryIdentities(snapshotId, nodeId);
+    }
+
     public List<DiagnosticRecord> GetDiagnostics(string snapshotId, string? projectName = null)
     {
         EnsureOpen();

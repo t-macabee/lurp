@@ -76,7 +76,7 @@ internal sealed class FakeCapsuleEdgeStore(List<EdgeRecord> edges, List<Annotati
                     ReceiverTypeConstraintsJson = evidence.ReceiverTypeConstraintsJson ?? edge.ReceiverTypeConstraintsJson
                 };
                 var record = edge.WithSites([hydrated.Site], hydrated.TypeArgumentsJson,
-                    hydrated.ReceiverTypeConstraintsJson, [hydrated], hydrated);
+                    hydrated.ReceiverTypeConstraintsJson, [hydrated], hydrated, edge.TargetAssemblyIdentitiesJson);
                 var key = (record.SourceSymbolId, record.TargetSymbolId, record.Kind);
                 if (!result.TryGetValue(key, out var list))
                     result[key] = list = [];

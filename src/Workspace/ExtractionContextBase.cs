@@ -14,11 +14,14 @@ internal sealed record ProjectExtractionInputs(
     IReadOnlySet<DocumentId>? ScopeDocuments,
     BindingIncompletenessCollector? Incompleteness,
     Dictionary<SyntaxTree, SemanticModel> SemanticModelCache,
-    IReadOnlySet<AssemblyIdentity>? SolutionAssemblyIdentities = null);
+    IReadOnlySet<AssemblyIdentity>? SolutionAssemblyIdentities = null,
+    IReadOnlySet<string>? SolutionAssemblyNames = null);
 
 /// <summary>The members that every workspace extraction context shares.</summary>
 internal abstract class ExtractionContextBase
 {
+    internal const string ExternalAssemblyToken = "external";
+
     protected ExtractionContextBase(ProjectExtractionInputs inputs)
     {
         Inputs = inputs;
@@ -47,6 +50,19 @@ internal abstract class ExtractionContextBase
     internal bool IsOutsideSolution(ISymbol symbol)
     {
         return symbol.ContainingAssembly is { } assembly && !IsSolutionAssembly(assembly);
+    }
+
+    internal (string NodeId, string AssemblyIdentity)? ExternalTypeTarget(ITypeSymbol type)
+    {
+        if (!IsOutsideSolution(type) || type.ContainingAssembly is not { } assembly)
+            return null;
+        if (Inputs.SolutionAssemblyNames?.Contains(assembly.Name) == true)
+            return null;
+        var docCommentId = SymbolIdFactory.MakeDocCommentId(type, LocationResolver.DocumentIds,
+            LocationResolver.WorkspaceDocumentLookup);
+        if (docCommentId == null)
+            return null;
+        return (SymbolId.Compose(docCommentId, ExternalAssemblyToken), assembly.Identity.GetDisplayName());
     }
 
     /// <summary>
@@ -157,7 +173,8 @@ internal abstract class ExtractionContextBase
         bool sourceIsBoundary = false,
         bool targetIsBoundary = false,
         string? receiverTypeConstraintsJson = null,
-        string? catchFilterJson = null, string? registrationJson = null)
+        string? catchFilterJson = null, string? registrationJson = null,
+        string? targetAssemblyIdentity = null)
     {
         var sourceDocumentPath = location?.path;
         return new EdgeRecord
@@ -177,6 +194,7 @@ internal abstract class ExtractionContextBase
             ReceiverTypeConstraintsJson = receiverTypeConstraintsJson,
             CatchFilterJson = catchFilterJson,
             RegistrationJson = registrationJson,
+            TargetAssemblyIdentitiesJson = targetAssemblyIdentity == null ? null : CanonicalSetJson.SerializeFlat([targetAssemblyIdentity]),
             IsCrossGenerated = IsGenerated(sourceDocumentPath),
             SourceIsBoundary = sourceIsBoundary,
             TargetIsBoundary = targetIsBoundary
