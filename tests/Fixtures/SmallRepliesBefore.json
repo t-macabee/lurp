@@ -457,7 +457,7 @@
     "pinned": true,
     "capsule": {
       "snapshot_id": "<snapshot>",
-      "tool_version": "4.4.1",
+      "tool_version": "5.0.0",
       "output_schema_version": 10,
       "anchor": {
         "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",

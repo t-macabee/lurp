@@ -187,7 +187,7 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 | eNoteV2 incremental (no changes) | 0.2 s |
 | Capsule byte budget | `content_budget` and capsule `budget` are UTF-8 bytes of the compact serialized capsule |
 
-Measured on 2026-12-08 with Lurp 4.4.1 (Release build from `a6859c9` with the 4.4.1 release changes) and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
+Measured on 2026-12-08 with a Release build of `a6859c9` (the code of the 4.4.1 release, which was never published; the project file then still said 4.4.0) and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
 
 ## Status & roadmap
 
@@ -213,7 +213,6 @@ Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explic
 ### Release notes
 
 - [RELEASE_NOTES_5.0.0.md](docs/RELEASE_NOTES_5.0.0.md): byte-bounded context capsules with engine-backed sections and `continue_with`, unified `page` envelopes, new `lurp_query` and batch `lurp_get_symbol`, retired `find-symbol` and tier continuation, 40,000-byte MCP default caps, schema 61 and extractor 1.17.0 (CLI/MCP contract 12, output schema 10). Run an index after the upgrade; an existing snapshot stays readable.
-- [RELEASE_NOTES_4.4.1.md](docs/RELEASE_NOTES_4.4.1.md): a capsule tier cut to a prefix stays `budget_exhausted` when its item source is also cut, the per-item source cap includes the truncation marker, and the CLI reference states the order of each capsule tier; no index run is needed.
 - [RELEASE_NOTES_4.4.0.md](docs/RELEASE_NOTES_4.4.0.md): bounded pages for impact and context tiers, an impact hop table, capsule source shown once, compact MCP tool text, no orphan edges after a full index, new query indexes, faster incremental indexes and a smaller package (CLI/MCP contract 11). Run an index after the upgrade: an incremental index is enough.
 - [RELEASE_NOTES_4.3.0.md](docs/RELEASE_NOTES_4.3.0.md): Razor and MSBuild-written generated code indexed, serializer-bound members and declared constructor activation in dead-candidates, Minimal API group prefixes from extension blocks, MVC action scope, `TestedBy` through `WebApplicationFactory` and shared test setup, and a null `navigate` target in the CLI (CLI/MCP contract 10). Run one full index after the upgrade.
 - [RELEASE_NOTES_4.2.0.md](docs/RELEASE_NOTES_4.2.0.md): updated declaration spans, symbol search ranking, impact and context traversal, and expanded framework coverage, and user annotations stored per workspace. Run one full index after the upgrade.

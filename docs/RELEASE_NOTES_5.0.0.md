@@ -4,6 +4,10 @@
 extraction. The database schema moves from v59 to v61, the CLI/MCP contract
 moves from 11 to 12, and the output schema moves from 9 to 10.
 
+The changes are listed against 4.4.0, the last published release. 4.4.1 was
+committed but never tagged or published, so this release also lists its
+changes.
+
 CLI and MCP symbol lookups now expose `metadata.constant_value` for known
 field and enum constants. A known null appears as JSON null. Older snapshots
 keep their original metadata. Diffs report `metadata_changed` for a changed
@@ -1228,11 +1232,54 @@ its pin, advanced the MCP session pin only with acknowledgment, exited zero with
 PASS against a clean 1.17.0 build, and kept corrected facts on the new snapshot
 alone.
 
+### `lurp serve` ends when its input closes and answers the requests it read
+
+`lurp serve` stops when its standard input reaches the end of the file. Before
+it stops, it sends the reply to every request that it read before the close. A
+tool call that is still running keeps running until it replies, and the
+process exits after that. A `subscriptions/listen` request ends at once. A
+line that is not a JSON-RPC message does not hold the process open. A last
+request that has no closing newline still gets its reply. After the close, a
+background index run is cancelled and gets up to 30 seconds to stop.
+
+The eval harness in `scripts/eval` also ends the child processes it started
+when it receives SIGTERM or SIGINT, and when its own input ends. The `lurp`
+command itself does not handle those signals. Neither change moves the
+CLI/MCP contract or output schema, and no stored fact changes.
+
+### Symbol substring search reads only the requested snapshot
+
+A plain-identifier search runs a substring pass (tiers 3 and 4) after its name
+and exact matches. That pass used to scan the whole symbol search table and
+test the text of rows from other snapshots before it dropped them. It now
+starts from the symbols of the requested snapshot, and it reads the test
+assembly flag and the kind rank from that snapshot's own facts. The ranking
+rules do not change, and no stored fact changes. The tests that pin the change
+check that another snapshot's text is never tested and that the result order
+holds.
+
+### A cut tier stays `budget_exhausted` when its source is also cut
+
+In 4.4.0, when Lurp kept a prefix of a capsule tier and then cut the source of
+the kept items, the `summarized` record replaced the `budget_exhausted` record.
+The capsule then said that the tier was complete, but items were missing. A
+`summarized` record no longer replaces a `budget_exhausted` record of the same
+category. A later `budget_exhausted` record still replaces an earlier one, and
+the set of reason values does not change.
+
+Example: a capsule of eNoteV2 at `0c47454` for
+`RecommendationService.GetRecommendedInstrumentsAsync` kept 6 of the 39 direct
+callers. 4.4.0 recorded `direct_callers` as `summarized`. This release records
+`budget_exhausted`. The truncation marker of a cut source counts inside the cut,
+as described in "One byte budget, intact source cuts and a surface-neutral
+recovery reason" above. The CLI reference now states the sort order of each
+capsule tier; the behavior does not change.
+
 ## Versions
 
-| Component | 4.4.1 | 5.0.0 |
+| Component | 4.4.0 | 5.0.0 |
 | --- | --- | --- |
-| Tool | 4.4.1 | 5.0.0 |
+| Tool | 4.4.0 | 5.0.0 |
 | Database schema | v59 | v61 |
 | Extractor | 1.16.0 | 1.17.0 |
 | CLI/MCP contract | v11 | v12 |
