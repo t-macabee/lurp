@@ -11,7 +11,7 @@ public abstract class QueryFixture : IntegrationTestBase
 {
     internal const string ProjectName = "Q";
 
-    internal static readonly string[] ExcludedKinds = ["Declares", "Contains", "TestedBy"];
+    internal static readonly string[] ExcludedKinds = ["Declares", "Contains", "TestedBy", "StaticallyCalls"];
 
     internal static readonly string[] BridgeKinds = ["MayDispatchTo", "Handles", "RoutesTo"];
 

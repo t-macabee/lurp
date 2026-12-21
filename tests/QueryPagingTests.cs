@@ -310,7 +310,7 @@ public sealed class QueryPagingTests : QueryFixture
                 SELECT DISTINCT e.source_symbol_id, e.target_symbol_id, e.kind
                 FROM edges e
                 WHERE e.snapshot_id = @s AND e.target_symbol_id IN (@p, @g, @st)
-                  AND e.kind NOT IN ('Declares', 'Contains', 'TestedBy')
+                  AND e.kind NOT IN ('Declares', 'Contains', 'TestedBy', 'StaticallyCalls')
                   AND e.source_symbol_id NOT IN (@p, @g, @st)
                   AND e.source_symbol_id <> @p;
                 """;

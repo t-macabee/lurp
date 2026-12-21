@@ -40,6 +40,11 @@ internal sealed record QueryRequest(
 
     private static readonly IReadOnlyList<string> DispatchNames = ["direct", "polymorphic"];
 
+    internal static readonly IReadOnlyList<string> DefaultRelationKinds = ImpactReachability.DefaultTraversalKinds
+        .Where(static name => name != nameof(EdgeKind.StaticallyCalls))
+        .Order(StringComparer.Ordinal)
+        .ToList();
+
     internal static (QueryRequest? Request, RequestError? Error) Parse(
         string? symbol,
         string? file,
@@ -126,9 +131,7 @@ internal sealed record QueryRequest(
         IReadOnlyList<string> canonicalRelations;
         if (relations is null)
         {
-            canonicalRelations = ImpactReachability.DefaultTraversalKinds
-                .Order(StringComparer.Ordinal)
-                .ToList();
+            canonicalRelations = DefaultRelationKinds;
         }
         else
         {

@@ -27,7 +27,7 @@ internal sealed class QueryTool
         string? file = null,
         int? line = null,
         [Description("Selection direction: incoming, outgoing or both. Omit for the anchor-only response; any other selection flag requires it.")] string? direction = null,
-        [Description("Edge kinds to list and count, matched case-insensitively. Defaults to the impact traversal kinds (all except Declares, Contains and TestedBy).")] string[]? relations = null,
+        [Description("Edge kinds to list and count, matched case-insensitively. Defaults to the impact traversal kinds except the StaticallyCalls dispatch marker (all except Declares, Contains, TestedBy and StaticallyCalls).")] string[]? relations = null,
         [Description("Dispatch routes to keep: direct (no bridge) or polymorphic (at least one bridge), matched case-insensitively. Default both.")] string[]? dispatch = null,
         [Description("Project or assembly names to keep, matched case-insensitively. An unknown name is an error listing the snapshot's projects.")] string[]? projects = null,
         [Description("Exclude rows whose far symbol belongs to a test project (a project that references a test framework).")] bool? exclude_tests = null,
