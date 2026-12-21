@@ -55,7 +55,7 @@ internal sealed class StatusTool
             var includeReferences = resolvedSections.References;
             var includeDocumentsInManifest = resolvedSections.Documents;
             var includeCompleteness = resolvedSections.Completeness;
-            var includeMismatches = includeManifest;
+            var includeMismatches = full == true;
 
             if (projectFilter != null && !includeManifest)
                 throw new McpProtocolException("projects needs a manifest section: use any sections value except freshness.", McpErrorCode.InvalidParams);

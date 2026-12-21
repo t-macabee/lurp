@@ -3004,9 +3004,9 @@ mcp:status $.freshness.checked_at_utc string
 mcp:status $.freshness.full_check_error null|string
 mcp:status $.freshness.is_fresh boolean
 mcp:status $.freshness.method string
-mcp:status $.freshness.mismatches null
+mcp:status $.freshness.mismatches array(empty)|null
 mcp:status $.freshness.mismatches_total null|number
-mcp:status $.freshness.mismatches_truncated null
+mcp:status $.freshness.mismatches_truncated boolean|null
 mcp:status $.freshness.scope string
 mcp:status $.freshness.snapshot_id string
 mcp:status $.freshness.state string

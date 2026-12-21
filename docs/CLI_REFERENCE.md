@@ -108,7 +108,7 @@ An MCP serve session reuses one completed cheap check for ordinary read tools in
 | `snapshot_id` | 7 | 4 | — | Snapshot id evaluated by the freshness check. |
 | `scope` | 8 | 3 | — | Check scope (`documents_only` for cheap read checks, `full` for workspace-loaded checks). |
 | `is_fresh` | — | 9 | — | Boolean `true`/`false` for `fresh`/`stale`, or `null` when `state` is `unknown`. |
-| `mismatches` | — | 10 | — | Capped list of full-check mismatch objects (`null` when no full check ran or omitted). |
+| `mismatches` | — | 10 | — | Capped list of full-check mismatch objects (`null` when no full check ran). |
 | `mismatches_truncated` | — | 11 | — | Whether `mismatches` was truncated to `--max-mismatches` (`null` on cheap checks). |
 | `mismatches_total` | — | 12 | — | Total mismatch count from the full check (`null` on cheap checks). |
 | `full_check_error` | — | 13 | — | Explanation when a requested full check did not run or failed, otherwise `null`. |

@@ -296,11 +296,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var freshness = doc.RootElement.GetProperty("freshness");
         Assert.Equal("stale", freshness.GetProperty("state").GetString());
         Assert.Equal(1, freshness.GetProperty("changed_document_count").GetInt32());
-        var sample = freshness.GetProperty("changed_documents_sample");
-        Assert.Equal(1, sample.GetArrayLength());
-        var samplePath = sample[0].GetString();
-        Assert.Contains("Models.cs", samplePath);
-        // Mismatches detail should contain one DocumentModified/Added entry
+        Assert.Equal(1, freshness.GetProperty("mismatches_total").GetInt32());
+        var rows = freshness.GetProperty("mismatches");
+        Assert.Equal(1, rows.GetArrayLength());
+        Assert.Contains("Models.cs", rows[0].GetProperty("document").GetString());
+        Assert.Equal(JsonValueKind.Null, freshness.GetProperty("changed_documents_sample").ValueKind);
         var jsonDetail = McpToolText.Of(await tool.LurpStatus(detail: true, full: true));
         using var docDetail = JsonDocument.Parse(jsonDetail);
         var freshnessDetail = docDetail.RootElement.GetProperty("freshness");
