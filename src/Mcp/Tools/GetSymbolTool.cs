@@ -249,7 +249,7 @@ internal sealed class GetSymbolTool
             if (TryCutItem(start, 0, out var firstCut))
                 return McpToolResult.Success(firstCut, budget);
 
-            return McpToolResult.Success(SmallestCutItem(start) ?? ComposeItems(start < total ? 1 : 0), budget);
+            return McpToolResult.Success(SmallestCutItem(start) ?? ComposeItems(1), budget);
 
             JsonElement? SmallestCutItem(int entryIndex)
             {

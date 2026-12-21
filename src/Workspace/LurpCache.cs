@@ -38,13 +38,6 @@ internal static class LurpCache
     // projects with one name in different folders do not share one intermediate directory and
     // overwrite each other's MSBuild-written compile items (AssemblyInfo.cs and others).
     //
-    // The SDK finds .editorconfig and .globalconfig files by walking the directories above
-    // every Compile item (Microsoft.Managed.Core.targets, _AllDirectoriesAbove), and it
-    // does so before this hook is imported. With the redirect, a project that loses its
-    // last in-tree source file has no Compile item left in the repository tree and would
-    // lose those files. The hook adds the files above the project file, which an in-tree
-    // obj directory would have contributed, and excludes the ones the SDK already found.
-    //
     // OutputPath is redirected too: PrepareForBuild makes $(OutDir), which would
     // otherwise leave empty bin/<config>/<tfm> directories in the target tree.
     //

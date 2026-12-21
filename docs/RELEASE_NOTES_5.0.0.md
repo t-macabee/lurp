@@ -342,7 +342,11 @@ Its description states the mode split (omit `direction` for the anchor-only
 answer; any selection flag requires it), the four dispatch routes (`direct`,
 `via_contract`, `via_override`, `via_framework`), the per-direction caps
 (20,000 examined edges and 10,000 nodes), the 40,000-byte page and the source
-cap, and that `max_bytes` counts the compact payload once. New parameter
+cap, and that `max_bytes` counts the compact payload once. The default for
+`relations` leaves out the `StaticallyCalls` dispatch marker, so the default lists the impact
+traversal kinds except `Declares`, `Contains`, `TestedBy` and `StaticallyCalls`;
+name `StaticallyCalls` in `relations` to list it. The CLI `--mode=query` has
+the same default. New parameter
 descriptions state the direction rule, relation and dispatch defaults, project,
 test and name filters, group keys, evidence levels, paging, generated handling
 and the `max_bytes` ceiling. The tool is additive: this change does not move
@@ -532,7 +536,7 @@ summary prints `uncertainties: <shown>/<total>`. A gap capsule still keeps its
 
 `affected_public_surfaces` holds references into the anchor, `contracts`,
 `direct_callers` and `registered_implementations`. Assembly read only the
-references retained after tier selection. A capsule whose budget admitted
+references retained after section selection. A capsule whose budget admitted
 neither of two public callers recorded the section as `empty`, and a capsule
 that admitted one gave no record at all, so a missing caller could have been
 public without the capsule saying so. References also kept naming a feeder
@@ -540,7 +544,7 @@ section after a budget cut removed it.
 
 Every reference now points into a section the capsule retains. After a
 removal, assembly rebuilds each reference from the surviving holders: another
-retained tier holding the same symbol supplies the reference, and the
+retained section holding the same symbol supplies the reference, and the
 reference drops when none does. When `contracts`, `direct_callers` or
 `registered_implementations` loses items to the budget, the section records
 `budget_exhausted` even when some references remain, and it records the same
@@ -680,7 +684,7 @@ changes.
 `VERSIONING.md` requires listing every changed MCP tool or parameter
 description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 "The two longest tool descriptions are shorter" above. The other changes from
-4.4.1 are:
+4.4.0 are:
 
 - `lurp_context`: shortened to state default `inspect` and `continue_with`; `content_budget` now states the UTF-8 byte unit, defaults (`24000` / `40000`) and cap (`400000` and `max_bytes`).
 - `lurp_diff`: changed pagination reference from `next_cursor` to `page.next_cursor`.
@@ -688,10 +692,10 @@ description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 - `lurp_get_source`: added the `context_lines` cap (`475`) and the `max_bytes` line-boundary cut (`truncated=true`, `end_line`).
 - `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), CLI-only `metadata`/`containing-type`, `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
 - `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`.
+- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it).
 - `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`.
 - `lurp_outline`: replaced `declaration_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_query`: new tool; its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix.
+- `lurp_query`: new tool; its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix. Its `relations` parameter description now states that the default leaves out `StaticallyCalls`.
 - `max_bytes` on the 15 read tools (`lurp_context`, `lurp_dead_candidates`, `lurp_diagnostics`, `lurp_diff`, `lurp_get_annotations`, `lurp_get_source`, `lurp_get_symbol`, `lurp_grep`, `lurp_impact`, `lurp_navigate`, `lurp_outline`, `lurp_query`, `lurp_refresh`, `lurp_search`, `lurp_timings`): shortened to `UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.`
 
 ### Every MCP read checks the schema version on its own connection
@@ -753,6 +757,20 @@ snapshot. Reading status does not move the session pin; `lurp_refresh` with
 `ack` still does. When the detail read fails, `detail.latest_snapshot_id` is
 `null`, as the other fallback fields are. No new property is added, and
 `latest` still resolves to the session pin.
+
+### `lurp_status` full checks list mismatches without a manifest (CLI/MCP contract version 12)
+
+With `full: true` and no manifest section, `lurp_status` now fills
+`freshness.mismatches` with the capped list of full-check mismatch rows, an
+empty array when the check finds none, and fills `freshness.mismatches_truncated`
+with a boolean. Both were `null` in that case before, because the list was tied
+to the manifest section. The output schema now types them `array|null` and
+`boolean|null`, so a caller that read them as always `null` must accept an
+array or a boolean. While those rows are present, `freshness.changed_documents_sample`
+is `null` in the same case, because the rows already name the changed
+documents; before, the sample was returned. `freshness.mismatches` stays `null`
+when no full check ran. The change is MCP only: the CLI status output does not
+use this path.
 
 ### An MCP session reuses a cheap freshness check for one second
 
