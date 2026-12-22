@@ -145,6 +145,39 @@ public sealed class CapsuleAllocationTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task DirectCallersUseSiteLineEvidence()
+    {
+        var callers = Lines(10, i => $$"""
+                public static void C{{i}}(Target target)
+                {
+                    var text = "{{new string('x', 2_500)}}";
+                    target.Hit({{i}});
+                }
+            """);
+        var snapshot = await IndexAsync($$"""
+            namespace Core;
+            public class Target { public void Hit(int value) { } }
+            internal static class Callers
+            {
+            {{callers}}
+            }
+            """);
+
+        var capsule = Assemble(snapshot, ResolveSymbolId(snapshot, "global::Core.Target.Hit"), 24_000);
+
+        Assert.Equal(10, capsule.DirectCallers.Total);
+        Assert.InRange(capsule.DirectCallers.Returned, 8, 10);
+        var sources = capsule.DirectCallers.Sources.ToDictionary(static source => source.id, static source => source.text);
+        Assert.All(capsule.DirectCallers.Rows, row =>
+        {
+            var entry = Assert.Single(row.evidence!);
+            Assert.Equal("site_line", entry.view);
+            var name = row.symbol.fqn!.Split('.')[^1];
+            Assert.Equal($"target.Hit({name[1..]});", sources[Assert.Single(entry.source_ids!)].Trim());
+        });
+    }
+
+    [Fact]
     public async Task RoundOneDoesNotSkipLaterSections()
     {
         var siblings = Lines(5, i => $"    public void S{i}() {{ }}");
@@ -159,8 +192,7 @@ public sealed class CapsuleAllocationTests : IntegrationTestBase
             {
                 public static void Run(Target target)
                 {
-                    var text = "{{new string('x', 11_000)}}";
-                    target.Hit();
+                    var text = "{{new string('x', 11_000)}}"; target.Hit();
                 }
             }
             public class Contract

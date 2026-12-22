@@ -81,7 +81,7 @@ public sealed class ContextParityTests : IntegrationTestBase
     [Fact]
     public async Task BudgetBelowCap_EnvelopeOver_Reruns()
     {
-        await IndexHubAsync(anchorTextLength: 150);
+        await IndexHubAsync(anchorTextLength: 500);
         await using var session = CreateSession();
         var tool = new ContextTool(session);
 

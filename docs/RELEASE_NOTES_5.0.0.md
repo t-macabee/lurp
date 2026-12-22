@@ -359,6 +359,27 @@ carried in `continue_with`; query cursors issued before this change are
 rejected, so request a fresh page. To migrate, read `section.rows` instead of
 a flat item array and follow `continue_with` for omitted rows.
 
+`direct_callers` rows carry `site_line` evidence: the source lines of each listed
+site, not the caller's body. 4.4.1 showed each caller's source, cut at 800
+characters when the capsule was over its budget. To read the bodies, send the
+section's request to `lurp_query` with `evidence=member_body` and no `cursor`,
+or name the caller in `lurp_get_symbol`. `direct_callees` leaves out the
+`StaticallyCalls` dispatch marker, which sits next to the `Calls`, `Reads` or
+`Writes` edge of the same access and would list it twice.
+
+At the same size, a capsule still shows fewer callers and callees than 4.4.1.
+4.4.1 cut its lowest-priority sections first, which could leave no tests and no
+surrounding source. This release shares the budget between all sections and
+`relevant_tests`, and each row carries more fields: its sites, its evidence
+references and the symbol ID at the other end of the relationship. On eNoteV2 at
+`0c47454`, the 4.4.1 capsule of
+`RecommendationService.GetRecommendedInstrumentsAsync` is about 45,000 bytes with
+6 callers, 19 callees, no tests and no surrounding source. At the same budget,
+this release shows 3 of 39 callers, 4 of 48 callees, both registrations, 3
+members of the containing type and 3 tests. The counts in each section and its `continue_with`
+request cover the rest. To see more rows in one reply, raise `content_budget`
+and `max_bytes`, or send `lurp_query` with `evidence=none`.
+
 ### Query and capsule rows omit the repeated relationship ID (CLI/MCP contract version 12)
 
 A row of `query`, `lurp_query` or a capsule section used to carry both

@@ -342,8 +342,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
                 {
                     public void Run()
                     {
-                        var text = "{{new string('x', 8000)}}";
-                        new Target().Hit();
+                        var text = "{{new string('x', 8000)}}"; new Target().Hit();
                     }
                 }
                 public static class SmallCallers
@@ -406,8 +405,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
                 {
                     public static void Run(Target t)
                     {
-                        var text = "{{new string('x', largeBody)}}";
-                        t.Hit();
+                        var text = "{{new string('x', largeBody)}}"; t.Hit();
                     }
                 }
                 """,

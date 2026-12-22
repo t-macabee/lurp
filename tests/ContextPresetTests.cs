@@ -219,10 +219,56 @@ public sealed class ContextPresetTests : IntegrationTestBase
             ["direction"] = "incoming",
             ["relations"] = relations,
             ["dispatch"] = dispatch,
-            ["evidence"] = "member_body",
+            ["evidence"] = "site_line",
             ["limit"] = 50
         });
         Assert.Equal([sender], queryRows.Select(row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList());
+    }
+
+    [Fact]
+    public async Task DirectCalleesExcludesStaticallyCallsMarker()
+    {
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = """
+                namespace Core;
+                public interface IRunner { void Run(); }
+                public class RunnerImpl : IRunner { public void Run() { } }
+                public class BaseWorker { public virtual void Work() { } }
+                public class DerivedWorker : BaseWorker { public override void Work() { } }
+                public static class Helper { public static void Plain() { } }
+                public static class Caller
+                {
+                    public static void Go(IRunner runner, BaseWorker worker)
+                    {
+                        runner.Run();
+                        worker.Work();
+                        Helper.Plain();
+                    }
+                }
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::Core.Caller.Go");
+        var expected = new[]
+        {
+            ("Calls", ResolveSymbolId(snapshot, "global::Core.IRunner.Run")),
+            ("Calls", ResolveSymbolId(snapshot, "global::Core.RunnerImpl.Run")),
+            ("Calls", ResolveSymbolId(snapshot, "global::Core.BaseWorker.Work")),
+            ("Calls", ResolveSymbolId(snapshot, "global::Core.DerivedWorker.Work")),
+            ("Calls", ResolveSymbolId(snapshot, "global::Core.Helper.Plain"))
+        };
+
+        using var server = await StartAsync();
+        var callees = (await CallAsync(server, "lurp_context",
+            new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule").GetProperty("direct_callees");
+        var actual = callees.GetProperty("rows").EnumerateArray()
+            .Select(static row => (row.GetProperty("relation").GetString()!,
+                row.GetProperty("symbol").GetProperty("symbol_id").GetString()!))
+            .ToArray();
+        Assert.Equal(expected.Order().ToArray(), actual.Order().ToArray());
+        Assert.Equal(5, callees.GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -506,8 +552,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
         {
             ("contracts", "outgoing", ["Overrides", "Inherits", "Implements"], ["direct"], "signature", null),
             ("contracts", "incoming", ["MayDispatchTo"], ["polymorphic"], "signature", null),
-            ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "member_body", null),
-            ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "StaticallyCalls", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
+            ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "site_line", null),
+            ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
             ("registered_implementations", "outgoing", ["Handles", "MayDispatchTo", "Registers"], ["direct", "polymorphic"], "site_line", null),
             ("registered_implementations", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
             ("registered_implementations", "outgoing", ["Registers"], ["direct"], "site_line", "containing"),
@@ -851,7 +897,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var pages = Math.Max(1, (callers + 255) / 256) + 3;
         var later = callers > 256 ? 1 : 0;
         var sites = Math.Max(1, (callers + 1999) / 2000);
-        const int spans = 5;
+        const int spans = 4;
         var siteReads = 2 * sites + 1;
         var documentReads = separateFiles ? 2 : 1;
         var assemblies = assemblyPasses;
@@ -871,8 +917,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
             var pages = Math.Max(1, (callers + 255) / 256) + 2;
             var later = callers > 256 ? 1 : 0;
             var sites = Math.Max(1, (callers + 1999) / 2000);
-            return new StatementTerms.Terms(0, 2, 0, 1, 2, 3, 2, 1, pages, later, 2, 0, 2, sites, 7, 1, 0,
-                24 + pages + later + sites, 1, 0, 0);
+            return new StatementTerms.Terms(0, 2, 0, 1, 2, 2, 2, 1, pages, later, 2, 0, 2, sites, 7, 1, 0,
+                23 + pages + later + sites, 1, 0, 0);
         }
         if (section == "surrounding_source")
             return new StatementTerms.Terms(0, 2, 0, 1, 2, 2, 2, 0, 2, 0, 2, 1, 3, 1, 7, 1, 0, 27, 1, 0, 0);
@@ -885,8 +931,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
     [
         ("contracts-outgoing", "outgoing", ["Overrides", "Inherits", "Implements"], ["direct"], "signature", null),
         ("contracts-incoming", "incoming", ["MayDispatchTo"], ["polymorphic"], "signature", null),
-        ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "member_body", null),
-        ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "StaticallyCalls", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
+        ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "site_line", null),
+        ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
         ("registered_implementations-outgoing", "outgoing", ["Handles", "MayDispatchTo", "Registers"], ["direct", "polymorphic"], "site_line", null),
         ("registered_implementations-incoming", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
         ("surrounding_source", "outgoing", ["Declares"], ["direct"], "signature", "containing")
@@ -896,7 +942,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
     [InlineData(1, false, false, 1)]
     [InlineData(1, true, true, 1)]
     [InlineData(4001, false, false, 1)]
-    [InlineData(4001, true, true, 1)]
+    [InlineData(4001, true, true, 2)]
     public async Task Statements(int count, bool separateFiles, bool reversed, int assemblyPasses)
     {
         using (var connection = OpenDbConnection())

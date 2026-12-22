@@ -167,6 +167,7 @@ cli:context:json[capsule] $.direct_callers.rows[].direction string
 cli:context:json[capsule] $.direct_callers.rows[].dispatch_route string
 cli:context:json[capsule] $.direct_callers.rows[].evidence array
 cli:context:json[capsule] $.direct_callers.rows[].evidence[] object
+cli:context:json[capsule] $.direct_callers.rows[].evidence[].site number
 cli:context:json[capsule] $.direct_callers.rows[].evidence[].source_ids array
 cli:context:json[capsule] $.direct_callers.rows[].evidence[].source_ids[] string
 cli:context:json[capsule] $.direct_callers.rows[].evidence[].view string
@@ -2290,6 +2291,7 @@ mcp:context $.capsule.direct_callers.rows[].direction string
 mcp:context $.capsule.direct_callers.rows[].dispatch_route string
 mcp:context $.capsule.direct_callers.rows[].evidence array
 mcp:context $.capsule.direct_callers.rows[].evidence[] object
+mcp:context $.capsule.direct_callers.rows[].evidence[].site number
 mcp:context $.capsule.direct_callers.rows[].evidence[].source_ids array
 mcp:context $.capsule.direct_callers.rows[].evidence[].source_ids[] string
 mcp:context $.capsule.direct_callers.rows[].evidence[].view string

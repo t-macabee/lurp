@@ -458,13 +458,13 @@ internal sealed class ContextAssembler
                     AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
                         [nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs), nameof(EdgeKind.MethodGroupRef),
                             nameof(EdgeKind.Reads), nameof(EdgeKind.Writes)],
-                        true, true, QueryEvidenceLevels.MemberBody, context, engine, NormalizeCallerRow, cancellationToken);
+                        true, true, QueryEvidenceLevels.SiteLine, context, engine, NormalizeCallerRow, cancellationToken);
                     break;
                 case "direct_callees":
                     AddRequest(requests, name, SymbolId.Value, QueryDirections.Outgoing,
-                        [nameof(EdgeKind.Calls), nameof(EdgeKind.StaticallyCalls), nameof(EdgeKind.Constructs),
-                            nameof(EdgeKind.MethodGroupRef), nameof(EdgeKind.Reads), nameof(EdgeKind.Writes),
-                            nameof(EdgeKind.Throws), nameof(EdgeKind.Catches)],
+                        [nameof(EdgeKind.Calls), nameof(EdgeKind.Constructs), nameof(EdgeKind.MethodGroupRef),
+                            nameof(EdgeKind.Reads), nameof(EdgeKind.Writes), nameof(EdgeKind.Throws),
+                            nameof(EdgeKind.Catches)],
                         true, true, QueryEvidenceLevels.Signature, context, engine, MarkDirectCallee, cancellationToken);
                     break;
                 case "registered_implementations":
