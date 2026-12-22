@@ -393,7 +393,7 @@ internal sealed class ContextCapsule
 
     [JsonPropertyName("completeness")] public SnapshotCompleteness? Completeness { get; set; }
 
-    [JsonPropertyName("budget")] public int Budget { get; set; }
+    [JsonPropertyName("budget")] public int Budget { get; init; }
 
     [JsonPropertyName("truncated")] public bool Truncated { get; set; }
 

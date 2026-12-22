@@ -1,4 +1,3 @@
-using System.Globalization;
 using Lurp.Handlers;
 using Lurp.Storage;
 
@@ -19,8 +18,7 @@ internal sealed record ContextAssemblyOptions(
     string? Scope = null,
     IReadOnlyList<string>? AffectedProjects = null,
     bool IncludeCompletenessDetail = false,
-    CapsuleDeliveryFormat DeliveryFormat = CapsuleDeliveryFormat.Indented,
-    int EnvelopeOverheadBytes = 0
+    CapsuleDeliveryFormat DeliveryFormat = CapsuleDeliveryFormat.Indented
 );
 
 internal sealed class ContextAssembler
@@ -1381,7 +1379,6 @@ internal sealed class ContextAssembler
             resolvedSymbolId = SymbolId.Parse(resolvedId);
         }
 
-        var configuredBudget = ResolveBudget(options.Budget, resolvedSymbolId);
         var assembler = new ContextAssembler
         {
             EdgeStore = edgeStore,
@@ -1392,36 +1389,16 @@ internal sealed class ContextAssembler
             SnapshotId = lookup.SnapshotId,
             SymbolId = resolvedSymbolId,
             Intent = options.Intent,
-            Budget = AssemblyLimit(configuredBudget, options.EnvelopeOverheadBytes),
+            Budget = ResolveBudget(options.Budget, resolvedSymbolId),
             MaxHops = options.MaxHops,
             IncludeGenerated = options.IncludeGenerated,
             Scope = options.Scope,
             AffectedProjects = options.AffectedProjects ?? [],
             IncludeCompletenessDetail = options.IncludeCompletenessDetail
         };
-        var capsule = assembler.Assemble(cancellationToken);
-        capsule.Budget = configuredBudget;
-        return capsule;
+        return assembler.Assemble(cancellationToken);
     }
 
-    private static int AssemblyLimit(int configuredBudget, int envelopeOverheadBytes)
-    {
-        var configuredWidth = configuredBudget.ToString(CultureInfo.InvariantCulture).Length;
-        var baseBudget = Math.Max(1, configuredBudget - envelopeOverheadBytes);
-        var budget = baseBudget;
-        while (budget > 1)
-        {
-            var width = budget.ToString(CultureInfo.InvariantCulture).Length;
-            if (width >= configuredWidth)
-                break;
-            var next = Math.Max(1, baseBudget - (configuredWidth - width));
-            if (next == budget)
-                break;
-            budget = next;
-        }
-        return budget;
-    }
-
-    internal static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>
+    private static int ResolveBudget(int? explicitBudget, SymbolId? symbolId) =>
         explicitBudget ?? (symbolId is { IsType: true } ? ContextRequest.DefaultTypeAnchorBudget : ContextRequest.DefaultBudget);
 }

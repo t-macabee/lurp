@@ -281,9 +281,14 @@ measured, and 3 sat below every measured value so the old hint erred large for
 sizing a context window. Capsule section content and order are unchanged when
 the budget fits everything. The `--content-budget` and `content_budget`
 descriptions and the `mcp-limits` row now state the byte unit, defaults and
-maximum. When `content_budget` is omitted and the reply would exceed
-`max_bytes`, the default is clamped to `max_bytes`, and `capsule.budget`
-reports that effective budget.
+maximum. The CLI and MCP fit the capsule to the same `content_budget`, so the
+same request gives the same capsule on both surfaces while the MCP reply fits
+`max_bytes`. When the reply with its envelope is over `max_bytes`, MCP
+assembles the capsule once more at `max_bytes` minus the envelope bytes, for an
+explicit `content_budget` too, and `capsule.budget` reports that budget. A
+large type anchor at the defaults (`content_budget` and `max_bytes` both 40000)
+therefore assembles twice over MCP. To avoid the second assembly, pass a larger
+`max_bytes` or a smaller `content_budget`.
 
 ### Default byte caps and a `context_lines` cap (CLI/MCP contract version 12)
 

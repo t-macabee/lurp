@@ -77,6 +77,13 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         return result.GetProperty("structuredContent").GetProperty("capsule").Clone();
     }
 
+    private static int EnvelopeOverhead(JsonElement response)
+    {
+        var envelope = response.GetProperty("result").GetProperty("structuredContent");
+        return Encoding.UTF8.GetByteCount(envelope.GetRawText())
+            - Encoding.UTF8.GetByteCount(envelope.GetProperty("capsule").GetRawText());
+    }
+
     [Fact]
     public async Task BudgetIsBytes()
     {
@@ -138,11 +145,13 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-type-clamp", Timeout);
 
-        var bounded = Capsule(await SendAsync(server, new { symbol = type, max_bytes = 12_000 }));
+        var response = await SendAsync(server, new { symbol = type, max_bytes = 12_000 });
+        var bounded = Capsule(response);
+        var expectedBudget = 12_000 - EnvelopeOverhead(response);
         Assert.True(bounded.GetProperty("truncated").GetBoolean(), bounded.GetRawText());
-        Assert.Equal(12_000, bounded.GetProperty("budget").GetInt32());
+        Assert.Equal(expectedBudget, bounded.GetProperty("budget").GetInt32());
         var bytes = Encoding.UTF8.GetByteCount(bounded.GetRawText());
-        Assert.True(bytes <= 12_000, $"capsule compact bytes {bytes} exceed 12000");
+        Assert.True(bytes <= expectedBudget, $"capsule compact bytes {bytes} exceed {expectedBudget}");
     }
 
     [Fact]
@@ -182,7 +191,7 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
 
         var response = await SendAsync(server, new { symbol = method, content_budget = 10_000, max_bytes = 10_000 });
         var capsule = Capsule(response);
-        Assert.Equal(10_000, capsule.GetProperty("budget").GetInt32());
+        Assert.Equal(10_000 - EnvelopeOverhead(response), capsule.GetProperty("budget").GetInt32());
         var envelope = response.GetProperty("result").GetProperty("structuredContent");
         var bytes = Encoding.UTF8.GetByteCount(envelope.GetRawText());
         Assert.True(bytes <= 10_000, $"envelope compact bytes {bytes} exceed 10000");

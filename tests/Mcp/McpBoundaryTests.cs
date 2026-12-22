@@ -205,8 +205,11 @@ public sealed class McpBoundaryTests : IntegrationTestBase
                 {
                     var fullReply = JsonNode.Parse(unbounded)!;
                     var cutReply = JsonNode.Parse(trimmed)!;
-                    Assert.Equal(bytes - 1, cutReply["capsule"]!["budget"]!.GetValue<int>());
-                    fullReply["capsule"]!["budget"] = bytes - 1;
+                    using var fullDocument = JsonDocument.Parse(unbounded);
+                    var capsuleBytes = Encoding.UTF8.GetByteCount(fullDocument.RootElement.GetProperty("capsule").GetRawText());
+                    var expectedBudget = bytes - 1 - (bytes - capsuleBytes);
+                    Assert.Equal(expectedBudget, cutReply["capsule"]!["budget"]!.GetValue<int>());
+                    fullReply["capsule"]!["budget"] = expectedBudget;
                     Assert.True(JsonNode.DeepEquals(fullReply, cutReply),
                         $"{tool}: a reply that kept every unit differs in more than its budget.");
                 }
