@@ -431,12 +431,16 @@ move.
 A file linked into several projects now shares every convention verdict between
 its copies, as it already shared incoming edges. A member that a serializer, an
 attribute `typeof` or another convention reaches in one project is no longer
-`proved_dead` in the other. The copies also share three other verdicts:
+`proved_dead` in the other. The copies also share five other verdicts:
 
 - `binding_incompleteness`, when the index could not fully read one of the
   projects.
 - `entry_point_convention`, when the file holds the entry point of one of the
   projects.
+- `external_interface_implementation`, when the member implements or overrides a
+  member declared outside the snapshot in one of the projects.
+- `public_surface`, when the symbol is part of the public surface of one of the
+  projects. Without `include_public`, every copy is left out.
 - `binding_incompleteness`, when an unmodeled dependency injection scan names the
   assembly of one of the projects. The description names the scanned assembly.
 

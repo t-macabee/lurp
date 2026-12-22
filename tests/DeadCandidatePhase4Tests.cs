@@ -487,6 +487,82 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
         CheckVerdict(ownerPage, owner, "M:S.OwnerOnly.Unused", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
     }
 
+    [Theory]
+    [InlineData("AOwner", "ZConsumer")]
+    [InlineData("ZOwner", "AConsumer")]
+    public async Task LinkedDeclarationsShareExternalMemberVerdict(string owner, string consumer)
+    {
+        CreateProject(owner, new Dictionary<string, string>
+        {
+            ["Shared.cs"] = """
+                            namespace S;
+                            internal class Worker
+                            #if CONSUMER
+                                : System.IDisposable
+                            #endif
+                            {
+                                public void Dispose() { }
+                                public void Idle() { }
+                            }
+                            """
+        });
+        CreateProject(consumer, new Dictionary<string, string>
+        {
+            ["Consumer.cs"] = "namespace S; internal class Consumer { }"
+        }, msbuildProperties: new Dictionary<string, string> { ["DefineConstants"] = "CONSUMER" });
+        LinkFile(consumer, owner, "Shared.cs");
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        foreach (var project in new[] { owner, consumer })
+        {
+            var page = store.GetDeadCandidatesPage(snapshot, project, null, null, false, false, false, 200, null);
+            CheckVerdict(page, project, "M:S.Worker.Dispose", DeadCandidateStatus.UncertainDead, DeadCandidateReason.ExternalInterfaceImplementation);
+            CheckVerdict(page, project, "M:S.Worker.Idle", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+        }
+    }
+
+    [Theory]
+    [InlineData("AOwner", "ZConsumer")]
+    [InlineData("ZOwner", "AConsumer")]
+    public async Task LinkedDeclarationsSharePublicSurfaceVerdict(string owner, string consumer)
+    {
+        CreateProject(owner, new Dictionary<string, string>
+        {
+            ["Friendly.cs"] = """
+                              namespace S;
+                              internal static class Friendly
+                              {
+                                  internal static void Help() { }
+                                  private static void Hidden() { }
+                              }
+                              """,
+            ["OwnerOnly.cs"] = "namespace S; internal static class OwnerOnly { internal static void Unused() { } }"
+        });
+        CreateProject(consumer, new Dictionary<string, string>
+        {
+            ["Consumer.cs"] = """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Outside")]"""
+        });
+        LinkFile(consumer, owner, "Friendly.cs");
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        string[] exposed = ["T:S.Friendly", "M:S.Friendly.Help"];
+        foreach (var project in new[] { owner, consumer })
+        {
+            var defaultPage = store.GetDeadCandidatesPage(snapshot, project, null, null, false, false, false, 200, null);
+            Assert.DoesNotContain(defaultPage.Candidates, c => exposed.Contains(SymbolId.DocCommentIdOf(c.SymbolId)));
+            CheckVerdict(defaultPage, project, "M:S.Friendly.Hidden", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+
+            var publicPage = store.GetDeadCandidatesPage(snapshot, project, null, null, true, false, false, 200, null);
+            foreach (var docId in exposed)
+                CheckVerdict(publicPage, project, docId, DeadCandidateStatus.UncertainDead, DeadCandidateReason.PublicSurface);
+        }
+
+        var ownerPage = store.GetDeadCandidatesPage(snapshot, owner, null, null, false, false, false, 200, null);
+        CheckVerdict(ownerPage, owner, "M:S.OwnerOnly.Unused", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+    }
+
     private void LinkFile(string project, string sourceProject, string fileName)
     {
         var csproj = Path.Combine(TestDir, "src", project, $"{project}.csproj");

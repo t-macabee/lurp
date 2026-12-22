@@ -417,14 +417,14 @@ internal sealed class DeadCandidateStore
             reason = DeadCandidateReason.EntryPointConvention;
             uncertainties = [MakeEntryPointConventionUncertainty(cand.SymbolId, cand.Kind == nameof(IndexedSymbolKind.Type))];
         }
-        else if (cand.ImplementsExternalMember)
+        else if (copies.Any(static copy => copy.ImplementsExternalMember))
         {
             // Calls through a member declared outside the indexed snapshot can come from outside the index.
             status = DeadCandidateStatus.UncertainDead;
             reason = DeadCandidateReason.ExternalInterfaceImplementation;
             uncertainties = [MakeExternalInterfaceImplementationUncertainty(cand.SymbolId)];
         }
-        else if (PublicSurface.IsExposed(cand.Accessibility, cand.EffectiveAccessibility, cand.AssemblyName, projectFacts) == true)
+        else if (copies.Any(copy => PublicSurface.IsExposed(copy.Accessibility, copy.EffectiveAccessibility, copy.AssemblyName, projectFacts) == true))
         {
             if (!includePublic)
                 return null;
