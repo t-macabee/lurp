@@ -423,6 +423,20 @@ contract version does not move.
   `typeof`, with the reason `framework_convention`. A `typeof` anywhere else does
   not count.
 
+More uses inside attributes now count as uses, so their targets are no longer
+`proved_dead`:
+
+- An `[assembly: ...]` or `[module: ...]` attribute uses its attribute type, its
+  constructor and the types in its arguments. The source of these relationships
+  is the new node `assembly://<assembly identity>`. The context capsule shows it
+  as a caller with kind `Assembly`.
+- A named argument, such as `[Use(Named = 1)]`, writes the property or field.
+- A type argument of a generic attribute, such as `[Use<Config>]`, is a reference
+  to that type.
+
+The SDK writes assembly attributes into every project, so the `filtered_external`
+count of a project grows, by 9 for a plain .NET 10 library.
+
 An unused type does not take these verdicts from its members and stays
 `proved_dead`. Symbol metadata has two new keys, `is_destructor` and
 `implements_iserializable`. This is additive, so the contract version does not
@@ -1557,8 +1571,10 @@ test-v6 to v7, `returns-v3` to `returns-v4` and `parameter-deps-v3` to
 to 62 is separate from this extractor change; this change does not move the
 CLI/MCP contract or output schema.
 OperationShapes stays at operation-shapes-v4 while its rows gain
-`Catches` and the external exception boundary; the extractor gate records the
-changed rows without a version bump.
+`Catches`, the external exception boundary and the attribute uses above; the
+extractor gate records the changed rows without a version bump. Reflection stays
+at reflection-v6 while its rows gain `typeof` and `nameof` in assembly and module
+attributes.
 The next index run rebuilds once; old snapshots
 remain readable and pins stay until advanced or cleared. A completed snapshot
 whose aggregate extractor version or producer edge labels are stale is rebuilt

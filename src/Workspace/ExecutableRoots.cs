@@ -14,8 +14,9 @@ namespace Lurp.Workspace;
 ///     the top-level statements (the entry point). A local function, a lambda and a query clause
 ///     are inside the root of the member that contains them. An attribute application is owned by
 ///     the attributed member (a type attribute: the type; a parameter or return-value attribute:
-///     its method or indexer). Every extractor that names the source of a body fact reads these
-///     roots, so one body has one owner for every edge kind.
+///     its method or indexer; an assembly or module attribute: the assembly). Every extractor that
+///     names the source of a body fact reads these roots, so one body has one owner for every edge
+///     kind.
 /// </summary>
 internal static class ExecutableRoots
 {
@@ -288,12 +289,20 @@ internal static class ExecutableRoots
     }
 
     /// <summary>
-    ///     The attribute applications of every written member in scope, each with its owner: the
-    ///     attributes of each type, then of each of its members; a method also owns the attributes
-    ///     of its parameters and of its return value, an indexer those of its parameters (B33).
+    ///     The attribute applications in scope, each with its owner: the attributes of the assembly
+    ///     and its module, both owned by the assembly, then the attributes of each type, then of each
+    ///     of its members; a method also owns the attributes of its parameters and of its return
+    ///     value, an indexer those of its parameters (B33).
     /// </summary>
     internal static IEnumerable<(ISymbol Owner, AttributeData Attribute)> Attributes(ExtractionContextBase context)
     {
+        var assembly = context.Compilation.Assembly;
+        foreach (var attribute in assembly.GetAttributes().Concat(context.Compilation.SourceModule.GetAttributes()))
+        {
+            if (attribute.ApplicationSyntaxReference is { } application && context.IsInScope(application.SyntaxTree))
+                yield return (assembly, attribute);
+        }
+
         foreach (var typeSymbol in context.GetAllNamedTypes())
         {
             foreach (var attribute in AttributesOf(context, typeSymbol))

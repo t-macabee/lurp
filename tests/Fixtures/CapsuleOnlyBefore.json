@@ -674,10 +674,15 @@
       {
         "project_name": "App",
         "reason": "filtered_external",
-        "count": 12
+        "count": 21
+      },
+      {
+        "project_name": "Core",
+        "reason": "filtered_external",
+        "count": 9
       }
     ],
-    "binding_incompleteness_total": 12
+    "binding_incompleteness_total": 30
   },
   "uncertainties": [
     {

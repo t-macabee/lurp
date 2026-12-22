@@ -236,9 +236,10 @@ default belongs to its method (an indexer parameter: the indexer; a delegate
 parameter: the delegate type). The arguments of a primary-constructor base list
 belong to the primary constructor. An attribute argument belongs to the
 attributed member (a type attribute: the type; a parameter or return-value
-attribute: its method). The top-level statements belong to the entry point. All
-extractors read one list of these roots (`ExecutableRoots`). Each project
-extraction runs one `ExecutableBodyPass` over the roots and attributes and gives
+attribute: its method). An `[assembly: ...]` or `[module: ...]` attribute belongs
+to the assembly, a boundary node with the ID `assembly://<assembly identity>`. The
+top-level statements belong to the entry point. All extractors read one list of
+these roots (`ExecutableRoots`). Each project extraction runs one `ExecutableBodyPass` over the roots and attributes and gives
 its enabled consumers one ordered operation stream: the member-body extractor,
 the reflection owner index and operation cache, and the framework body collectors
 for routing, dependency injection and serialization. Test coverage reads the
@@ -267,7 +268,7 @@ is the executable form of these rules for the kinds that the golden compares.
 | `MethodGroupRef` | A method group converts to a delegate, also the handler of an event `+=` or `-=`. | owner → method | `compiler_proved` |
 | `Constructs` | An object creation, an attribute application, an interpolated-string handler creation, the type of an ASP.NET Core middleware or endpoint filter, or a concrete solution type named by a type argument or by a `typeof` argument to a `Type` parameter that declares activation (see `Calls`). For an unbound generic `typeof` operand, use the type definition. | owner → created type | `compiler_proved`; `framework_derived` for middleware and endpoint filter types; `convention` for declared activation |
 | `Reads` | Code reads a field, property, indexer or event. A dispatchable read on a constructed invariant interface records its ordered type-argument tuple at its site. | owner → member | `compiler_proved` |
-| `Writes` | Code writes a field, property, indexer or event. A compound assignment, `??=`, `++`, `--` and a `ref` use are a read and a write. A dispatchable write on a constructed invariant interface records its ordered type-argument tuple at its site. | owner → member | `compiler_proved` |
+| `Writes` | Code writes a field, property, indexer or event. An attribute named argument (`Name = value`) writes its member. A compound assignment, `??=`, `++`, `--` and a `ref` use are a read and a write. A dispatchable write on a constructed invariant interface records its ordered type-argument tuple at its site. | owner → member | `compiler_proved` |
 | `Returns` | A method returns a source type. A delegate type owns the return type of its `Invoke`. | method or delegate type → type | `compiler_proved` |
 | `Throws` | A `throw` names an exception type, after implicit conversions. A rethrow or untyped null gives no edge. A type outside the solution is one boundary node `<docCommentId>|external` for every target framework; each site stores the assembly identity it saw, and the node's identities are the union over its sites. | owner → exception type | `compiler_proved` |
 | `Catches` | A typed `catch` names an exception type, with or without a `when` filter; a filter stores its `when` clause span in the site's internal filter column. A bare catch or erroneous binding gives no edge. A type outside the solution is one boundary node `<docCommentId>|external` for every target framework; each site stores the assembly identity it saw, and the node's identities are the union over its sites. | owner → exception type | `compiler_proved` |

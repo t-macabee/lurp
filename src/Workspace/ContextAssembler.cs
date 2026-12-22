@@ -505,8 +505,8 @@ internal sealed class ContextAssembler
 
     private static QueryRow NormalizeCallerRow(QueryRow row)
     {
-        if (row.symbol.symbol_id.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal) && row.symbol.kind == null)
-            return row with { symbol = row.symbol with { kind = "Route" } };
+        if (row.symbol.kind == null && GraphNodeIds.SourceNodeKind(row.symbol.symbol_id) is { } sourceNodeKind)
+            return row with { symbol = row.symbol with { kind = sourceNodeKind } };
         return row;
     }
 

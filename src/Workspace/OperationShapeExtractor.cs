@@ -52,11 +52,13 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 
     internal void ExtractAttribute(ISymbol owner, AttributeData attribute, List<EdgeRecord> edges)
     {
-        var ownerId = context.MakeSymbolId(owner);
+        var ownerId = context.MakeOwnerId(owner);
         if (ownerId == null)
             return;
 
-        var syntax = context.DeclaringSyntaxOrContainingType(owner);
+        var syntax = owner is IAssemblySymbol
+            ? attribute.ApplicationSyntaxReference?.GetSyntax()
+            : context.DeclaringSyntaxOrContainingType(owner);
         ExtractAttribute(owner, attribute, ownerId, syntax, edges);
     }
 
@@ -291,6 +293,8 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             return;
 
         Emit(edges, sourceId, targetId, nameof(EdgeKind.Constructs), syntax, attributeClass);
+        foreach (var typeArgument in ExtractionUtils.NestedTypeUses(attributeClass))
+            AddEdge(sourceId, typeArgument, nameof(EdgeKind.References), syntax, edges);
 
         // B28: an attribute application calls its constructor when the
         // constructor is declared in source.
@@ -304,6 +308,14 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             var model = context.GetOrCreateSemanticModel(argumentList.SyntaxTree);
             foreach (var argument in argumentList.Arguments)
             {
+                if (argument.NameEquals is { Name: var name } && model.GetSymbolInfo(name).Symbol is { } member)
+                {
+                    AddEdge(sourceId, member, nameof(EdgeKind.Writes), name, edges,
+                        accessorAccess: member is IPropertySymbol ? AccessorAccess.Set : AccessorAccess.None);
+                    if (member is IPropertySymbol)
+                        AddDispatchMarker(sourceId, member, name, edges);
+                }
+
                 if (model.GetOperation(argument.Expression) is { } argumentOperation)
                     Walk(argumentOperation.DescendantsAndSelf(), owner, sourceId, model, edges);
             }

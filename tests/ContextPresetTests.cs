@@ -164,6 +164,28 @@ public sealed class ContextPresetTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task AssemblyAttributeIsADirectCallerOfItsConstructor()
+    {
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = """
+                [assembly: Core.Mark(1)]
+                namespace Core;
+                public class MarkAttribute : System.Attribute { public MarkAttribute(int level) { } }
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var constructor = ResolveSymbolId(snapshot, "global::Core.MarkAttribute.MarkAttribute");
+
+        using var server = await StartAsync();
+        var capsule = (await CallAsync(server, "lurp_context", new { symbol = constructor })).GetProperty("capsule");
+        var caller = Assert.Single(capsule.GetProperty("direct_callers").GetProperty("rows").EnumerateArray()).GetProperty("symbol");
+        Assert.StartsWith("assembly://Core,", caller.GetProperty("symbol_id").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Assembly", caller.GetProperty("kind").GetString());
+    }
+
+    [Fact]
     public async Task DirectCallersKeepFrameworkKindsBridgeOnly()
     {
         CreateProject("Core", new Dictionary<string, string>

@@ -89,7 +89,7 @@ SELECT project_name, NULLIF(document_path, ''), reason, occurrence_count, extrac
         INSERT INTO binding_incompleteness
             (snapshot_id, project_name, document_path, reason, occurrence_count, extractor_version, detail)
         SELECT @toSnapshotId, project_name, document_path, reason, occurrence_count, extractor_version, detail
-        FROM binding_incompleteness
+        FROM binding_incompleteness INDEXED BY idx_binding_incompleteness_snapshot_document
         WHERE snapshot_id = @fromSnapshotId
           AND document_path NOT IN (SELECT value FROM json_each(@scopeDocumentPaths));
         """;

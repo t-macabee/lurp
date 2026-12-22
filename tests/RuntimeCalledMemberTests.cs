@@ -126,6 +126,133 @@ public sealed class RuntimeCalledMemberTests : IntegrationTestBase
             DeadCandidateReason.FrameworkConvention, AttributeText);
     }
 
+    [Fact]
+    public async Task AssemblyModuleNamedAndGenericAttributes_AreNotProvedDead()
+    {
+        var page = await IndexAsync(AttributeUseSource);
+
+        string[] usedAtCompileTime =
+        [
+            "T:Demo.AsmActivated", "M:Demo.AsmActivated.#ctor",
+            "T:Demo.ModuleActivated", "M:Demo.ModuleActivated.#ctor",
+            "T:Demo.GenericAttrArg", "T:Demo.NestedAttrArg",
+            "M:Demo.UseAttribute.#ctor(System.Type)",
+            "P:Demo.UseAttribute.Named", "M:Demo.UseAttribute.set_Named(System.Type)",
+            "F:Demo.UseAttribute.Level"
+        ];
+        var provedDead = page.Candidates
+            .Where(static c => c.Status == DeadCandidateStatus.ProvedDead)
+            .Select(static c => SymbolId.DocCommentIdOf(c.SymbolId))
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain(usedAtCompileTime, provedDead.Contains);
+        Assert.Contains("T:Demo.Orphan", provedDead);
+        AssertVerdict(page, "M:Demo.AsmActivated.#ctor", DeadCandidateStatus.UncertainDead,
+            DeadCandidateReason.FrameworkConvention, AttributeText);
+        AssertVerdict(page, "M:Demo.ModuleActivated.#ctor", DeadCandidateStatus.UncertainDead,
+            DeadCandidateReason.FrameworkConvention, AttributeText);
+    }
+
+    [Fact]
+    public async Task AssemblyAttribute_IncrementalIndexKeepsAndRemovesItsUses()
+    {
+        const string types = """
+            using System;
+
+            namespace Demo;
+
+            [AttributeUsage(AttributeTargets.Assembly)]
+            internal sealed class UseAttribute : Attribute { public UseAttribute(Type t) {} }
+
+            internal sealed class AsmActivated { public AsmActivated() {} }
+            """;
+        CreateProject("App", new Dictionary<string, string>
+        {
+            ["Types.cs"] = types,
+            ["Assembly.cs"] = "[assembly: Demo.Use(typeof(Demo.AsmActivated))]",
+            ["Other.cs"] = "internal static class Other { internal static int N() => 1; }"
+        });
+        await RunFullIndexAsync(DbPath);
+
+        WriteFile("App", "Other.cs", "internal static class Other { internal static int N() => 2; }");
+        var carried = await RunIncrementalIndexAsync();
+        Assert.DoesNotContain("T:Demo.AsmActivated", ProvedDead(carried));
+
+        WriteFile("App", "Types.cs", types.Replace("UseAttribute(Type t)", "UseAttribute(object t)", StringComparison.Ordinal));
+        var rebound = await RunIncrementalIndexAsync();
+        Assert.DoesNotContain("M:Demo.UseAttribute.#ctor(System.Object)", ProvedDead(rebound));
+        Assert.DoesNotContain("T:Demo.AsmActivated", ProvedDead(rebound));
+
+        WriteFile("App", "Assembly.cs", "");
+        var removed = await RunIncrementalIndexAsync();
+        Assert.Contains("T:Demo.AsmActivated", ProvedDead(removed));
+    }
+
+    [Fact]
+    public async Task AssemblyAttribute_IsOwnedByOneAssemblyNode()
+    {
+        CreateProject("App", new Dictionary<string, string> { ["App.cs"] = AttributeUseSource });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        var typeOfSources = store.GetEdgesByKind(snapshot, nameof(EdgeKind.ReflectionTypeRef))
+            .Where(static edge => SymbolId.DocCommentIdOf(edge.TargetSymbolId) is "T:Demo.AsmActivated" or "T:Demo.ModuleActivated")
+            .Select(static edge => edge.SourceSymbolId)
+            .Where(static id => !id.StartsWith("T:", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(2, typeOfSources.Count);
+        Assert.StartsWith("assembly://App,", Assert.Single(typeOfSources.Distinct()), StringComparison.Ordinal);
+
+        var constructorCaller = Assert.Single(store.GetEdgesByKind(snapshot, nameof(EdgeKind.Calls)),
+            static edge => edge.SourceSymbolId.StartsWith("assembly://", StringComparison.Ordinal) &&
+                           SymbolId.DocCommentIdOf(edge.TargetSymbolId) == "M:Demo.UseAttribute.#ctor(System.Type)");
+        var sites = Assert.Single(store.GetEdgeSites(snapshot,
+            [(constructorCaller.SourceSymbolId, constructorCaller.TargetSymbolId, constructorCaller.Kind)])).Value;
+        Assert.Equal([2, 3], sites.Select(static site => site.StartLine).Order());
+    }
+
+    private HashSet<string> ProvedDead(string snapshot)
+    {
+        using var store = OpenStore(DbPath);
+        return store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null).Candidates
+            .Where(static c => c.Status == DeadCandidateStatus.ProvedDead)
+            .Select(static c => SymbolId.DocCommentIdOf(c.SymbolId))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private const string AttributeUseSource = """
+        using System;
+
+        [assembly: Demo.Use(typeof(Demo.AsmActivated))]
+        [module: Demo.Use(typeof(Demo.ModuleActivated))]
+
+        namespace Demo;
+
+        [AttributeUsage(AttributeTargets.All, AllowMultiple = true)]
+        internal sealed class UseAttribute : Attribute
+        {
+            public int Level;
+            public UseAttribute() {}
+            public UseAttribute(Type t) {}
+            public Type? Named { get; set; }
+        }
+
+        [AttributeUsage(AttributeTargets.Class)]
+        internal sealed class UseAttribute<T> : Attribute {}
+
+        internal sealed class AsmActivated { public AsmActivated() {} }
+        internal sealed class ModuleActivated { public ModuleActivated() {} }
+        internal sealed class GenericAttrArg {}
+        internal sealed class NestedAttrArg {}
+        internal sealed class Orphan {}
+
+        [Use(Named = typeof(AsmActivated), Level = 1)]
+        [Use<GenericAttrArg>]
+        internal sealed class First {}
+
+        [Use<System.Collections.Generic.List<NestedAttrArg>>]
+        internal sealed class Second {}
+        """;
+
     private static string AttributeSource(string attribute) => $$"""
         using System;
 

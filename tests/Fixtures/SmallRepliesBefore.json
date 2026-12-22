@@ -628,8 +628,14 @@
         },
         "extractor_version": "1.17.0",
         "binding_incompleteness": [],
-        "binding_incompleteness_summary": [],
-        "binding_incompleteness_total": 0
+        "binding_incompleteness_summary": [
+          {
+            "project_name": "CapSmall",
+            "reason": "filtered_external",
+            "count": 9
+          }
+        ],
+        "binding_incompleteness_total": 9
       },
       "budget": 24000,
       "truncated": false,

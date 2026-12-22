@@ -146,7 +146,7 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
     /// <summary>
     ///     D20: the member that runs <paramref name="node" />, by the one owner rule of
     ///     <see cref="ExecutableRoots" />: the owner of the smallest root that contains the node.
-    ///     Null outside every root (for example an assembly attribute).
+    ///     Null outside every root.
     /// </summary>
     internal ISymbol? OwnerOf(SyntaxNode node)
     {
@@ -169,7 +169,7 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
 
     internal string? OwnerIdOf(SyntaxNode node)
     {
-        return OwnerOf(node) is { } owner ? MakeSymbolId(owner) : null;
+        return OwnerOf(node) is { } owner ? MakeOwnerId(owner) : null;
     }
 
 }

@@ -137,7 +137,7 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
             var info = Cache.GetLoadedSymbolInfo(candidate.SymbolId);
             if (info == null)
             {
-                if (candidate.SymbolId.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal) ||
+                if (GraphNodeIds.SourceNodeKind(candidate.SymbolId) != null ||
                     candidate.ExternalContract && ExternalContractInfo(candidate.SymbolId) != null)
                     eligible.Add(candidate);
                 continue;
@@ -154,8 +154,8 @@ internal sealed class ContextTierContext(IEdgeStore edgeStore, IDeclarationStore
         var info = Cache.GetLoadedSymbolInfo(candidate.SymbolId);
         if (info == null)
         {
-            if (candidate.SymbolId.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal))
-                return new CapsuleItem(candidate.SymbolId, "Route", candidate.SymbolId, candidate.Provenance,
+            if (GraphNodeIds.SourceNodeKind(candidate.SymbolId) is { } sourceNodeKind)
+                return new CapsuleItem(candidate.SymbolId, sourceNodeKind, candidate.SymbolId, candidate.Provenance,
                     candidate.EdgeKind, inclusionReason: candidate.InclusionReason,
                     relationship: candidate.Relationship, direct: candidate.Direct);
             if (candidate.ExternalContract && ExternalContractInfo(candidate.SymbolId) is { } external)

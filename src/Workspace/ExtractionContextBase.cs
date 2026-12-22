@@ -1,3 +1,4 @@
+using Lurp.Storage;
 using Microsoft.CodeAnalysis;
 
 namespace Lurp.Workspace;
@@ -156,6 +157,13 @@ internal abstract class ExtractionContextBase
             LocationResolver.WorkspaceDocumentLookup);
     }
 
+    internal string? MakeOwnerId(ISymbol owner)
+    {
+        return owner is IAssemblySymbol assembly
+            ? GraphNodeIds.AssemblyPrefix + assembly.Identity.GetDisplayName()
+            : MakeSymbolId(owner);
+    }
+
     internal (string? path, int? startLine, int? startColumn, int? endLine, int? endColumn)
         GetLocationInfo(Location location)
     {
@@ -199,7 +207,7 @@ internal abstract class ExtractionContextBase
             TargetAssemblyIdentitiesJson = targetAssemblyIdentity == null ? null : CanonicalSetJson.SerializeFlat([targetAssemblyIdentity]),
             InAttributeArgument = inAttributeArgument,
             IsCrossGenerated = IsGenerated(sourceDocumentPath),
-            SourceIsBoundary = sourceIsBoundary,
+            SourceIsBoundary = sourceIsBoundary || GraphNodeIds.IsAssembly(sourceId),
             TargetIsBoundary = targetIsBoundary
         };
     }
