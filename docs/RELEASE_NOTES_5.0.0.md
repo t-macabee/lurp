@@ -814,6 +814,35 @@ stay where they already were: the generated suppression ladder and the
 diagnostics section of the CLI reference. No tool, parameter or output
 changes.
 
+### `tools/list` is larger than in 4.4.0
+
+The tool count does not change, but the `tools/list` reply grows by about 30
+percent. A client that loads the whole catalog pays this cost in each session.
+
+| Server | Version | Tools | Parameters | Bytes | `o200k_base` tokens |
+|---|---|---|---|---|---|
+| Read tools only (default) | 4.4.0 | 16 | 98 | 33,946 | 7,891 |
+| Read tools only (default) | 5.0.0 | 16 | 129 | 44,175 | 10,301 |
+| With `--enable-write-tools` | 4.4.0 | 18 | 105 | 36,921 | 8,580 |
+| With `--enable-write-tools` | 5.0.0 | 18 | 137 | 47,518 | 11,067 |
+
+Bytes and tokens count the whole JSON-RPC reply line of `lurp --mode=serve`,
+measured the same way for both versions. Other tokenizers give other token
+counts.
+
+Two changes cause almost all of the growth:
+
+- `lurp_query` (18 parameters) replaces `lurp_find_symbol` (3 parameters). This
+  adds 15 parameters and 8,043 bytes. The output schema of `lurp_query` is 6,081
+  of its 9,631 bytes.
+- `max_bytes` is new on 14 other read tools. This adds 14 parameters and 2,044
+  bytes.
+
+Other edits to the read tools add 2 parameters. With `--enable-write-tools`,
+`lurp_index` also gains `progress_offset`. Every tool declares an `outputSchema`
+in both versions. The schemas and parameters stay because they are part of the
+tool contract.
+
 ### Changed tool descriptions
 
 `VERSIONING.md` requires listing every changed MCP tool or parameter
