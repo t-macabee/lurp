@@ -7,7 +7,9 @@ namespace Lurp.Handlers;
 ///     <see cref="Environment.Exit(int)" /> once, in <c>Program.Main</c>, so no
 ///     helper hides process control.
 /// </summary>
-internal sealed class CliExitException(string message, int exitCode) : Exception(message)
+internal sealed class CliExitException(string message, int exitCode, RequestError? requestError = null) : Exception(message)
 {
     public int ExitCode { get; } = exitCode;
+
+    public RequestError? RequestError { get; } = requestError;
 }

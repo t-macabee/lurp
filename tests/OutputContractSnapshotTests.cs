@@ -231,6 +231,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         ExtractJsonShape("cli:query:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=json"));
+        ExtractJsonShape("cli:query:external:json",
+            await RunMode("query", "--symbol=T:System.IDisposable", "--output=json"));
         ExtractJsonShape("cli:query:selection:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--direction=incoming", "--limit=5", "--output=json"));
         ExtractJsonShape("cli:query:groups:json",
@@ -386,6 +388,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream", include_groups: true));
         var queryTool = new QueryTool(session);
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId));
+        ExtractJsonShape("mcp:query:external", McpToolText.Of(queryTool.LurpQuery(symbol: "T:System.IDisposable")));
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", limit: 5));
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", group_by: ["project", "dispatch_route"], limit: 5));
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", evidence: "signature"));

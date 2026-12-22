@@ -11,6 +11,9 @@ internal static class McpErrorMapper
     {
         if (ex is CliExitException cli)
         {
+            if (cli.RequestError is { } requestError)
+                return new McpProtocolException(requestError.FormatMcp(), McpErrorCode.InvalidParams);
+
             const string prefix = "ERROR: ";
             var message = cli.Message.StartsWith(prefix, StringComparison.Ordinal)
                 ? cli.Message[prefix.Length..]

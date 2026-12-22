@@ -23,7 +23,7 @@ public sealed record SearchCursor(string SnapshotId, string Fingerprint, int Tie
     {
         CursorUtils.RequireBinding(SnapshotId, Fingerprint, snapshotId, fingerprint,
             "Cursor does not match the current snapshot/query/kind/includeGenerated; request a fresh page instead of resuming with a different query.");
-        if (Tier is < 1 or > 4 || IsTest is < 0 or > 1 || KindRank < 0 || LastRank < 0 ||
+        if (Tier is < 1 or > 5 || IsTest is < 0 or > 1 || KindRank < 0 || LastRank < 0 ||
             LastFqn is null || string.IsNullOrEmpty(LastSymbolId))
             throw new ArgumentException("Cursor carries an invalid symbol search key.");
     }

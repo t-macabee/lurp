@@ -116,8 +116,7 @@ internal sealed class GetSymbolTool
                 }
                 catch (CliExitException ex) when (batchMode)
                 {
-                    var message = ex.Message.StartsWith("ERROR: ", StringComparison.Ordinal) ? ex.Message["ERROR: ".Length..] : ex.Message;
-                    entries.Add(new BatchEntry($"~error:{index}:{requested}", requested, error: message));
+                    entries.Add(new BatchEntry($"~error:{index}:{requested}", requested, error: McpErrorMapper.Map(ex).Message));
                 }
             }
 

@@ -1511,6 +1511,21 @@ internal sealed class EdgeOperationsStore
         return result;
     }
 
+    public bool IsGraphNodeEdgeTarget(string snapshotId, string nodeId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM snapshot_graph_nodes n
+                JOIN edges e ON e.snapshot_id = n.snapshot_id AND e.target_symbol_id = n.node_id
+                WHERE n.snapshot_id = @snapshotId AND n.node_id = @nodeId);
+            """;
+        command.Parameters.Add(new SqliteParameter("@snapshotId", snapshotId));
+        command.Parameters.Add(new SqliteParameter("@nodeId", nodeId));
+        return command.ExecuteScalar() is 1L;
+    }
+
     public IReadOnlyList<string> ReadBoundaryIdentities(string snapshotId, string nodeId)
     {
         using var command = _connection.CreateCommand();

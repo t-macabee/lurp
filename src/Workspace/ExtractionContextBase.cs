@@ -20,7 +20,6 @@ internal sealed record ProjectExtractionInputs(
 /// <summary>The members that every workspace extraction context shares.</summary>
 internal abstract class ExtractionContextBase
 {
-    internal const string ExternalAssemblyToken = "external";
 
     protected ExtractionContextBase(ProjectExtractionInputs inputs)
     {
@@ -62,7 +61,7 @@ internal abstract class ExtractionContextBase
             LocationResolver.WorkspaceDocumentLookup);
         if (docCommentId == null)
             return null;
-        return (SymbolId.Compose(docCommentId, ExternalAssemblyToken), assembly.Identity.GetDisplayName());
+        return (SymbolId.Compose(docCommentId, BoundaryNodeInfo.AssemblyToken), assembly.Identity.GetDisplayName());
     }
 
     /// <summary>

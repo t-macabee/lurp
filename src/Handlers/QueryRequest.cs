@@ -276,7 +276,21 @@ internal sealed record QueryRequest(
     {
         string resolved;
         if (!string.IsNullOrEmpty(Symbol))
-            resolved = HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, IncludeGenerated);
+        {
+            if (HandlerBootstrap.TryResolveSymbolInfo(store, Symbol, snapshotId, IncludeGenerated) is { } info)
+                resolved = info.SymbolId.Value;
+            else if (HandlerBootstrap.ResolveBoundaryNode(store, Symbol, snapshotId) is { } boundary)
+            {
+                if (Direction is QueryDirections.Outgoing or QueryDirections.Both)
+                    return (null, new RequestError(RequestErrorKind.ExternalTypeAnchor, DirectionFlag));
+                resolved = boundary.NodeId;
+            }
+            else
+            {
+                HandlerBootstrap.FailSymbolNotFound(Symbol, snapshotId);
+                return default;
+            }
+        }
         else
         {
             resolved = store.NavigateToLocation(File!, Line!.Value, snapshotId, IncludeGenerated)?.SymbolId ?? string.Empty;

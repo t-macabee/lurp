@@ -24,7 +24,8 @@ internal sealed record QueryAnchor(
     string? project,
     string? signature,
     IReadOnlyList<QuerySpan> spans,
-    int line_count);
+    int line_count,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? external = null);
 
 internal sealed record QuerySpan(string document, int start_line, int end_line);
 

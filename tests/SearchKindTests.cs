@@ -53,7 +53,7 @@ public sealed class SearchKindTests : IntegrationTestBase
         });
 
         Assert.Equal(1, ex.ExitCode);
-        Assert.Equal("ERROR: --kind must be one of: Type, Method, Property, Field, Event (case-insensitive). Got 'NamedType'.", ex.Message);
+        Assert.Equal("ERROR: --kind must be one of: Type, Method, Property, Field, Event, ExternalType (case-insensitive). Got 'NamedType'.", ex.Message);
     }
 
     private async Task IndexTruncationFixtureAsync()

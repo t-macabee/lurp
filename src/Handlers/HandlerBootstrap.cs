@@ -508,12 +508,57 @@ internal static class HandlerBootstrap
     /// </summary>
     public static IndexedSymbolInfo ResolveSymbolInfo(SqliteIndexStore store, string symbolArg, string snapshotId, bool includeGenerated = false)
     {
+        if (TryResolveSymbolInfo(store, symbolArg, snapshotId, includeGenerated) is { } info)
+            return info;
+
+        if (ResolveBoundaryNode(store, symbolArg, snapshotId) is { } boundary)
+        {
+            var error = new RequestError(RequestErrorKind.ExternalTypeAnchor, FlagCatalog.Symbol, Value: boundary.NodeId);
+            throw new CliExitException(error.FormatCli(), 1, error);
+        }
+
+        FailSymbolNotFound(symbolArg, snapshotId);
+        return null!;
+    }
+
+    [DoesNotReturn]
+    internal static void FailSymbolNotFound(string symbolArg, string snapshotId) =>
+        Fail($"ERROR: Symbol '{symbolArg}' not found in snapshot '{snapshotId}'. {AcceptedSymbolFormsText}");
+
+    internal static BoundaryNodeInfo? ResolveBoundaryNode(SqliteIndexStore store, string symbolArg, string snapshotId)
+    {
+        var separator = symbolArg.IndexOf('|');
+        var identity = separator < 0 ? null : symbolArg[(separator + 1)..];
+        var name = separator < 0 ? symbolArg : symbolArg[..separator];
+        string docCommentId;
+        if (IsDocCommentId(name))
+            docCommentId = name;
+        else if (separator < 0)
+            docCommentId = "T:" + (name.StartsWith("global::", StringComparison.Ordinal) ? name["global::".Length..] : name);
+        else
+            return null;
+
+        var nodeId = SymbolId.Compose(docCommentId, BoundaryNodeInfo.AssemblyToken);
+        if (!BoundaryNodeInfo.IsNodeId(nodeId) || !store.IsGraphNodeEdgeTarget(snapshotId, nodeId))
+            return null;
+
+        var identities = store.ReadBoundaryIdentities(snapshotId, nodeId);
+        return identity is null or BoundaryNodeInfo.AssemblyToken || identities.Contains(identity, StringComparer.Ordinal)
+            ? new BoundaryNodeInfo(nodeId, docCommentId, identities)
+            : null;
+    }
+
+    private static bool IsDocCommentId(string value) =>
+        value.Length >= 2 && value[1] == ':' && "TMPFEN".Contains(value[0]);
+
+    internal static IndexedSymbolInfo? TryResolveSymbolInfo(SqliteIndexStore store, string symbolArg, string snapshotId, bool includeGenerated = false)
+    {
         List<IndexedSymbolInfo> matches;
         if (symbolArg.Contains('|'))
         {
             matches = store.FindSymbols(SymbolKey.SymbolId, symbolArg, snapshotId, includeGenerated);
         }
-        else if (symbolArg.Length >= 2 && symbolArg[1] == ':' && "TMPFEN".Contains(symbolArg[0]))
+        else if (IsDocCommentId(symbolArg))
         {
             matches = store.FindSymbols(SymbolKey.DocCommentId, symbolArg, snapshotId, includeGenerated);
         }
@@ -529,7 +574,7 @@ internal static class HandlerBootstrap
             return matches[0];
 
         if (matches.Count == 0)
-            Fail($"ERROR: Symbol '{symbolArg}' not found in snapshot '{snapshotId}'. {AcceptedSymbolFormsText}");
+            return null;
 
         var orderedIds = matches
             .Select(static m => m.SymbolId.Value)

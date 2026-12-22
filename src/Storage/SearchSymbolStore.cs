@@ -36,6 +36,20 @@ internal sealed class SearchSymbolStore
                   )
         """;
 
+    private const int ExternalTypeTier = 5;
+
+    internal const string ExternalTypeSql = $"""
+        SELECT n.node_id
+        FROM snapshot_graph_nodes AS n
+        WHERE n.snapshot_id = @snapshotId
+          AND n.node_id >= 'T:' AND n.node_id < 'T;'
+          AND n.node_id LIKE '%{BoundaryNodeInfo.NodeIdSuffix}'
+          AND EXISTS (
+                SELECT 1 FROM edges e
+                WHERE e.snapshot_id = @snapshotId AND e.target_symbol_id = n.node_id
+              );
+        """;
+
     private readonly SqliteConnection _connection;
 
     public SearchSymbolStore(SqliteConnection connection)
@@ -75,7 +89,7 @@ internal sealed class SearchSymbolStore
         return false;
     }
 
-    /// <summary>Ranks each match once and pages by the same key across all four tiers.</summary>
+    /// <summary>Ranks each match once and pages by the same key across all five tiers.</summary>
     public SymbolSearchPage SearchSymbolsPage(string query, string snapshotId, int limit, bool includeGenerated, string? kind, SearchCursor? cursor)
     {
         if (string.IsNullOrWhiteSpace(query) || limit <= 0)
@@ -84,6 +98,50 @@ internal sealed class SearchSymbolStore
         var fingerprint = SearchCursor.ComputeFingerprint(query, kind, includeGenerated);
         cursor?.Validate(snapshotId, fingerprint);
         var term = query.Trim();
+        var rows = kind == BoundaryNodeInfo.Kind || cursor?.Tier == ExternalTypeTier
+            ? []
+            : ReadDeclaredRows(term, snapshotId, limit, includeGenerated, kind, cursor);
+        if (rows.Count <= limit && (string.IsNullOrEmpty(kind) || kind == BoundaryNodeInfo.Kind))
+            rows.AddRange(ReadExternalTypeRows(term, snapshotId, cursor));
+        return BuildPage(rows, limit, snapshotId, fingerprint);
+    }
+
+    private List<RankedSymbolRow> ReadExternalTypeRows(string term, string snapshotId, SearchCursor? cursor)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = ExternalTypeSql;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        var rows = new List<RankedSymbolRow>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var nodeId = reader.GetString(0);
+            var docCommentId = SymbolId.DocCommentIdOf(nodeId);
+            var fqn = BoundaryNodeInfo.FullyQualifiedNameOf(nodeId);
+            if (!term.Equals(SymbolSearchNames.SimpleName(docCommentId, fqn), StringComparison.OrdinalIgnoreCase) &&
+                !term.Equals(docCommentId[2..], StringComparison.OrdinalIgnoreCase) &&
+                !term.Equals(fqn, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            rows.Add(new RankedSymbolRow(new SymbolSearchResult(nodeId, fqn, BoundaryNodeInfo.Kind, docCommentId),
+                ExternalTypeTier, 0, SymbolSearchNames.KindRank(BoundaryNodeInfo.Kind), 0));
+        }
+
+        return rows
+            .Where(row => cursor is not { Tier: ExternalTypeTier } || IsAfter(row.Result, cursor))
+            .OrderBy(static row => row.Result.FullyQualifiedName, StringComparer.Ordinal)
+            .ThenBy(static row => row.Result.SymbolId, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static bool IsAfter(SymbolSearchResult result, SearchCursor cursor)
+    {
+        var byName = string.CompareOrdinal(result.FullyQualifiedName, cursor.LastFqn);
+        return byName > 0 || (byName == 0 && string.CompareOrdinal(result.SymbolId, cursor.LastSymbolId) > 0);
+    }
+
+    private List<RankedSymbolRow> ReadDeclaredRows(string term, string snapshotId, int limit, bool includeGenerated, string? kind, SearchCursor? cursor)
+    {
         var literal = SearchUtils.ToFtsPhrase(term);
         var prefix = SearchUtils.ToFtsPhrase(SymbolSearchNames.Tokenize(term)) + "*";
         var hasKind = !string.IsNullOrEmpty(kind);
@@ -104,7 +162,7 @@ internal sealed class SearchSymbolStore
             if (hasKind)
                 command.Parameters.AddWithValue("@kind", kind!);
             BindCursor(command, cursor);
-            return BuildPage(ReadRows(command), limit, snapshotId, fingerprint);
+            return ReadRows(command);
         }
 
         var rows = new List<RankedSymbolRow>();
@@ -126,7 +184,7 @@ internal sealed class SearchSymbolStore
             }
 
             if (rows.Count > limit)
-                return BuildPage(rows, limit, snapshotId, fingerprint);
+                return rows;
 
             // Only a short tiers 1-2 read reaches the substring tiers, which cannot use the FTS
             // index. Name and exact matches are excluded so no row appears in two tiers.
@@ -140,7 +198,7 @@ internal sealed class SearchSymbolStore
             if (hasKind)
                 tail.Parameters.AddWithValue("@kind", kind!);
             rows.AddRange(ReadRows(tail));
-            return BuildPage(rows, limit, snapshotId, fingerprint);
+            return rows;
         }
 
         using var cursorCommand = _connection.CreateCommand();
@@ -153,7 +211,7 @@ internal sealed class SearchSymbolStore
         if (hasKind)
             cursorCommand.Parameters.AddWithValue("@kind", kind!);
         BindCursor(cursorCommand, cursor);
-        return BuildPage(ReadRows(cursorCommand), limit, snapshotId, fingerprint);
+        return ReadRows(cursorCommand);
     }
 
     /// <summary>

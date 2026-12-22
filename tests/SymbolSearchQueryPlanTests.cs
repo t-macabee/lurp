@@ -78,6 +78,24 @@ public sealed class SymbolSearchQueryPlanTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task ExternalTypeSearch_ReadsGraphNodesByPrimaryKey()
+    {
+        CreateProject("SymbolPlanProbe", new Dictionary<string, string>
+        {
+            ["Probe.cs"] = QueryPlanFixture.ChainedMethodsSource("SymbolPlanProbe")
+        });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+
+        using var connection = OpenDbConnection();
+        var plan = QueryPlanFixture.Explain(connection, SearchSymbolStore.ExternalTypeSql,
+            new Dictionary<string, object> { ["@snapshotId"] = snapshotId });
+
+        Assert.Contains(plan, detail => detail.Contains("SEARCH n USING", StringComparison.Ordinal) &&
+            detail.Contains("sqlite_autoindex_snapshot_graph_nodes_1 (snapshot_id=? AND node_id>? AND node_id<?)", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, detail => detail.StartsWith("SCAN", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Tier34_Search_DoesNotEvaluateSubstringsForSpareHeadOrOtherSnapshots()
     {
         CreateProject("SymbolPlanProbe", new Dictionary<string, string>

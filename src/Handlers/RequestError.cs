@@ -18,7 +18,8 @@ internal enum RequestErrorKind
     NoSymbolAtLocation,
     Requires,
     ConflictsWith,
-    AboveMaximum
+    AboveMaximum,
+    ExternalTypeAnchor
 }
 
 /// <summary>
@@ -44,11 +45,11 @@ internal sealed record RequestError(
     internal static string PropertyName(FlagSpec spec) =>
         FlagName(spec).TrimStart('-').Replace('-', '_');
 
-    internal string FormatCli() => "ERROR: " + FormatMessage(FlagName);
+    internal string FormatCli() => "ERROR: " + FormatMessage(FlagName, "--mode=query --direction=incoming");
 
-    internal string FormatMcp() => FormatMessage(PropertyName);
+    internal string FormatMcp() => FormatMessage(PropertyName, "lurp_query with direction=incoming");
 
-    private string FormatMessage(Func<FlagSpec, string> nameOf)
+    private string FormatMessage(Func<FlagSpec, string> nameOf, string incomingQuery)
     {
         var name = nameOf(Parameter);
         return Kind switch
@@ -85,6 +86,10 @@ internal sealed record RequestError(
                 $"{name} cannot be combined with {nameOf(SecondaryParameter!)}.",
             RequestErrorKind.AboveMaximum =>
                 $"{name} must be <= {Maximum}.",
+            RequestErrorKind.ExternalTypeAnchor when Parameter == FlagCatalog.Symbol =>
+                $"'{Value}' is an external type outside the snapshot; use {incomingQuery}.",
+            RequestErrorKind.ExternalTypeAnchor =>
+                "External type anchors support only direction=incoming.",
             _ => throw new InvalidOperationException($"Unhandled request error kind: {Kind}.")
         };
     }

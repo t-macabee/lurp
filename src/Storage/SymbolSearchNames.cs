@@ -68,6 +68,7 @@ internal static class SymbolSearchNames
         nameof(IndexedSymbolKind.Field) => 4,
         nameof(IndexedSymbolKind.Method) => 5,
         nameof(IndexedSymbolKind.Namespace) => 6,
+        BoundaryNodeInfo.Kind => 8,
         _ => 7
     };
 }

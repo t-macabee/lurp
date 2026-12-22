@@ -18,7 +18,7 @@ internal sealed class SearchTool
 
     [McpServerTool(Name = "lurp_search", Title = "Lurp Search", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(SearchResponse))]
-    [Description("Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
+    [Description("Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. External types referenced by the code match last, by exact simple or fully qualified name, with kind ExternalType. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
     public CallToolResult LurpSearch(
         [McpRequired] string? query = null,
         string? type = null,
@@ -42,8 +42,8 @@ internal sealed class SearchTool
                 throw new McpProtocolException("type must be one of: source, symbol, all.", McpErrorCode.InvalidParams);
 
             string? canonicalKind = null;
-            if (!string.IsNullOrEmpty(kind) && !DeadCandidateLiveness.TryGetCandidateKind(kind, out canonicalKind))
-                throw new McpProtocolException($"kind must be one of: {DeadCandidateLiveness.CandidateKindsText}. Got '{kind}'.", McpErrorCode.InvalidParams);
+            if (!string.IsNullOrEmpty(kind) && !SearchKinds.TryParse(kind, out canonicalKind))
+                throw new McpProtocolException($"kind must be one of: {SearchKinds.Text}. Got '{kind}'.", McpErrorCode.InvalidParams);
 
             var includeGenerated = include_generated ?? false;
             var limitVal = McpLimits.RequirePositiveAtMost(limit, SearchHandler.DefaultLimit, McpLimits.MaxLimit, "limit");

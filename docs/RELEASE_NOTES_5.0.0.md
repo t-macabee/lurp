@@ -505,6 +505,24 @@ declared id. A type reached through a DLL reference instead of a project
 reference keeps its declared id only when the DLL has the same assembly
 version as the solution project.
 
+### External types are query anchors and search results
+
+A type outside the solution, such as an exception type of a package, was
+rejected as a symbol by every tool, so there was no way to ask who catches it.
+
+`--mode=query` and `lurp_query` now accept such a type when a stored relation
+targets it: by its `<docCommentId>|external` id, its doc-comment id, its
+doc-comment id with a stored assembly identity, or its fully qualified name. The
+anchor has the new field `external` (`true`, omitted for a declared symbol) and
+kind `ExternalType`. The anchor-only view and `direction=incoming` work;
+`outgoing` and `both` are errors. Every other tool that takes a symbol names
+this query in its error.
+
+Symbol search returns these types with the new kind `ExternalType`, after every
+declared symbol, when the simple or fully qualified name equals the term.
+`--kind=` and `kind` of `search` accept `ExternalType`; `dead-candidates` keeps
+its five kinds. This is additive, so the contract version does not move.
+
 ### Extractor failures name the stage and the assembly
 
 An `extractor_failure` row has a new `detail` field. It names each failed
@@ -749,7 +767,8 @@ description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 - `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it).
 - `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`.
 - `lurp_outline`: replaced `declaration_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_query`: new tool; its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix. Its `relations` parameter description now states that the default leaves out `StaticallyCalls`.
+- `lurp_query`: new tool; its description states that a type outside the solution is a valid anchor. Its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix. Its `relations` parameter description now states that the default leaves out `StaticallyCalls`.
+- `lurp_search`: states that external types match last, with kind `ExternalType`.
 - `max_bytes` on the 15 read tools (`lurp_context`, `lurp_dead_candidates`, `lurp_diagnostics`, `lurp_diff`, `lurp_get_annotations`, `lurp_get_source`, `lurp_get_symbol`, `lurp_grep`, `lurp_impact`, `lurp_navigate`, `lurp_outline`, `lurp_query`, `lurp_refresh`, `lurp_search`, `lurp_timings`): shortened to `UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.`
 
 ### Every MCP read checks the schema version on its own connection

@@ -308,7 +308,10 @@ for the refusal and migration rules.
 `--mode=query` answers an anchor's spans and its relation facets through
 `GraphQueryEngine`, which runs one `ReachabilityWalk` per direction over one
 shared `TraversalGraph` and reads displayed sites through
-`EdgeSiteSelection.Read`.
+`EdgeSiteSelection.Read`. A boundary node `<docCommentId>|external` that is an
+edge target is also a valid anchor, for the anchor-only view and incoming rows.
+Symbol search reads these nodes from `snapshot_graph_nodes` at read time as its
+last tier.
 
 ### 5.1 Impact reachability
 

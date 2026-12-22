@@ -139,7 +139,7 @@ internal static class QueryHandler
     {
         var anchor = response.anchor;
         output.WriteLine($"query {anchor.fqn ?? anchor.symbol_id}");
-        output.WriteLine($"  {anchor.kind} in {anchor.project}, {anchor.line_count} line(s) in {anchor.spans.Count} span(s)");
+        output.WriteLine($"  {anchor.kind} {(anchor.project == null ? "(external)" : $"in {anchor.project}")}, {anchor.line_count} line(s) in {anchor.spans.Count} span(s)");
         foreach (var span in anchor.spans)
             output.WriteLine($"  {span.document}:{span.start_line}-{span.end_line}");
         if (response.facets != null)

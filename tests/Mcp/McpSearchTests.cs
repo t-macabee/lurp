@@ -23,7 +23,7 @@ public sealed class McpSearchTests : IntegrationTestBase
         var ex = Assert.Throws<McpProtocolException>(() =>
             McpToolText.Of(search.LurpSearch(query: "Add", type: "symbol", kind: "Bogus")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
-        Assert.Equal("kind must be one of: Type, Method, Property, Field, Event. Got 'Bogus'.", ex.Message);
+        Assert.Equal("kind must be one of: Type, Method, Property, Field, Event, ExternalType. Got 'Bogus'.", ex.Message);
     }
 
     private async Task<(McpSessionContext Session, SearchTool Search)> IndexTruncationFixtureAsync()

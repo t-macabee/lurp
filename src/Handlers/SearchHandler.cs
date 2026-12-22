@@ -16,8 +16,8 @@ internal static class SearchHandler
         if (typeArg is not ("all" or "source" or "symbol")) HandlerBootstrap.Fail("ERROR: --type must be one of: all, source, symbol.");
         var kindArg = HandlerBootstrap.GetArgValue(args, "--kind=");
         string? canonicalKind = null;
-        if (!string.IsNullOrEmpty(kindArg) && !DeadCandidateLiveness.TryGetCandidateKind(kindArg, out canonicalKind))
-            HandlerBootstrap.Fail($"ERROR: --kind must be one of: {DeadCandidateLiveness.CandidateKindsText} (case-insensitive). Got '{kindArg}'.");
+        if (!string.IsNullOrEmpty(kindArg) && !SearchKinds.TryParse(kindArg, out canonicalKind))
+            HandlerBootstrap.Fail($"ERROR: --kind must be one of: {SearchKinds.Text} (case-insensitive). Got '{kindArg}'.");
         var includeGenerated = args.Contains("--include-generated");
         var cursorArg = HandlerBootstrap.GetArgValue(args, "--cursor=");
         var outputMode = HandlerBootstrap.ParseOutputMode(args);

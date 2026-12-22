@@ -721,6 +721,12 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _edgeOps!.GetEdgesAtSites(snapshotId, edges, includeGenerated);
     }
 
+    public bool IsGraphNodeEdgeTarget(string snapshotId, string nodeId)
+    {
+        EnsureOpen();
+        return _edgeOps!.IsGraphNodeEdgeTarget(snapshotId, nodeId);
+    }
+
     public IReadOnlyList<string> ReadBoundaryIdentities(string snapshotId, string nodeId)
     {
         EnsureOpen();

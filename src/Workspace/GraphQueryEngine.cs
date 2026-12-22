@@ -79,6 +79,10 @@ internal sealed class GraphQueryEngine
 
     internal QueryAnchor DescribeAnchor(string anchorId, CancellationToken token)
     {
+        if (BoundaryNodeInfo.IsNodeId(anchorId))
+            return new QueryAnchor(anchorId, BoundaryNodeInfo.FullyQualifiedNameOf(anchorId), BoundaryNodeInfo.Kind,
+                null, null, [], 0, external: true);
+
         var cache = _graph.RequestCache;
         var info = cache.GetSymbolInfo(anchorId, token)
             ?? throw new InvalidOperationException($"Anchor '{anchorId}' is not in snapshot '{_snapshotId}'.");
@@ -313,6 +317,9 @@ internal sealed class GraphQueryEngine
                 anchorSites,
                 true,
                 anchorLosses.Select(static record => record.Reason).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
+
+        if (BoundaryNodeInfo.IsNodeId(anchorId))
+            yield break;
 
         var callerProjects = BindingObservation.CallerProjects(SymbolId.Parse(anchorId), projects, token);
         if (callerProjects == null)

@@ -21,7 +21,7 @@ internal sealed class QueryTool
 
     [McpServerTool(Name = "lurp_query", Title = "Lurp Query", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(QueryResponse))]
-    [Description("List an anchor's neighborhood: omit direction for the anchor-only answer, or give direction for a selection page; selection flags require direction. dispatch_route is direct, via_contract, via_override or via_framework. Caps per direction: 20,000 examined edges and 10,000 nodes; a page ends at limit units, max_bytes compact UTF-8 bytes or the source cap. max_bytes counts the compact payload.")]
+    [Description("List an anchor's neighborhood: omit direction for the anchor-only answer, or give direction for a selection page; selection flags require direction. A type outside the solution that the code refers to is a valid anchor (anchor.external is true) with direction incoming or none. dispatch_route is direct, via_contract, via_override or via_framework. Caps per direction: 20,000 examined edges and 10,000 nodes; a page ends at limit units, max_bytes compact UTF-8 bytes or the source cap. max_bytes counts the compact payload.")]
     public CallToolResult LurpQuery(
         string? symbol = null,
         string? file = null,
