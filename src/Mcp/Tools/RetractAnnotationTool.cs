@@ -29,7 +29,7 @@ internal sealed class RetractAnnotationTool
         [McpRequired] long? annotation_id = null,
         string? snapshot_id = null,
         CancellationToken cancellationToken = default) =>
-        McpSessionContext.RunTool(() =>
+        _session.RunTool(() =>
         {
             if (annotation_id == null)
                 throw new McpProtocolException("annotation_id is required.", McpErrorCode.InvalidParams);

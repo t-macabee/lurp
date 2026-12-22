@@ -391,14 +391,14 @@ public static class IndexRunner
                 store.SaveMetrics(snapshotIdStr, ProcessMetrics.PeakWorkingSetSnapshotMetrics());
                 store.SaveTimings(snapshotIdStr, timings);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
             {
                 sink.WriteErrorLine($"WARNING: Failed to save timings: {ex.Message}");
             }
 
             return (snapshotIdStr, true);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
         {
             var reasonCode = ex switch
             {
@@ -411,7 +411,7 @@ public static class IndexRunner
             {
                 markedFailed = store.TryMarkSnapshotFailed(buildSnapshotId, reasonCode, ex.Message);
             }
-            catch (Exception markEx)
+            catch (Exception markEx) when (!IndexDatabaseErrors.IsUnreadable(markEx))
             {
                 sink.WriteErrorLine($"WARNING: Failed to mark snapshot '{snapshotIdStr}' as failed: {markEx.Message}");
             }
@@ -429,7 +429,7 @@ public static class IndexRunner
                     store.SaveMetrics(snapshotIdStr, ProcessMetrics.PeakWorkingSetSnapshotMetrics());
                     store.SaveTimings(snapshotIdStr, timings);
                 }
-                catch (Exception tex)
+                catch (Exception tex) when (!IndexDatabaseErrors.IsUnreadable(tex))
                 {
                     sink.WriteErrorLine($"WARNING: Failed to save timings: {tex.Message}");
                 }
@@ -458,7 +458,7 @@ public static class IndexRunner
         {
             store.SaveTimings(snapshotId, rows);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
         {
             sink.WriteErrorLine($"WARNING: Failed to save timings: {ex.Message}");
         }

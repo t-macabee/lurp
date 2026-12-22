@@ -15,7 +15,7 @@ internal static class IndexFinalization
         {
             store.RefreshPlannerStatistics();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
         {
             output.WriteErrorLine($"WARNING: Failed to refresh planner statistics: {ex.Message}");
         }

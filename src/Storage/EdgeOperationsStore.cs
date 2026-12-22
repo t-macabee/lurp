@@ -26,6 +26,7 @@ internal sealed class CarriedEdgeSelection
 
 internal sealed class EdgeOperationsStore
 {
+    internal static readonly AsyncLocal<Action?> EdgeSaveTestFault = new();
     private const string SiteOrderSql =
         "document_path COLLATE lurp_ordinal, start_line, start_column, end_line, end_column";
 
@@ -202,6 +203,7 @@ internal sealed class EdgeOperationsStore
         using var transaction = _connection.BeginTransaction();
         try
         {
+            EdgeSaveTestFault.Value?.Invoke();
             using var memberCmd = _connection.CreateCommand();
             memberCmd.Transaction = transaction;
             memberCmd.CommandText = """

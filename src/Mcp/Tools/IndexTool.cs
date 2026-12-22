@@ -31,7 +31,7 @@ internal sealed class IndexTool
         bool? skip_analyzers = null,
         long? progress_offset = null,
         CancellationToken cancellationToken = default) =>
-        McpSessionContext.RunTool(() =>
+        _session.RunTool(() =>
         {
             if (operation_id == "")
                 throw new McpProtocolException("operation_id must not be empty.", McpErrorCode.InvalidParams);
@@ -138,8 +138,9 @@ internal sealed class IndexTool
                         }
                         catch (Exception ex)
                         {
-                            opSink.WriteErrorLine($"ERROR: index failed: {ex.Message}");
-                            publish = () => opRef.Fail(ex.Message, "index_failed", new { message = ex.Message });
+                            var message = IndexDatabaseErrors.Describe(ex, dbPath);
+                            opSink.WriteErrorLine($"ERROR: index failed: {message}");
+                            publish = () => opRef.Fail(message, "index_failed", new { message });
                         }
                     }
 

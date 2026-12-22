@@ -25,7 +25,7 @@ internal sealed class RefreshTool
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
-        McpSessionContext.RunTool(() =>
+        _session.RunTool(() =>
         {
             var budget = McpLimits.ResolvePayloadBudget(max_bytes);
 

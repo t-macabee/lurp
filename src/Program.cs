@@ -1,6 +1,7 @@
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Workspace;
+using Microsoft.Data.Sqlite;
 
 namespace Lurp;
 
@@ -277,68 +278,9 @@ public static class Program
         var entry = FindMode(mode);
         if (entry != null)
         {
-            try
-            {
-                foreach (var arg in args)
-                {
-                    if (RetiredSurfaces.CliFlagMessage(mode, arg) is { } retiredFlag)
-                    {
-                        output.WriteErrorLine($"ERROR: {retiredFlag}");
-                        Environment.Exit(1);
-                    }
-                }
-                CliFlagValidation.Validate(entry, args);
-                await entry.Handler(args, output);
-            }
-            catch (CliExitException ex)
-            {
-                // A diagnosed CLI failure (e.g. bad flags, missing database).
-                // HandlerBootstrap.Fail throws this instead of exiting, so every
-                // failure path is testable and process control lives here.
-                // Sync flush is intentional: Environment.Exit terminates the process
-                // immediately; a blocking WriteLine guarantees delivery to stderr
-                // (console or redirected pipe) before exit. An async write would
-                // require awaiting and risks fire-and-forget loss if a future edit
-                // drops the await. Qodana MethodHasAsyncOverload intentionally suppressed.
-                // ReSharper disable once MethodHasAsyncOverload
-                Console.Error.WriteLine(ex.Message);
-                Environment.Exit(ex.ExitCode);
-            }
-            catch (WorkspaceUnreadableException ex)
-            {
-                // A diagnosed refusal, not a crash. The operator needs the remediation
-                // and an exit code, not a stack trace into Lurp's internals.
-                // Sync flush is intentional: see comment above. Both writes must
-                // complete before the unconditional Environment.Exit(2) below.
-                // ReSharper disable once MethodHasAsyncOverload
-                Console.Error.WriteLine();
-                // ReSharper disable once MethodHasAsyncOverload
-                Console.Error.WriteLine($"ERROR: {ex.Message}");
-                if (IsTraceRequested(args))
-                {
-                    // ReSharper disable once MethodHasAsyncOverload
-                    Console.Error.WriteLine(ex.ToString());
-                }
-                Environment.Exit(2);
-            }
-            catch (Exception ex)
-            {
-                // Last-resort crash path. Diagnosed failures throw CliExitException
-                // above; anything reaching this catch is a bug or an unexpected
-                // environment failure. Report one line and exit with the documented
-                // general-failure code (1) instead of the runtime's unhandled-
-                // exception dump, whose stack frames carry build-machine source
-                // paths from the shipped PDB. The full trace is opt-in.
-                // ReSharper disable once MethodHasAsyncOverload
-                Console.Error.WriteLine($"ERROR: {ex.Message}");
-                if (IsTraceRequested(args))
-                {
-                    // ReSharper disable once MethodHasAsyncOverload
-                    Console.Error.WriteLine(ex.ToString());
-                }
-
-                Environment.Exit(1);
-            }
+            var exitCode = await RunModeAsync(entry, args, output, Console.Error);
+            if (exitCode != 0)
+                Environment.Exit(exitCode);
         }
         else
         {
@@ -349,6 +291,83 @@ public static class Program
             }
             HelpText.PrintUnknownModeError(output);
             Environment.Exit(1);
+        }
+    }
+
+    internal static async Task<int> RunModeAsync(ModeRegistryEntry entry, string[] args, IOutputSink output, TextWriter stderr)
+    {
+        try
+        {
+            foreach (var arg in args)
+            {
+                if (RetiredSurfaces.CliFlagMessage(entry.Name, arg) is { } retiredFlag)
+                {
+                    output.WriteErrorLine($"ERROR: {retiredFlag}");
+                    return 1;
+                }
+            }
+            CliFlagValidation.Validate(entry, args);
+            await entry.Handler(args, output);
+            return 0;
+        }
+        catch (CliExitException ex)
+        {
+            // A diagnosed CLI failure (e.g. bad flags, missing database).
+            // HandlerBootstrap.Fail throws this instead of exiting, so every
+            // failure path is testable and process control lives in Main.
+            // Sync flush is intentional: Environment.Exit terminates the process
+            // immediately; a blocking WriteLine guarantees delivery to stderr
+            // (console or redirected pipe) before exit. An async write would
+            // require awaiting and risks fire-and-forget loss if a future edit
+            // drops the await. Qodana MethodHasAsyncOverload intentionally suppressed.
+            // ReSharper disable once MethodHasAsyncOverload
+            stderr.WriteLine(ex.Message);
+            return ex.ExitCode;
+        }
+        catch (WorkspaceUnreadableException ex)
+        {
+            // A diagnosed refusal, not a crash. The operator needs the remediation
+            // and an exit code, not a stack trace into Lurp's internals.
+            // Sync flush is intentional: see comment above. Both writes must
+            // complete before Main exits the process.
+            // ReSharper disable once MethodHasAsyncOverload
+            stderr.WriteLine();
+            // ReSharper disable once MethodHasAsyncOverload
+            stderr.WriteLine($"ERROR: {ex.Message}");
+            if (IsTraceRequested(args))
+            {
+                // ReSharper disable once MethodHasAsyncOverload
+                stderr.WriteLine(ex.ToString());
+            }
+            return 2;
+        }
+        catch (SqliteException ex) when (IndexDatabaseErrors.IsUnreadable(ex))
+        {
+            var message = HandlerBootstrap.IndexDbPathOrNull(args) is { } dbPath
+                ? IndexDatabaseErrors.Describe(ex, dbPath)
+                : ex.Message;
+            stderr.WriteLine($"ERROR: {message}");
+            if (IsTraceRequested(args))
+                stderr.WriteLine(ex.ToString());
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            // Last-resort crash path. Diagnosed failures throw CliExitException
+            // above; anything reaching this catch is a bug or an unexpected
+            // environment failure. Report one line and exit with the documented
+            // general-failure code (1) instead of the runtime's unhandled-
+            // exception dump, whose stack frames carry build-machine source
+            // paths from the shipped PDB. The full trace is opt-in.
+            // ReSharper disable once MethodHasAsyncOverload
+            stderr.WriteLine($"ERROR: {ex.Message}");
+            if (IsTraceRequested(args))
+            {
+                // ReSharper disable once MethodHasAsyncOverload
+                stderr.WriteLine(ex.ToString());
+            }
+
+            return 1;
         }
     }
 

@@ -213,24 +213,37 @@ internal static class HandlerBootstrap
     /// </summary>
     public static string ResolveOutputDir(string[] args, IOutputSink output, Func<string, string?> getEnvironmentVariable)
     {
+        var (outputDir, isExplicit, solutionArg) = LocateOutputDir(args, getEnvironmentVariable);
+        if (outputDir == null)
+            Fail("ERROR: --output-dir=path, LURP_OUTPUT_DIR, or --solution=path is required.");
+
+        if (isExplicit)
+            WarnIfOutputInsideSolution(outputDir, solutionArg, output);
+        return outputDir;
+    }
+
+    public static string? IndexDbPathOrNull(string[] args) =>
+        LocateOutputDir(args, Environment.GetEnvironmentVariable).OutputDir is { } outputDir
+            ? IndexDbPath(outputDir)
+            : null;
+
+    private static string IndexDbPath(string outputDir) => Path.Combine(Path.GetFullPath(outputDir), "index.db");
+
+    private static (string? OutputDir, bool IsExplicit, string? SolutionArg) LocateOutputDir(string[] args, Func<string, string?> getEnvironmentVariable)
+    {
         var solutionArg = GetArgValue(args, "--solution=")
                           ?? getEnvironmentVariable("LURP_SOLUTION_PATH");
 
         var outputDirArg = GetArgValue(args, "--output-dir=")
                            ?? getEnvironmentVariable("LURP_OUTPUT_DIR");
         if (!string.IsNullOrEmpty(outputDirArg))
-        {
-            WarnIfOutputInsideSolution(outputDirArg, solutionArg, output);
-            return outputDirArg;
-        }
+            return (outputDirArg, true, solutionArg);
 
         // No explicit output directory: keep --solution= as the only flag a user
         // needs, and write outside the analyzed tree (audit B2/Q8).
-        if (!string.IsNullOrEmpty(solutionArg))
-            return LurpCache.ResolveSolutionCacheDir(solutionArg);
-
-        Fail("ERROR: --output-dir=path, LURP_OUTPUT_DIR, or --solution=path is required.");
-        return string.Empty;
+        return string.IsNullOrEmpty(solutionArg)
+            ? (null, false, solutionArg)
+            : (LurpCache.ResolveSolutionCacheDir(solutionArg), false, solutionArg);
     }
 
     /// <summary>
@@ -279,7 +292,7 @@ internal static class HandlerBootstrap
 
     public static string ResolveDbPath(string outputDir)
     {
-        var dbPath = Path.Combine(Path.GetFullPath(outputDir), "index.db");
+        var dbPath = IndexDbPath(outputDir);
         if (!File.Exists(dbPath)) Fail("ERROR: Index database not found at " + dbPath);
 
         return dbPath;

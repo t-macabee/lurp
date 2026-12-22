@@ -772,6 +772,25 @@ its handle and reports the schema message when the version changed.
 Startup, the `--mode=status` mismatch report and the write-side checks do
 not change.
 
+### A corrupt `index.db` gives one message with the fix
+
+A damaged `index.db` gave a raw SQLite error, such as
+`SQLite Error 26: 'file is not a database'.`, with no path and no next step.
+`lurp_status` could even report success, with that text inside its detail.
+
+Every CLI mode and MCP tool now gives one message for SQLite result codes 11
+and 26:
+
+```text
+Index database at <path> is not readable (<reason>). Delete <path> and run 'lurp --mode=index' to rebuild it.
+```
+
+The CLI adds the `ERROR:` prefix and exits 1. The message also covers
+corruption found after the schema check or during an index run. Such a run
+prints no other error line and does not try to mark its snapshot as failed.
+Other SQLite errors, such as a locked database, do not change. `LURP_DEBUG=1`
+still prints the stack trace.
+
 ### MCP sessions reuse two read connections
 
 Each MCP read call used to open a fresh read-only store and dispose it at the

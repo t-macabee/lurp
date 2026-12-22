@@ -379,7 +379,12 @@ internal sealed class McpSessionContext : IAsyncDisposable
             _drained?.TrySetResult(null);
     }
 
-    public static TResult RunTool<TResult>(Func<TResult> body, CancellationToken cancellationToken)
+    private McpProtocolException MapError(Exception ex) =>
+        IndexDatabaseErrors.IsUnreadable(ex)
+            ? new McpProtocolException(IndexDatabaseErrors.Describe(ex, DbPath), McpErrorCode.InternalError)
+            : McpErrorMapper.Map(ex);
+
+    public TResult RunTool<TResult>(Func<TResult> body, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
@@ -388,7 +393,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
         catch (Exception ex) when (ex is not (McpProtocolException or OperationCanceledException))
         {
-            throw McpErrorMapper.Map(ex);
+            throw MapError(ex);
         }
     }
 
@@ -453,7 +458,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
         catch (Exception ex) when (ex is not (McpProtocolException or OperationCanceledException))
         {
-            throw McpErrorMapper.Map(ex);
+            throw MapError(ex);
         }
     }
 

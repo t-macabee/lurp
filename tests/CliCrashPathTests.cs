@@ -47,6 +47,7 @@ public sealed class CliCrashPathTests
             Assert.Equal(1, exitCode);
             Assert.Contains("   at ", stderr);
             Assert.Contains("SqliteException", stderr);
+            Assert.Contains("is not readable (file is not a database)", stderr);
         }
         finally
         {

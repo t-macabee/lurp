@@ -299,13 +299,13 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             {
                 _store.DeleteSnapshotData(buildSnapshotId);
             }
-            catch (Exception deleteEx)
+            catch (Exception deleteEx) when (!IndexDatabaseErrors.IsUnreadable(deleteEx))
             {
                 try
                 {
                     _store.TryMarkSnapshotFailed(buildSnapshotId, "incremental_index_failure", deleteEx.Message);
                 }
-                catch (Exception markEx)
+                catch (Exception markEx) when (!IndexDatabaseErrors.IsUnreadable(markEx))
                 {
                     _output.WriteErrorLine(
                         $"WARNING: Failed to remove the uncompleted snapshot '{buildSnapshotId}' and to mark it '{SnapshotStatusValues.Failed}': {markEx.Message}");
@@ -313,7 +313,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             }
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
         {
             var reasonCode = ex is OperationCanceledException ? "cancelled" : "incremental_index_failure";
             var markedFailed = false;
@@ -321,7 +321,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             {
                 markedFailed = _store.TryMarkSnapshotFailed(buildSnapshotId, reasonCode, ex.Message);
             }
-            catch (Exception markEx)
+            catch (Exception markEx) when (!IndexDatabaseErrors.IsUnreadable(markEx))
             {
                 _output.WriteErrorLine($"WARNING: Failed to mark snapshot '{newSnapshotIdStr}' as failed: {markEx.Message}");
             }
@@ -339,7 +339,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             _store.SaveMetrics(newSnapshotIdStr, ProcessMetrics.PeakWorkingSetSnapshotMetrics());
             _store.SaveTimings(newSnapshotIdStr, timings);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
         {
             _output.WriteErrorLine($"WARNING: Failed to save timings: {ex.Message}");
         }

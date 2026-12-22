@@ -94,7 +94,7 @@ internal sealed class StatusTool
                 {
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
                 {
                     HandlerBootstrap.RequireCurrentSchemaVersion(store);
                     var stamp = _session.GetFreshnessBypassingCache(store, snapshotId, cancellationToken);
@@ -148,7 +148,7 @@ internal sealed class StatusTool
                 {
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
                 {
                     HandlerBootstrap.RequireCurrentSchemaVersion(store);
                     detailObj = new StatusDetail(_session.DbPath, null, VersionConstants.CliMcpContractVersion,

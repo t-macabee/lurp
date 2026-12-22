@@ -30,7 +30,7 @@ internal sealed class DiffTool
         string? cursor = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
-        McpSessionContext.RunTool(() =>
+        _session.RunTool(() =>
         {
             var budget = McpLimits.ResolvePayloadBudget(max_bytes);
             using var store = _session.OpenReadStore(cancellationToken);
