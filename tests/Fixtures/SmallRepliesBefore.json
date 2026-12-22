@@ -419,7 +419,6 @@
           "project": "CapSmall",
           "signature": "void Caller()"
         },
-        "relationship_source_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
         "relationship_target_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
         "site_count": 1,
         "unlocated": false,

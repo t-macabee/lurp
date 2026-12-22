@@ -21,8 +21,8 @@ public sealed class QueryPagingTests : QueryFixture
         row.GetProperty("dispatch_route").GetString()!,
         row.GetProperty("relation").GetString()!,
         row.GetProperty("symbol").GetProperty("symbol_id").GetString()!,
-        row.GetProperty("relationship_source_id").GetString()!,
-        row.GetProperty("relationship_target_id").GetString()!);
+        QueryRowIds.Source(row),
+        QueryRowIds.Target(row));
 
     private static string[] RowKeyParts(JsonElement row) =>
     [
@@ -30,8 +30,8 @@ public sealed class QueryPagingTests : QueryFixture
         row.GetProperty("dispatch_route").GetString()!,
         row.GetProperty("relation").GetString()!,
         row.GetProperty("symbol").GetProperty("symbol_id").GetString()!,
-        row.GetProperty("relationship_source_id").GetString()!,
-        row.GetProperty("relationship_target_id").GetString()!
+        QueryRowIds.Source(row),
+        QueryRowIds.Target(row)
     ];
 
     private async Task<(JsonElement Root, string Stdout)> FetchAsync(params string[] extra)
@@ -417,7 +417,7 @@ public sealed class QueryPagingTests : QueryFixture
         });
         var anchor = SymbolIdOf(snapshotId, "M:Q.Anchor.Go");
         var assembly = AssemblyOf(anchor);
-        var prefix = new string('X', 6200);
+        var prefix = new string('X', 12_000);
         SeedCalls(snapshotId,
             Enumerable.Range(0, 5).Select(index => (SyntheticId(prefix, index, assembly), anchor)).ToList(),
             assembly);

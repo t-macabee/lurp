@@ -349,6 +349,15 @@ carried in `continue_with`; query cursors issued before this change are
 rejected, so request a fresh page. To migrate, read `section.rows` instead of
 a flat item array and follow `continue_with` for omitted rows.
 
+### Query and capsule rows omit the repeated relationship ID (CLI/MCP contract version 12)
+
+A row of `query`, `lurp_query` or a capsule section used to carry both
+`relationship_source_id` and `relationship_target_id`, and on a direct row one of
+them repeated `symbol.symbol_id`. The one that equals `symbol.symbol_id` is now
+omitted. A row through a bridge keeps both when neither is its symbol. Row order,
+counts and paging are unchanged. To migrate, read a missing
+`relationship_source_id` or `relationship_target_id` as `symbol.symbol_id`.
+
 ### Symbol search results carry the first declaration
 
 A symbol result of `search` and `lurp_search` has the new fields `document_path`

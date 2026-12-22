@@ -108,8 +108,8 @@ internal sealed record QueryRow(
     string relation,
     string provenance,
     QueryRowSymbol symbol,
-    string relationship_source_id,
-    string relationship_target_id,
+    [property: JsonIgnore] string RelationshipSourceId,
+    [property: JsonIgnore] string RelationshipTargetId,
     int site_count,
     bool unlocated,
     IReadOnlyList<QueryRowSite> sites,
@@ -117,7 +117,17 @@ internal sealed record QueryRow(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? shortened = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? relationship = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? direct = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? inclusion_reason = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? inclusion_reason = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? relationship_source_id => UnlessSymbol(RelationshipSourceId);
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? relationship_target_id => UnlessSymbol(RelationshipTargetId);
+
+    private string? UnlessSymbol(string id) =>
+        string.Equals(id, symbol.symbol_id, StringComparison.Ordinal) ? null : id;
+}
 
 internal sealed record QueryGroup(
     string direction,
@@ -170,7 +180,7 @@ internal static class QueryPaging
     }
 
     private static int DistinctRelationships(IEnumerable<QueryRow> rows) => rows
-        .Select(static row => (row.relationship_source_id, row.relationship_target_id, row.relation))
+        .Select(static row => (row.RelationshipSourceId, row.RelationshipTargetId, row.relation))
         .Distinct()
         .Count();
 
@@ -186,7 +196,7 @@ internal static class QueryPaging
         foreach (var row in rows)
         {
             if (!sitesByRelationship.TryGetValue(
-                    (row.relationship_source_id, row.relationship_target_id, row.relation), out var sites))
+                    (row.RelationshipSourceId, row.RelationshipTargetId, row.relation), out var sites))
                 continue;
             foreach (var site in sites)
                 seen.Add((site.document, site.line, site.column, site.end_line, site.end_column));
@@ -727,8 +737,8 @@ internal static class QueryPaging
         row.dispatch_route,
         row.relation,
         row.symbol.symbol_id,
-        row.relationship_source_id,
-        row.relationship_target_id
+        row.RelationshipSourceId,
+        row.RelationshipTargetId
     ];
 
     internal static int? LargestFittingCount(int low, int high, Func<int, int> measure, int budget) =>

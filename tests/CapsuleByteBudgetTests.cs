@@ -10,7 +10,7 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
-    private static string BuildLargeSource()
+    private static string BuildLargeSource(int callers)
     {
         var sb = new StringBuilder();
         sb.AppendLine("namespace BudgetProj;");
@@ -18,7 +18,7 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         sb.AppendLine("{");
         sb.AppendLine("    public void Hit() { }");
         sb.AppendLine("}");
-        for (var i = 0; i < 12; i++)
+        for (var i = 0; i < callers; i++)
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"public class Caller{i}");
             sb.AppendLine("{");
@@ -32,9 +32,9 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         return sb.ToString();
     }
 
-    private async Task<(string Method, string Type)> IndexFixtureAsync()
+    private async Task<(string Method, string Type)> IndexFixtureAsync(int callers = 12)
     {
-        CreateProject("BudgetProj", new Dictionary<string, string> { ["Models.cs"] = BuildLargeSource() });
+        CreateProject("BudgetProj", new Dictionary<string, string> { ["Models.cs"] = BuildLargeSource(callers) });
         var snapshot = await RunFullIndexAsync(DbPath);
         return (ResolveSymbolId(snapshot, "global::BudgetProj.Target.Hit"), ResolveSymbolId(snapshot, "global::BudgetProj.Target"));
     }
@@ -109,12 +109,13 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
     [Fact]
     public async Task UncutRepliesKeepConfiguredBudget()
     {
-        var (_, type) = await IndexFixtureAsync();
+        var (_, type) = await IndexFixtureAsync(callers: 4);
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-uncut-budget", Timeout);
 
         var fileLineDefault = Capsule(await SendAsync(server,
             new { file = "src/BudgetProj/Models.cs", line = 2 }));
+        Assert.False(fileLineDefault.GetProperty("truncated").GetBoolean(), fileLineDefault.GetRawText());
         Assert.Equal(40_000, fileLineDefault.GetProperty("budget").GetInt32());
         var fileLineCap = Encoding.UTF8.GetByteCount(fileLineDefault.GetRawText()) + 500;
         Assert.True(fileLineCap < 40_000, $"fixture file+line capsule needs {fileLineCap} bytes, expected under 40000");

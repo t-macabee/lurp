@@ -137,14 +137,14 @@ public sealed class UpstreamAccessorRoleTests : QueryFixture
             row.GetProperty("dispatch_route").GetString()!,
             row.GetProperty("relation").GetString()!,
             row.GetProperty("symbol").GetProperty("symbol_id").GetString()!,
-            row.GetProperty("relationship_source_id").GetString()!,
-            row.GetProperty("relationship_target_id").GetString()!)).ToList();
+            QueryRowIds.Source(row),
+            QueryRowIds.Target(row))).ToList();
         Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
 
         var viaOverride = rows.Where(static row => row.GetProperty("dispatch_route").GetString() == "via_override").ToList();
         Assert.NotEmpty(viaOverride);
-        Assert.All(viaOverride, row => Assert.Equal(baseProperty, row.GetProperty("relationship_source_id").GetString()));
-        Assert.DoesNotContain(rows, row => row.GetProperty("relationship_source_id").GetString() is { } source &&
+        Assert.All(viaOverride, row => Assert.Equal(baseProperty, QueryRowIds.Source(row)));
+        Assert.DoesNotContain(rows, row => QueryRowIds.Source(row) is var source &&
                                            (source == baseGet || source == baseSet));
     }
 

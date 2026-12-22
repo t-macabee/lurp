@@ -327,7 +327,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("rows").GetArrayLength(),
                 static root => root.GetProperty("rows").EnumerateArray().Select(static row =>
-                    $"{row.GetProperty("direction").GetString()}:{row.GetProperty("relation").GetString()}:{row.GetProperty("relationship_source_id").GetString()}:{row.GetProperty("relationship_target_id").GetString()}"),
+                    $"{row.GetProperty("direction").GetString()}:{row.GetProperty("relation").GetString()}:{QueryRowIds.Source(row)}:{QueryRowIds.Target(row)}"),
                 queryOracle.Count, queryOracle)
         };
 

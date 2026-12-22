@@ -407,7 +407,7 @@ public sealed class QueryEvidenceTests : QueryFixture
         {
             var root = routes.RootElement;
             var row = Assert.Single(root.GetProperty("rows").EnumerateArray());
-            Assert.Equal("route://GET /site", row.GetProperty("relationship_source_id").GetString());
+            Assert.Equal("route://GET /site", QueryRowIds.Source(row));
             var sources = SourcesOf(root);
             var entry = EvidenceOf(row, "site_line");
             Assert.NotNull(entry);
