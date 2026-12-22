@@ -383,6 +383,24 @@ With it, `dead_count`, `uncertain_count`, `unresolved_count` and `page.total`
 count only that status, and `filters.status` echoes it. This is additive, so the
 contract version does not move.
 
+### Members that the runtime calls are `uncertain_dead`
+
+`dead-candidates` and `lurp_dead_candidates` reported three kinds of members as
+`proved_dead`, although the runtime or a framework calls them. They are now
+`uncertain_dead`, each with its own text:
+
+- A finalizer, with the new reason `runtime_finalizer`.
+- The deserialization constructor (`SerializationInfo`, `StreamingContext`) of an
+  `ISerializable` type, with the reason `serialization_convention`.
+- The parameterless constructor of a type that an attribute argument names with
+  `typeof`, with the reason `framework_convention`. A `typeof` anywhere else does
+  not count.
+
+An unused type does not take these verdicts from its members and stays
+`proved_dead`. Symbol metadata has two new keys, `is_destructor` and
+`implements_iserializable`. This is additive, so the contract version does not
+move.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
@@ -454,6 +472,27 @@ generated evidence uses only visible sites and a hidden generated site cannot
 narrow a dispatch route. Start paging fresh after
 upgrading: corrected membership can move symbols across pages, so an older
 cursor offset can refer to different members.
+
+### Property and event dispatch keeps the read and write paths apart
+
+A property or event read through an interface or a virtual member now gives one
+`MayDispatchTo` row per implementation, at the property or event, and no rows
+for its accessors.
+
+An implementing accessor stays live through the `MayDispatchTo` of its property
+only when the source member has an accessor of the same kind. An interface
+`init` is therefore implemented only by `init`; C# rejects `set` there (CS8854).
+
+Upstream impact, `query` and the capsule caller sections of an accessor reach
+callers through the base or interface property. A getter never reaches a
+writer, and a setter never reaches a reader. A write through a property that
+overrides only the getter reaches the setter that it inherits. Downstream
+impact also keeps the two paths apart through each property that it crosses, so
+a property without a setter never leads to a setter body.
+
+Every hop of a witness path is now a stored edge. The base property replaces
+the base accessor nodes that impact made up before, so `shortest_path_count` of
+the base property can rise when the anchor is a property.
 
 ### Constructed interface accesses narrow dispatch by their type arguments
 
@@ -1059,7 +1098,7 @@ string. The two wire copies are byte for byte the same payload as before,
 including the capsule's omitted null fields, the explicit envelope nulls and
 the nested `detail` and diff `detail` objects. Error results, `isError`,
 output schemas and all tool parameters do not change. This change does not move
-the CLI/MCP contract or the output schema; the database schema moves to v61 in
+the CLI/MCP contract or the output schema; the database schema moves to v62 in
 this release's storage upgrade below. No re-extraction is needed.
 
 ### Read tools accept an optional whole-payload byte ceiling
@@ -1079,7 +1118,7 @@ target with a 40,000 default), and the write tools take no `max_bytes`.
 Existing page caps and trimming run first, so a byte-trimmed page is charged
 at its final size. The CLI is unchanged. No re-extraction is needed, and this
 change does not move the CLI/MCP contract or the output schema; the database
-schema moves to v61 in this release's storage upgrade below.
+schema moves to v62 in this release's storage upgrade below.
 
 ### Incremental invalidation follows every evidence file of an edge
 
@@ -1094,7 +1133,7 @@ The reverse-edge wave now reads the projected source path and every
 same batched indexed query. The null path signal, rows with no site and the
 declaration and containing-type fallbacks are unchanged. The evidence ladder,
 the extractor version and the CLI/MCP contract do not change; no
-re-extraction is needed. The database schema moves to v61 in this release's
+re-extraction is needed. The database schema moves to v62 in this release's
 storage upgrade below. The wave query keeps one `UNION` for distinct
 source/path pairs and removes the two branch-level `DISTINCT` modifiers, so
 SQLite performs no extra temp B-tree distinct work while returning the same
@@ -1199,7 +1238,7 @@ optimized and final phases replay each cycle from the frozen baseline seeds
 without feeding replay results into the live chain, and run one observer on the
 reserved copy with `R1_SCOPE_FILE` set only for that child. The extractor
 version stays at 1.17.0 and this change does not move the CLI/MCP contract or
-output schema; the database schema moves to v61 in this release's storage
+output schema; the database schema moves to v62 in this release's storage
 upgrade below.
 
 ### `nameof` records the complete overload group
@@ -1224,7 +1263,7 @@ ordinary call to a user method named `nameof`. A user call records its normal
 `Calls` edge and keeps the argument's `Reads`/`Writes`, with no
 `ReflectionMemberRef`; invalid-name diagnostics for genuine name operations are
 preserved. The reflection rows change on the next index run. The CLI/MCP
-contract and the output schema do not change; the database schema moves to v61
+contract and the output schema do not change; the database schema moves to v62
 in this release's storage upgrade below.
 
 ### Generic receiver bounds survive special constraints
@@ -1434,8 +1473,9 @@ no stored fact or version changes.
 ### Extractor identity advances once to 1.17.0
 
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with `di-v3` to `di-v4`,
-reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4 and
-test-v6 to v7. Structural shares the aggregate label. The database schema move
+reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4,
+test-v6 to v7, `returns-v3` to `returns-v4` and `parameter-deps-v3` to
+`parameter-deps-v4`. Structural shares the aggregate label. The database schema move
 to 62 is separate from this extractor change; this change does not move the
 CLI/MCP contract or output schema.
 OperationShapes stays at operation-shapes-v4 while its rows gain

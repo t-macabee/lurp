@@ -204,9 +204,12 @@ public sealed class DetectorOwnershipTests : IntegrationTestBase
             call.Type == nameof(SqliteIndexStore) && call.Method == nameof(SqliteIndexStore.ReadScopedEvidence)));
 
         var graphEvidenceCalls = relevant.Where(call => call.TargetMethod == nameof(TraversalGraph.ReadUncertaintyEvidence) && call.Bound).ToList();
-        var detectorEvidenceCall = Assert.Single(graphEvidenceCalls);
-        Assert.Equal(nameof(UncertaintyDetector), detectorEvidenceCall.Type);
-        Assert.Equal(nameof(UncertaintyDetector.PopulateUncertainties), detectorEvidenceCall.Method);
+        Assert.Equal(
+            [
+                (nameof(ContextAssembler), "PrepareReachableRows", nameof(TraversalGraph)),
+                (nameof(UncertaintyDetector), nameof(UncertaintyDetector.PopulateUncertainties), nameof(TraversalGraph))
+            ],
+            graphEvidenceCalls.Select(static call => (call.Type, call.Method, call.TargetType)).Order());
 
         var populateCalls = relevant.Where(call => call.TargetMethod == nameof(UncertaintyDetector.PopulateUncertainties) && call.Bound).ToList();
         Assert.Contains(populateCalls, call => call.Type == nameof(ContextAssembler));

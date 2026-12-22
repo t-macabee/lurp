@@ -558,6 +558,9 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
                 ALTER TABLE edge_sites DROP COLUMN registration_json;
                 ALTER TABLE edge_sites DROP COLUMN type_arguments_json;
                 ALTER TABLE edge_sites DROP COLUMN receiver_type_constraints_json;
+                ALTER TABLE edge_sites DROP COLUMN in_attribute_argument;
+                ALTER TABLE edge_sites DROP COLUMN target_assembly_identities_json;
+                ALTER TABLE binding_incompleteness DROP COLUMN detail;
                 DELETE FROM schema_metadata WHERE version > 52;
                 UPDATE snapshots SET database_schema_version = 52;
                 """;

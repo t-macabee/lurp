@@ -552,13 +552,18 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
 
     private sealed class DuringExtractionSink(Action onExtraction) : IOutputSink
     {
-        public void Write(string message)
+        private bool _ran;
+
+        public void Write(string message) { }
+
+        public void WriteLine(string message = "")
         {
-            if (message == "  [P] ")
-                onExtraction();
+            if (_ran || !message.StartsWith("  [P] ", StringComparison.Ordinal) || !message.EndsWith(" diagnostics.", StringComparison.Ordinal))
+                return;
+            _ran = true;
+            onExtraction();
         }
 
-        public void WriteLine(string message = "") { }
         public void WriteErrorLine(string message = "") { }
     }
 

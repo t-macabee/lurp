@@ -72,7 +72,7 @@ public sealed class Storage60PlanTests : IDisposable
         }
 
         new MigrationRunner(path).RunMigrations();
-        Assert.Equal(61, new MigrationRunner(path).GetCurrentSchemaVersion());
+        Assert.Equal(62, new MigrationRunner(path).GetCurrentSchemaVersion());
 
         using var upgraded = TestDatabase.OpenReadOnly(path);
         Assert.Equal(0L, Scalar(upgraded,

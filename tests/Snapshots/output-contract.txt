@@ -172,7 +172,6 @@ cli:context:json[capsule] $.direct_callers.rows[].evidence[].source_ids[] string
 cli:context:json[capsule] $.direct_callers.rows[].evidence[].view string
 cli:context:json[capsule] $.direct_callers.rows[].provenance string
 cli:context:json[capsule] $.direct_callers.rows[].relation string
-cli:context:json[capsule] $.direct_callers.rows[].relationship_source_id string
 cli:context:json[capsule] $.direct_callers.rows[].relationship_target_id string
 cli:context:json[capsule] $.direct_callers.rows[].site_count number
 cli:context:json[capsule] $.direct_callers.rows[].sites array
@@ -327,7 +326,6 @@ cli:context:json[capsule] $.surrounding_source.rows[].evidence[].view string
 cli:context:json[capsule] $.surrounding_source.rows[].provenance string
 cli:context:json[capsule] $.surrounding_source.rows[].relation string
 cli:context:json[capsule] $.surrounding_source.rows[].relationship_source_id string
-cli:context:json[capsule] $.surrounding_source.rows[].relationship_target_id string
 cli:context:json[capsule] $.surrounding_source.rows[].site_count number
 cli:context:json[capsule] $.surrounding_source.rows[].sites array
 cli:context:json[capsule] $.surrounding_source.rows[].sites[] object
@@ -718,6 +716,7 @@ cli:get-symbol:json $.metadata.accessibility string
 cli:get-symbol:json $.metadata.arity number
 cli:get-symbol:json $.metadata.base_type string
 cli:get-symbol:json $.metadata.effective_accessibility string
+cli:get-symbol:json $.metadata.implements_external_member boolean
 cli:get-symbol:json $.metadata.interfaces array
 cli:get-symbol:json $.metadata.interfaces[] string
 cli:get-symbol:json $.metadata.is_abstract boolean
@@ -904,7 +903,10 @@ cli:impact:json $.semantic_causes array
 cli:impact:json $.semantic_causes[] object
 cli:impact:json $.semantic_causes[].change_type string
 cli:impact:json $.semantic_causes[].detail object
+cli:impact:json $.semantic_causes[].detail.kind string
+cli:impact:json $.semantic_causes[].detail.source string
 cli:impact:json $.semantic_causes[].detail.symbol_id string
+cli:impact:json $.semantic_causes[].detail.target string
 cli:impact:json $.semantic_causes[].from_snapshot_id string
 cli:impact:json $.semantic_causes[].symbol_id string
 cli:impact:json $.semantic_causes[].to_snapshot_id string
@@ -1032,7 +1034,10 @@ cli:impact:jsonl:meta $.meta.semantic_causes array
 cli:impact:jsonl:meta $.meta.semantic_causes[] object
 cli:impact:jsonl:meta $.meta.semantic_causes[].change_type string
 cli:impact:jsonl:meta $.meta.semantic_causes[].detail object
+cli:impact:jsonl:meta $.meta.semantic_causes[].detail.kind string
+cli:impact:jsonl:meta $.meta.semantic_causes[].detail.source string
 cli:impact:jsonl:meta $.meta.semantic_causes[].detail.symbol_id string
+cli:impact:jsonl:meta $.meta.semantic_causes[].detail.target string
 cli:impact:jsonl:meta $.meta.semantic_causes[].from_snapshot_id string
 cli:impact:jsonl:meta $.meta.semantic_causes[].symbol_id string
 cli:impact:jsonl:meta $.meta.semantic_causes[].to_snapshot_id string
@@ -1250,7 +1255,6 @@ cli:query:evidence:json $.rows[].evidence[].source_ids[] string
 cli:query:evidence:json $.rows[].evidence[].view string
 cli:query:evidence:json $.rows[].provenance string
 cli:query:evidence:json $.rows[].relation string
-cli:query:evidence:json $.rows[].relationship_source_id string
 cli:query:evidence:json $.rows[].relationship_target_id string
 cli:query:evidence:json $.rows[].site_count number
 cli:query:evidence:json $.rows[].sites array
@@ -1290,7 +1294,11 @@ cli:query:evidence:json $.unmodeled[].scope string
 cli:query:evidence:json $.unmodeled[].sites number
 cli:query:evidence:json $.unmodeled[].source string
 cli:query:evidence:json $.unresolved object
-cli:query:evidence:json $.unresolved.by array(empty)
+cli:query:evidence:json $.unresolved.by array
+cli:query:evidence:json $.unresolved.by[] object
+cli:query:evidence:json $.unresolved.by[].form string
+cli:query:evidence:json $.unresolved.by[].sites number
+cli:query:evidence:json $.unresolved.by[].subject string
 cli:query:evidence:json $.unresolved.exact boolean
 cli:query:evidence:json $.unresolved.relationships number
 cli:query:evidence:json $.unresolved.sites number
@@ -1308,7 +1316,6 @@ cli:query:evidence:jsonl:item $.item.evidence[].source_ids[] string
 cli:query:evidence:jsonl:item $.item.evidence[].view string
 cli:query:evidence:jsonl:item $.item.provenance string
 cli:query:evidence:jsonl:item $.item.relation string
-cli:query:evidence:jsonl:item $.item.relationship_source_id string
 cli:query:evidence:jsonl:item $.item.relationship_target_id string
 cli:query:evidence:jsonl:item $.item.site_count number
 cli:query:evidence:jsonl:item $.item.sites array
@@ -1401,7 +1408,11 @@ cli:query:evidence:jsonl:meta $.meta.unmodeled[].scope string
 cli:query:evidence:jsonl:meta $.meta.unmodeled[].sites number
 cli:query:evidence:jsonl:meta $.meta.unmodeled[].source string
 cli:query:evidence:jsonl:meta $.meta.unresolved object
-cli:query:evidence:jsonl:meta $.meta.unresolved.by array(empty)
+cli:query:evidence:jsonl:meta $.meta.unresolved.by array
+cli:query:evidence:jsonl:meta $.meta.unresolved.by[] object
+cli:query:evidence:jsonl:meta $.meta.unresolved.by[].form string
+cli:query:evidence:jsonl:meta $.meta.unresolved.by[].sites number
+cli:query:evidence:jsonl:meta $.meta.unresolved.by[].subject string
 cli:query:evidence:jsonl:meta $.meta.unresolved.exact boolean
 cli:query:evidence:jsonl:meta $.meta.unresolved.relationships number
 cli:query:evidence:jsonl:meta $.meta.unresolved.sites number
@@ -1538,7 +1549,11 @@ cli:query:groups:json $.unmodeled[].scope string
 cli:query:groups:json $.unmodeled[].sites number
 cli:query:groups:json $.unmodeled[].source string
 cli:query:groups:json $.unresolved object
-cli:query:groups:json $.unresolved.by array(empty)
+cli:query:groups:json $.unresolved.by array
+cli:query:groups:json $.unresolved.by[] object
+cli:query:groups:json $.unresolved.by[].form string
+cli:query:groups:json $.unresolved.by[].sites number
+cli:query:groups:json $.unresolved.by[].subject string
 cli:query:groups:json $.unresolved.exact boolean
 cli:query:groups:json $.unresolved.relationships number
 cli:query:groups:json $.unresolved.sites number
@@ -1624,7 +1639,11 @@ cli:query:groups:jsonl:meta $.meta.unmodeled[].scope string
 cli:query:groups:jsonl:meta $.meta.unmodeled[].sites number
 cli:query:groups:jsonl:meta $.meta.unmodeled[].source string
 cli:query:groups:jsonl:meta $.meta.unresolved object
-cli:query:groups:jsonl:meta $.meta.unresolved.by array(empty)
+cli:query:groups:jsonl:meta $.meta.unresolved.by array
+cli:query:groups:jsonl:meta $.meta.unresolved.by[] object
+cli:query:groups:jsonl:meta $.meta.unresolved.by[].form string
+cli:query:groups:jsonl:meta $.meta.unresolved.by[].sites number
+cli:query:groups:jsonl:meta $.meta.unresolved.by[].subject string
 cli:query:groups:jsonl:meta $.meta.unresolved.exact boolean
 cli:query:groups:jsonl:meta $.meta.unresolved.relationships number
 cli:query:groups:jsonl:meta $.meta.unresolved.sites number
@@ -1686,7 +1705,11 @@ cli:query:json $.unmodeled[].scope string
 cli:query:json $.unmodeled[].sites number
 cli:query:json $.unmodeled[].source string
 cli:query:json $.unresolved object
-cli:query:json $.unresolved.by array(empty)
+cli:query:json $.unresolved.by array
+cli:query:json $.unresolved.by[] object
+cli:query:json $.unresolved.by[].form string
+cli:query:json $.unresolved.by[].sites number
+cli:query:json $.unresolved.by[].subject string
 cli:query:json $.unresolved.exact boolean
 cli:query:json $.unresolved.relationships number
 cli:query:json $.unresolved.sites number
@@ -1698,7 +1721,6 @@ cli:query:jsonl:item $.item.dispatch_route string
 cli:query:jsonl:item $.item.evidence array(empty)
 cli:query:jsonl:item $.item.provenance string
 cli:query:jsonl:item $.item.relation string
-cli:query:jsonl:item $.item.relationship_source_id string
 cli:query:jsonl:item $.item.relationship_target_id string
 cli:query:jsonl:item $.item.site_count number
 cli:query:jsonl:item $.item.sites array
@@ -1792,7 +1814,11 @@ cli:query:jsonl:meta $.meta.unmodeled[].scope string
 cli:query:jsonl:meta $.meta.unmodeled[].sites number
 cli:query:jsonl:meta $.meta.unmodeled[].source string
 cli:query:jsonl:meta $.meta.unresolved object
-cli:query:jsonl:meta $.meta.unresolved.by array(empty)
+cli:query:jsonl:meta $.meta.unresolved.by array
+cli:query:jsonl:meta $.meta.unresolved.by[] object
+cli:query:jsonl:meta $.meta.unresolved.by[].form string
+cli:query:jsonl:meta $.meta.unresolved.by[].sites number
+cli:query:jsonl:meta $.meta.unresolved.by[].subject string
 cli:query:jsonl:meta $.meta.unresolved.exact boolean
 cli:query:jsonl:meta $.meta.unresolved.relationships number
 cli:query:jsonl:meta $.meta.unresolved.sites number
@@ -1857,7 +1883,6 @@ cli:query:selection:json $.rows[].dispatch_route string
 cli:query:selection:json $.rows[].evidence array(empty)
 cli:query:selection:json $.rows[].provenance string
 cli:query:selection:json $.rows[].relation string
-cli:query:selection:json $.rows[].relationship_source_id string
 cli:query:selection:json $.rows[].relationship_target_id string
 cli:query:selection:json $.rows[].site_count number
 cli:query:selection:json $.rows[].sites array
@@ -1890,7 +1915,11 @@ cli:query:selection:json $.unmodeled[].scope string
 cli:query:selection:json $.unmodeled[].sites number
 cli:query:selection:json $.unmodeled[].source string
 cli:query:selection:json $.unresolved object
-cli:query:selection:json $.unresolved.by array(empty)
+cli:query:selection:json $.unresolved.by array
+cli:query:selection:json $.unresolved.by[] object
+cli:query:selection:json $.unresolved.by[].form string
+cli:query:selection:json $.unresolved.by[].sites number
+cli:query:selection:json $.unresolved.by[].subject string
 cli:query:selection:json $.unresolved.exact boolean
 cli:query:selection:json $.unresolved.relationships number
 cli:query:selection:json $.unresolved.sites number
@@ -2233,7 +2262,6 @@ mcp:context $.capsule.direct_callers.rows[].evidence[].source_ids[] string
 mcp:context $.capsule.direct_callers.rows[].evidence[].view string
 mcp:context $.capsule.direct_callers.rows[].provenance string
 mcp:context $.capsule.direct_callers.rows[].relation string
-mcp:context $.capsule.direct_callers.rows[].relationship_source_id string
 mcp:context $.capsule.direct_callers.rows[].relationship_target_id string
 mcp:context $.capsule.direct_callers.rows[].site_count number
 mcp:context $.capsule.direct_callers.rows[].sites array
@@ -2388,7 +2416,6 @@ mcp:context $.capsule.surrounding_source.rows[].evidence[].view string
 mcp:context $.capsule.surrounding_source.rows[].provenance string
 mcp:context $.capsule.surrounding_source.rows[].relation string
 mcp:context $.capsule.surrounding_source.rows[].relationship_source_id string
-mcp:context $.capsule.surrounding_source.rows[].relationship_target_id string
 mcp:context $.capsule.surrounding_source.rows[].site_count number
 mcp:context $.capsule.surrounding_source.rows[].sites array
 mcp:context $.capsule.surrounding_source.rows[].sites[] object
@@ -2707,6 +2734,7 @@ mcp:get_symbol $.items[].metadata.accessibility string
 mcp:get_symbol $.items[].metadata.arity number
 mcp:get_symbol $.items[].metadata.base_type string
 mcp:get_symbol $.items[].metadata.effective_accessibility string
+mcp:get_symbol $.items[].metadata.implements_external_member boolean
 mcp:get_symbol $.items[].metadata.interfaces array
 mcp:get_symbol $.items[].metadata.interfaces[] string
 mcp:get_symbol $.items[].metadata.is_abstract boolean
@@ -2811,7 +2839,10 @@ mcp:impact $.semantic_causes array
 mcp:impact $.semantic_causes[] object
 mcp:impact $.semantic_causes[].change_type string
 mcp:impact $.semantic_causes[].detail object
+mcp:impact $.semantic_causes[].detail.kind string
+mcp:impact $.semantic_causes[].detail.source string
 mcp:impact $.semantic_causes[].detail.symbol_id string
+mcp:impact $.semantic_causes[].detail.target string
 mcp:impact $.semantic_causes[].from_snapshot_id string
 mcp:impact $.semantic_causes[].symbol_id string
 mcp:impact $.semantic_causes[].to_snapshot_id string
@@ -3046,7 +3077,6 @@ mcp:query $.rows[].evidence[].source_ids[] string
 mcp:query $.rows[].evidence[].view string
 mcp:query $.rows[].provenance string
 mcp:query $.rows[].relation string
-mcp:query $.rows[].relationship_source_id string
 mcp:query $.rows[].relationship_target_id string
 mcp:query $.rows[].site_count number
 mcp:query $.rows[].sites array
@@ -3086,7 +3116,11 @@ mcp:query $.unmodeled[].scope string
 mcp:query $.unmodeled[].sites number
 mcp:query $.unmodeled[].source string
 mcp:query $.unresolved object
-mcp:query $.unresolved.by array(empty)
+mcp:query $.unresolved.by array
+mcp:query $.unresolved.by[] object
+mcp:query $.unresolved.by[].form string
+mcp:query $.unresolved.by[].sites number
+mcp:query $.unresolved.by[].subject string
 mcp:query $.unresolved.exact boolean
 mcp:query $.unresolved.relationships number
 mcp:query $.unresolved.sites number
