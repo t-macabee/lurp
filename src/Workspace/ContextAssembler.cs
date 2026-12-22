@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Storage;
 
@@ -55,10 +54,20 @@ internal sealed class ContextAssembler
         ["surrounding_source"] = "Declarations sharing the anchor's containing declaration."
     };
 
-    private static readonly HashSet<string> PublicSurfaceFeederTiers = new(StringComparer.Ordinal)
+    private static readonly string[] PublicSurfaceFeederTiers =
+    [
+        "contracts",
+        "direct_callers",
+        "registered_implementations"
+    ];
+
+    private enum ExposureState
     {
-        "contracts", "direct_callers", "registered_implementations"
-    };
+        NotIndexed,
+        Unknown,
+        Hidden,
+        Exposed
+    }
 
     private const string SourceTruncationMarker = "\n// … source truncated by byte budget …";
 
@@ -113,6 +122,8 @@ internal sealed class ContextAssembler
         public required bool Exact { get; init; }
         public required QueryEvidence EvidenceSource { get; init; }
         public required string Fingerprint { get; init; }
+        public int ReachableCount { get; set; }
+        public QueryEvidencePrepared Prepared { get; set; } = null!;
         public int ShownCount { get; set; }
     }
 
@@ -128,22 +139,16 @@ internal sealed class ContextAssembler
         public int ShownCount { get; set; }
     }
 
-    private sealed record FillList(SectionState? Section, RelevantTestsState Tests)
+    private sealed record WalkState(List<ImpactPath> Incoming, List<ImpactPath> Outgoing, List<SemanticCauseJson> Causes,
+        CapsuleTopology? Topology, List<TruncationEntry> Cuts);
+
+    private sealed record FillResult(bool Contended, List<FillList> Added, WalkState Walk);
+
+    private sealed record FillList(string Name, SectionState? Section, RelevantTestsState Tests)
     {
         public int Total => Section?.Requests.Sum(static request => request.Rows.Count) ?? Tests.Items.Count;
 
         public int Shown => Section?.Requests.Sum(static request => request.ShownCount) ?? Tests.ShownCount;
-
-        public int Rendered(ContextCapsule capsule) =>
-            Section is { } section ? GetSectionRowCount(capsule, section.Name) : capsule.RelevantTests.Count;
-
-        public void Add()
-        {
-            if (Section is { } section)
-                section.Requests.First(static request => request.ShownCount < request.Rows.Count).ShownCount++;
-            else
-                Tests.ShownCount++;
-        }
 
         public void RemoveLast()
         {
@@ -214,95 +219,161 @@ internal sealed class ContextAssembler
 
         var relevantTests = new RelevantTestsState { Items = MaterializeItems(context, context.Upstream.BuildTests()) };
 
-        ApplyPreviewSections(capsule, plans);
-        annotations.AddConstraints(capsule);
-        detector.PopulateSuggestedVerification(capsule);
-        detector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
-        PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
-            observation, annotations, cancellationToken);
-        BoundReserveLists(capsule);
-
         var lists = FillOrder(Intent, SymbolId.IsType)
-            .Select(name => new FillList(plans.Find(plan => plan.Name == name), relevantTests))
+            .Select(name => new FillList(name, plans.Find(plan => plan.Name == name), relevantTests))
             .ToList();
-        foreach (var request in plans.SelectMany(static plan => plan.Requests))
-            request.EvidenceSource.Prepare(ReachableRows(request.Rows), cancellationToken);
+        PrepareReachableRows(plans, relevantTests, context, cancellationToken);
 
         var anchorSource = capsule.Anchor.Source;
-        var topology = capsule.Topology;
-        var incomingPaths = capsule.IncomingPaths.ToList();
-        var outgoingPaths = capsule.OutgoingPaths.ToList();
-        var causes = capsule.SemanticCauses.ToList();
+        var fullWalk = new WalkState(capsule.IncomingPaths.ToList(), capsule.OutgoingPaths.ToList(),
+            capsule.SemanticCauses.ToList(), capsule.Topology, []);
 
-        if (FillCapsule(anchorSource) && PageByteCap.JsonStringBytes(anchorSource) > Budget / 2)
-            FillCapsule(HalfBudgetSource(anchorSource));
-        FitCapsuleOnly(capsule, anchorSource, cancellationToken);
+        var canCutAnchor = PageByteCap.JsonStringBytes(anchorSource) > Budget / 2;
+        var fill = Fill(anchorSource, fullWalk);
+        var size = canCutAnchor && fill.Contended ? int.MaxValue : ApplyFinal(fill.Walk);
+        if (canCutAnchor && (fill.Contended || size > Budget && fill.Added.Count > 0))
+        {
+            fill = Fill(HalfBudgetSource(anchorSource), fullWalk with { Cuts = [new TruncationEntry("anchor", "summarized")] });
+            size = ApplyFinal(fill.Walk);
+        }
+        while (size > Budget && fill.Added.Count > 0)
+        {
+            fill.Added[^1].RemoveLast();
+            fill.Added.RemoveAt(fill.Added.Count - 1);
+            size = ApplyFinal(fill.Walk);
+        }
+        FitCapsuleOnly(capsule, anchorSource, size, cancellationToken);
 
         return capsule;
 
-        bool FillCapsule(string source)
+        FillResult Fill(string source, WalkState walk)
         {
             capsule.Anchor.Source = source;
-            capsule.Topology = topology;
-            RestoreWalk(incomingPaths, outgoingPaths, causes);
+            lists.ForEach(static list => list.Clear());
+            ApplyLists(walk);
+            var emptySize = ContextCapsuleJson.Measure(capsule);
+            var fixedBytes = emptySize - VariableBytes(capsule) - SerializedBytes(capsule.Anchor) - SerializedBytes(capsule.Topology);
+            if (emptySize > Budget)
+            {
+                CutWalkUntilFits(capsule, ref emptySize);
+                if (emptySize > Budget && canCutAnchor && ReferenceEquals(source, anchorSource)
+                    && lists.Exists(static list => list.Total > 0))
+                    return new FillResult(true, [], walk);
+                FitCapsuleOnly(capsule, anchorSource, emptySize, cancellationToken);
+                walk = new WalkState(capsule.IncomingPaths.ToList(), capsule.OutgoingPaths.ToList(),
+                    capsule.SemanticCauses.ToList(), capsule.Topology,
+                    capsule.OmittedTiers.Where(static entry => IsBaseCategory(entry.Category)).ToList());
+                ApplyLists(walk);
+            }
+            fixedBytes += SerializedBytes(capsule.Anchor) + SerializedBytes(capsule.Topology);
+
+            var ledger = new CapsuleFillLedger(capsule, fixedBytes, annotations.ConstraintScope(capsule),
+                [.. _changeSiteKeys], IsExposed(context, SymbolId.Value) == ExposureState.Unknown);
+            var reserveCuts = capsule.OmittedTiers
+                .Where(static entry => entry.Category is "uncertainties" or "suggested_verification").ToList();
+            var fullWalkBytes = WalkBytes(capsule);
+            CutWalk(capsule);
+            var cutWalkBytes = WalkBytes(capsule);
+            var walkCuts = capsule.OmittedTiers.Where(static entry => IsBaseCategory(entry.Category)).ToList();
+            var statusBytes = new Dictionary<(string Cuts, bool HasSurfaces, bool MissingFriendFacts), (long Full, long Cut)>();
+
+            var added = new List<FillList>();
+            var contended = FillLists(lists, added, ledger, TotalBytes, context, annotations, cancellationToken);
+            return new FillResult(contended, added, walk);
+
+            long TotalBytes()
+            {
+                var cutNames = CutNames(lists);
+                var key = (string.Join(',', cutNames.Order(StringComparer.Ordinal)), ledger.HasSurfaces, ledger.MissingFriendFacts);
+                if (!statusBytes.TryGetValue(key, out var status))
+                    statusBytes[key] = status = (StatusOf(cutNames, walk.Cuts), StatusOf(cutNames, walkCuts));
+                return ledger.Bytes + Math.Min(status.Full + fullWalkBytes, status.Cut + cutWalkBytes);
+            }
+
+            long StatusOf(HashSet<string> cutNames, List<TruncationEntry> cuts)
+            {
+                var status = new ContextCapsule(capsule.Anchor);
+                foreach (var entry in cuts.Concat(reserveCuts))
+                    RecordTruncation(status, entry);
+                foreach (var name in SectionNames)
+                    status.InclusionReasons[name] = InclusionReasons[name];
+                RecordSurfaceOutcome(status, ledger.HasSurfaces, cutNames, ledger.MissingFriendFacts, observation);
+                RecordSectionOutcomes(status, plans, cutNames, relevantTests.Items.Count, context, observation, cancellationToken);
+                return StatusBytes(status);
+            }
+        }
+
+        int ApplyFinal(WalkState walk)
+        {
+            ApplyLists(walk);
+            var measured = ContextCapsuleJson.Measure(capsule);
+            if (measured > Budget)
+                measured += (int)CutWalk(capsule);
+            return measured;
+        }
+
+        void ApplyLists(WalkState walk)
+        {
             capsule.OmittedTiers.Clear();
             capsule.TruncatedCategories.Clear();
             capsule.Truncated = false;
-            if (!string.Equals(source, anchorSource, StringComparison.Ordinal))
-                RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));
-            lists.ForEach(static list => list.Clear());
-            ApplyLists();
-            FitCapsuleOnly(capsule, anchorSource, cancellationToken);
-
-            var baseOmittedTiers = capsule.OmittedTiers.Where(static entry => IsBaseCategory(entry.Category)).ToList();
-            var baseTruncatedCategories = capsule.TruncatedCategories.Where(IsBaseCategory).ToList();
-            var baseIncomingPaths = capsule.IncomingPaths.ToList();
-            var baseOutgoingPaths = capsule.OutgoingPaths.ToList();
-            var baseCauses = capsule.SemanticCauses.ToList();
-
-            var added = new List<FillList>();
-            var contended = FillLists(capsule, lists, added, ApplyState, cancellationToken);
-            while (ApplyState() > Budget && added.Count > 0)
-            {
-                added[^1].RemoveLast();
-                added.RemoveAt(added.Count - 1);
-            }
-            return contended;
-
-            int ApplyState()
-            {
-                capsule.OmittedTiers.Clear();
-                capsule.OmittedTiers.AddRange(baseOmittedTiers);
-                capsule.TruncatedCategories.Clear();
-                capsule.TruncatedCategories.AddRange(baseTruncatedCategories);
-                capsule.Truncated = capsule.TruncatedCategories.Count > 0;
-                RestoreWalk(baseIncomingPaths, baseOutgoingPaths, baseCauses);
-                ApplyLists();
-                var size = ContextCapsuleJson.Measure(capsule);
-                return size > Budget && SummarizeWalk(capsule) ? ContextCapsuleJson.Measure(capsule) : size;
-            }
-        }
-
-        void RestoreWalk(List<ImpactPath> incomingWalk, List<ImpactPath> outgoingWalk, List<SemanticCauseJson> walkCauses)
-        {
+            foreach (var entry in walk.Cuts)
+                RecordTruncation(capsule, entry);
             capsule.IncomingPaths.Clear();
-            capsule.IncomingPaths.AddRange(incomingWalk);
+            capsule.IncomingPaths.AddRange(walk.Incoming);
             capsule.OutgoingPaths.Clear();
-            capsule.OutgoingPaths.AddRange(outgoingWalk);
+            capsule.OutgoingPaths.AddRange(walk.Outgoing);
             capsule.SemanticCauses.Clear();
-            capsule.SemanticCauses.AddRange(walkCauses);
-        }
-
-        void ApplyLists()
-        {
-            ApplySections(capsule, plans, context, cancellationToken);
+            capsule.SemanticCauses.AddRange(walk.Causes);
+            capsule.Topology = walk.Topology;
+            ApplySections(capsule, plans, cancellationToken);
             capsule.RelevantTests.Clear();
             capsule.RelevantTests.AddRange(relevantTests.Items.Take(relevantTests.ShownCount));
-            RecomputeCapsuleOnly(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
+            var cutNames = CutNames(lists);
+            RecomputeCapsuleOnly(capsule, context, cutNames, bindingIncompleteness, snapshotMetadata,
                 observation, annotations, detector, cancellationToken);
-            RecordSectionOutcomes(capsule, plans, relevantTests.Items.Count, context, observation, cancellationToken);
+            RecordSectionOutcomes(capsule, plans, cutNames, relevantTests.Items.Count, context, observation, cancellationToken);
         }
     }
+
+    private void PrepareReachableRows(List<SectionState> plans, RelevantTestsState tests, ContextTierContext context,
+        CancellationToken cancellationToken)
+    {
+        var symbolIds = new List<string>();
+        foreach (var request in plans.SelectMany(static plan => plan.Requests))
+        {
+            var rows = ReachableRows(request.Rows);
+            request.ReachableCount = rows.Count;
+            request.Prepared = request.EvidenceSource.Prepare(rows, cancellationToken);
+            symbolIds.AddRange(rows.Select(static row => row.symbol.symbol_id));
+        }
+        if (symbolIds.Count > 0)
+        {
+            context.PrefetchDeclarationFacts(symbolIds);
+            context.PrefetchSymbols(symbolIds);
+        }
+        long testBytes = 0;
+        symbolIds.AddRange(tests.Items.TakeWhile(item => (testBytes += SerializedBytes(item)) <= Budget)
+            .Select(static item => item.SymbolId));
+        context.TraversalGraph.ReadUncertaintyEvidence(SymbolId.Value, symbolIds, cancellationToken);
+    }
+
+    private static HashSet<string> CutNames(List<FillList> lists) =>
+        lists.Where(static list => list.Shown < list.Total).Select(static list => list.Name).ToHashSet(StringComparer.Ordinal);
+
+    private static long WalkBytes(ContextCapsule capsule) =>
+        SerializedBytes(capsule.IncomingPaths) + SerializedBytes(capsule.OutgoingPaths) + SerializedBytes(capsule.SemanticCauses);
+
+    private static long StatusBytes(ContextCapsule capsule) =>
+        SerializedBytes(capsule.InclusionReasons) + SerializedBytes(capsule.OmittedTiers)
+        + SerializedBytes(capsule.TruncatedCategories) + SerializedBytes(capsule.Truncated);
+
+    private static long VariableBytes(ContextCapsule capsule) =>
+        MappedSectionNames.Sum(name => SerializedBytes(SectionFor(capsule, name)))
+        + SerializedBytes(capsule.RelevantTests) + SerializedBytes(capsule.Constraints)
+        + SerializedBytes(capsule.LikelyChangeSites) + SerializedBytes(capsule.AffectedPublicSurfaces)
+        + SerializedBytes(capsule.Uncertainties) + SerializedBytes(capsule.SuggestedVerification)
+        + WalkBytes(capsule) + StatusBytes(capsule);
 
     private List<QueryRow> ReachableRows(List<QueryRow> rows)
     {
@@ -311,28 +382,34 @@ internal sealed class ContextAssembler
     }
 
     private static bool IsBaseCategory(string category) =>
-        category is not ("affected_public_surfaces" or "uncertainties" or "suggested_verification")
-        && !SectionNames.Contains(category);
+        category is "anchor" or "topology" or "incoming_paths" or "outgoing_paths" or "semantic_causes";
 
     private string HalfBudgetSource(string source) =>
         PageByteCap.JsonStringPrefix(source, Budget / 2 - PageByteCap.JsonStringBytes(SourceTruncationMarker))
         + SourceTruncationMarker;
 
-    private static bool SummarizeWalk(ContextCapsule capsule)
+    private void CutWalkUntilFits(ContextCapsule capsule, ref int size)
     {
-        var incomingCut = Summarize(capsule, capsule.IncomingPaths, 3, "incoming_paths");
-        var outgoingCut = Summarize(capsule, capsule.OutgoingPaths, 3, "outgoing_paths");
-        var causesCut = Summarize(capsule, capsule.SemanticCauses, 10, "semantic_causes");
-        return incomingCut || outgoingCut || causesCut;
+        size += (int)Summarize(capsule, capsule.IncomingPaths, 3, "incoming_paths");
+        if (size > Budget)
+            size += (int)Summarize(capsule, capsule.OutgoingPaths, 3, "outgoing_paths");
+        if (size > Budget)
+            size += (int)Summarize(capsule, capsule.SemanticCauses, 10, "semantic_causes");
     }
 
-    private static bool Summarize<T>(ContextCapsule capsule, List<T> items, int kept, string category)
+    private static long CutWalk(ContextCapsule capsule) =>
+        Summarize(capsule, capsule.IncomingPaths, 3, "incoming_paths")
+        + Summarize(capsule, capsule.OutgoingPaths, 3, "outgoing_paths")
+        + Summarize(capsule, capsule.SemanticCauses, 10, "semantic_causes");
+
+    private static long Summarize<T>(ContextCapsule capsule, List<T> items, int kept, string category)
     {
         if (items.Count <= kept)
-            return false;
+            return 0;
+        var before = SerializedBytes(items) + StatusBytes(capsule);
         items.RemoveRange(kept, items.Count - kept);
         RecordTruncation(capsule, new TruncationEntry(category, "summarized"));
-        return true;
+        return SerializedBytes(items) + StatusBytes(capsule) - before;
     }
 
     private List<SectionState> BuildSectionPlans(ContextTierContext context, SnapshotRow? snapshotMetadata,
@@ -473,9 +550,10 @@ internal sealed class ContextAssembler
         return context.MaterializeCandidates(eligible);
     }
 
-    private bool FillLists(ContextCapsule capsule, List<FillList> lists, List<FillList> added, Func<int> applyState,
-        CancellationToken cancellationToken)
+    private bool FillLists(List<FillList> lists, List<FillList> added, CapsuleFillLedger ledger, Func<long> totalBytes,
+        ContextTierContext context, CapsuleAnnotationScope annotations, CancellationToken cancellationToken)
     {
+        var tables = new Dictionary<SectionRequestState, (QuerySourceTable Table, int Offset)>();
         var contended = false;
         var open = lists.Where(static list => list.Total > 0).ToList();
         while (open.Count > 0)
@@ -483,24 +561,94 @@ internal sealed class ContextAssembler
             foreach (var list in open.ToList())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                list.Add();
-                var size = applyState();
-                if (size <= Budget && list.Rendered(capsule) == list.Shown)
+                if (list.Section?.Requests.First(static request => request.ShownCount < request.Rows.Count) is { } next
+                    && next.ShownCount >= next.Prepared.AllowedRowCount)
+                {
+                    open.Remove(list);
+                    contended |= next.ShownCount >= next.ReachableCount;
+                    continue;
+                }
+
+                var undo = ledger.Apply(list.Section is { } section
+                    ? ChargeRow(section, ledger, tables, context, annotations)
+                    : ChargeTest(list.Tests, ledger, annotations));
+                if (totalBytes() <= Budget)
                 {
                     added.Add(list);
                     if (list.Shown == list.Total)
                         open.Remove(list);
                     continue;
                 }
+                undo();
                 list.RemoveLast();
                 open.Remove(list);
-                contended |= size > Budget;
+                contended = true;
             }
         }
         return contended;
     }
 
-    private void RecomputeCapsuleOnly(ContextCapsule capsule, ContextTierContext context, List<SectionState> plans,
+    private static CapsuleRowCharge ChargeTest(RelevantTestsState tests, CapsuleFillLedger ledger,
+        CapsuleAnnotationScope annotations)
+    {
+        var item = tests.Items[tests.ShownCount++];
+        var (count, bytes) = ConstraintCost(item.SymbolId, ledger, annotations);
+        return new CapsuleRowCharge(null, SerializedBytes(item), 0, 0, 0, item.SymbolId, count, bytes, null, null, false);
+    }
+
+    private CapsuleRowCharge ChargeRow(SectionState section, CapsuleFillLedger ledger,
+        Dictionary<SectionRequestState, (QuerySourceTable Table, int Offset)> tables, ContextTierContext context,
+        CapsuleAnnotationScope annotations)
+    {
+        var request = section.Requests.First(static candidate => candidate.ShownCount < candidate.Rows.Count);
+        var row = request.Rows[request.ShownCount++];
+        if (!tables.TryGetValue(request, out var target))
+            tables[request] = target = (new QuerySourceTable(), ledger.SourceCount(section.Name));
+        var known = target.Table.Sources.Count;
+        var rendered = RenderRow(request, row, target.Table, target.Offset);
+        long sourceBytes = 0;
+        for (var index = known; index < target.Table.Sources.Count; index++)
+            sourceBytes += SerializedBytes(OffsetSource(target.Table, index, target.Offset));
+
+        var symbolId = row.symbol.symbol_id;
+        var (constraintCount, constraintBytes) = ConstraintCost(symbolId, ledger, annotations);
+
+        (string Key, long Bytes)? changeSite = null;
+        if (ChangeSiteRole(section.Name) is { } role && RowLocation(context, row) is { } location)
+        {
+            var site = new LikelyChangeSite(location.DocumentPath, role.Rank, role.Role, symbolId);
+            var key = ChangeSiteKey(site);
+            if (ledger.NeedsChangeSite(key))
+                changeSite = (key, SerializedBytes(site));
+        }
+
+        (int Rank, long? Bytes)? surface = null;
+        var missingFriendFacts = false;
+        var rank = Array.IndexOf(PublicSurfaceFeederTiers, section.Name) + 1;
+        if (rank > 0 && ledger.NeedsSurface(symbolId, rank))
+        {
+            var exposure = IsExposed(context, symbolId);
+            missingFriendFacts = exposure == ExposureState.Unknown;
+            surface = (rank, exposure == ExposureState.Exposed
+                ? SerializedBytes(SurfaceReference(context, row, section.Name))
+                : null);
+        }
+
+        return new CapsuleRowCharge(section.Name, SerializedBytes(rendered), target.Table.Sources.Count - known,
+            sourceBytes, CapsuleFillLedger.HeaderBytesOf(SectionHeader(section)), symbolId, constraintCount,
+            constraintBytes, changeSite, surface, missingFriendFacts);
+    }
+
+    private static (int Count, long Bytes) ConstraintCost(string symbolId, CapsuleFillLedger ledger,
+        CapsuleAnnotationScope annotations)
+    {
+        if (!ledger.NeedsConstraints(symbolId))
+            return (0, 0);
+        var constraints = annotations.ConstraintsOf(symbolId).ToList();
+        return (constraints.Count, constraints.Sum(SerializedBytes));
+    }
+
+    private void RecomputeCapsuleOnly(ContextCapsule capsule, ContextTierContext context, HashSet<string> cutNames,
         IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
         BindingObservation observation, CapsuleAnnotationScope annotations, UncertaintyDetector detector,
         CancellationToken cancellationToken)
@@ -512,109 +660,95 @@ internal sealed class ContextAssembler
         detector.PopulateSuggestedVerification(capsule);
         detector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
         capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
-        PopulateDerivedSections(capsule, context, plans, bindingIncompleteness, snapshotMetadata,
-            observation, annotations, cancellationToken);
+        PopulateDerivedSections(capsule, context, cutNames, bindingIncompleteness, snapshotMetadata,
+            observation, cancellationToken);
         BoundReserveLists(capsule);
     }
 
-    private static void ApplyPreviewSections(ContextCapsule capsule, List<SectionState> plans)
+    private void ApplySections(ContextCapsule capsule, List<SectionState> plans, CancellationToken cancellationToken)
     {
         foreach (var plan in plans)
         {
-            var section = SectionFor(capsule, plan.Name);
-            var rows = plan.Requests.SelectMany(static request => request.Rows).ToList();
-            var exact = plan.Requests.All(static request => request.Exact);
-            var total = plan.Requests.Sum(static request => request.Rows.Count);
-            section.Total = exact ? total : null;
-            section.Exact = exact;
-            section.Returned = rows.Count;
-            section.Remaining = exact ? 0 : null;
-            section.Rows = rows;
-            section.Sources = [];
-            section.ContinueWith = [];
-        }
-    }
-
-    private void ApplySections(ContextCapsule capsule, List<SectionState> plans, ContextTierContext context,
-        CancellationToken cancellationToken)
-    {
-        foreach (var plan in plans)
-        {
-            var section = SectionFor(capsule, plan.Name);
             var rows = new List<QueryRow>();
             var sources = new List<QuerySource>();
-            var continuations = new List<CapsuleContinuation>();
-            var totalExact = true;
-            var total = 0;
-            var shown = 0;
             foreach (var request in plan.Requests)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var limit = Math.Min(request.ShownCount, request.Rows.Count);
-                total += request.Rows.Count;
-                totalExact &= request.Exact;
-                var shownForCursor = 0;
-                if (limit > 0)
-                {
-                    var toRender = request.Rows.Take(limit).ToList();
-                    var table = new QuerySourceTable();
-                    var prepared = request.EvidenceSource.Prepare(toRender, cancellationToken);
-                    var shownRows = prepared.AllowedRowCount < toRender.Count
-                        ? toRender.Take(prepared.AllowedRowCount).ToList()
-                        : toRender;
-                    var offset = sources.Count;
-                    foreach (var row in shownRows)
-                    {
-                        var rendered = prepared.Render(row, table, null, null, null);
-                        var entries = offset == 0
-                            ? rendered.Entries
-                            : rendered.Entries.Select(entry => entry with
-                            {
-                                source_ids = entry.source_ids?.Select(id => $"s{offset + ParseSourceIndex(id)}").ToList()
-                            }).ToList();
-                        rows.Add(row with
-                        {
-                            evidence = entries,
-                            shortened = rendered.Shortened ? true : row.shortened
-                        });
-                    }
-                    for (var index = 0; index < table.Sources.Count; index++)
-                        sources.Add(table.Sources[index] with { id = $"s{offset + index + 1}" });
-                    shown += shownRows.Count;
-                    shownForCursor = shownRows.Count;
-                }
-
-                if (shownForCursor < request.Rows.Count)
-                {
-                    var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
-                    {
-                        ["symbol"] = request.AnchorId,
-                        ["direction"] = request.Direction,
-                        ["relations"] = request.Relations,
-                        ["dispatch"] = DispatchList(request.IncludeDirect, request.IncludePolymorphic),
-                        ["evidence"] = request.Evidence
-                    };
-                    if (shownForCursor > 0)
-                        arguments["cursor"] = QueryPaging.RowCursor(SnapshotId, request.Fingerprint,
-                            shownForCursor - 1, request.Rows[shownForCursor - 1]);
-                    if (request.Scope is not null)
-                        arguments["scope"] = request.Scope;
-                    if (request.ExcludeTests)
-                        arguments["exclude_tests"] = true;
-                    if (IncludeGenerated)
-                        arguments["include_generated"] = true;
-                    continuations.Add(new CapsuleContinuation("lurp_query", arguments));
-                }
+                var table = new QuerySourceTable();
+                var offset = sources.Count;
+                foreach (var row in request.Rows.Take(request.ShownCount))
+                    rows.Add(RenderRow(request, row, table, offset));
+                for (var index = 0; index < table.Sources.Count; index++)
+                    sources.Add(OffsetSource(table, index, offset));
             }
 
-            section.Total = totalExact ? total : null;
-            section.Exact = totalExact;
-            section.Returned = rows.Count;
-            section.Remaining = totalExact ? Math.Max(0, total - rows.Count) : null;
+            var header = SectionHeader(plan);
+            var section = SectionFor(capsule, plan.Name);
+            section.Total = header.Total;
+            section.Exact = header.Exact;
+            section.Returned = header.Returned;
+            section.Remaining = header.Remaining;
             section.Rows = rows;
             section.Sources = sources;
-            section.ContinueWith = continuations;
+            section.ContinueWith = header.ContinueWith;
         }
+    }
+
+    private static QueryRow RenderRow(SectionRequestState request, QueryRow row, QuerySourceTable table, int offset)
+    {
+        var rendered = request.Prepared.Render(row, table, null, null, null);
+        var entries = offset == 0
+            ? rendered.Entries
+            : rendered.Entries.Select(entry => entry with
+            {
+                source_ids = entry.source_ids?.Select(id => $"s{offset + ParseSourceIndex(id)}").ToList()
+            }).ToList();
+        return row with
+        {
+            evidence = entries,
+            shortened = rendered.Shortened ? true : row.shortened
+        };
+    }
+
+    private static QuerySource OffsetSource(QuerySourceTable table, int index, int offset) =>
+        table.Sources[index] with { id = $"s{offset + index + 1}" };
+
+    private CapsuleSection SectionHeader(SectionState plan)
+    {
+        var exact = plan.Requests.TrueForAll(static request => request.Exact);
+        var total = plan.Requests.Sum(static request => request.Rows.Count);
+        var returned = plan.Requests.Sum(static request => request.ShownCount);
+        return new CapsuleSection
+        {
+            Total = exact ? total : null,
+            Exact = exact,
+            Returned = returned,
+            Remaining = exact ? total - returned : null,
+            ContinueWith = plan.Requests.Where(static request => request.ShownCount < request.Rows.Count)
+                .Select(Continuation).ToList()
+        };
+    }
+
+    private CapsuleContinuation Continuation(SectionRequestState request)
+    {
+        var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["symbol"] = request.AnchorId,
+            ["direction"] = request.Direction,
+            ["relations"] = request.Relations,
+            ["dispatch"] = DispatchList(request.IncludeDirect, request.IncludePolymorphic),
+            ["evidence"] = request.Evidence
+        };
+        if (request.ShownCount > 0)
+            arguments["cursor"] = QueryPaging.RowCursor(SnapshotId, request.Fingerprint,
+                request.ShownCount - 1, request.Rows[request.ShownCount - 1]);
+        if (request.Scope is not null)
+            arguments["scope"] = request.Scope;
+        if (request.ExcludeTests)
+            arguments["exclude_tests"] = true;
+        if (IncludeGenerated)
+            arguments["include_generated"] = true;
+        return new CapsuleContinuation("lurp_query", arguments);
     }
 
     private static int ParseSourceIndex(string id) =>
@@ -631,7 +765,7 @@ internal sealed class ContextAssembler
     internal static int GetSectionRowCount(ContextCapsule capsule, string name) =>
         SectionFor(capsule, name).Rows.Count;
 
-    private static CapsuleSection SectionFor(ContextCapsule capsule, string name) => name switch
+    internal static CapsuleSection SectionFor(ContextCapsule capsule, string name) => name switch
     {
         "contracts" => capsule.Contracts,
         "direct_callees" => capsule.DirectCallees,
@@ -649,9 +783,9 @@ internal sealed class ContextAssembler
         _ => ["contracts", "direct_callees", "direct_callers", "relevant_tests", "registered_implementations", "surrounding_source"]
     };
 
-    private void PopulateDerivedSections(ContextCapsule capsule, ContextTierContext context, List<SectionState> plans,
+    private void PopulateDerivedSections(ContextCapsule capsule, ContextTierContext context, HashSet<string> cutNames,
         IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
-        BindingObservation observation, CapsuleAnnotationScope annotations, CancellationToken cancellationToken)
+        BindingObservation observation, CancellationToken cancellationToken)
     {
         foreach (var name in SectionNames)
             capsule.InclusionReasons[name] = InclusionReasons[name];
@@ -659,8 +793,8 @@ internal sealed class ContextAssembler
         capsule.LikelyChangeSites.Clear();
         _changeSiteKeys.Clear();
         AddChangeSites(capsule, [capsule.Anchor.Locations], "anchor", 0, capsule.Anchor.SymbolId);
-        AddRowChangeSites(capsule, context, capsule.DirectCallers.Rows, "direct caller", 1);
-        AddRowChangeSites(capsule, context, capsule.RegisteredImplementations.Rows, "composition point", 2);
+        AddRowChangeSites(capsule, context, "direct_callers");
+        AddRowChangeSites(capsule, context, "registered_implementations");
         capsule.LikelyChangeSites.Sort(static (left, right) =>
         {
             var comparison = left.Rank.CompareTo(right.Rank);
@@ -673,7 +807,6 @@ internal sealed class ContextAssembler
         });
 
         capsule.AffectedPublicSurfaces.Clear();
-        var projects = snapshotMetadata != null ? ProjectFacts.FromRows(snapshotMetadata.Projects) : null;
         var candidates = new List<CapsuleSurfaceReference> { CapsuleSurfaceReference.FromAnchor(capsule.Anchor) };
         var surfaceIdsToPrefetch = capsule.Contracts.Rows
             .Concat(capsule.DirectCallers.Rows)
@@ -683,47 +816,23 @@ internal sealed class ContextAssembler
             .ToList();
         if (surfaceIdsToPrefetch.Count > 0)
             context.PrefetchDeclarationFacts(surfaceIdsToPrefetch);
-        foreach (var row in capsule.Contracts.Rows)
-            AddSurfaceCandidate(candidates, context, row, "contracts");
-        foreach (var row in capsule.DirectCallers.Rows)
-            AddSurfaceCandidate(candidates, context, row, "direct_callers");
-        foreach (var row in capsule.RegisteredImplementations.Rows)
-            AddSurfaceCandidate(candidates, context, row, "registered_implementations");
+        foreach (var tier in PublicSurfaceFeederTiers)
+            candidates.AddRange(SectionFor(capsule, tier).Rows.Select(row => SurfaceReference(context, row, tier)));
         context.PrefetchSymbols(candidates.Select(static candidate => candidate.SymbolId));
         var surfaceIds = new HashSet<string>(StringComparer.Ordinal);
         var missingFriendFacts = false;
         foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!surfaceIds.Add(candidate.SymbolId) || context.GetSymbolInfo(candidate.SymbolId) is not { } info)
+            if (!surfaceIds.Add(candidate.SymbolId))
                 continue;
-
-            var metadata = context.GetSymbolMetadata(candidate.SymbolId);
-            var exposed = PublicSurface.IsExposed(SymbolMetadata.GetString(metadata, SymbolMetadataKeys.Accessibility),
-                SymbolMetadata.GetString(metadata, SymbolMetadataKeys.EffectiveAccessibility),
-                MetadataReferenceIdentity.SimpleName(info.SymbolId.AssemblyIdentity), projects);
-            if (exposed == true)
+            var exposure = IsExposed(context, candidate.SymbolId);
+            if (exposure == ExposureState.Exposed)
                 capsule.AffectedPublicSurfaces.Add(candidate);
-            else if (exposed == null)
-                missingFriendFacts = true;
+            missingFriendFacts |= exposure == ExposureState.Unknown;
         }
 
-        if (capsule.AffectedPublicSurfaces.Count == 0)
-        {
-            var feederCut = PublicSurfaceFeederTiers.Any(tier => IsSectionCut(capsule, tier));
-            var reason = feederCut ? "budget_exhausted"
-                : observation.IsUnobservable(TierBindingScope.CallerProjects) || missingFriendFacts ? "unresolved" : "empty";
-            if (reason == "budget_exhausted")
-                RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", reason));
-            else
-                RecordOmission(capsule, new TruncationEntry("affected_public_surfaces", reason));
-        }
-        else
-        {
-            var feederCut = PublicSurfaceFeederTiers.Any(tier => IsSectionCut(capsule, tier));
-            if (feederCut)
-                RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
-        }
+        RecordSurfaceOutcome(capsule, capsule.AffectedPublicSurfaces.Count > 0, cutNames, missingFriendFacts, observation);
 
         if (capsule.OmittedTiers.Any(entry => entry.Reason == "unresolved"))
             capsule.InclusionReasons["omitted_tiers_unresolved"] =
@@ -746,25 +855,50 @@ internal sealed class ContextAssembler
         }
     }
 
-    private static bool IsSectionCut(ContextCapsule capsule, string name)
+    private static void RecordSurfaceOutcome(ContextCapsule capsule, bool hasSurfaces, HashSet<string> cutNames,
+        bool missingFriendFacts, BindingObservation observation)
     {
-        var section = SectionFor(capsule, name);
-        return section.ContinueWith.Count > 0;
+        if (cutNames.Overlaps(PublicSurfaceFeederTiers))
+            RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
+        else if (!hasSurfaces)
+            RecordOmission(capsule, new TruncationEntry("affected_public_surfaces",
+                observation.IsUnobservable(TierBindingScope.CallerProjects) || missingFriendFacts ? "unresolved" : "empty"));
     }
 
-    private static void AddSurfaceCandidate(List<CapsuleSurfaceReference> candidates, ContextTierContext context,
-        QueryRow row, string tier)
+    private static ExposureState IsExposed(ContextTierContext context, string symbolId)
+    {
+        if (context.GetSymbolInfo(symbolId) is not { } info)
+            return ExposureState.NotIndexed;
+        var metadata = context.GetSymbolMetadata(symbolId);
+        return PublicSurface.IsExposed(SymbolMetadata.GetString(metadata, SymbolMetadataKeys.Accessibility),
+            SymbolMetadata.GetString(metadata, SymbolMetadataKeys.EffectiveAccessibility),
+            MetadataReferenceIdentity.SimpleName(info.SymbolId.AssemblyIdentity), context.ProjectFacts) switch
+        {
+            true => ExposureState.Exposed,
+            false => ExposureState.Hidden,
+            null => ExposureState.Unknown
+        };
+    }
+
+    private static CapsuleSurfaceReference SurfaceReference(ContextTierContext context, QueryRow row, string tier)
     {
         var location = context.Cache.GetLocations(row.symbol.symbol_id, context.CancellationToken).FirstOrDefault();
-        candidates.Add(new CapsuleSurfaceReference(row.symbol.symbol_id, row.symbol.fqn ?? row.symbol.symbol_id,
+        return new CapsuleSurfaceReference(row.symbol.symbol_id, row.symbol.fqn ?? row.symbol.symbol_id,
             row.symbol.kind ?? string.Empty, row.provenance, location?.DocumentPath, location?.StartLine,
-            location?.StartColumn, location?.EndLine, location?.EndColumn, tier));
+            location?.StartColumn, location?.EndLine, location?.EndColumn, tier);
     }
 
-    private void AddRowChangeSites(ContextCapsule capsule, ContextTierContext context, IEnumerable<QueryRow> rows,
-        string role, int rank)
+    private static (string Role, int Rank)? ChangeSiteRole(string section) => section switch
     {
-        foreach (var row in rows)
+        "direct_callers" => ("direct caller", 1),
+        "registered_implementations" => ("composition point", 2),
+        _ => null
+    };
+
+    private void AddRowChangeSites(ContextCapsule capsule, ContextTierContext context, string section)
+    {
+        var (role, rank) = ChangeSiteRole(section)!.Value;
+        foreach (var row in SectionFor(capsule, section).Rows)
             if (RowLocation(context, row) is { } location)
                 AddChangeSite(capsule, location.DocumentPath, rank, role, row.symbol.symbol_id);
     }
@@ -787,18 +921,19 @@ internal sealed class ContextAssembler
 
     private void AddChangeSite(ContextCapsule capsule, string path, int rank, string role, string symbolId)
     {
-        if (!_changeSiteKeys.Add($"{path}\u0001{role}\u0001{symbolId}"))
-            return;
-        capsule.LikelyChangeSites.Add(new LikelyChangeSite(path, rank, role, symbolId));
+        var site = new LikelyChangeSite(path, rank, role, symbolId);
+        if (_changeSiteKeys.Add(ChangeSiteKey(site)))
+            capsule.LikelyChangeSites.Add(site);
     }
 
-    private static void RecordSectionOutcomes(ContextCapsule capsule, List<SectionState> plans, int testTotal,
+    private static string ChangeSiteKey(LikelyChangeSite site) => $"{site.Path}\u0001{site.Role}\u0001{site.SymbolId}";
+
+    private static void RecordSectionOutcomes(ContextCapsule capsule, List<SectionState> plans, HashSet<string> cutNames, int testTotal,
         ContextTierContext context, BindingObservation observation, CancellationToken cancellationToken)
     {
         foreach (var plan in plans)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var section = SectionFor(capsule, plan.Name);
             var totalRows = plan.Requests.Sum(static request => request.Rows.Count);
             if (totalRows == 0)
             {
@@ -811,12 +946,11 @@ internal sealed class ContextAssembler
                 RecordOmission(capsule, new TruncationEntry(plan.Name, reason));
                 continue;
             }
-            var cut = section.ContinueWith.Count > 0;
-            if (cut)
+            if (cutNames.Contains(plan.Name))
                 RecordTruncation(capsule, new TruncationEntry(plan.Name, "budget_exhausted"));
         }
 
-        var testsCut = capsule.RelevantTests.Count < testTotal;
+        var testsCut = cutNames.Contains("relevant_tests");
         if (testsCut)
             RecordTruncation(capsule, new TruncationEntry("relevant_tests", "budget_exhausted"));
         else if (testTotal == 0)
@@ -825,7 +959,7 @@ internal sealed class ContextAssembler
             RecordOmission(capsule, new TruncationEntry("relevant_tests", reason));
         }
 
-        var anyCut = plans.Any(plan => SectionFor(capsule, plan.Name).ContinueWith.Count > 0);
+        var anyCut = plans.Any(plan => cutNames.Contains(plan.Name));
         if (anyCut)
             capsule.InclusionReasons["omitted_tiers_budget_exhausted"] =
                 "Continue a cut section with its continue_with lurp_query request and follow page.next_cursor; request a larger content budget to show more in the capsule.";
@@ -847,10 +981,7 @@ internal sealed class ContextAssembler
 
     private static int ReserveFor(int budget) => Math.Min(Math.Max(0, budget) / 4, MaxReserveBytes);
 
-    private static readonly JsonSerializerOptions ReserveOptions = LurpJsonOptions.CompactIgnoreNull;
-
-    private static long SerializedBytes<T>(T value) =>
-        PageByteCap.Utf8Bytes(JsonSerializer.Serialize(value, ReserveOptions));
+    private static long SerializedBytes<T>(T value) => CapsuleFillLedger.SerializedBytes(value);
 
     private static List<UncertaintyGroup> CopyGroups(IReadOnlyList<UncertaintyGroup> groups) =>
         groups.Select(static group => new UncertaintyGroup(group.Kind, group.Count, group.Items.ToList())).ToList();
@@ -980,19 +1111,16 @@ internal sealed class ContextAssembler
         }
     }
 
-    private void FitCapsuleOnly(ContextCapsule capsule, string anchorSource, CancellationToken cancellationToken)
+    private void FitCapsuleOnly(ContextCapsule capsule, string anchorSource, int size, CancellationToken cancellationToken)
     {
-        bool Over() => ContextCapsuleJson.Measure(capsule) > Budget;
-        if (!Over())
+        if (size <= Budget)
             return;
+
+        bool Over() => ContextCapsuleJson.Measure(capsule) > Budget;
 
         if (!capsule.InclusionReasons.ContainsKey("omitted_tiers_budget_exhausted"))
             capsule.InclusionReasons["omitted_tiers_budget_exhausted"] =
                 "Request a larger content budget to show more in the capsule.";
-
-        if (Summarize(capsule, capsule.IncomingPaths, 3, "incoming_paths") && !Over()) return;
-        if (Summarize(capsule, capsule.OutgoingPaths, 3, "outgoing_paths") && !Over()) return;
-        if (Summarize(capsule, capsule.SemanticCauses, 10, "semantic_causes") && !Over()) return;
 
         if (capsule.InclusionReasons.Keys.Any(static key => !key.StartsWith("omitted_tiers_", StringComparison.Ordinal)))
         {

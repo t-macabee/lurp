@@ -159,6 +159,8 @@ internal sealed class QueryEvidence
 
 internal sealed class QueryEvidencePrepared
 {
+    internal static readonly AsyncLocal<Action<string>?> RenderObserver = new();
+
     private readonly string _level;
     private readonly Dictionary<string, List<DeclarationPart>> _signatureParts;
     private readonly Dictionary<string, List<DeclarationPart>> _bodyParts;
@@ -240,6 +242,7 @@ internal sealed class QueryEvidencePrepared
         int? resumeLine,
         int? maxBodyLines)
     {
+        RenderObserver.Value?.Invoke(row.symbol.symbol_id);
         if (_level == QueryEvidenceLevels.SiteLine)
             return RenderSiteLines(row, table);
         var entries = new List<QueryEvidenceEntry>();

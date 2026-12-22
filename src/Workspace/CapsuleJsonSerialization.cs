@@ -21,14 +21,19 @@ internal enum CapsuleDeliveryFormat
 // writes exactly this, in its delivery format.
 internal static class ContextCapsuleJson
 {
+    internal static readonly AsyncLocal<Action?> MeasureObserver = new();
+
     internal static string Serialize(ContextCapsule capsule, CapsuleDeliveryFormat format) =>
         JsonSerializer.Serialize(capsule, Options(format));
 
     internal static JsonElement SerializeToElement(ContextCapsule capsule, CapsuleDeliveryFormat format) =>
         JsonSerializer.SerializeToElement(capsule, Options(format));
 
-    internal static int Measure(ContextCapsule capsule) =>
-        PageByteCap.Utf8Bytes(Serialize(capsule, CapsuleDeliveryFormat.Compact));
+    internal static int Measure(ContextCapsule capsule)
+    {
+        MeasureObserver.Value?.Invoke();
+        return PageByteCap.Utf8Bytes(Serialize(capsule, CapsuleDeliveryFormat.Compact));
+    }
 
     private static JsonSerializerOptions Options(CapsuleDeliveryFormat format) =>
         format == CapsuleDeliveryFormat.Compact

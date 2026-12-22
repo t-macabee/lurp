@@ -51,9 +51,18 @@ internal sealed class CapsuleAnnotationScope
         {
             _cancellationToken.ThrowIfCancellationRequested();
             if (scope.Contains(annotation.SymbolId))
-                capsule.Constraints.Add(new CapsuleConstraint(annotation.Value, "annotation", annotation.Kind, annotation.SymbolId));
+                capsule.Constraints.Add(ToConstraint(annotation));
         }
     }
+
+    internal HashSet<string> ConstraintScope(ContextCapsule capsule) =>
+        _constraints.Count == 0 ? new HashSet<string>(StringComparer.Ordinal) : EmittedSymbols(capsule, out _);
+
+    internal IEnumerable<CapsuleConstraint> ConstraintsOf(string symbolId) =>
+        _constraints.Where(annotation => string.Equals(annotation.SymbolId, symbolId, StringComparison.Ordinal)).Select(ToConstraint);
+
+    private static CapsuleConstraint ToConstraint(AnnotationRecord annotation) =>
+        new(annotation.Value, "annotation", annotation.Kind, annotation.SymbolId);
 
     internal void RetainConstraints(ContextCapsule capsule)
     {

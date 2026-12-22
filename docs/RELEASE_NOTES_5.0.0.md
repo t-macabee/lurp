@@ -675,8 +675,10 @@ The five mapped sections and `relevant_tests` share the budget round-robin in
 intent order, with `relevant_tests` right after `direct_callers`. In each round
 every list takes its next row when that row fits; a list whose next row does
 not fit is closed and the others go on, so no list stays at zero rows while a
-row of it fits. Speculative trials restore the capsule's path, cause and
-omission state before recording real trims. A cut `relevant_tests` list
+row of it fits. The fill adds up the bytes of each row it considers and measures
+the whole capsule once at the start and once at the end, so the cost does not
+grow with the number of callers. If the warnings grow and the capsule is over
+the budget, the last rows added are removed until it fits. A cut `relevant_tests` list
 records `budget_exhausted`. Every cut mapped section records `budget_exhausted`
 even when zero rows fit, and keeps its header, counts and `continue_with`
 `lurp_query` request.
@@ -685,6 +687,10 @@ The anchor source stays whole while every list fits. When a row does not fit
 and the source takes more than half the budget, the source is cut to at most
 half and recorded as `summarized`, and the lists are filled again. A large type
 or method therefore keeps its anchor, its completeness and its sections.
+
+On eNoteV2, the default capsule of `SaveChangesAsync` (754 callers) has a median
+of 1,117 ms per CLI call, against 1,670 ms in 4.4.1 on the same machine. 4.4.1
+counted its budget in estimated tokens, so its capsule was larger.
 
 When the metadata does not fit with every list empty, the capsule bounds
 incoming paths to three whole paths, outgoing paths to three whole paths and
