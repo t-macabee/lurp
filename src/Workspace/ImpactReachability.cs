@@ -34,6 +34,8 @@ public sealed class ImpactReachability
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
     }
 
+    internal TraversalGraph Graph => _graph;
+
     internal static readonly IReadOnlySet<string> DefaultTraversalKinds = Enum.GetNames<EdgeKind>()
         .Where(name => name is not nameof(EdgeKind.Declares) and not nameof(EdgeKind.Contains) and not nameof(EdgeKind.TestedBy))
         .ToHashSet(StringComparer.Ordinal);

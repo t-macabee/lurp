@@ -21,7 +21,7 @@ internal sealed class ImpactTool
 
     [McpServerTool(Name = "lurp_impact", Title = "Lurp Impact", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ImpactResponse))]
-    [Description("Trace impact downstream or upstream for a symbol: downstream follows outgoing edges (what the symbol uses), upstream follows incoming edges (callers, registrations and routes that reach it). Reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or max_bytes of compact UTF-8 bytes; page carries the pagination envelope with page_end limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default; pass kinds for a different set. Generated evidence is included by default; exclude_generated=true excludes it.")]
+    [Description("Trace impact downstream or upstream for a symbol: downstream follows outgoing edges (what the symbol uses), upstream follows incoming edges (callers, registrations and routes that reach it). Upstream from an interface, virtual, abstract or override member, the first page also lists every implementation and override in implementers, with the full count in implementers_total. Reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or max_bytes of compact UTF-8 bytes; page carries the pagination envelope with page_end limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default; pass kinds for a different set. Generated evidence is included by default; exclude_generated=true excludes it.")]
     public CallToolResult LurpImpact(
         [McpRequired] string? symbol = null,
         string? direction = null,
@@ -61,6 +61,9 @@ internal sealed class ImpactTool
 
             var reachability = new ImpactReachability(store, snapshotId, store, request.IncludeGenerated);
             var traced = reachability.Trace(binding!.ResolvedSymbolId, request.Direction, request.MaxDepth, request.AllowedKinds, request.AllowedProvenance, includeSource: true, cancellationToken: cancellationToken);
+            var implementers = ImpactPaging.FirstPageImplementers(
+                new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, graph: reachability.Graph),
+                binding.ResolvedSymbolId, request.Direction, binding.Offset, cancellationToken);
             var semanticCauses = store.GetSemanticChangesForSymbol(snapshotId, binding.ResolvedSymbolId);
 
             var response = ImpactPaging.BuildSymbolsResponse(
@@ -80,7 +83,8 @@ internal sealed class ImpactTool
                 pinned: true,
                 includeLimitEcho: true,
                 includeGroups: request.IncludeGroups,
-                budget: budget);
+                budget: budget,
+                implementers: implementers);
 
             return McpToolResult.Success(response, budget);
         }, cancellationToken);

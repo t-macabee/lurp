@@ -210,6 +210,24 @@ matches the previous group table and totals. To migrate, pass
 semantic causes are unchanged, and the CLI summary prints group lines only when
 groups are requested.
 
+### Upstream impact of a member lists its implementers
+
+Upstream impact follows incoming edges, so for an interface member or a virtual
+member it listed the callers but not the implementations and overrides, which
+a signature change also breaks.
+
+`lurp_impact` and `--mode=impact` with `direction=upstream` now add
+`implementers` and `implementers_total` to the first page when the anchor is an
+interface, virtual, abstract or override member. The list has every
+implementation and override, including overrides of a virtual implementation.
+An accessor lists the implementers of its property or event. Each entry has
+`symbol_id`, `provenance`, `document` and `line`. The CLI summary prints
+`implementers: <n>`. On a page that is too large, `symbols` shrinks to one
+before `implementers` is cut; `implementers_total` keeps the full count. Other
+anchors, later pages and downstream replies do not have the two fields. The
+reached symbols and hops are unchanged. The change is additive: it does not
+move the CLI/MCP contract, and no index run is needed.
+
 ### `lurp_get_symbol` batches symbols and returns items and a page (CLI/MCP contract version 12)
 
 `lurp_get_symbol` now takes exactly one of `symbol` or `symbols` (1 to 50
@@ -764,7 +782,7 @@ description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 - `lurp_get_source`: added the `context_lines` cap (`475`) and the `max_bytes` line-boundary cut (`truncated=true`, `end_line`).
 - `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), CLI-only `metadata`/`containing-type`, `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
 - `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it).
+- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it), and states when `implementers` and `implementers_total` are present.
 - `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`.
 - `lurp_outline`: replaced `declaration_count` / `next_cursor` text with `page` and `page.total`.
 - `lurp_query`: new tool; its description states that a type outside the solution is a valid anchor. Its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix. Its `relations` parameter description now states that the default leaves out `StaticallyCalls`.

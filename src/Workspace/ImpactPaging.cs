@@ -31,9 +31,17 @@ internal sealed record ImpactResponse(
     IReadOnlyList<ImpactSymbolGroup>? groups,
     IReadOnlyList<SemanticCauseJson> semantic_causes,
     bool semantic_causes_truncated,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? implementers_total,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ImpactImplementerJson>? implementers,
     PageEnvelope page,
     IReadOnlyList<ImpactHopJson> hops,
     IReadOnlyList<ImpactSymbolJson> symbols);
+
+internal sealed record ImpactImplementerJson(
+    string symbol_id,
+    string provenance,
+    string? document,
+    int? line);
 
 internal sealed record ImpactSymbolJson(
     string symbol_id,
@@ -72,8 +80,8 @@ internal static class ImpactPaging
     ///     for a response. The page ends at <paramref name="limit" /> symbols or at the last
     ///     symbol that keeps the page within <see cref="PageByteCap.MaxBytes" />, whichever
     ///     comes first. When not even one symbol fits, the page keeps one symbol and trims,
-    ///     in this order, the first-page groups, the semantic causes and the sites of each
-    ///     hop, until it fits.
+    ///     in this order, the implementers, the first-page groups, the semantic causes and
+    ///     the sites of each hop, until it fits.
     ///     </para>
     /// </summary>
     public static ImpactResponse BuildSymbolsResponse(
@@ -93,7 +101,8 @@ internal static class ImpactPaging
         bool pinned = false,
         bool includeLimitEcho = false,
         bool includeGroups = false,
-        int budget = PageByteCap.MaxBytes)
+        int budget = PageByteCap.MaxBytes,
+        IReadOnlyList<ImpactImplementerJson>? implementers = null)
     {
         var allSymbols = reachability.Symbols;
         var window = allSymbols.Skip(offset).Take(limit).ToList();
@@ -119,7 +128,7 @@ internal static class ImpactPaging
         var causes = semanticCauses.Select(SemanticCauseJson.From).ToList();
         var frontierCount = allSymbols.Count(static symbol => symbol.IsFrontier);
 
-        ImpactResponse Compose(int symbolCount, int groupCount, int causeCount, int siteCap)
+        ImpactResponse Compose(int symbolCount, int implementerCount, int groupCount, int causeCount, int siteCap)
         {
             var remaining = Math.Max(0, allSymbols.Count - (offset + symbolCount));
             var cursor = remaining > 0
@@ -145,6 +154,8 @@ internal static class ImpactPaging
                 groups: includeGroups ? firstPageGroups.Take(groupCount).ToList() : null,
                 semantic_causes: causes.Take(causeCount).ToList(),
                 semantic_causes_truncated: causeCount < causes.Count,
+                implementers_total: implementers?.Count,
+                implementers: implementers?.Take(implementerCount).ToList(),
                 page: PageEnvelope.Offset(symbolCount, allSymbols.Count, offset, cursor, pageEnd),
                 hops: hops,
                 symbols: symbols);
@@ -154,31 +165,44 @@ internal static class ImpactPaging
 
         var minimum = Math.Min(1, window.Count);
         var fullGroups = firstPageGroups.Count;
+        var fullImplementers = implementers?.Count ?? 0;
         var count = PageByteCap.LargestFitting(minimum, window.Count,
-            n => Fits(Compose(n, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop)));
+            n => Fits(Compose(n, fullImplementers, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop)));
         if (count is { } fitting)
-            return Compose(fitting, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop);
+            return Compose(fitting, fullImplementers, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop);
 
         // Not even one symbol fits with the full metadata: keep one symbol and trim the
-        // metadata. A page that still does not fit without groups, causes and sites is
-        // delivered as it is, because no smaller page can make progress.
+        // metadata. A page that still does not fit without implementers, groups, causes and
+        // sites is delivered as it is, because no smaller page can make progress.
+        if (fullImplementers > 0)
+        {
+            var fittingImplementers = PageByteCap.LargestFitting(0, fullImplementers,
+                i => Fits(Compose(minimum, i, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop)));
+            if (fittingImplementers is { } implementerCount)
+                return Compose(minimum, implementerCount, fullGroups, causes.Count, ImpactHop.MaxSitesPerHop);
+        }
+
         if (includeGroups)
         {
             var groups = PageByteCap.LargestFitting(0, fullGroups,
-                g => Fits(Compose(minimum, g, causes.Count, ImpactHop.MaxSitesPerHop)));
+                g => Fits(Compose(minimum, 0, g, causes.Count, ImpactHop.MaxSitesPerHop)));
             if (groups is { } groupCount)
-                return Compose(minimum, groupCount, causes.Count, ImpactHop.MaxSitesPerHop);
+                return Compose(minimum, 0, groupCount, causes.Count, ImpactHop.MaxSitesPerHop);
         }
 
         var causeCount = PageByteCap.LargestFitting(0, causes.Count,
-            c => Fits(Compose(minimum, 0, c, ImpactHop.MaxSitesPerHop)));
+            c => Fits(Compose(minimum, 0, 0, c, ImpactHop.MaxSitesPerHop)));
         if (causeCount is { } fittingCauses)
-            return Compose(minimum, 0, fittingCauses, ImpactHop.MaxSitesPerHop);
+            return Compose(minimum, 0, 0, fittingCauses, ImpactHop.MaxSitesPerHop);
 
         var siteCap = PageByteCap.LargestFitting(0, ImpactHop.MaxSitesPerHop,
-            s => Fits(Compose(minimum, 0, 0, s))) ?? 0;
-        return Compose(minimum, 0, 0, siteCap);
+            s => Fits(Compose(minimum, 0, 0, 0, s))) ?? 0;
+        return Compose(minimum, 0, 0, 0, siteCap);
     }
+
+    public static IReadOnlyList<ImpactImplementerJson>? FirstPageImplementers(
+        GraphQueryEngine engine, string symbolId, ImpactDirection direction, int offset, CancellationToken token) =>
+        direction == ImpactDirection.Upstream && offset == 0 ? engine.ReadImplementers(symbolId, token) : null;
 
     /// <summary>
     ///     Lists each hop of the page's witness paths once, keyed by

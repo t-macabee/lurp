@@ -511,7 +511,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
 
         var outputKeys = tool.GetProperty("outputSchema").GetProperty("properties").EnumerateObject()
             .Select(property => property.Name).OrderBy(key => key, StringComparer.Ordinal).ToArray();
-        Assert.Equal(expectedKeys.OrderBy(key => key, StringComparer.Ordinal).ToArray(), outputKeys);
+        Assert.Equal(expectedKeys.Concat(["implementers", "implementers_total"]).OrderBy(key => key, StringComparer.Ordinal).ToArray(), outputKeys);
         Assert.DoesNotContain("exclude_generated", outputKeys);
 
         var invalidType = await server.Client.SendAsync("tools/call",

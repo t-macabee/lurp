@@ -24,8 +24,10 @@ internal static class StatementTerms
     {
         var pages = Math.Max(1, (callers + 255) / 256) + 1;
         var later = callers > 256 ? 1 : 0;
-        return new Terms(0, 2, 0, 1, 2, 0, 0, 0, pages, later, 0, 0, 0, 1, 4, 0, 0,
-            12 + pages + later, 1, 0, 1);
+        const int declaringTypeEdgeRead = 1;
+        const int declaringTypeMetadataRead = 1;
+        return new Terms(0, 2, 0, 1, 2 + declaringTypeMetadataRead, 0, 0, 0, pages + declaringTypeEdgeRead, later, 0, 0, 0, 1, 4, 0, 0,
+            12 + pages + later + declaringTypeEdgeRead + declaringTypeMetadataRead, 1, 0, 1);
     }
 
     internal static Terms Classify(List<string> statements)

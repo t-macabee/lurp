@@ -639,24 +639,30 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             }
 
             var counts = ClassifyRequest(statements);
+            var implementerReads = pageIndex == 0 ? 1 : 0;
             Assert.Equal(0, counts.OpenPragmas);
             Assert.Equal(2, counts.SchemaProbes);
             Assert.Equal(1, counts.ReadableChecks);
             Assert.Equal(1, counts.Resolutions);
-            Assert.Equal(2, counts.SymbolBatches);
+            Assert.Equal(2 + implementerReads, counts.SymbolBatches);
             Assert.Equal(3, counts.Metadata);
             Assert.Equal(1, counts.Freshness);
             Assert.Equal(1, counts.SemanticCauses);
-            Assert.True(counts.IncomingPages == expectedIncoming,
-                $"Incoming pages {counts.IncomingPages}, expected {expectedIncoming}: {string.Join(" | ", statements)}");
+            Assert.True(counts.IncomingPages == expectedIncoming + implementerReads,
+                $"Incoming pages {counts.IncomingPages}, expected {expectedIncoming + implementerReads}: {string.Join(" | ", statements)}");
             Assert.Equal(1, counts.SiteLoads);
             Assert.Equal(0, counts.OtherEdges);
             Assert.Equal(0, counts.Unknown);
-            Assert.Equal(2 + 1 + 1 + 2 + 3 + 1 + 1 + expectedIncoming + 1, counts.Total);
+            Assert.Equal(2 + 1 + 1 + 2 + 3 + 1 + 1 + expectedIncoming + 1 + (2 * implementerReads), counts.Total);
             if (pageIndex == 0)
                 firstPageCounts = counts;
             else
-                Assert.Equal(firstPageCounts, counts);
+                Assert.Equal(firstPageCounts! with
+                {
+                    SymbolBatches = firstPageCounts.SymbolBatches - 1,
+                    IncomingPages = firstPageCounts.IncomingPages - 1,
+                    Total = firstPageCounts.Total - 2
+                }, counts);
         }
 
         var pooled = session.OpenReadStore();

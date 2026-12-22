@@ -228,6 +228,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=json"));
         ExtractJsonShape("cli:impact:json",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--include-groups", "--output=json"));
+        ExtractJsonShape("cli:impact:json:implementers",
+            await RunMode("impact", $"--symbol={fixture.ContractSymbolId}", "--direction=upstream", "--output=json"));
 
         ExtractJsonShape("cli:query:json",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=json"));
@@ -273,6 +275,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--output=jsonl"));
         ExtractJsonlShape("impact",
             await RunMode("impact", $"--symbol={fixture.DiffSymbolId}", "--direction=upstream", "--include-groups", "--output=jsonl"));
+        ExtractJsonlShape("impact",
+            await RunMode("impact", $"--symbol={fixture.ContractSymbolId}", "--direction=upstream", "--output=jsonl"), "implementers");
         ExtractJsonlShape("query",
             await RunMode("query", $"--symbol={fixture.DiffSymbolId}", "--output=jsonl"));
         ExtractJsonlShape("query",
@@ -386,6 +390,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream"));
         ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream", include_groups: true));
+        ExtractJsonShape("mcp:impact:implementers", McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: fixture.ContractSymbolId, direction: "upstream")));
         var queryTool = new QueryTool(session);
         ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId));
         ExtractJsonShape("mcp:query:external", McpToolText.Of(queryTool.LurpQuery(symbol: "T:System.IDisposable")));
@@ -510,7 +515,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             ("lurp_outline", new { document = fixture.DocPath }),
             ("lurp_navigate", new { file = fixture.NavDocPath, line = fixture.NavLine }),
             ("lurp_search", new { query = "CoreApi" }),
-            ("lurp_impact", new { symbol = fixture.DiffSymbolId }),
+            ("lurp_impact", new { symbol = fixture.ContractSymbolId, direction = "upstream" }),
             ("lurp_query", new { symbol = fixture.DiffSymbolId }),
             ("lurp_diff", new { from_snapshot = fixture.SnapshotA, to_snapshot = fixture.SnapshotB }),
             ("lurp_get_symbol", new { symbol = fixture.CallerSymbolId, view = "source" }),

@@ -303,6 +303,39 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         Assert.Contains(noSites.hops, hop => hop.site_count > 0);
     }
 
+    [Fact]
+    public async Task Impact_TrimsSymbolsThenImplementers()
+    {
+        await IndexInitialAsync();
+        var snapshot = await IndexSecondAsync();
+        var barId = ResolveSymbolId(snapshot, "global::ImpactProj.Foo.Bar");
+        using var store = OpenStore(DbPath);
+        var reachability = new ImpactReachability(store, snapshot, store);
+        var traced = reachability.Trace(barId, ImpactDirection.Upstream, 3);
+        var causes = store.GetSemanticChangesForSymbol(snapshot, barId);
+        Assert.NotEmpty(causes);
+        Assert.True(traced.Symbols.Count > 1);
+        var implementers = Enumerable.Range(0, 5)
+            .Select(static index => new ImpactImplementerJson($"M:Impl{index}.Bar|A", "compiler_proved", "Impl.cs", index + 1))
+            .ToList();
+
+        ImpactResponse Build(Func<ImpactResponse, int> measure) => ImpactPaging.BuildSymbolsResponse(
+            snapshot, new { }, barId, ImpactDirection.Upstream, 3, traced, reachability, causes, 0, 50, "fp", "impact", measure,
+            includeGroups: true, budget: 10, implementers: implementers);
+
+        var fewerSymbols = Build(static response => response.symbols.Count > 1 ? 11 : 0);
+        Assert.Single(fewerSymbols.symbols);
+        Assert.Equal(implementers, fewerSymbols.implementers);
+
+        var fewerImplementers = Build(static response => response.symbols.Count + (3 * response.implementers!.Count));
+        Assert.Single(fewerImplementers.symbols);
+        Assert.Equal(implementers.Take(3), fewerImplementers.implementers);
+        Assert.Equal(5, fewerImplementers.implementers_total);
+        Assert.NotEmpty(fewerImplementers.groups!);
+        Assert.Equal(causes.Count, fewerImplementers.semantic_causes.Count);
+        Assert.NotNull(fewerImplementers.page.next_cursor);
+    }
+
     // ---------------------------------------------------------------- dead candidates
 
     private const int DeadTypes = 60;

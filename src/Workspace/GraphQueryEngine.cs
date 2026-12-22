@@ -12,6 +12,8 @@ internal sealed class GraphQueryEngine
         nameof(EdgeKind.RoutesTo)
     };
 
+    private static readonly string[] DispatchKind = [nameof(EdgeKind.MayDispatchTo)];
+
     private readonly IEdgeStore _edges;
     private readonly TraversalGraph _graph;
     private readonly string _snapshotId;
@@ -343,6 +345,50 @@ internal sealed class GraphQueryEngine
                 true,
                 callerLosses.Select(static record => record.Reason).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
     }
+
+    internal bool IsDispatchAnchor(string symbolId, CancellationToken token)
+    {
+        var memberId = DispatchMemberOf(symbolId, token);
+        if (SymbolId.DocCommentIdOf(memberId) is not [('M' or 'P' or 'E'), ':', ..])
+            return false;
+
+        var metadata = _graph.RequestCache.GetMetadata(memberId, token);
+        return SymbolMetadata.IsTrue(metadata, SymbolMetadataKeys.IsVirtual) ||
+               SymbolMetadata.IsTrue(metadata, SymbolMetadataKeys.IsAbstract) ||
+               SymbolMetadata.IsTrue(metadata, SymbolMetadataKeys.IsOverride) ||
+               _graph.IsInterfaceMember(memberId, token);
+    }
+
+    internal IReadOnlyList<ImpactImplementerJson>? ReadImplementers(string anchorId, CancellationToken token)
+    {
+        if (!IsDispatchAnchor(anchorId, token))
+            return null;
+
+        var memberId = DispatchMemberOf(anchorId, token);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { memberId };
+        var implementers = new List<ImpactImplementerJson>();
+        List<string> level = [memberId];
+        while (level.Count > 0)
+        {
+            var edges = _graph.ReadOutgoing(level, DispatchKind, token);
+            var next = new List<string>();
+            foreach (var edge in level.SelectMany(owner => edges[owner]))
+            {
+                if (!visited.Add(edge.TargetSymbolId))
+                    continue;
+                next.Add(edge.TargetSymbolId);
+                implementers.Add(new ImpactImplementerJson(edge.TargetSymbolId, edge.Provenance,
+                    edge.SourceDocumentPath, LineNumbers.ToOneBased(edge.SourceStartLine)));
+            }
+
+            level = next;
+        }
+
+        return implementers.OrderBy(static entry => entry.symbol_id, StringComparer.Ordinal).ToList();
+    }
+
+    private string DispatchMemberOf(string symbolId, CancellationToken token) =>
+        _graph.GetAccessorInfo(symbolId, token)?.AssociatedId ?? symbolId;
 
     internal DirectionScan Scan(string anchorId, ImpactDirection direction, SelectionOptions options, CancellationToken token)
     {

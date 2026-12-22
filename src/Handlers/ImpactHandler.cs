@@ -109,6 +109,9 @@ internal static class ImpactHandler
 
             var reachability = new ImpactReachability(store, snapshotId, store, request.IncludeGenerated);
             var traced = reachability.Trace(binding!.ResolvedSymbolId, request.Direction, request.MaxDepth, request.AllowedKinds, request.AllowedProvenance);
+            var implementers = ImpactPaging.FirstPageImplementers(
+                new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, graph: reachability.Graph),
+                binding.ResolvedSymbolId, request.Direction, binding.Offset, CancellationToken.None);
             var semanticCauses = store.GetSemanticChangesForSymbol(snapshotId, binding.ResolvedSymbolId);
 
             var freshness = HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output);
@@ -128,7 +131,8 @@ internal static class ImpactHandler
                 ImpactRequest.CursorKind,
                 candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
                     CliOutputWriter.JsonlItemTypes["impact"], candidate.symbols),
-                includeGroups: request.IncludeGroups);
+                includeGroups: request.IncludeGroups,
+                implementers: implementers);
 
             CliOutputWriter.Write(outputMode, output, () =>
             {
@@ -139,7 +143,7 @@ internal static class ImpactHandler
                 var total = response.page.total ?? response.symbols.Count;
                 var offset = Math.Max(0, total - response.symbols.Count - (response.page.remaining ?? 0));
                 WriteSummary(displayName(response.symbol_id), response.direction, total, response.symbols.Count, offset,
-                    response.group_count_total, response.frontier_count,
+                    response.group_count_total, response.frontier_count, response.implementers_total,
                     response.groups?.Select(group => ($"{displayName(group.first_hop_source_symbol_id)} → {displayName(group.first_hop_target_symbol_id)} [{group.edge_kind}]", group.symbol_count)) ?? [],
                     response.page.next_cursor, output);
             },
@@ -181,7 +185,7 @@ internal static class ImpactHandler
     private static string DocCommentPart(string symbolId)
         => SymbolId.DocCommentIdOf(symbolId);
 
-    private static void WriteSummary(string symbolName, string direction, int total, int returned, int offset, int? groupCount, int frontierCount,
+    private static void WriteSummary(string symbolName, string direction, int total, int returned, int offset, int? groupCount, int frontierCount, int? implementersTotal,
         IEnumerable<(string Label, int Count)> groupLines, string? nextCursor, IOutputSink output)
     {
         output.WriteLine($"impact {direction} of {symbolName}");
@@ -202,6 +206,9 @@ internal static class ImpactHandler
         {
             output.WriteLine($"  symbols: {total} total, {returned} in this page (offset {offset}); {frontierCount} at max depth");
         }
+
+        if (implementersTotal is { } implementers)
+            output.WriteLine($"  implementers: {implementers}");
 
         if (nextCursor is not null)
             output.WriteLine("  truncated: pass --cursor=<token from --output=json> to continue.");
