@@ -32,6 +32,8 @@ internal sealed class TraversalGraph
         IReadOnlyList<string> ScopeIds,
         IReadOnlyList<ScopedEvidenceEdge> Edges);
 
+    private static readonly string[] OverridesKind = [nameof(EdgeKind.Overrides)];
+
     private readonly IEdgeStore _edgeStore;
     private readonly string _snapshotId;
     private readonly SharedState _state;
@@ -695,6 +697,47 @@ internal sealed class TraversalGraph
         return _cache.GetAccessors(symbolId, token);
     }
 
+    internal HashSet<string> GetAccessorRoles(string memberId, CancellationToken token)
+    {
+        PrepareAccessorRoles([memberId], token);
+        var roles = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { memberId };
+        var pending = new Stack<string>([memberId]);
+        while (pending.TryPop(out var current))
+        {
+            foreach (var (_, role) in GetAccessors(current, token))
+                roles.Add(role);
+            foreach (var edge in ReadRawOutgoing([current], OverridesKind, token)[current])
+                if (visited.Add(edge.TargetSymbolId))
+                    pending.Push(edge.TargetSymbolId);
+        }
+
+        return roles;
+    }
+
+    private void PrepareAccessorRoles(IReadOnlyCollection<string> memberIds, CancellationToken token)
+    {
+        var visited = new HashSet<string>(memberIds, StringComparer.Ordinal);
+        var level = visited.ToList();
+        while (level.Count > 0)
+        {
+            PrefetchAccessors(level, token);
+            level = ReadRawOutgoing(level, OverridesKind, token).Values
+                .SelectMany(static edges => edges)
+                .Select(static edge => edge.TargetSymbolId)
+                .Where(visited.Add)
+                .ToList();
+        }
+    }
+
+    internal MemberAccess GetPossibleAccess(string memberId, CancellationToken token)
+    {
+        var roles = GetAccessorRoles(memberId, token);
+        return roles.Count == 0
+            ? MemberAccess.Read | MemberAccess.Write
+            : roles.Aggregate(MemberAccess.None, static (access, role) => access | AccessOfRole(role));
+    }
+
     internal (string Role, string AssociatedId, string AssociatedDocId, string Assembly)? GetAccessorInfo(
         string symbolId, CancellationToken token)
     {
@@ -751,22 +794,20 @@ internal sealed class TraversalGraph
     internal IEnumerable<ReachabilityWalk.Expansion> Expand(string symbolId, ReachabilityWalk.State state,
         ImpactDirection direction, ReachabilityWalk.Policy policy, CancellationToken token)
     {
-        var memberId = direction == ImpactDirection.Upstream
-            ? RoleAccessorOf(symbolId, state.PendingImplementationId, token) ?? symbolId
-            : symbolId;
-        return ExpandMember(memberId, state, direction, policy, token);
-    }
-
-    private string? RoleAccessorOf(string symbolId, string implementationId, CancellationToken token)
-    {
-        if (implementationId.Length == 0 || SymbolId.DocCommentIdOf(symbolId) is not [('P' or 'E'), ':', ..] ||
-            GetAccessorInfo(implementationId, token) is not { } implementation)
-            return null;
+        if (direction != ImpactDirection.Upstream || state.PendingImplementationId.Length == 0 ||
+            SymbolId.DocCommentIdOf(symbolId) is not [('P' or 'E'), ':', ..] ||
+            GetAccessorInfo(state.PendingImplementationId, token) is not { } implementation ||
+            !SymbolId.TryParse(symbolId, out var member))
+            return ExpandMember(symbolId, state, direction, policy, token);
 
         foreach (var (accessor, kind) in GetAccessors(symbolId, token))
             if (kind == implementation.Role)
-                return accessor;
-        return null;
+                return ExpandMember(accessor, state, direction, policy, token);
+
+        return GetAccessorRoles(symbolId, token).Contains(implementation.Role)
+            ? ExpandAssociatedMember(symbolId,
+                (implementation.Role, symbolId, member.DocCommentId, member.AssemblyIdentity), policy, token)
+            : ExpandMember(symbolId, state, direction, policy, token);
     }
 
     private IEnumerable<ReachabilityWalk.Expansion> ExpandMember(string symbolId, ReachabilityWalk.State state,
@@ -817,34 +858,44 @@ internal sealed class TraversalGraph
                         yield return new ReachabilityWalk.Expansion(edge, access);
             }
         }
-        else if (direction == ImpactDirection.Upstream && accessorInfo is { } accessor &&
-                 !IsGeneratedOnly(accessor.AssociatedId, token))
+        else if (direction == ImpactDirection.Upstream && accessorInfo is { } accessor)
         {
-            var accessorEdges = ReadEdges(accessor.AssociatedId, direction, _expansionKinds, token);
-            _cache.PrepareSymbols(accessorEdges.Select(static edge => edge.SourceSymbolId), token);
-            var dispatchSources = accessorEdges
-                .Where(static edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))
-                .Select(static edge => edge.SourceSymbolId)
-                .ToList();
-            if (dispatchSources.Count > 0)
-                _cache.PrepareAccessors(dispatchSources, token);
-            foreach (var edge in accessorEdges)
+            foreach (var expansion in ExpandAssociatedMember(symbolId, accessor, policy, token))
+                yield return expansion;
+        }
+    }
+
+    private IEnumerable<ReachabilityWalk.Expansion> ExpandAssociatedMember(string symbolId,
+        (string Role, string AssociatedId, string AssociatedDocId, string Assembly) accessor,
+        ReachabilityWalk.Policy policy, CancellationToken token)
+    {
+        if (IsGeneratedOnly(accessor.AssociatedId, token))
+            yield break;
+
+        var accessorEdges = ReadEdges(accessor.AssociatedId, ImpactDirection.Upstream, _expansionKinds, token);
+        _cache.PrepareSymbols(accessorEdges.Select(static edge => edge.SourceSymbolId), token);
+        var dispatchSources = accessorEdges
+            .Where(static edge => edge.Kind == nameof(EdgeKind.MayDispatchTo))
+            .Select(static edge => edge.SourceSymbolId)
+            .ToList();
+        if (dispatchSources.Count > 0)
+            PrepareAccessorRoles(dispatchSources, token);
+        foreach (var edge in accessorEdges)
+        {
+            var inherited = edge.Kind == nameof(EdgeKind.MayDispatchTo)
+                ? GetAccessorRoles(edge.SourceSymbolId, token).Contains(accessor.Role)
+                : AccessorEdges.Inherits(accessor.Role, edge.Kind);
+            if (policy == ReachabilityWalk.Policy.Impact)
             {
-                var inherited = edge.Kind == nameof(EdgeKind.MayDispatchTo)
-                    ? GetAccessors(edge.SourceSymbolId, token).Any(source => source.AccessorKind == accessor.Role)
-                    : AccessorEdges.Inherits(accessor.Role, edge.Kind);
-                if (policy == ReachabilityWalk.Policy.Impact)
-                {
-                    if (edge.SourceSymbolId != symbolId && edge.SourceSymbolId != accessor.AssociatedId &&
-                        inherited &&
-                        !IsFamilySource(edge.SourceSymbolId, accessor.AssociatedId, token))
-                        yield return new ReachabilityWalk.Expansion(edge);
-                }
-                else if (edge.SourceSymbolId != symbolId &&
-                         inherited &&
-                         !IsSameMember(edge.SourceSymbolId, accessor, token))
+                if (edge.SourceSymbolId != symbolId && edge.SourceSymbolId != accessor.AssociatedId &&
+                    inherited &&
+                    !IsFamilySource(edge.SourceSymbolId, accessor.AssociatedId, token))
                     yield return new ReachabilityWalk.Expansion(edge);
             }
+            else if (edge.SourceSymbolId != symbolId &&
+                     inherited &&
+                     !IsSameMember(edge.SourceSymbolId, accessor, token))
+                yield return new ReachabilityWalk.Expansion(edge);
         }
     }
 

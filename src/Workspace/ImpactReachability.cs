@@ -233,9 +233,10 @@ public sealed class ImpactReachabilityResult
         while (!_seeds.Contains(current.SymbolId))
         {
             var witness = _parents[current];
-            var (edge, parentAccess) = support is { } supporting && Supplies(supporting.Edge, access)
-                ? supporting
-                : witness.HopFor(access);
+            var (edge, parentAccess) = witness.HopFor(access) ??
+                (support is { } supporting && Supplies(supporting.Edge, access)
+                    ? supporting
+                    : (witness.Edge, witness.ParentAccess));
             yield return edge;
             if (edge.Kind != nameof(EdgeKind.MayDispatchTo) || parentAccess != MemberAccess.None)
                 access = parentAccess;

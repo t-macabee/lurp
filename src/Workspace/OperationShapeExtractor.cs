@@ -561,7 +561,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
             return;
 
         var external = context.ExternalTypeTarget(exceptionType);
-        var targetId = external?.NodeId ?? context.MakeSymbolId(exceptionType);
+        var targetId = context.MakeSymbolId(exceptionType);
         if (targetId != null)
             Emit(edges, ownerId, targetId, nameof(EdgeKind.Throws), throwSyntax, exceptionType,
                 targetIsBoundary: external != null || context.IsOutsideSolution(exceptionType),
@@ -582,7 +582,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
         if (model.GetSymbolInfo(typeSyntax).Symbol is not INamedTypeSymbol { TypeKind: not TypeKind.Error })
             return;
         var external = context.ExternalTypeTarget(exceptionType);
-        var targetId = external?.NodeId ?? context.MakeSymbolId(exceptionType);
+        var targetId = context.MakeSymbolId(exceptionType);
         if (targetId == null)
             return;
 

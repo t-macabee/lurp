@@ -480,13 +480,15 @@ A type outside the solution was keyed by its assembly identity. A project
 built for three target frameworks saw `System.Exception` as three nodes, and
 one `catch` clause gave three `Catches` relations.
 
-The `Throws`, `Catches`, `Inherits` and `Implements` targets of such a type
-are now one node, `<docCommentId>|external`, for example
-`T:System.IDisposable|external`. Each edge site stores the assembly identity
-it saw. The node's identities are the union over its sites, so an incremental
-index drops an identity when the last site that used it goes. A type declared
-in the solution keeps its declared id, also when a project reaches it through
-a DLL reference instead of a project reference.
+Such a type is now one node, `<docCommentId>|external`, for example
+`T:System.IDisposable|external`. Every relation to the type and every receiver
+type constraint uses this one id. Each `Throws`, `Catches`, `Inherits` and
+`Implements` site stores the assembly identity it saw. The node's identities
+are the union over these sites, so an incremental index drops an identity when
+the last site that used it goes. A type declared in the solution keeps its
+declared id. A type reached through a DLL reference instead of a project
+reference keeps its declared id only when the DLL has the same assembly
+version as the solution project.
 
 ### Extractor failures name the stage and the assembly
 

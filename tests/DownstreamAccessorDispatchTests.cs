@@ -149,4 +149,110 @@ public sealed class DownstreamAccessorDispatchTests : QueryFixture
         Assert.Equal(R(property), row.GetProperty("relationship_source_id").GetString());
         Assert.Equal(nameof(EdgeKind.MayDispatchTo), row.GetProperty("relation").GetString());
     }
+
+    private static readonly Dictionary<string, string> WrapperSources = new()
+    {
+        ["Wrapper.cs"] = """
+            namespace Q;
+            public static class B
+            {
+                public static int ShapeGet() => 1;
+                public static void ShapeSet() { }
+                public static int MidGet() => 2;
+                public static int LeafGet() => 3;
+                public static void LeafSet() { }
+                public static int BoxGet() => 4;
+                public static void BoxSet() { }
+            }
+            public class Shape
+            {
+                public virtual int Value { get => B.ShapeGet(); set => B.ShapeSet(); }
+            }
+            public class Mid : Shape
+            {
+                public override int Value { get => B.MidGet(); }
+            }
+            public class Leaf : Mid
+            {
+                public override int Value { get => B.LeafGet(); set => B.LeafSet(); }
+            }
+            public interface ISized { int Size { get; set; } }
+            public class Relay : ISized
+            {
+                private readonly Shape _s = new Shape();
+                public int Size { get => _s.Value; set => _s.Value = value; }
+            }
+            public interface IRo { int Size { get; } }
+            public class Box : IRo
+            {
+                public int Size { get => B.BoxGet(); set => B.BoxSet(); }
+            }
+            public class User
+            {
+                public void BothSize(ISized s) => s.Size++;
+                public void WriteMid(Mid m) => m.Value = 1;
+            }
+            """
+    };
+
+    private async Task WithWrapperTraceAsync(string anchor, int maxDepth,
+        Action<ImpactReachabilityResult, Func<string, string>> check)
+    {
+        var snapshot = await IndexFullAsync(ProjectName, WrapperSources);
+        using var store = OpenStore(DbPath);
+        string R(string name) => ResolveSymbolId(snapshot, $"global::Q.{name}");
+
+        var trace = new ImpactReachability(store, snapshot)
+            .Trace(R(anchor), ImpactDirection.Downstream, maxDepth, ImpactReachability.DefaultTraversalKinds);
+        check(trace, R);
+
+        var stored = store.GetEdges(snapshot)
+            .Select(static edge => (edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind)).ToHashSet();
+        foreach (var symbol in trace.Symbols)
+            foreach (var edge in trace.WitnessEdges(symbol.SymbolId))
+                Assert.Contains((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind), stored);
+    }
+
+    private static void AssertDepth(ImpactReachabilityResult trace, string symbolId, int depth)
+    {
+        var symbol = Find(trace, symbolId);
+        Assert.True(symbol != null, $"{symbolId} is not reached");
+        Assert.Equal(depth, symbol.Depth);
+    }
+
+    [Fact]
+    public Task WrapperProperty_KeepsBothAccessorPaths() =>
+        WithWrapperTraceAsync("User.BothSize", 6, static (trace, R) =>
+        {
+            AssertDepth(trace, R("B.ShapeGet"), 4);
+            AssertDepth(trace, R("B.ShapeSet"), 4);
+            AssertDepth(trace, R("B.LeafGet"), 5);
+            AssertDepth(trace, R("B.LeafSet"), 5);
+            Assert.Equal(
+                [nameof(EdgeKind.Writes), nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Writes),
+                    nameof(EdgeKind.MayDispatchTo), nameof(EdgeKind.Calls)],
+                trace.WitnessPath(R("B.LeafSet")).Select(static hop => hop.EdgeKind));
+        });
+
+    [Fact]
+    public Task WrapperPropertyAnchor_KeepsBothAccessorPaths() =>
+        WithWrapperTraceAsync("ISized.Size", 6, static (trace, R) =>
+        {
+            AssertDepth(trace, R("B.LeafGet"), 4);
+            AssertDepth(trace, R("B.LeafSet"), 4);
+        });
+
+    [Fact]
+    public Task GetterOnlyInterfaceProperty_DoesNotReachSetter() =>
+        WithWrapperTraceAsync("IRo.Size", 6, static (trace, R) =>
+        {
+            AssertDepth(trace, R("B.BoxGet"), 2);
+            Assert.Null(Find(trace, R("B.BoxSet")));
+        });
+
+    [Theory]
+    [InlineData("User.WriteMid", 3)]
+    [InlineData("Mid.Value", 2)]
+    public Task WriteThroughGetterOnlyOverride_ReachesTheOverridingSetter(string anchor, int depth) =>
+        WithWrapperTraceAsync(anchor, 6, (trace, R) => AssertDepth(trace, R("B.LeafSet"), depth));
 }

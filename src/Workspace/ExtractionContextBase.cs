@@ -151,6 +151,8 @@ internal abstract class ExtractionContextBase
 
     internal string? MakeSymbolId(ISymbol symbol)
     {
+        if (symbol is ITypeSymbol type && ExternalTypeTarget(type) is { } external)
+            return external.NodeId;
         return SymbolIdFactory.Make(symbol, AssemblyIdentity, LocationResolver.DocumentIds,
             LocationResolver.WorkspaceDocumentLookup);
     }

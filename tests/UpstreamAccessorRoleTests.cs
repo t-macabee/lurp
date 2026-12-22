@@ -220,4 +220,52 @@ public sealed class UpstreamAccessorRoleTests : QueryFixture
         Assert.DoesNotContain(trace.Symbols, symbol => symbol.SymbolId == R("IVUser.Writer"));
         AssertEveryHopIsStored(trace, store.GetEdges(snapshot));
     }
+
+    [Fact]
+    public async Task WriteThroughGetterOnlyOverride_IsUpstreamOfTheOverridingSetter()
+    {
+        var snapshot = await IndexFullAsync(ProjectName, new Dictionary<string, string>
+        {
+            ["GetterOnlyOverride.cs"] = """
+                namespace Q;
+                public static class B
+                {
+                    public static int ShapeGet() => 1;
+                    public static void ShapeSet() { }
+                    public static int MidGet() => 2;
+                    public static int LeafGet() => 3;
+                    public static void LeafSet() { }
+                }
+                public class Shape
+                {
+                    public virtual int Value { get => B.ShapeGet(); set => B.ShapeSet(); }
+                }
+                public class Mid : Shape
+                {
+                    public override int Value { get => B.MidGet(); }
+                }
+                public class Leaf : Mid
+                {
+                    public override int Value { get => B.LeafGet(); set => B.LeafSet(); }
+                }
+                public class User
+                {
+                    public void WriteMid(Mid m) => m.Value = 1;
+                    public int ReadMid(Mid m) => m.Value;
+                    public int ReadLeaf(Leaf l) => l.Value;
+                }
+                """
+        });
+        using var store = OpenStore(DbPath);
+        string R(string name) => ResolveSymbolId(snapshot, $"global::Q.{name}");
+
+        var trace = new ImpactReachability(store, snapshot)
+            .Trace(R("B.LeafSet"), ImpactDirection.Upstream, 6, ImpactReachability.DefaultTraversalKinds);
+
+        Assert.Contains(trace.Symbols, symbol => symbol.SymbolId == R("User.WriteMid"));
+        Assert.Equal(3, DepthOf(trace, R("User.WriteMid")));
+        Assert.DoesNotContain(trace.Symbols, symbol => symbol.SymbolId == R("User.ReadMid"));
+        Assert.DoesNotContain(trace.Symbols, symbol => symbol.SymbolId == R("User.ReadLeaf"));
+        AssertEveryHopIsStored(trace, store.GetEdges(snapshot));
+    }
 }
