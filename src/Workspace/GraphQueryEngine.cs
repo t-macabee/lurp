@@ -402,7 +402,7 @@ internal sealed class GraphQueryEngine
 
         var memberId = DispatchMemberOf(anchorId, token);
         var visited = new HashSet<string>(StringComparer.Ordinal) { memberId };
-        var implementers = new List<ImpactImplementerJson>();
+        var mappings = new List<EdgeRecord>();
         List<string> level = [memberId];
         while (level.Count > 0)
         {
@@ -413,14 +413,49 @@ internal sealed class GraphQueryEngine
                 if (!visited.Add(edge.TargetSymbolId))
                     continue;
                 next.Add(edge.TargetSymbolId);
-                implementers.Add(new ImpactImplementerJson(edge.TargetSymbolId, edge.Provenance,
-                    edge.SourceDocumentPath, LineNumbers.ToOneBased(edge.SourceStartLine)));
+                mappings.Add(edge);
             }
 
             level = next;
         }
 
-        return implementers.OrderBy(static entry => entry.symbol_id, StringComparer.Ordinal).ToList();
+        var memberSites = ReadImplementingMemberSites(mappings, token);
+        return mappings
+            .Select(edge => memberSites.TryGetValue(edge.TargetSymbolId, out var site)
+                ? new ImpactImplementerJson(edge.TargetSymbolId, edge.Provenance,
+                    site.DocumentPath, LineNumbers.ToOneBased(site.StartLine))
+                : new ImpactImplementerJson(edge.TargetSymbolId, edge.Provenance,
+                    edge.SourceDocumentPath, LineNumbers.ToOneBased(edge.SourceStartLine)))
+            .OrderBy(static entry => entry.symbol_id, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private Dictionary<string, EdgeSite> ReadImplementingMemberSites(IReadOnlyList<EdgeRecord> mappings, CancellationToken token)
+    {
+        var sitesByTriple = EdgeSiteSelection.Read(_edges, _snapshotId, _graph.IncludeGenerated,
+            mappings.Select(static edge => new EdgeSiteSelection.Relationship(
+                edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind, edge.Provenance, edge.SourceDocumentPath)));
+        var ambiguous = sitesByTriple.Where(static entry => entry.Value.Count > 1).ToList();
+        var cache = _graph.RequestCache;
+        cache.PrepareDeclarationFacts(ambiguous.Select(static entry => entry.Key.Target), token);
+
+        var result = new Dictionary<string, EdgeSite>(StringComparer.Ordinal);
+        foreach (var (triple, sites) in ambiguous)
+        {
+            var declarations = cache.GetLocations(triple.Target, token);
+            var memberSite = sites.FirstOrDefault(site => declarations.Any(declaration => Contains(declaration, site)));
+            if (memberSite != null)
+                result[triple.Target] = memberSite;
+        }
+
+        return result;
+    }
+
+    private static bool Contains(DeclarationLocation declaration, EdgeSite site)
+    {
+        var line = LineNumbers.ToOneBased(site.StartLine);
+        return PathNormalizer.PathComparer.Equals(declaration.DocumentPath, site.DocumentPath) &&
+               line >= declaration.StartLine && line <= declaration.EndLine;
     }
 
     private string DispatchMemberOf(string symbolId, CancellationToken token) =>

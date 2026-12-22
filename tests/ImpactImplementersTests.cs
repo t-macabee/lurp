@@ -158,6 +158,63 @@ public sealed class ImpactImplementersTests : QueryFixture
         Assert.Equal(["P:Q.Has.Y"], ImplementerDocIds(implemented.RootElement));
     }
 
+    [Fact]
+    public async Task PrefersImplementingMemberDocumentOverAlphabeticallyEarlierDerivedType()
+    {
+        CreateProject(ProjectName, new Dictionary<string, string>
+        {
+            ["AlphaService.cs"] = "namespace Q; public class AlphaService : ServiceBase<int>, IA { }",
+            ["Contracts.cs"] = "namespace Q; public interface IService<T> { void Run(); } public interface IA : IService<int> { }",
+            ["ServiceBase.cs"] = "namespace Q; public class ServiceBase<T> : IService<T> {\n    public void Run() { }\n}"
+        });
+        await RunFullIndexAsync(DbPath);
+
+        using var document = await ImpactJsonAsync("M:Q.IService`1.Run", "--direction=upstream", "--max-depth=1");
+        AssertSingleImplementer(document.RootElement, "ServiceBase.cs", 2);
+    }
+
+    [Fact]
+    public async Task PrefersImplementingMemberOverEarlierDerivedTypeInTheSameDocument()
+    {
+        await IndexAsync(
+            """
+            namespace Q;
+            public interface IService<T> { void Run(); }
+            public class AlphaService : ServiceBase<int>, IService<int> { }
+            public class ServiceBase<T> : IService<T>
+            {
+                public void Run() { }
+            }
+            """);
+
+        using var inclusive = await ImpactJsonAsync("M:Q.IService`1.Run", "--direction=upstream");
+        AssertSingleImplementer(inclusive.RootElement, "Code.cs", 6);
+        using var exclusive = await ImpactJsonAsync("M:Q.IService`1.Run", "--direction=upstream", "--exclude-generated");
+        AssertSingleImplementer(exclusive.RootElement, "Code.cs", 6);
+    }
+
+    [Fact]
+    public async Task InheritedMappingWithoutMemberSiteKeepsTheBaseListLocation()
+    {
+        CreateProject(ProjectName, new Dictionary<string, string>
+        {
+            ["Contracts.cs"] = "namespace Q; public interface IService { void Run(); }",
+            ["Derived.cs"] = "namespace Q;\n\npublic class Derived : Plain, IService { }",
+            ["Plain.cs"] = "namespace Q; public class Plain { public void Run() { } }"
+        });
+        await RunFullIndexAsync(DbPath);
+
+        using var document = await ImpactJsonAsync("Q.IService.Run", "--direction=upstream");
+        AssertSingleImplementer(document.RootElement, "Derived.cs", 3);
+    }
+
+    private static void AssertSingleImplementer(JsonElement root, string document, int line)
+    {
+        var entry = Assert.Single(root.GetProperty("implementers").EnumerateArray());
+        Assert.EndsWith(document, entry.GetProperty("document").GetString(), StringComparison.Ordinal);
+        Assert.Equal(line, entry.GetProperty("line").GetInt32());
+    }
+
     private async Task IndexAsync(string source, string? generated = null)
     {
         var files = new Dictionary<string, string> { ["Code.cs"] = source };
