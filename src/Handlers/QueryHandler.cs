@@ -63,10 +63,19 @@ internal static class QueryHandler
             HandlerBootstrap.Fail(bindError.FormatCli());
 
         var freshness = FreshnessJson.Cheap(HandlerBootstrap.ResolveFreshness(args, store, snapshotId, output, snapshot));
-        var response = BuildResponse(store, snapshotId, snapshot, request, binding!, freshness,
-            candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
-                CliOutputWriter.JsonlItemTypes["query"], PageItems(candidate)),
-            PageByteCap.MaxBytes, pinned: false, CancellationToken.None);
+        QueryResponse response;
+        try
+        {
+            response = BuildResponse(store, snapshotId, snapshot, request, binding!, freshness,
+                candidate => CliOutputWriter.MeasureBytes(outputMode, () => candidate, () => BuildJsonlMeta(candidate),
+                    CliOutputWriter.JsonlItemTypes["query"], PageItems(candidate)),
+                PageByteCap.MaxBytes, pinned: false, CancellationToken.None);
+        }
+        catch (QueryCursorMismatchException ex)
+        {
+            HandlerBootstrap.Fail(QueryRequest.CursorError(ex).FormatCli());
+            return;
+        }
 
         CliOutputWriter.Write(outputMode, output,
             () => WriteSummary(response, output),

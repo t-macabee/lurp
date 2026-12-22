@@ -9,7 +9,7 @@ public sealed record SymbolBatchCursor(string SnapshotId, string Fingerprint, st
 
     public string Encode()
     {
-        return CursorUtils.EncodeBase64(this);
+        return CursorUtils.EncodeBase64(this with { Fingerprint = CursorUtils.FingerprintHash(Fingerprint) });
     }
 
     public static SymbolBatchCursor? TryDecode(string encoded)

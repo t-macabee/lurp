@@ -350,14 +350,14 @@ internal sealed class ContextAssembler
         return plans;
     }
 
-    private static QueryRow? NormalizeCallerRow(QueryRow row)
+    private static QueryRow NormalizeCallerRow(QueryRow row)
     {
         if (row.symbol.symbol_id.StartsWith(GraphNodeIds.RoutePrefix, StringComparison.Ordinal) && row.symbol.kind == null)
             return row with { symbol = row.symbol with { kind = "Route" } };
         return row;
     }
 
-    private static QueryRow? MarkDirectCallee(QueryRow row)
+    private static QueryRow MarkDirectCallee(QueryRow row)
     {
         if (row.dispatch_route == QueryRoutes.Direct)
             return row with { relationship = CapsuleRelationship.DirectCallee, direct = true };
@@ -366,7 +366,7 @@ internal sealed class ContextAssembler
 
     private void AddRequest(List<SectionRequestState> requests, string section, string anchorId, string direction,
         IReadOnlyList<string> relations, bool includeDirect, bool includePolymorphic, string evidence,
-        ContextTierContext context, GraphQueryEngine engine, Func<QueryRow, QueryRow?>? transform,
+        ContextTierContext context, GraphQueryEngine engine, Func<QueryRow, QueryRow>? transform,
         CancellationToken cancellationToken)
     {
         var canonicalRelations = relations.Order(StringComparer.Ordinal).ToList();
@@ -383,9 +383,7 @@ internal sealed class ContextAssembler
         foreach (var row in selection.Rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var transformed = transform == null ? row : transform(row);
-            if (transformed != null)
-                rows.Add(transformed);
+            rows.Add(transform == null ? row : transform(row));
         }
 
         var fingerprint = QueryRequest.ComputeFingerprint(anchorId, direction, canonicalRelations,
@@ -576,17 +574,17 @@ internal sealed class ContextAssembler
 
                 if (shownForCursor < request.Rows.Count)
                 {
-                    var key = shownForCursor == 0 ? Array.Empty<string>() : QueryPaging.RowKey(request.Rows[shownForCursor - 1]);
-                    var cursor = new QueryCursor(SnapshotId, request.Fingerprint, key, null, null).Encode();
                     var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
                     {
                         ["symbol"] = request.AnchorId,
                         ["direction"] = request.Direction,
                         ["relations"] = request.Relations,
                         ["dispatch"] = DispatchList(request.IncludeDirect, request.IncludePolymorphic),
-                        ["evidence"] = request.Evidence,
-                        ["cursor"] = cursor
+                        ["evidence"] = request.Evidence
                     };
+                    if (shownForCursor > 0)
+                        arguments["cursor"] = QueryPaging.RowCursor(SnapshotId, request.Fingerprint,
+                            shownForCursor - 1, request.Rows[shownForCursor - 1]);
                     if (request.Scope is not null)
                         arguments["scope"] = request.Scope;
                     if (request.ExcludeTests)

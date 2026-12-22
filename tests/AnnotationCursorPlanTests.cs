@@ -68,7 +68,7 @@ public sealed class AnnotationCursorPlanTests : IDisposable
     }
 
     private static AnnotationCursor Cursor(string snapshotId, string fingerprint, long lastId) =>
-        new(snapshotId, fingerprint, lastId) { Consumed = 0 };
+        AnnotationCursor.TryDecode(new AnnotationCursor(snapshotId, fingerprint, lastId) { Consumed = 0 }.Encode())!;
 
     private static (string CountSql, string PageSql) CaptureStatements(string path, long? cursorId)
     {

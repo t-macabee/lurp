@@ -364,7 +364,7 @@ internal sealed record QueryRequest(
         if (!string.IsNullOrEmpty(Cursor))
         {
             queryCursor = QueryCursor.TryDecode(Cursor);
-            if (queryCursor == null || queryCursor.LastKey == null)
+            if (queryCursor == null)
                 return (null, new RequestError(RequestErrorKind.InvalidCursor, FlagCatalog.Cursor));
 
             try
@@ -373,12 +373,15 @@ internal sealed record QueryRequest(
             }
             catch (ArgumentException ex)
             {
-                return (null, new RequestError(RequestErrorKind.InvalidCursor, FlagCatalog.Cursor, Message: ex.Message));
+                return (null, CursorError(ex));
             }
         }
 
         return (new QueryBinding(resolved, projectAssemblies, fingerprint, queryCursor), null);
     }
+
+    internal static RequestError CursorError(ArgumentException exception) =>
+        new(RequestErrorKind.InvalidCursor, FlagCatalog.Cursor, Message: exception.Message);
 
     internal static string ComputeFingerprint(
         string resolvedSymbolId,

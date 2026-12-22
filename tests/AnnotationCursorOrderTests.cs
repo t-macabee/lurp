@@ -217,7 +217,7 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
 
         AnnotationPage Page(long cursorId, int limit = 100) =>
             store.GetAnnotationsPage(seeded.SnapshotId, null, null, null, limit,
-                new AnnotationCursor(seeded.SnapshotId, fingerprint, cursorId));
+                AnnotationCursor.TryDecode(new AnnotationCursor(seeded.SnapshotId, fingerprint, cursorId).Encode()));
 
         Assert.Equal(expected, Page(0).Items.Select(row => row.AnnotationId).ToArray());
         Assert.Equal(expected, Page(-1).Items.Select(row => row.AnnotationId).ToArray());
@@ -277,12 +277,12 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
 
         var wrongSnapshot = Assert.Throws<ArgumentException>(() => store.GetAnnotationsPage(
             seeded.SnapshotId, null, null, null, 10,
-            new AnnotationCursor("other-snapshot", fingerprint, 1)));
+            AnnotationCursor.TryDecode(new AnnotationCursor("other-snapshot", fingerprint, 1).Encode())));
         Assert.Contains("Cursor was issued for snapshot 'other-snapshot'", wrongSnapshot.Message, StringComparison.Ordinal);
 
         var wrongFingerprint = Assert.Throws<ArgumentException>(() => store.GetAnnotationsPage(
             seeded.SnapshotId, null, null, null, 10,
-            new AnnotationCursor(seeded.SnapshotId, "wrong-fingerprint", 1)));
+            AnnotationCursor.TryDecode(new AnnotationCursor(seeded.SnapshotId, "wrong-fingerprint", 1).Encode())));
         Assert.Contains("Cursor does not match", wrongFingerprint.Message, StringComparison.Ordinal);
 
         Assert.Throws<ArgumentException>(() => store.GetAnnotationsPage("", null, null, null, 10, null));

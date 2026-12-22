@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
@@ -200,8 +201,20 @@ public sealed class McpBoundaryTests : IntegrationTestBase
                 Assert.True(Encoding.UTF8.GetByteCount(trimmed) <= bytes - 1,
                     $"{tool}: a reply trimmed under max_bytes={bytes - 1} still has {Encoding.UTF8.GetByteCount(trimmed)} bytes");
                 var kept = CutUnits(tool, trimmed);
-                Assert.True(kept >= (tool == "context" ? 0 : 1) && kept < units, $"{tool}: kept {kept} of {units} units after the cut.");
-                AssertCutMarked(tool, trimmed);
+                if (tool == "context" && kept == units)
+                {
+                    var fullReply = JsonNode.Parse(unbounded)!;
+                    var cutReply = JsonNode.Parse(trimmed)!;
+                    Assert.Equal(bytes - 1, cutReply["capsule"]!["budget"]!.GetValue<int>());
+                    fullReply["capsule"]!["budget"] = bytes - 1;
+                    Assert.True(JsonNode.DeepEquals(fullReply, cutReply),
+                        $"{tool}: a reply that kept every unit differs in more than its budget.");
+                }
+                else
+                {
+                    Assert.True(kept >= (tool == "context" ? 0 : 1) && kept < units, $"{tool}: kept {kept} of {units} units after the cut.");
+                    AssertCutMarked(tool, trimmed);
+                }
             }
             else
             {

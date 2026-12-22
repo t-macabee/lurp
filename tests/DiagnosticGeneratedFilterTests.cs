@@ -344,8 +344,8 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
             cmd.Parameters.AddWithValue("@sid", SnapshotId);
             maxId = Convert.ToInt64(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
         }
-        var beyondCursor = new DiagnosticsCursor(
-            SnapshotId, DiagnosticsCursor.ComputeFingerprint(null, null, null, true, false, null), maxId);
+        var beyondCursor = DiagnosticsCursor.TryDecode(new DiagnosticsCursor(
+            SnapshotId, DiagnosticsCursor.ComputeFingerprint(null, null, null, true, false, null), maxId).Encode());
         var beyondPage = _store.GetDiagnosticsPage(
             SnapshotId, projectName: null, documentPath: null, severity: null,
             excludeHidden: true, id: null, limit: 5, cursor: beyondCursor, includeGenerated: false);

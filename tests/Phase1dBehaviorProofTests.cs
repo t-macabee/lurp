@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Text;
 using System.Text.Json;
 using Lurp.Adapters;
@@ -82,8 +83,8 @@ public sealed class Phase1dBehaviorProofTests : InMemoryTestBase
         Assert.Equal(ExpectedCursor(2), CursorOf(resumed));
         Assert.NotEqual(page.symbols[0].symbol_id, resumed.symbols[0].symbol_id);
 
-        static string ExpectedCursor(int offset) => Convert.ToBase64String(Encoding.UTF8.GetBytes(
-            "{\"SnapshotId\":\"test-snapshot\",\"Fingerprint\":\"fp\",\"Kind\":\"impact\",\"Offset\":" + offset + "}"));
+        static string ExpectedCursor(int offset) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(
+            "{\"SnapshotId\":\"test-snapshot\",\"Fingerprint\":\"Wu-WJAvKVYLm_QRoh5omhg\",\"Kind\":\"impact\",\"Offset\":" + offset + "}"));
 
         static string CursorOf(ImpactResponse response)
         {

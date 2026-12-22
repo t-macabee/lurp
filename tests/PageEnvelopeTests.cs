@@ -422,7 +422,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
     {
         if (cursor is null)
             return null;
-        var json = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+        var json = CursorText.DecodeText(cursor);
         using var document = JsonDocument.Parse(json);
         return document.RootElement.TryGetProperty("Consumed", out var consumed) && consumed.ValueKind == JsonValueKind.Number
             ? consumed.GetInt32()
@@ -433,7 +433,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
     {
         if (cursor is null)
             return null;
-        var json = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+        var json = CursorText.DecodeText(cursor);
         var node = JsonNode.Parse(json)!.AsObject();
         node.Remove("Consumed");
         return node.ToJsonString();
@@ -441,15 +441,15 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
 
     private static string StripConsumed(string cursor)
     {
-        var json = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+        var json = CursorText.DecodeText(cursor);
         var node = JsonNode.Parse(json)!.AsObject();
         node.Remove("Consumed");
-        return Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(node));
+        return CursorText.Encode(node);
     }
 
     private static string Reissue(string cursor, string fromSnapshot, string toSnapshot)
     {
-        var json = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+        var json = CursorText.DecodeText(cursor);
         var node = JsonNode.Parse(json)!.AsObject();
         var replaced = 0;
         foreach (var name in node.Select(static property => property.Key).ToList())
@@ -461,7 +461,7 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             }
         }
         Assert.True(replaced > 0, $"cursor does not name snapshot {fromSnapshot}: {json}");
-        return Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(node));
+        return CursorText.Encode(node);
     }
 
     [Fact]

@@ -1,3 +1,5 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -91,24 +93,13 @@ public sealed class QueryPagingTests : QueryFixture
         return pages;
     }
 
-    private static string ManualCursor(string snapshotId, string fingerprint, string[] lastKey)
+    private static string ManualCursor(string issued, int position, string[] key)
     {
-        var json = JsonSerializer.Serialize(new
-        {
-            SnapshotId = snapshotId,
-            Fingerprint = fingerprint,
-            LastKey = lastKey,
-            ResumePartIndex = (int?)null,
-            ResumeLine = (int?)null
-        });
-        return Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
-    }
-
-    private static (string SnapshotId, string Fingerprint) CursorBinding(string encoded)
-    {
-        using var document = JsonDocument.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(encoded)));
-        return (document.RootElement.GetProperty("SnapshotId").GetString()!,
-            document.RootElement.GetProperty("Fingerprint").GetString()!);
+        var node = CursorText.Decode(issued);
+        node["p"] = position;
+        node["k"] = Base64Url.EncodeToString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\u0001', key))).AsSpan(0, 8));
+        return CursorText.Encode(node);
     }
 
     private async Task AssertFailureAsync(string[] args, string message)
@@ -278,10 +269,9 @@ public sealed class QueryPagingTests : QueryFixture
         Assert.Equal(JsonValueKind.String, diamondPages[0].Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
         Assert.Equal(JsonValueKind.Null, diamondPages[1].Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
 
-        var (bindingSnapshot, bindingFingerprint) = CursorBinding(CursorOf(diamondPages[0].Root));
         var lastKey = RowKeyParts(diamondPages[1].Root.GetProperty("rows")[0]);
         var atLast = await FetchAsync($"--symbol={run}", "--direction=outgoing", "--relations=Calls", "--dispatch=polymorphic", "--limit=1",
-            $"--cursor={ManualCursor(bindingSnapshot, bindingFingerprint, lastKey)}");
+            $"--cursor={ManualCursor(CursorOf(diamondPages[0].Root), 1, lastKey)}");
         Assert.Empty(RowsOf(atLast.Root));
         Assert.Equal(JsonValueKind.Null, atLast.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
         Assert.Equal(JsonValueKind.Null, atLast.Root.GetProperty("page").GetProperty("page_end").ValueKind);

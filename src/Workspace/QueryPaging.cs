@@ -207,8 +207,10 @@ internal static class QueryPaging
         var skip = 0;
         if (cursor != null)
         {
-            while (skip < ordered.Count && Skipped(ordered[skip], cursor))
-                skip++;
+            if (cursor.RowPosition != null || cursor.Position >= ordered.Count ||
+                cursor.KeyHash != CursorUtils.KeyHash(KeyOf(ordered[cursor.Position])))
+                throw QueryCursor.Mismatch();
+            skip = cursor.ResumeLine != null ? cursor.Position : cursor.Position + 1;
         }
 
         var window = ordered.Skip(skip).Take(request.Limit).ToList();
@@ -227,10 +229,7 @@ internal static class QueryPaging
             cap = window.IndexOf(cutRow);
         }
 
-        var resumedRowKey = cursor?.ResumeLine != null && window.Count > 0 &&
-                            KeySequenceComparer.Ordinal.Compare(KeyOf(window[0]), cursor.LastKey) == 0
-            ? cursor.LastKey
-            : null;
+        var resumed = cursor?.ResumeLine != null;
 
         QueryResponse Compose(int shownCount, int? shortenFirstLines, bool dropFirstEvidence = false)
         {
@@ -238,15 +237,15 @@ internal static class QueryPaging
             var table = new QuerySourceTable();
             var pageRows = new List<QueryRow>(pageBase.Count);
             var shortenedRows = new List<QueryRow>();
-            bool shortenedFirst = false;
             bool droppedFirst = false;
-            string[]? shortenedFirstKey = null;
+            int? shortenedPosition = null;
             int? shortenPart = null;
             int? shortenLine = null;
             var listedIndex = 0;
 
-            foreach (var row in pageBase)
+            for (var index = 0; index < pageBase.Count; index++)
             {
+                var row = pageBase[index];
                 if (request.EvidenceNameContains != null && !NameMatches(row, request.EvidenceNameContains))
                     continue;
                 var isFirst = listedIndex == 0;
@@ -264,8 +263,7 @@ internal static class QueryPaging
                     continue;
                 }
 
-                var isResumed = isFirst && resumedRowKey != null &&
-                                KeySequenceComparer.Ordinal.Compare(KeyOf(row), resumedRowKey) == 0;
+                var isResumed = resumed && index == 0;
                 int? resumePart = isResumed ? cursor!.ResumePartIndex : null;
                 int? resumeLine = isResumed ? cursor!.ResumeLine : null;
                 int? maxLines = isFirst && shortenFirstLines != null ? shortenFirstLines : null;
@@ -275,10 +273,9 @@ internal static class QueryPaging
                     shortenedRows.Add(row);
                     if (isFirst)
                     {
-                        shortenedFirst = true;
+                        shortenedPosition = skip + index;
                         shortenPart = rendered.ResumePartIndex;
                         shortenLine = rendered.ResumeLine;
-                        shortenedFirstKey = KeyOf(row);
                     }
                 }
 
@@ -289,63 +286,26 @@ internal static class QueryPaging
                 });
             }
 
-            var consumedRows = new List<QueryRow>();
-            if (shortenedFirst && shortenedFirstKey != null)
-            {
-                foreach (var row in ordered)
-                {
-                    if (KeySequenceComparer.Ordinal.Compare(KeyOf(row), shortenedFirstKey) >= 0)
-                        break;
-                    consumedRows.Add(row);
-                }
-            }
-            else if (pageBase.Count > 0)
-            {
-                var lastKey = KeyOf(pageBase[^1]);
-                foreach (var row in ordered)
-                {
-                    if (KeySequenceComparer.Ordinal.Compare(KeyOf(row), lastKey) > 0)
-                        break;
-                    consumedRows.Add(row);
-                }
-            }
-            else if (cursor != null)
-            {
-                foreach (var row in ordered)
-                {
-                    if (KeySequenceComparer.Ordinal.Compare(KeyOf(row), cursor.LastKey) > 0)
-                        break;
-                    consumedRows.Add(row);
-                }
-            }
-
-            bool hasMore;
-            if (shortenedFirst)
-                hasMore = true;
-            else if (pageBase.Count > 0)
-            {
-                var lastKey = KeyOf(pageBase[^1]);
-                hasMore = ordered.Any(row => KeySequenceComparer.Ordinal.Compare(KeyOf(row), lastKey) > 0);
-            }
-            else if (cursor != null)
-                hasMore = ordered.Any(row => KeySequenceComparer.Ordinal.Compare(KeyOf(row), cursor.LastKey) > 0);
-            else
-                hasMore = ordered.Count > 0;
+            var consumedCount = shortenedPosition ?? (pageBase.Count > 0
+                ? skip + pageBase.Count
+                : cursor == null ? 0 : cursor.Position + 1);
+            var consumedRows = ordered.Take(consumedCount).ToList();
+            var hasMore = consumedCount < ordered.Count;
 
             string? nextCursor = null;
             string? pageEnd = null;
             if (hasMore)
             {
-                if (shortenedFirst && shortenedFirstKey != null)
+                if (shortenedPosition is { } position)
                 {
-                    nextCursor = new QueryCursor(request.SnapshotId, request.Fingerprint,
-                        shortenedFirstKey, shortenPart, shortenLine).Encode();
+                    nextCursor = RowCursor(request.SnapshotId, request.Fingerprint, position,
+                        ordered[position], shortenPart, shortenLine);
                     pageEnd = PageEnds.Size;
                 }
                 else if (pageBase.Count > 0)
                 {
-                    nextCursor = new QueryCursor(request.SnapshotId, request.Fingerprint,
-                        KeyOf(pageBase[^1]), null, null).Encode();
+                    nextCursor = RowCursor(request.SnapshotId, request.Fingerprint, consumedCount - 1,
+                        pageBase[^1]);
                     if (sourceCapCut && shownCount >= cap)
                         pageEnd = PageEnds.SourceCap;
                     else if (shownCount < window.Count || droppedFirst)
@@ -359,9 +319,7 @@ internal static class QueryPaging
                 }
             }
 
-            var continuedRow = resumedRowKey != null && pageBase.Count > 0 &&
-                               KeySequenceComparer.Ordinal.Compare(KeyOf(pageBase[0]), resumedRowKey) == 0;
-            var shownBase = continuedRow ? pageBase.Skip(1).ToList() : pageBase;
+            var shownBase = resumed ? pageBase.Skip(1).ToList() : pageBase;
             var consumedSymbols = DistinctSymbols(consumedRows);
             var consumedRelationships = DistinctRelationships(consumedRows);
             var consumedSites = DistinctSites(consumedRows, selection.SitesByRelationship);
@@ -380,7 +338,7 @@ internal static class QueryPaging
                     0, selection.MatchedSites - consumedSites, selection.SitesExact));
             var pageTotal = selection.Exact ? ordered.Count : (int?)null;
             var pageEnvelope = PageEnvelope.Keyset(pageRows.Count, pageTotal, nextCursor, pageEnd,
-                consumedRows.Count - pageRows.Count);
+                consumedCount - pageRows.Count);
 
             return new QueryResponse(
                 request.SnapshotId,
@@ -407,7 +365,6 @@ internal static class QueryPaging
         if (window.Count > 0 && evidence != null && prepared != null && cap > 0 &&
             evidence.Level == QueryEvidenceLevels.MemberBody)
         {
-            var resumed = resumedRowKey != null;
             var resumePart = resumed ? cursor!.ResumePartIndex : null;
             var resumeLine = resumed ? cursor!.ResumeLine : null;
             var totalLines = prepared.BodyLineCount(window[0], resumePart, resumeLine);
@@ -441,7 +398,6 @@ internal static class QueryPaging
         CancellationToken token)
     {
         var ordered = selection.Groups!;
-        var groupKeyLength = request.GroupBy.Count + 1;
         var groupBy = request.GroupBy;
         var listRows = evidence != null && request.EvidenceNameContains != null;
 
@@ -463,55 +419,38 @@ internal static class QueryPaging
         int? resumedLine = null;
         if (cursor != null)
         {
-            if (cursor.LastKey.Length <= groupKeyLength)
+            if (cursor.Position >= ordered.Count)
+                throw QueryCursor.Mismatch();
+            var groupKey = KeyOf(ordered[cursor.Position], groupBy);
+            if (cursor.RowPosition is not { } rowPosition)
             {
-                while (startGroup < ordered.Count &&
-                       KeySequenceComparer.Ordinal.Compare(KeyOf(ordered[startGroup], groupBy), cursor.LastKey) <= 0)
-                    startGroup++;
+                if (cursor.KeyHash != CursorUtils.KeyHash(groupKey))
+                    throw QueryCursor.Mismatch();
+                startGroup = cursor.Position + 1;
             }
             else
             {
-                var groupPrefix = cursor.LastKey[..groupKeyLength];
-                var rowKey = cursor.LastKey[groupKeyLength..];
-                while (startGroup < ordered.Count &&
-                       KeySequenceComparer.Ordinal.Compare(KeyOf(ordered[startGroup], groupBy), groupPrefix) < 0)
-                    startGroup++;
-                if (startGroup < ordered.Count &&
-                    KeySequenceComparer.Ordinal.Compare(KeyOf(ordered[startGroup], groupBy), groupPrefix) == 0)
+                var rows = ListRows(ordered[cursor.Position]);
+                if (rowPosition >= rows.Count ||
+                    cursor.KeyHash != CursorUtils.KeyHash([.. groupKey, .. KeyOf(rows[rowPosition])]))
+                    throw QueryCursor.Mismatch();
+                startGroup = cursor.Position;
+                startRowIndex = cursor.ResumeLine != null ? rowPosition : rowPosition + 1;
+                if (cursor.ResumeLine != null)
                 {
-                    var rows = ListRows(ordered[startGroup]);
-                    while (startRowIndex < rows.Count)
-                    {
-                        var comparison = KeySequenceComparer.Ordinal.Compare(KeyOf(rows[startRowIndex]), rowKey);
-                        if (cursor.ResumeLine != null ? comparison < 0 : comparison <= 0)
-                            startRowIndex++;
-                        else
-                            break;
-                    }
-
-                    if (cursor.ResumeLine != null && startRowIndex < rows.Count &&
-                        KeySequenceComparer.Ordinal.Compare(KeyOf(rows[startRowIndex]), rowKey) == 0)
-                    {
-                        resumedRowKey = rowKey;
-                        resumedPart = cursor.ResumePartIndex;
-                        resumedLine = cursor.ResumeLine;
-                    }
-
-                    if (startRowIndex >= rows.Count)
-                    {
-                        startGroup++;
-                        startRowIndex = 0;
-                        resumedRowKey = null;
-                        resumedPart = null;
-                        resumedLine = null;
-                    }
+                    resumedRowKey = KeyOf(rows[rowPosition]);
+                    resumedPart = cursor.ResumePartIndex;
+                    resumedLine = cursor.ResumeLine;
+                }
+                else if (startRowIndex >= rows.Count)
+                {
+                    startGroup++;
+                    startRowIndex = 0;
                 }
             }
         }
 
-        var continuesGroup = cursor != null && cursor.LastKey.Length > groupKeyLength &&
-                             startGroup < ordered.Count &&
-                             KeySequenceComparer.Ordinal.Compare(KeyOf(ordered[startGroup], groupBy), cursor.LastKey[..groupKeyLength]) == 0;
+        var continuesGroup = cursor?.RowPosition != null && startGroup == cursor.Position;
         var windowGroups = ordered.Skip(startGroup).Take(request.Limit).ToList();
         var listedRowsByGroup = new List<List<QueryRow>>(windowGroups.Count);
         for (var index = 0; index < windowGroups.Count; index++)
@@ -540,6 +479,17 @@ internal static class QueryPaging
         while (capCeiling < windowGroups.Count &&
                allowedPerGroup[capCeiling] == listedRowsByGroup[capCeiling].Count)
             capCeiling++;
+
+        int FirstRowIndex(int windowIndex) => windowIndex == 0 ? startRowIndex : 0;
+
+        string GroupCursor(int position, int? rowPosition = null, QueryRow? row = null,
+            int? resumePart = null, int? resumeLine = null)
+        {
+            var groupKey = KeyOf(ordered[position], groupBy);
+            return new QueryCursor(request.SnapshotId, request.Fingerprint, position, rowPosition,
+                CursorUtils.KeyHash(row == null ? groupKey : [.. groupKey, .. KeyOf(row)]),
+                resumePart, resumeLine).Encode();
+        }
 
         void CountGroups(IReadOnlyList<QueryGroup> groups, out int symbols, out int relationships, out int sites)
         {
@@ -637,16 +587,12 @@ internal static class QueryPaging
             shortened = shortenedFlag;
             if (shortened && boundaryRows > 0 && fullGroups < windowGroups.Count)
             {
-                var group = windowGroups[fullGroups];
-                if (boundaryGroupRendered.Count > 0)
-                    nextCursor = new QueryCursor(request.SnapshotId, request.Fingerprint,
-                        CombinedKey(KeyOf(group, groupBy), KeyOf(boundaryGroupRendered[0])),
-                        shortenPart, shortenLine).Encode();
+                nextCursor = GroupCursor(startGroup + fullGroups, FirstRowIndex(fullGroups),
+                    boundaryGroupRendered[0], shortenPart, shortenLine);
                 pageEnd = PageEnds.Size;
             }
             else if (boundaryRows > 0 && fullGroups < windowGroups.Count)
             {
-                var group = windowGroups[fullGroups];
                 var rowsTotal = listedRowsByGroup[fullGroups].Count;
                 var allowed = allowedPerGroup[fullGroups];
                 var moreRows = boundaryRows < rowsTotal;
@@ -656,10 +602,10 @@ internal static class QueryPaging
                     pageEnd = boundaryRows == allowed && moreRows && sourceCapCut
                         ? PageEnds.SourceCap
                         : PageEnds.Size;
-                    if (boundaryGroupRendered.Count > 0)
-                        nextCursor = new QueryCursor(request.SnapshotId, request.Fingerprint,
-                            CombinedKey(KeyOf(group, groupBy), KeyOf(boundaryGroupRendered[^1])),
-                            null, null).Encode();
+                    nextCursor = moreRows
+                        ? GroupCursor(startGroup + fullGroups, FirstRowIndex(fullGroups) + boundaryRows - 1,
+                            boundaryGroupRendered[^1])
+                        : GroupCursor(startGroup + fullGroups);
                 }
             }
             else
@@ -678,11 +624,7 @@ internal static class QueryPaging
                         pageEnd = PageEnds.Size;
 
                     if (fullGroups > 0)
-                    {
-                        var lastGroup = windowGroups[fullGroups - 1];
-                        nextCursor = new QueryCursor(request.SnapshotId, request.Fingerprint,
-                            KeyOf(lastGroup, groupBy), null, null).Encode();
-                    }
+                        nextCursor = GroupCursor(consumedGroupIndex - 1);
                 }
             }
 
@@ -768,11 +710,10 @@ internal static class QueryPaging
         return Compose(fullGroups, fallbackRows, null, out _);
     }
 
-    private static bool Skipped(QueryRow row, QueryCursor cursor)
-    {
-        var comparison = KeySequenceComparer.Ordinal.Compare(KeyOf(row), cursor.LastKey);
-        return cursor.ResumeLine != null ? comparison < 0 : comparison <= 0;
-    }
+    internal static string RowCursor(string snapshotId, string fingerprint, int position, QueryRow row,
+        int? resumePart = null, int? resumeLine = null) =>
+        new QueryCursor(snapshotId, fingerprint, position, null, CursorUtils.KeyHash(KeyOf(row)),
+            resumePart, resumeLine).Encode();
 
     private static string[] KeyOf(QueryGroup group, IReadOnlyList<string> groupBy) =>
         QueryGroupKeys.Key(group.direction, group.project, group.relation, group.dispatch_route, groupBy);
@@ -780,9 +721,7 @@ internal static class QueryPaging
     private static string[] KeyOf(QueryRow row, IReadOnlyList<string> groupBy) =>
         QueryGroupKeys.Key(row.direction, row.symbol.project, row.relation, row.dispatch_route, groupBy);
 
-    private static string[] KeyOf(QueryRow row) => RowKey(row);
-
-    internal static string[] RowKey(QueryRow row) =>
+    private static string[] KeyOf(QueryRow row) =>
     [
         row.direction,
         row.dispatch_route,
@@ -794,14 +733,6 @@ internal static class QueryPaging
 
     internal static int? LargestFittingCount(int low, int high, Func<int, int> measure, int budget) =>
         PageByteCap.LargestFitting(low, high, count => measure(count) <= budget);
-
-    private static string[] CombinedKey(string[] groupKey, string[] rowKey)
-    {
-        var combined = new string[groupKey.Length + rowKey.Length];
-        Array.Copy(groupKey, combined, groupKey.Length);
-        Array.Copy(rowKey, 0, combined, groupKey.Length, rowKey.Length);
-        return combined;
-    }
 }
 
 internal sealed class KeySequenceComparer : IEqualityComparer<string[]>, IComparer<string[]>

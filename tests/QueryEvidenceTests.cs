@@ -566,12 +566,8 @@ public sealed class QueryEvidenceTests : QueryFixture
 
     private static (int? Part, int? Line) CursorResume(string cursor)
     {
-        using var document = JsonDocument.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(cursor)));
-        var root = document.RootElement;
-        var part = root.GetProperty("ResumePartIndex");
-        var line = root.GetProperty("ResumeLine");
-        return (part.ValueKind == JsonValueKind.Null ? null : part.GetInt32(),
-            line.ValueKind == JsonValueKind.Null ? null : line.GetInt32());
+        var root = CursorText.Decode(cursor);
+        return (root["a"]?.GetValue<int>(), root["b"]?.GetValue<int>());
     }
 
     [Fact]

@@ -74,17 +74,25 @@ internal sealed class QueryTool
                 throw new McpProtocolException(bindError.FormatMcp(), McpErrorCode.InvalidParams);
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var response = QueryHandler.BuildResponse(
-                store,
-                snapshotId,
-                snapshot,
-                request,
-                binding!,
-                freshness,
-                candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate with { pinned = true }, LurpJsonOptions.Compact)),
-                budget,
-                pinned: true,
-                cancellationToken);
+            QueryResponse response;
+            try
+            {
+                response = QueryHandler.BuildResponse(
+                    store,
+                    snapshotId,
+                    snapshot,
+                    request,
+                    binding!,
+                    freshness,
+                    candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate with { pinned = true }, LurpJsonOptions.Compact)),
+                    budget,
+                    pinned: true,
+                    cancellationToken);
+            }
+            catch (QueryCursorMismatchException ex)
+            {
+                throw new McpProtocolException(QueryRequest.CursorError(ex).FormatMcp(), McpErrorCode.InvalidParams);
+            }
 
             return McpToolResult.Success(response, budget);
         }, cancellationToken);

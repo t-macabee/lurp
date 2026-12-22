@@ -196,8 +196,23 @@ dead-candidates `candidate_count`/`next_cursor`/`page_end`, search
 the sum of `dead_count`, `uncertain_count` and `unresolved_count`; search and
 query in a capped scan leave `total` and `remaining` null. A search
 `type=all` overflow reports `page.page_end = limit` with a null
-`next_cursor`. Cursor bodies keep their existing fields and old cursors still
-decode.
+`next_cursor`. Cursors from an earlier build are rejected; see "Cursors are
+short".
+
+### Cursors are short
+
+A `page.next_cursor` used to carry the whole request (anchor ID, relation list
+and filters), and a `query` cursor also carried three full symbol IDs. Every
+cursor now carries a 22-character hash of the request instead. A `query` cursor,
+also inside a capsule's `continue_with`, holds a position and an 11-character
+hash of the row or group at that position. It has at most
+`ceil(4/3 x (snapshot ID length + 96))` characters, whatever the anchor.
+
+Paging returns the same rows in the same order, and a cursor is still rejected
+for another snapshot or other filters. A `query` cursor is also rejected when
+the row at its position is not the one that it was issued for. Cursors are
+opaque, so the contract version does not move. A cursor from an earlier build is
+rejected: request a fresh first page.
 
 ### Impact groups only with `include_groups` (CLI/MCP contract version 12)
 
@@ -300,7 +315,7 @@ The offset-based tier continuation on `lurp_context` and `--mode=context`
 `--cursor=` on the CLI) is removed. An old call returns an error naming
 `continue_with` and `lurp_query`; on MCP a retired parameter returns a tool
 error with `isError: true`. Each mapped section now carries
-`continue_with`, a ready `lurp_query` request with a real cursor; send that
+`continue_with`, a ready `lurp_query` request; send that
 request to fetch the remaining rows. Context `--output=jsonl` is removed with
 the tier page, and the `tier_page` response field and `context` JSONL record
 type are gone.
@@ -320,7 +335,8 @@ The mapped sections `contracts`, `direct_callees`, `direct_callers`,
 `continue_with`, filled from `GraphQueryEngine` requests and `QueryPaging`
 size fill. Rows carry `lurp_query` row fields with evidence; `sources` holds
 the referenced spans. `continue_with` is an array of `{tool, arguments}`
-entries; each `lurp_query` argument carries a real `QueryCursor`. Rows fill to
+entries; the arguments carry a `cursor` when the section shows at least one row
+of that request, and no `cursor` when it shows none. Rows fill to
 `content_budget` within `max_bytes` in intent order. The capsule-only parts
 (`topology`, `uncertainties`, `suggested_verification`, `relevant_tests`,
 paths and the rest) stay as before. Each section uses its `lurp_query`

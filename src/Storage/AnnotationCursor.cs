@@ -18,7 +18,7 @@ public sealed record AnnotationCursor(string SnapshotId, string Fingerprint, lon
 
     public string Encode()
     {
-        return CursorUtils.EncodeBase64(this);
+        return CursorUtils.EncodeBase64(this with { Fingerprint = CursorUtils.FingerprintHash(Fingerprint) });
     }
 
     public static AnnotationCursor? TryDecode(string encoded)

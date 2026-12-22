@@ -11,7 +11,7 @@ public sealed record SearchCursor(string SnapshotId, string Fingerprint, int Tie
 
     public string Encode()
     {
-        return CursorUtils.EncodeBase64(this);
+        return CursorUtils.EncodeBase64(this with { Fingerprint = CursorUtils.FingerprintHash(Fingerprint) });
     }
 
     public static SearchCursor? TryDecode(string encoded)

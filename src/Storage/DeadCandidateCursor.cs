@@ -15,7 +15,7 @@ public sealed record DeadCandidateCursor(string SnapshotId, string Fingerprint, 
 
     public string Encode()
     {
-        return CursorUtils.EncodeBase64(this);
+        return CursorUtils.EncodeBase64(this with { Fingerprint = CursorUtils.FingerprintHash(Fingerprint) });
     }
 
     public static DeadCandidateCursor? TryDecode(string encoded)

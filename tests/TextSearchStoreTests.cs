@@ -256,7 +256,8 @@ public sealed class TextSearchStoreTests : IDisposable
     {
         var page1 = _store.SearchTextPage("Newpassword1!", SnapshotId, 2, false, false, null);
         Assert.NotNull(page1.NextCursor);
-        var bad = new TextSearchCursor(SnapshotId, "badfp", page1.Items[0].DocumentPath, page1.Items[0].StartOffset);
+        var bad = TextSearchCursor.TryDecode(
+            new TextSearchCursor(SnapshotId, "badfp", page1.Items[0].DocumentPath, page1.Items[0].StartOffset).Encode());
         Assert.Throws<ArgumentException>(() => _store.SearchTextPage("Newpassword1!", SnapshotId, 2, false, false, bad));
     }
 
@@ -315,7 +316,7 @@ public sealed class TextSearchStoreTests : IDisposable
         var fingerprint = TextSearchCursor.ComputeFingerprint("aa", false, false);
         var beyond = _store.SearchTextPage(
             "aa", snap, 1, includeGenerated: false, ignoreCase: false,
-            new TextSearchCursor(snap, fingerprint, "b/Second.cs", 0));
+            TextSearchCursor.TryDecode(new TextSearchCursor(snap, fingerprint, "b/Second.cs", 0).Encode()));
         Assert.Empty(beyond.Items);
         Assert.Equal(3, beyond.TotalCount);
         Assert.Null(beyond.NextCursor);
@@ -423,6 +424,6 @@ public sealed class TextSearchStoreTests : IDisposable
         var fingerprint = TextSearchCursor.ComputeFingerprint("needle", false, false);
         Assert.Throws<ArgumentException>(() => _store.SearchTextPage(
             "needle", snap, 5, includeGenerated: false, ignoreCase: false,
-            new TextSearchCursor("snap-grep-other", fingerprint, "m/Crlf.cs", 5)));
+            TextSearchCursor.TryDecode(new TextSearchCursor("snap-grep-other", fingerprint, "m/Crlf.cs", 5).Encode())));
     }
 }

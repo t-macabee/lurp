@@ -250,7 +250,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
             Assert.NotNull(pages[index].NextCursor);
             var decoded = Assert.IsType<OutlineCursor>(OutlineCursor.TryDecode(pages[index].NextCursor!));
             Assert.Equal(SnapshotId, decoded.SnapshotId);
-            Assert.Equal(OutlineCursor.ComputeFingerprint(relativePath, includeGenerated), decoded.Fingerprint);
+            decoded.Validate(SnapshotId, OutlineCursor.ComputeFingerprint(relativePath, includeGenerated));
             Assert.Equal(want.FullStart, decoded.LastFullStart);
             Assert.Equal(want.SymbolId, decoded.LastSymbolId);
             Assert.Equal(want.FullEnd, decoded.LastFullEnd);
@@ -278,7 +278,7 @@ public sealed class OutlineOrderTests : IntegrationTestBase
             var last = expected[^1];
             var fingerprint = OutlineCursor.ComputeFingerprint(SharedPath, includeGenerated);
             var beyond = store.GetDeclarationsOutline(SharedPath, SnapshotId, includeGenerated, 2,
-                new OutlineCursor(SnapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd));
+                OutlineCursor.TryDecode(new OutlineCursor(SnapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd).Encode()));
             Assert.NotNull(beyond);
             Assert.Empty(beyond!.Items);
             Assert.Equal(expected.Length, beyond.TotalCount);
@@ -286,13 +286,13 @@ public sealed class OutlineOrderTests : IntegrationTestBase
 
             var wrongSnapshot = Assert.Throws<ArgumentException>(() => store.GetDeclarationsOutline(
                 SharedPath, "other-snapshot", includeGenerated, 10,
-                new OutlineCursor(SnapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd)));
+                OutlineCursor.TryDecode(new OutlineCursor(SnapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd).Encode())));
             Assert.Contains("Cursor was issued for snapshot", wrongSnapshot.Message, StringComparison.Ordinal);
             Assert.EndsWith("Omit cursor to start again on this snapshot.", wrongSnapshot.Message, StringComparison.Ordinal);
 
             var wrongFingerprint = Assert.Throws<ArgumentException>(() => store.GetDeclarationsOutline(
                 SharedPath, SnapshotId, includeGenerated, 10,
-                new OutlineCursor(SnapshotId, "wrong-fingerprint", last.FullStart, last.SymbolId, last.FullEnd)));
+                OutlineCursor.TryDecode(new OutlineCursor(SnapshotId, "wrong-fingerprint", last.FullStart, last.SymbolId, last.FullEnd).Encode())));
             Assert.Contains("Cursor does not match", wrongFingerprint.Message, StringComparison.Ordinal);
         }
 
