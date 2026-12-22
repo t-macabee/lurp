@@ -277,7 +277,6 @@ internal static class McpServeHandler
         private static readonly TimeSpan IdleFallback = TimeSpan.FromSeconds(1);
         private readonly Lock _lock = new();
         private readonly CancellationTokenSource _inputClosed = new();
-        private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly SemaphoreSlim _stateChanged = new(0);
         private readonly HashSet<RequestId> _pendingResponseIds = [];
         private readonly List<byte> _line = [];
@@ -439,12 +438,10 @@ internal static class McpServeHandler
                         if (_activeMessages > 0)
                             continue;
                         _completed = true;
-                        _drained.TrySetResult();
                         return;
                     }
                 }
-                _drained.Task.Wait();
-                return;
+                _stateChanged.Wait();
             }
         }
 
@@ -490,12 +487,10 @@ internal static class McpServeHandler
                         if (_activeMessages > 0)
                             continue;
                         _completed = true;
-                        _drained.TrySetResult();
                         return;
                     }
                 }
-                await _drained.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                return;
+                await _stateChanged.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -518,7 +513,6 @@ internal static class McpServeHandler
             if (_handledMessages < _expectedMessages || _sentResponses < _expectedResponses)
                 return;
             _completed = true;
-            _drained.TrySetResult();
         }
 
         public void Dispose()

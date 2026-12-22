@@ -70,6 +70,39 @@ public sealed class CapsuleFitCostTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task RowThatNeverFitsLeavesTheAnchorSourceWhole()
+    {
+        const int budget = 24_000;
+        var anchorText = new string('x', 15_000);
+        CreateProject("Wide", new Dictionary<string, string>
+        {
+            ["Wide.cs"] = $$"""
+                            namespace Wide;
+                            public class Target
+                            {
+                                public void Hit()
+                                {
+                                    var text = "{{anchorText}}";
+                                }
+                            }
+                            public static class Callers
+                            {
+                                public static void Call(Target target) { target.Hit(); var text = "{{new string('y', 30_000)}}"; }
+                            }
+                            """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+
+        var (capsule, _, _) = Assemble(snapshot, ResolveSymbolId(snapshot, "global::Wide.Target.Hit"), budget);
+
+        Assert.Equal(1, capsule.DirectCallers.Total);
+        Assert.Equal(0, capsule.DirectCallers.Returned);
+        Assert.Contains(anchorText, capsule.Anchor.Source, StringComparison.Ordinal);
+        Assert.DoesNotContain(capsule.OmittedTiers, static entry => entry.Category == "anchor");
+        Assert.InRange(ContextCapsuleJson.Measure(capsule), 15_000, budget);
+    }
+
+    [Fact]
     public async Task RowsBeyondTheFillAreNotRendered()
     {
         var snapshot = await IndexHubAsync("Large", HubCallers);

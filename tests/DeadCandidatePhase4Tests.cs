@@ -315,4 +315,55 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
         Assert.Equal(6, entries.Count);
         Assert.All(entries, id => Assert.Contains("|ZOwner.Assembly,", id));
     }
+
+    [Fact]
+    public async Task LinkedDeclarationsShareConventionEvidence()
+    {
+        CreateProject("ZOwner", new Dictionary<string, string>
+        {
+            ["Shared.cs"] = """
+                            namespace Shared;
+                            internal class RunConfig { public RunConfig() {} }
+                            internal class PlainConfig { public PlainConfig() {} }
+                            internal class Dto { public int Value { get; set; } }
+                            """
+        });
+        CreateProject("AConsumer", new Dictionary<string, string>
+        {
+            ["Consumer.cs"] = """
+                              namespace Shared;
+                              [System.AttributeUsage(System.AttributeTargets.Class)]
+                              internal sealed class UseConfigAttribute : System.Attribute
+                              {
+                                  public UseConfigAttribute(System.Type type) {}
+                              }
+                              [UseConfig(typeof(RunConfig))]
+                              internal class Consumer
+                              {
+                                  internal object? Read(string json) => System.Text.Json.JsonSerializer.Deserialize<Dto>(json);
+                              }
+                              """
+        });
+        var csproj = Path.Combine(TestDir, "src", "AConsumer", "AConsumer.csproj");
+        File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("</Project>",
+            """<ItemGroup><Compile Include="../ZOwner/Shared.cs" Link="Shared.cs" /></ItemGroup></Project>"""));
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        foreach (var project in new[] { "AConsumer", "ZOwner" })
+        {
+            var page = store.GetDeadCandidatesPage(snapshot, project, null, null, false, false, false, 200, null);
+            Check("M:Shared.RunConfig.#ctor", DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention);
+            Check("P:Shared.Dto.Value", DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention);
+            Check("M:Shared.Dto.set_Value(System.Int32)", DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention);
+            Check("M:Shared.Dto.get_Value", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+            Check("M:Shared.PlainConfig.#ctor", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+
+            void Check(string docId, string status, string reason)
+            {
+                var candidate = Assert.Single(page.Candidates, c => SymbolId.DocCommentIdOf(c.SymbolId) == docId);
+                Assert.Equal($"{project} {docId} {status} {reason}", $"{project} {docId} {candidate.Status} {candidate.Reason}");
+            }
+        }
+    }
 }

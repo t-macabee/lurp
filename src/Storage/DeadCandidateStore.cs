@@ -266,11 +266,13 @@ internal sealed class DeadCandidateStore
 
             var incoming = BuildEffectiveIncoming(cand, incomingByTarget, typeUseByTarget, subtreeByType, accessorsByAssociatedSymbol,
                 dispatchSourceAccessorKinds);
+            List<CandidateFacts> linkedCopies = [];
             if (coDeclaredPeers.TryGetValue(cand.SymbolId, out var peers))
             {
+                linkedCopies = peers.Order(StringComparer.Ordinal).Select(peerId => factsById[peerId]).ToList();
                 // Apply each compilation's own self-source and accessor-role filters before merging.
-                foreach (var peerId in peers)
-                    incoming.AddRange(BuildEffectiveIncoming(factsById[peerId], incomingByTarget, typeUseByTarget,
+                foreach (var copy in linkedCopies)
+                    incoming.AddRange(BuildEffectiveIncoming(copy, incomingByTarget, typeUseByTarget,
                         subtreeByType, accessorsByAssociatedSymbol, dispatchSourceAccessorKinds));
                 incoming = incoming.Distinct().ToList();
             }
@@ -287,7 +289,7 @@ internal sealed class DeadCandidateStore
             var verdict = ClassifyCandidate(
                 cand, decl, incoming, includePublic, includeGenerated, includeTests,
                 overlapsBinding, bindingRecords, projectFacts,
-                factsById, subtreeByType, conventions, assemblyScanOwners);
+                factsById, subtreeByType, conventions, assemblyScanOwners, linkedCopies);
             if (verdict is null)
                 continue;
 
@@ -388,7 +390,8 @@ internal sealed class DeadCandidateStore
         Dictionary<string, CandidateFacts> factsById,
         Dictionary<string, TypeSubtree> subtreeByType,
         ConventionFacts conventions,
-        Dictionary<string, List<string>>? assemblyScanOwners = null)
+        Dictionary<string, List<string>>? assemblyScanOwners = null,
+        IReadOnlyList<CandidateFacts>? linkedCopies = null)
     {
         string status;
         string reason;
@@ -423,7 +426,7 @@ internal sealed class DeadCandidateStore
             if (!includePublic)
                 return null;
 
-            if (incoming.Count == 0 && GetConventionVerdict(cand, factsById, subtreeByType, conventions) is { } publicConvention)
+            if (incoming.Count == 0 && GetConventionVerdict(cand, linkedCopies ?? [], factsById, subtreeByType, conventions) is { } publicConvention)
                 return publicConvention;
 
             status = DeadCandidateStatus.UncertainDead;
@@ -478,7 +481,7 @@ internal sealed class DeadCandidateStore
                         $"Unknown weak provenance '{best.Provenance}' on {best.Kind} edge from '{best.SourceSymbolId}' to '{best.TargetSymbolId}'.");
             }
         }
-        else if (GetConventionVerdict(cand, factsById, subtreeByType, conventions) is { } convention)
+        else if (GetConventionVerdict(cand, linkedCopies ?? [], factsById, subtreeByType, conventions) is { } convention)
             return convention;
         else
         {
@@ -1298,12 +1301,22 @@ internal sealed class DeadCandidateStore
         return false;
     }
 
+    private static CandidateVerdict? GetConventionVerdict(
+        CandidateFacts cand,
+        IReadOnlyList<CandidateFacts> linkedCopies,
+        Dictionary<string, CandidateFacts> factsById,
+        Dictionary<string, TypeSubtree> subtreeByType,
+        ConventionFacts conventions) =>
+        linkedCopies.Prepend(cand)
+            .Select(copy => GetOwnConventionVerdict(copy, factsById, subtreeByType, conventions))
+            .FirstOrDefault(static verdict => verdict is not null);
+
     /// <summary>
     ///     Step (10): check the candidate's own convention first, then the inherited convention (B34),
     ///     then the record data member rule and the rules for members that the runtime calls. A type
     ///     does not inherit the verdicts of these last rules.
     /// </summary>
-    private static CandidateVerdict? GetConventionVerdict(
+    private static CandidateVerdict? GetOwnConventionVerdict(
         CandidateFacts cand,
         Dictionary<string, CandidateFacts> factsById,
         Dictionary<string, TypeSubtree> subtreeByType,

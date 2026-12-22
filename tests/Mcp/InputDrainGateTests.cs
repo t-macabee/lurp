@@ -46,4 +46,29 @@ public sealed class InputDrainGateTests
         var eof = Task.Run(gate.EndOfInput);
         Assert.True(await Task.WhenAny(eof, Task.Delay(TimeSpan.FromMilliseconds(500))) == eof);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectedLineDoesNotBlockEndOfInputAfterTheActiveMessage(bool asynchronous)
+    {
+        using var gate = new McpServeHandler.InputDrainGate();
+        const string active = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        const string rejected =
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"lurp_status\",\"arguments\":{},\"arguments\":{}}}";
+        gate.Observe(Encoding.UTF8.GetBytes($"{active}\n{rejected}\n"));
+        var message = Parse(active);
+        gate.BeginMessage(message);
+        using var stop = new CancellationTokenSource();
+        var eof = asynchronous
+            ? gate.EndOfInputAsync(stop.Token).AsTask()
+            : Task.Factory.StartNew(gate.EndOfInput, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(1500));
+        Assert.False(eof.IsCompleted);
+
+        gate.EndResponse((JsonRpcMessageWithId)message);
+        gate.EndMessage();
+        await eof.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }

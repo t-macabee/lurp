@@ -30,7 +30,8 @@ public sealed class ContextParityTests : IntegrationTestBase
     }
 
     private McpSessionContext CreateSession() =>
-        McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"],
+            timeProvider: new FrozenTimeProvider());
 
     private static int Bytes(string text) => Encoding.UTF8.GetByteCount(text);
 

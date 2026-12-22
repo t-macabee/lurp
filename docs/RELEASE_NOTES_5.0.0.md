@@ -401,6 +401,11 @@ An unused type does not take these verdicts from its members and stays
 `implements_iserializable`. This is additive, so the contract version does not
 move.
 
+A file linked into several projects now shares every convention verdict between
+its copies, as it already shared incoming edges. A member that a serializer, an
+attribute `typeof` or another convention reaches in one project is no longer
+`proved_dead` in the other.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
@@ -729,7 +734,9 @@ even when zero rows fit, and keeps its header, counts and `continue_with`
 
 The anchor source stays whole while every list fits. When a row does not fit
 and the source takes more than half the budget, the source is cut to at most
-half and recorded as `summarized`, and the lists are filled again. A large type
+half and recorded as `summarized`, and the lists are filled again. When the cut
+adds no more rows, the whole source and the first fill stay, as long as they
+fit: a row too large for the capsule does not shorten the source. A large type
 or method therefore keeps its anchor, its completeness and its sections.
 
 On eNoteV2, the default capsule of `SaveChangesAsync` (754 callers) has a median

@@ -140,13 +140,21 @@ internal sealed class ContextAssembler
     private sealed record WalkState(List<ImpactPath> Incoming, List<ImpactPath> Outgoing, List<SemanticCauseJson> Causes,
         CapsuleTopology? Topology, List<TruncationEntry> Cuts);
 
-    private sealed record FillResult(bool Contended, List<FillList> Added, WalkState Walk);
+    private sealed record FillResult(string Source, bool MetadataFits, bool Contended, List<FillList> Added, WalkState Walk);
 
     private sealed record FillList(string Name, SectionState? Section, RelevantTestsState Tests)
     {
         public int Total => Section?.Requests.Sum(static request => request.Rows.Count) ?? Tests.Items.Count;
 
         public int Shown => Section?.Requests.Sum(static request => request.ShownCount) ?? Tests.ShownCount;
+
+        public void ShowNext()
+        {
+            if (Section is { } section)
+                section.Requests.First(static request => request.ShownCount < request.Rows.Count).ShownCount++;
+            else
+                Tests.ShownCount++;
+        }
 
         public void RemoveLast()
         {
@@ -231,8 +239,14 @@ internal sealed class ContextAssembler
         var size = canCutAnchor && fill.Contended ? int.MaxValue : ApplyFinal(fill.Walk);
         if (canCutAnchor && (fill.Contended || size > Budget && fill.Added.Count > 0))
         {
-            fill = Fill(HalfBudgetSource(anchorSource), fullWalk with { Cuts = [new TruncationEntry("anchor", "summarized")] });
-            size = ApplyFinal(fill.Walk);
+            var cutFill = Fill(HalfBudgetSource(anchorSource), fullWalk with { Cuts = [new TruncationEntry("anchor", "summarized")] });
+            var cutAddsNoRows = fill.Contended && fill.MetadataFits && cutFill.Added.Count <= fill.Added.Count;
+            size = cutAddsNoRows ? Show(fill) : int.MaxValue;
+            if (size > Budget)
+            {
+                fill = cutFill;
+                size = Show(fill);
+            }
         }
         while (size > Budget && fill.Added.Count > 0)
         {
@@ -256,7 +270,7 @@ internal sealed class ContextAssembler
                 CutWalkUntilFits(capsule, ref emptySize);
                 if (emptySize > Budget && canCutAnchor && ReferenceEquals(source, anchorSource)
                     && lists.Exists(static list => list.Total > 0))
-                    return new FillResult(true, [], walk);
+                    return new FillResult(source, false, true, [], walk);
                 FitCapsuleOnly(capsule, anchorSource, emptySize, cancellationToken);
                 walk = new WalkState(capsule.IncomingPaths.ToList(), capsule.OutgoingPaths.ToList(),
                     capsule.SemanticCauses.ToList(), capsule.Topology,
@@ -277,7 +291,7 @@ internal sealed class ContextAssembler
 
             var added = new List<FillList>();
             var contended = FillLists(lists, added, ledger, TotalBytes, context, annotations, cancellationToken);
-            return new FillResult(contended, added, walk);
+            return new FillResult(capsule.Anchor.Source, true, contended, added, walk);
 
             long TotalBytes()
             {
@@ -299,6 +313,14 @@ internal sealed class ContextAssembler
                 RecordSectionOutcomes(status, plans, cutNames, relevantTests.Items.Count, context, observation, cancellationToken);
                 return StatusBytes(status);
             }
+        }
+
+        int Show(FillResult result)
+        {
+            capsule.Anchor.Source = result.Source;
+            lists.ForEach(static list => list.Clear());
+            result.Added.ForEach(static list => list.ShowNext());
+            return ApplyFinal(result.Walk);
         }
 
         int ApplyFinal(WalkState walk)
