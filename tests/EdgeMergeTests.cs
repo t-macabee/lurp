@@ -107,6 +107,30 @@ public sealed class EdgeMergeTests
         Assert.Equal([new EdgeSite("a.cs", 7, 0, 7, 5)], edge.Sites);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void CollapseBatch_SameSite_KeepsTheAttributeArgumentFlag(bool first, bool second)
+    {
+        EdgeRecord TypeRef(bool flag) => new()
+        {
+            SourceSymbolId = "S",
+            TargetSymbolId = "T",
+            Kind = "ReflectionTypeRef",
+            Provenance = Provenance.CompilerProved,
+            SourceDocumentPath = "a.cs",
+            SourceStartLine = 1,
+            SourceStartColumn = 0,
+            SourceEndLine = 1,
+            SourceEndColumn = 5,
+            InAttributeArgument = flag
+        };
+
+        var edge = Assert.Single(EdgeMerge.CollapseBatch([TypeRef(first), TypeRef(second)]));
+
+        Assert.True(Assert.Single(edge.Evidence).InAttributeArgument);
+    }
+
     [Fact]
     public void CollapseBatch_NullLocation_HasEmptySites()
     {

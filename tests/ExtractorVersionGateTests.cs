@@ -118,7 +118,8 @@ public sealed class ExtractorVersionGateTests(
             e.TypeArgumentsJson, e.ReceiverTypeConstraintsJson, e.SourceIsBoundary, e.TargetIsBoundary) +
         (e.CatchFilterJson is null ? "" : "\u001fC\u001f" + e.CatchFilterJson) +
         (e.RegistrationJson is null ? "" : "\u001fR\u001f" + e.RegistrationJson) +
-        (e.TargetAssemblyIdentitiesJson is null ? "" : "\u001fI\u001f" + e.TargetAssemblyIdentitiesJson);
+        (e.TargetAssemblyIdentitiesJson is null ? "" : "\u001fI\u001f" + e.TargetAssemblyIdentitiesJson) +
+        (e.InAttributeArgument ? "\u001fA\u001f1" : "");
 
     private static string DeclarationRow(SymbolDeclaration d, string path, string hash, int[] lineStarts) =>
         Join(d.SymbolId.Value, d.Kind, path, hash,

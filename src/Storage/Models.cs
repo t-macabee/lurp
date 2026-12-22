@@ -87,7 +87,8 @@ internal readonly record struct EdgeSiteEvidence(
     string? RegistrationJson = null,
     string? TypeArgumentsJson = null,
     string? ReceiverTypeConstraintsJson = null,
-    string? TargetAssemblyIdentitiesJson = null);
+    string? TargetAssemblyIdentitiesJson = null,
+    bool InAttributeArgument = false);
 
 public sealed class EdgeRecord
 {
@@ -123,6 +124,7 @@ public sealed class EdgeRecord
     internal string? RegistrationJson { get; init; }
     internal string? CatchFilterJson { get; init; }
     internal string? TargetAssemblyIdentitiesJson { get; init; }
+    internal bool InAttributeArgument { get; init; }
 
     /// <summary>
     ///     Returns a copy of this edge with <see cref="Sites" /> (and the primary location
@@ -189,6 +191,7 @@ public sealed class EdgeRecord
             CatchFilterJson = CatchFilterJson,
             RegistrationJson = RegistrationJson,
             TargetAssemblyIdentitiesJson = targetAssemblyIdentitiesJson,
+            InAttributeArgument = InAttributeArgument || evidence.Any(static site => site.InAttributeArgument),
             Evidence = evidence,
             Sites = sites
         };

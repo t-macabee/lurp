@@ -17,6 +17,7 @@ public static class DeadCandidateReason
     public const string TestHarness = "test_harness";
     public const string EntryPointConvention = "entry_point_convention";
     public const string ExternalInterfaceImplementation = "external_interface_implementation";
+    public const string RuntimeFinalizer = "runtime_finalizer";
 }
 
 public static class DeadCandidateStatus

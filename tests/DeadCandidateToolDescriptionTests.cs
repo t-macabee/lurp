@@ -29,7 +29,7 @@ public sealed class DeadCandidateToolDescriptionTests
         "no_incoming_live_edges", "binding_incompleteness", "public_surface", "ef_convention",
         "serialization_convention", "framework_convention", "possible_dispatch", "name_candidate",
         "runtime_unknown", "generated_excluded", "test_harness", "entry_point_convention",
-        "external_interface_implementation"
+        "external_interface_implementation", "runtime_finalizer"
     ];
 
     private static string ReadDescription()

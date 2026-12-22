@@ -28,6 +28,8 @@ public static class SymbolMetadataKeys
     public const string AssociatedSymbol = "associated_symbol";
     public const string AccessorKind = "accessor_kind";
     public const string IsStaticConstructor = "is_static_constructor";
+    public const string IsDestructor = "is_destructor";
+    public const string ImplementsISerializable = "implements_iserializable";
     public const string IsImplicitlyDeclared = "is_implicitly_declared";
     public const string ImplementsExternalMember = "implements_external_member";
     public const string ContainsEntryPoint = "contains_entry_point";

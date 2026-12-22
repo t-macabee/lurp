@@ -30,9 +30,15 @@ internal sealed class TypeOfReflectionExtractor(ReflectionExtractionContext cont
                 continue;
 
             var loc = context.GetLocationInfo(typeOfExpr.GetLocation());
-            edges.Add(context.MakeEdge(sourceId, targetId, nameof(EdgeKind.ReflectionTypeRef), ExtractorConstants.ReflectionExtractor, loc));
+            edges.Add(context.MakeEdge(sourceId, targetId, nameof(EdgeKind.ReflectionTypeRef), ExtractorConstants.ReflectionExtractor, loc,
+                inAttributeArgument: IsInAttributeArgument(typeOfExpr)));
         }
 
         return edges;
     }
+
+    private static bool IsInAttributeArgument(TypeOfExpressionSyntax typeOfExpression) =>
+        typeOfExpression.Ancestors()
+            .TakeWhile(static ancestor => ancestor is not MemberDeclarationSyntax)
+            .Any(static ancestor => ancestor is AttributeArgumentSyntax);
 }

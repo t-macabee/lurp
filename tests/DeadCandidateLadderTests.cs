@@ -85,6 +85,7 @@ public sealed class DeadCandidateLadderTests
         DeadCandidateReason.RuntimeUnknown,
         DeadCandidateReason.EfConvention,
         DeadCandidateReason.SerializationConvention,
+        DeadCandidateReason.RuntimeFinalizer,
         DeadCandidateReason.NoIncomingLiveEdges
     };
 

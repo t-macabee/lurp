@@ -281,6 +281,8 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                     metadata[SymbolMetadataKeys.IsEntryPoint] = true;
                 if (method.MethodKind == MethodKind.StaticConstructor)
                     metadata[SymbolMetadataKeys.IsStaticConstructor] = true;
+                if (method.MethodKind == MethodKind.Destructor)
+                    metadata[SymbolMetadataKeys.IsDestructor] = true;
                 // B24: an implementation accessor takes its kind and its property from the block accessor.
                 var blockAccessor = _extensionImplementationAccessors.GetValueOrDefault(method);
                 var accessorKind = AccessorKindOf(blockAccessor ?? method);
@@ -312,6 +314,8 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
                     .Select(i => i.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
                     .OrderBy(name => name, StringComparer.Ordinal)
                     .ToList();
+                if (type.AllInterfaces.Any(IsISerializable))
+                    metadata[SymbolMetadataKeys.ImplementsISerializable] = true;
                 if (type.IsExtension)
                     metadata[SymbolMetadataKeys.IsExtensionBlock] = true;
                 if (_entryPointMethod?.ContainingType != null && SymbolEqualityComparer.Default.Equals(type, _entryPointMethod.ContainingType))
@@ -412,6 +416,10 @@ internal sealed partial class SymbolDeclarationExtractor(SymbolExtractionContext
             _ => null
         };
     }
+
+    private static bool IsISerializable(INamedTypeSymbol type) =>
+        type.Name == "ISerializable" &&
+        type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::System.Runtime.Serialization.ISerializable";
 
     private bool ImplementsExternalMember(ISymbol member)
     {

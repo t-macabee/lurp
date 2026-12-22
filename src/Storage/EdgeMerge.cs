@@ -164,7 +164,7 @@ public static class EdgeMerge
             _evidence.Add(new EdgeSiteEvidence(site, edge.Provenance ?? "", edge.ExtractorVersion ?? "", edge.IsCrossGenerated,
                 primary ? edge.CatchFilterJson : null, primary ? edge.RegistrationJson : null,
                 primary ? edge.TypeArgumentsJson : null, primary ? edge.ReceiverTypeConstraintsJson : null,
-                edge.TargetAssemblyIdentitiesJson));
+                edge.TargetAssemblyIdentitiesJson, primary && edge.InAttributeArgument));
 
         private static EdgeSiteEvidence MergeSitePayload(EdgeSiteEvidence left, EdgeSiteEvidence right) =>
             left with
@@ -173,7 +173,8 @@ public static class EdgeMerge
                 RegistrationJson = RegistrationFacts.Merge(left.RegistrationJson, right.RegistrationJson),
                 TypeArgumentsJson = MergeTypeArguments(left.TypeArgumentsJson, right.TypeArgumentsJson),
                 ReceiverTypeConstraintsJson = CanonicalSetJson.Merge(left.ReceiverTypeConstraintsJson, right.ReceiverTypeConstraintsJson),
-                TargetAssemblyIdentitiesJson = CanonicalSetJson.MergeFlat(left.TargetAssemblyIdentitiesJson, right.TargetAssemblyIdentitiesJson)
+                TargetAssemblyIdentitiesJson = CanonicalSetJson.MergeFlat(left.TargetAssemblyIdentitiesJson, right.TargetAssemblyIdentitiesJson),
+                InAttributeArgument = left.InAttributeArgument || right.InAttributeArgument
             };
 
         private static string? Coalesce(string? left, string? right)

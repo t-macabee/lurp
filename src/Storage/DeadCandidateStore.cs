@@ -9,6 +9,9 @@ internal sealed class DeadCandidateStore
 
     private static readonly HashSet<string> CandidateKinds = new(DeadCandidateLiveness.CandidateKinds, StringComparer.Ordinal);
 
+    private const string DeserializationConstructorSuffix =
+        "#ctor(System.Runtime.Serialization.SerializationInfo,System.Runtime.Serialization.StreamingContext)";
+
     private readonly SqliteConnection _connection;
 
     public DeadCandidateStore(SqliteConnection connection)
@@ -509,6 +512,7 @@ internal sealed class DeadCandidateStore
         public HashSet<string> OptionsTypes { get; } = [];
         public HashSet<string> UnmodeledMediatRTypes { get; } = [];
         public HashSet<string> FrameworkActivatedTypes { get; } = [];
+        public HashSet<string> AttributeTypeofTargets { get; } = [];
     }
 
     // INDEXED BY: see ContainsChildrenSql. CROSS JOIN keeps the recursive queue outer: without
@@ -552,6 +556,13 @@ internal sealed class DeadCandidateStore
         SELECT DISTINCT kind, target_id FROM convention_edges WHERE kind <> @mapsTo;
         """;
 
+    internal static string AttributeTypeofTargetsSql => """
+        SELECT DISTINCT e.target_symbol_id
+        FROM edges e INDEXED BY idx_edges_snapshot_kind
+        CROSS JOIN edge_sites es ON es.edge_id = e.edge_id
+        WHERE e.snapshot_id = @snapshotId AND e.kind = @reflectionTypeRef AND es.in_attribute_argument = 1;
+        """;
+
     private ConventionFacts FetchConventionFacts(string snapshotId)
     {
         var facts = new ConventionFacts();
@@ -586,6 +597,14 @@ internal sealed class DeadCandidateStore
                     break;
             }
         }
+
+        using var attributeCmd = _connection.CreateCommand();
+        attributeCmd.CommandText = AttributeTypeofTargetsSql;
+        attributeCmd.Parameters.AddWithValue("@snapshotId", snapshotId);
+        attributeCmd.Parameters.AddWithValue("@reflectionTypeRef", nameof(EdgeKind.ReflectionTypeRef));
+        using var attributeReader = attributeCmd.ExecuteReader();
+        while (attributeReader.Read())
+            facts.AttributeTypeofTargets.Add(attributeReader.GetString(0));
         return facts;
     }
 
@@ -1281,7 +1300,8 @@ internal sealed class DeadCandidateStore
 
     /// <summary>
     ///     Step (10): check the candidate's own convention first, then the inherited convention (B34),
-    ///     then the record data member rule. Record types do not inherit the record-member verdict.
+    ///     then the record data member rule and the rules for members that the runtime calls. A type
+    ///     does not inherit the verdicts of these last rules.
     /// </summary>
     private static CandidateVerdict? GetConventionVerdict(
         CandidateFacts cand,
@@ -1297,8 +1317,30 @@ internal sealed class DeadCandidateStore
         if (IsRecordDataMember(cand, factsById))
             return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention, [MakeRecordMemberUncertainty(cand.SymbolId)]);
 
+        if (SymbolMetadata.IsTrue(cand.Metadata, SymbolMetadataKeys.IsDestructor))
+            return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.RuntimeFinalizer, [MakeFinalizerUncertainty(cand.SymbolId)]);
+
+        if (IsDeserializationConstructor(cand, factsById))
+            return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention, [MakeDeserializationConstructorUncertainty(cand.SymbolId)]);
+
+        if (IsAttributeTypeofConstructor(cand, conventions))
+            return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention, [MakeAttributeTypeofConstructorUncertainty(cand.SymbolId)]);
+
         return null;
     }
+
+    private static bool IsDeserializationConstructor(CandidateFacts cand, Dictionary<string, CandidateFacts> factsById) =>
+        PublicSurface.IsInstanceConstructor(cand.Kind, cand.Row.DocCommentId) &&
+        SymbolId.WithoutFileLocalSuffix(cand.Row.DocCommentId).EndsWith(DeserializationConstructorSuffix, StringComparison.Ordinal) &&
+        SymbolId.DeriveContainingTypeSymbolId(cand.SymbolId) is { } enclosing &&
+        factsById.TryGetValue(enclosing, out var type) &&
+        SymbolMetadata.IsTrue(type.Metadata, SymbolMetadataKeys.ImplementsISerializable);
+
+    private static bool IsAttributeTypeofConstructor(CandidateFacts cand, ConventionFacts conventions) =>
+        PublicSurface.IsInstanceConstructor(cand.Kind, cand.Row.DocCommentId) &&
+        SymbolId.WithoutFileLocalSuffix(cand.Row.DocCommentId).EndsWith(".#ctor", StringComparison.Ordinal) &&
+        SymbolId.DeriveContainingTypeSymbolId(cand.SymbolId) is { } enclosing &&
+        conventions.AttributeTypeofTargets.Contains(enclosing);
 
     private static bool TryConvention(
         CandidateFacts cand,
@@ -1463,6 +1505,15 @@ internal sealed class DeadCandidateStore
     {
         return new DeadCandidateUncertainty([symbolId], "framework_convention", "The compiler reads this member in the members that it synthesizes for a record (Equals, GetHashCode, ToString, Deconstruct, copy constructor). The index has no edge for these reads.");
     }
+
+    private static DeadCandidateUncertainty MakeFinalizerUncertainty(string symbolId) =>
+        new([symbolId], "runtime_finalizer", "The garbage collector calls this finalizer when an instance is collected. No code calls it.");
+
+    private static DeadCandidateUncertainty MakeDeserializationConstructorUncertainty(string symbolId) =>
+        new([symbolId], "serialization_convention", "A formatter such as BinaryFormatter calls this constructor by reflection to deserialize an ISerializable type.");
+
+    private static DeadCandidateUncertainty MakeAttributeTypeofConstructorUncertainty(string symbolId) =>
+        new([symbolId], "framework_convention", "A framework reads this type from an attribute argument (typeof) and may create it through its parameterless constructor.");
 
     internal sealed record CandidateRow(string SymbolId, string Kind, string? Fqn, string? MetadataJson, string DocCommentId, string AssemblyIdentity);
 

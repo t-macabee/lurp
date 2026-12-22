@@ -176,7 +176,8 @@ internal abstract class ExtractionContextBase
         bool targetIsBoundary = false,
         string? receiverTypeConstraintsJson = null,
         string? catchFilterJson = null, string? registrationJson = null,
-        string? targetAssemblyIdentity = null)
+        string? targetAssemblyIdentity = null,
+        bool inAttributeArgument = false)
     {
         var sourceDocumentPath = location?.path;
         return new EdgeRecord
@@ -197,6 +198,7 @@ internal abstract class ExtractionContextBase
             CatchFilterJson = catchFilterJson,
             RegistrationJson = registrationJson,
             TargetAssemblyIdentitiesJson = targetAssemblyIdentity == null ? null : CanonicalSetJson.SerializeFlat([targetAssemblyIdentity]),
+            InAttributeArgument = inAttributeArgument,
             IsCrossGenerated = IsGenerated(sourceDocumentPath),
             SourceIsBoundary = sourceIsBoundary,
             TargetIsBoundary = targetIsBoundary

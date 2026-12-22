@@ -516,6 +516,7 @@ internal sealed class EdgeOperationsStore
         private readonly SqliteParameter _typeArguments;
         private readonly SqliteParameter _receiverConstraints;
         private readonly SqliteParameter _targetIdentities;
+        private readonly SqliteParameter _inAttributeArgument;
 
         public SiteWriteSession(SqliteConnection connection, SqliteTransaction transaction)
         {
@@ -525,9 +526,9 @@ internal sealed class EdgeOperationsStore
                 INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column, end_line, end_column,
                                         extractor_version, is_cross_generated,
                                         catch_filter_json, registration_json, type_arguments_json, receiver_type_constraints_json,
-                                        target_assembly_identities_json)
+                                        target_assembly_identities_json, in_attribute_argument)
                 VALUES (@edgeId, @provenance, @doc, @sl, @sc, @el, @ec, @version, @crossGenerated,
-                        @catchFilter, @registration, @typeArguments, @receiverConstraints, @targetIdentities)
+                        @catchFilter, @registration, @typeArguments, @receiverConstraints, @targetIdentities, @inAttributeArgument)
                 ON CONFLICT (edge_id, provenance, document_path, start_line, start_column, end_line, end_column)
                 DO UPDATE SET
                     extractor_version = CASE
@@ -546,7 +547,10 @@ internal sealed class EdgeOperationsStore
                     registration_json = lurp_merge_registration(edge_sites.registration_json, excluded.registration_json),
                     type_arguments_json = lurp_merge_type_arguments(edge_sites.type_arguments_json, excluded.type_arguments_json),
                     receiver_type_constraints_json = lurp_merge_receiver_constraints(edge_sites.receiver_type_constraints_json, excluded.receiver_type_constraints_json),
-                    target_assembly_identities_json = lurp_merge_identity_set(edge_sites.target_assembly_identities_json, excluded.target_assembly_identities_json)
+                    target_assembly_identities_json = lurp_merge_identity_set(edge_sites.target_assembly_identities_json, excluded.target_assembly_identities_json),
+                    in_attribute_argument = CASE
+                        WHEN excluded.in_attribute_argument = 1 THEN 1
+                        ELSE edge_sites.in_attribute_argument END
                 WHERE (excluded.extractor_version COLLATE lurp_ordinal, excluded.is_cross_generated)
                         < (edge_sites.extractor_version COLLATE lurp_ordinal, edge_sites.is_cross_generated)
                    OR (CASE
@@ -557,7 +561,8 @@ internal sealed class EdgeOperationsStore
                    OR lurp_merge_registration(edge_sites.registration_json, excluded.registration_json) IS NOT edge_sites.registration_json
                    OR lurp_merge_type_arguments(edge_sites.type_arguments_json, excluded.type_arguments_json) IS NOT edge_sites.type_arguments_json
                    OR lurp_merge_receiver_constraints(edge_sites.receiver_type_constraints_json, excluded.receiver_type_constraints_json) IS NOT edge_sites.receiver_type_constraints_json
-                   OR lurp_merge_identity_set(edge_sites.target_assembly_identities_json, excluded.target_assembly_identities_json) IS NOT edge_sites.target_assembly_identities_json;
+                   OR lurp_merge_identity_set(edge_sites.target_assembly_identities_json, excluded.target_assembly_identities_json) IS NOT edge_sites.target_assembly_identities_json
+                   OR (excluded.in_attribute_argument = 1 AND edge_sites.in_attribute_argument IS NOT 1);
                 """;
             _edgeId = _insertCmd.Parameters.Add(new SqliteParameter("@edgeId", 0L));
             _doc = _insertCmd.Parameters.Add(new SqliteParameter("@doc", null));
@@ -573,6 +578,7 @@ internal sealed class EdgeOperationsStore
             _typeArguments = _insertCmd.Parameters.Add(new SqliteParameter("@typeArguments", null));
             _receiverConstraints = _insertCmd.Parameters.Add(new SqliteParameter("@receiverConstraints", null));
             _targetIdentities = _insertCmd.Parameters.Add(new SqliteParameter("@targetIdentities", null));
+            _inAttributeArgument = _insertCmd.Parameters.Add(new SqliteParameter("@inAttributeArgument", null));
         }
 
         public void WriteSites(long edgeId, IReadOnlyList<EdgeSiteEvidence> evidence)
@@ -593,6 +599,7 @@ internal sealed class EdgeOperationsStore
                 _typeArguments.Value = (object?)row.TypeArgumentsJson ?? DBNull.Value;
                 _receiverConstraints.Value = (object?)row.ReceiverTypeConstraintsJson ?? DBNull.Value;
                 _targetIdentities.Value = (object?)row.TargetAssemblyIdentitiesJson ?? DBNull.Value;
+                _inAttributeArgument.Value = row.InAttributeArgument ? 1 : DBNull.Value;
                 _insertCmd.ExecuteNonQuery();
             }
         }
@@ -1211,11 +1218,11 @@ internal sealed class EdgeOperationsStore
         INSERT INTO edge_sites (edge_id, provenance, document_path, start_line, start_column,
                                           end_line, end_column, extractor_version, is_cross_generated,
                                           catch_filter_json, registration_json, type_arguments_json, receiver_type_constraints_json,
-                                          target_assembly_identities_json)
+                                          target_assembly_identities_json, in_attribute_argument)
         SELECT new_e.edge_id, es.provenance, es.document_path, es.start_line, es.start_column,
                es.end_line, es.end_column, es.extractor_version, es.is_cross_generated,
                es.catch_filter_json, es.registration_json, es.type_arguments_json, es.receiver_type_constraints_json,
-               es.target_assembly_identities_json
+               es.target_assembly_identities_json, es.in_attribute_argument
         FROM edges old_e
         JOIN edge_sites es ON es.edge_id = old_e.edge_id
         JOIN edges new_e ON new_e.snapshot_id = @toSnapshotId
