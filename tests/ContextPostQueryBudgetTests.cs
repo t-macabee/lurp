@@ -372,7 +372,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task RoundOneSkipsOnlyRowsThatCannotFitAlone()
+    public async Task ListWhoseNextRowDoesNotFitClosesAndOthersFill()
     {
         var anchor = await BuildStarvationFixtureAsync();
         using var server = await StartAsync();
@@ -386,6 +386,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
             Assert.True(capsule.GetProperty("registered_implementations").GetProperty("returned").GetInt32() > 0,
                 $"budget {budget}: registered_implementations returned 0");
             Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("returned").GetInt32());
+            Assert.Equal(1, capsule.GetProperty("surrounding_source").GetProperty("returned").GetInt32());
             Assert.Equal(0, capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32());
         }
     }

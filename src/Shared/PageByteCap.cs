@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace Lurp.Shared;
 
@@ -70,6 +71,22 @@ internal static class PageByteCap
     {
         if (length > 0 && length < text.Length && char.IsHighSurrogate(text[length - 1]))
             length--;
+        return text[..length];
+    }
+
+    public static int JsonStringBytes(string text) => JsonEncodedText.Encode(text).EncodedUtf8Bytes.Length;
+
+    public static string JsonStringPrefix(string text, int maxBytes)
+    {
+        var length = 0;
+        var bytes = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            bytes += JsonStringBytes(rune.ToString());
+            if (bytes > maxBytes)
+                break;
+            length += rune.Utf16SequenceLength;
+        }
         return text[..length];
     }
 }

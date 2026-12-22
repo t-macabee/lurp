@@ -671,14 +671,22 @@ are missing and `empty` otherwise.
 
 ### Enforcement stops at the first cut that fits
 
-In section fill, round one skips only rows whose alone measure exceeds the
-budget, and speculative trials restore the capsule's path, cause and omission
-state before recording real trims. Round two fills mapped sections in intent
-order to `content_budget`. Every cut mapped section records `budget_exhausted`
+The five mapped sections and `relevant_tests` share the budget round-robin in
+intent order, with `relevant_tests` right after `direct_callers`. In each round
+every list takes its next row when that row fits; a list whose next row does
+not fit is closed and the others go on, so no list stays at zero rows while a
+row of it fits. Speculative trials restore the capsule's path, cause and
+omission state before recording real trims. A cut `relevant_tests` list
+records `budget_exhausted`. Every cut mapped section records `budget_exhausted`
 even when zero rows fit, and keeps its header, counts and `continue_with`
 `lurp_query` request.
 
-Over budget, the capsule trims `relevant_tests` from its end first, bounds
+The anchor source stays whole while every list fits. When a row does not fit
+and the source takes more than half the budget, the source is cut to at most
+half and recorded as `summarized`, and the lists are filled again. A large type
+or method therefore keeps its anchor, its completeness and its sections.
+
+When the metadata does not fit with every list empty, the capsule bounds
 incoming paths to three whole paths, outgoing paths to three whole paths and
 `semantic_causes` to ten, then clears optional sections in this order:
 `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`,

@@ -552,23 +552,19 @@ public sealed class ContextPresetTests : IntegrationTestBase
     }
 
     [Fact]
-    public void OrderedSections_MatchesDocumentedOrder()
+    public void FillOrder_MatchesDocumentedOrder()
     {
         var cases = new (ContextIntent Intent, bool IsType, string[] Expected)[]
         {
-            (ContextIntent.Inspect, false, ["contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source"]),
-            (ContextIntent.Inspect, true, ["contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source"]),
-            (ContextIntent.Modify, false, ["contracts", "direct_callers", "registered_implementations", "direct_callees", "surrounding_source"]),
-            (ContextIntent.Modify, true, ["contracts", "direct_callers", "registered_implementations", "surrounding_source", "direct_callees"]),
-            (ContextIntent.Diagnose, false, ["direct_callers", "registered_implementations", "contracts", "direct_callees", "surrounding_source"]),
-            (ContextIntent.Diagnose, true, ["direct_callers", "registered_implementations", "contracts", "direct_callees", "surrounding_source"])
+            (ContextIntent.Inspect, false, ["contracts", "direct_callees", "direct_callers", "relevant_tests", "registered_implementations", "surrounding_source"]),
+            (ContextIntent.Inspect, true, ["contracts", "direct_callees", "direct_callers", "relevant_tests", "registered_implementations", "surrounding_source"]),
+            (ContextIntent.Modify, false, ["contracts", "direct_callers", "relevant_tests", "registered_implementations", "direct_callees", "surrounding_source"]),
+            (ContextIntent.Modify, true, ["contracts", "direct_callers", "relevant_tests", "registered_implementations", "surrounding_source", "direct_callees"]),
+            (ContextIntent.Diagnose, false, ["direct_callers", "relevant_tests", "registered_implementations", "contracts", "direct_callees", "surrounding_source"]),
+            (ContextIntent.Diagnose, true, ["direct_callers", "relevant_tests", "registered_implementations", "contracts", "direct_callees", "surrounding_source"])
         };
         foreach (var (intent, isType, expected) in cases)
-        {
-            var plans = expected.Select(static name => new ContextAssembler.SectionState { Name = name, Requests = [] }).ToList();
-            var actual = ContextAssembler.OrderedSections(intent, isType, plans).Select(static section => section.Name).ToArray();
-            Assert.Equal(expected, actual);
-        }
+            Assert.Equal(expected, ContextAssembler.FillOrder(intent, isType));
     }
 
     [Fact]
@@ -742,7 +738,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var pages = Math.Max(1, (callers + 255) / 256) + 3;
         var later = callers > 256 ? 1 : 0;
         var sites = Math.Max(1, (callers + 1999) / 2000);
-        var spans = 4 + sites;
+        const int spans = 5;
         var siteReads = 2 * sites + 1;
         var documentReads = separateFiles ? 2 : 1;
         var assemblies = assemblyPasses;
