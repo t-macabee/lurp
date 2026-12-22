@@ -431,7 +431,14 @@ move.
 A file linked into several projects now shares every convention verdict between
 its copies, as it already shared incoming edges. A member that a serializer, an
 attribute `typeof` or another convention reaches in one project is no longer
-`proved_dead` in the other.
+`proved_dead` in the other. The copies also share three other verdicts:
+
+- `binding_incompleteness`, when the index could not fully read one of the
+  projects.
+- `entry_point_convention`, when the file holds the entry point of one of the
+  projects.
+- `binding_incompleteness`, when an unmodeled dependency injection scan names the
+  assembly of one of the projects. The description names the scanned assembly.
 
 ### A capped scan keeps the rows it read and is never reported as `empty`
 

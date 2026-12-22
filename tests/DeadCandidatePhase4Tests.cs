@@ -366,4 +366,138 @@ public sealed class DeadCandidatePhase4Tests : IntegrationTestBase
             }
         }
     }
+
+    [Theory]
+    [InlineData("AOwner", "ZConsumer")]
+    [InlineData("ZOwner", "AConsumer")]
+    public async Task LinkedDeclarationsShareUnmodeledAssemblyScanVerdict(string owner, string consumer)
+    {
+        CreateProject(owner, new Dictionary<string, string>
+        {
+            ["Shared.cs"] = """
+                            namespace S;
+                            internal interface IScanTarget { }
+                            internal class ScanTargetWorker : IScanTarget { public ScanTargetWorker() { } }
+                            internal abstract class AbstractWorker { }
+                            """
+        });
+        CreateProject(consumer, new Dictionary<string, string>
+        {
+            ["Consumer.cs"] = """
+                              using Microsoft.Extensions.DependencyInjection;
+                              namespace S;
+                              public static class Setup
+                              {
+                                  public static void Add(IServiceCollection services) =>
+                                      services.Scan(x => x.FromAssemblyOf<IScanTarget>()
+                                          .AddClasses(c => c.AssignableTo<IScanTarget>()).AsImplementedInterfaces());
+                              }
+                              """
+        }, packageReferences: ["Scrutor@4.2.2", "Microsoft.Extensions.DependencyInjection@9.0.0"]);
+        LinkFile(consumer, owner, "Shared.cs");
+        RestoreSolution();
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        foreach (var project in new[] { owner, consumer })
+        {
+            var page = store.GetDeadCandidatesPage(snapshot, project, null, null, false, false, false, 200, null);
+            foreach (var docId in new[] { "T:S.ScanTargetWorker", "M:S.ScanTargetWorker.#ctor" })
+            {
+                var candidate = CheckVerdict(page, project, docId, DeadCandidateStatus.Unresolved, DeadCandidateReason.BindingIncompleteness);
+                var uncertainty = Assert.Single(candidate.Uncertainties);
+                Assert.Contains($"assembly scan of {consumer} ", uncertainty.Description, StringComparison.Ordinal);
+                Assert.Contains(candidate.SymbolId, uncertainty.SymbolIds);
+            }
+
+            CheckVerdict(page, project, "T:S.AbstractWorker", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+        }
+    }
+
+    [Theory]
+    [InlineData("AExe", "ZLib")]
+    [InlineData("ZExe", "ALib")]
+    public async Task LinkedDeclarationsShareEntryPointVerdict(string exe, string library)
+    {
+        CreateProject(exe, new Dictionary<string, string>
+        {
+            ["Tool.cs"] = """
+                          namespace S;
+                          internal static class Tool
+                          {
+                              private static void Main() { }
+                              private static void Unused() { }
+                          }
+                          """
+        }, msbuildProperties: new Dictionary<string, string> { ["OutputType"] = "Exe" });
+        CreateProject(library, new Dictionary<string, string>
+        {
+            ["Library.cs"] = "namespace S; internal static class Library { }"
+        });
+        LinkFile(library, exe, "Tool.cs");
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        foreach (var project in new[] { exe, library })
+        {
+            var page = store.GetDeadCandidatesPage(snapshot, project, null, null, false, false, false, 200, null);
+            CheckVerdict(page, project, "T:S.Tool", DeadCandidateStatus.UncertainDead, DeadCandidateReason.EntryPointConvention);
+            CheckVerdict(page, project, "M:S.Tool.Main", DeadCandidateStatus.UncertainDead, DeadCandidateReason.EntryPointConvention);
+            CheckVerdict(page, project, "M:S.Tool.Unused", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+        }
+    }
+
+    [Theory]
+    [InlineData("AOwner", "ZConsumer")]
+    [InlineData("ZOwner", "AConsumer")]
+    public async Task LinkedDeclarationsShareProjectBindingIncompleteness(string owner, string consumer)
+    {
+        CreateProject(owner, new Dictionary<string, string>
+        {
+            ["Shared.cs"] = "namespace S; internal class Shared { internal void Unused() { } }",
+            ["OwnerOnly.cs"] = "namespace S; internal class OwnerOnly { internal void Unused() { } }"
+        });
+        CreateProject(consumer, new Dictionary<string, string>
+        {
+            ["Consumer.cs"] = "namespace S; internal class Consumer { }"
+        }, msbuildProperties: new Dictionary<string, string> { ["AssemblyName"] = $"{consumer}.Assembly" });
+        LinkFile(consumer, owner, "Shared.cs");
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        store.SaveBindingIncompleteness(snapshot,
+        [
+            new BindingIncompletenessRecord(consumer, null, BindingIncompletenessReason.AnalyzerLoadFailed, 2, "0.0.0")
+        ]);
+
+        var expected = BindingIncompletenessReason.Describe(BindingIncompletenessReason.AnalyzerLoadFailed, 2, consumer);
+        foreach (var project in new[] { owner, $"{consumer}.Assembly" })
+        {
+            var page = store.GetDeadCandidatesPage(snapshot, project, null, null, false, false, false, 200, null);
+            foreach (var docId in new[] { "T:S.Shared", "M:S.Shared.Unused" })
+            {
+                var candidate = CheckVerdict(page, project, docId, DeadCandidateStatus.Unresolved, DeadCandidateReason.BindingIncompleteness);
+                var uncertainty = Assert.Single(candidate.Uncertainties);
+                Assert.Equal(expected, uncertainty.Description);
+                Assert.Equal([candidate.SymbolId], uncertainty.SymbolIds);
+            }
+        }
+
+        var ownerPage = store.GetDeadCandidatesPage(snapshot, owner, null, null, false, false, false, 200, null);
+        CheckVerdict(ownerPage, owner, "M:S.OwnerOnly.Unused", DeadCandidateStatus.ProvedDead, DeadCandidateReason.NoIncomingLiveEdges);
+    }
+
+    private void LinkFile(string project, string sourceProject, string fileName)
+    {
+        var csproj = Path.Combine(TestDir, "src", project, $"{project}.csproj");
+        File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("</Project>",
+            $"""<ItemGroup><Compile Include="../{sourceProject}/{fileName}" Link="{fileName}" /></ItemGroup></Project>"""));
+    }
+
+    private static DeadCandidateEntry CheckVerdict(DeadCandidatePage page, string project, string docId, string status, string reason)
+    {
+        var candidate = Assert.Single(page.Candidates, c => SymbolId.DocCommentIdOf(c.SymbolId) == docId);
+        Assert.Equal($"{project} {docId} {status} {reason}", $"{project} {docId} {candidate.Status} {candidate.Reason}");
+        return candidate;
+    }
 }

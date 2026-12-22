@@ -17,7 +17,7 @@ public sealed class DeadCandidateClassificationTests
 
         var ex = Assert.Throws<InvalidOperationException>(() => DeadCandidateStore.ClassifyCandidate(
             cand, decl, incoming, false, false, false,
-            overlapsBinding: false, bindingRecords: [], projectFacts: null!,
+            bindingUncertainty: null, projectFacts: null!,
             factsById: [], subtreeByType: [], conventions: new()));
 
         Assert.Contains("src", ex.Message);
@@ -40,7 +40,7 @@ public sealed class DeadCandidateClassificationTests
 
         var verdict = DeadCandidateStore.ClassifyCandidate(
             cand, decl, incoming, false, false, false,
-            overlapsBinding: false, bindingRecords: [], projectFacts: null!,
+            bindingUncertainty: null, projectFacts: null!,
             factsById: [], subtreeByType: [], conventions: new());
 
         Assert.NotNull(verdict);
@@ -64,7 +64,7 @@ public sealed class DeadCandidateClassificationTests
 
         var verdict = DeadCandidateStore.ClassifyCandidate(
             cand, decl, incoming, false, false, false,
-            overlapsBinding: false, bindingRecords: [], projectFacts: null!,
+            bindingUncertainty: null, projectFacts: null!,
             factsById: [], subtreeByType: [], conventions: new());
 
         Assert.NotNull(verdict);
@@ -93,7 +93,7 @@ public sealed class DeadCandidateClassificationTests
 
         var verdict = DeadCandidateStore.ClassifyCandidate(
             cand, decl, incoming, false, false, false,
-            overlapsBinding: false, bindingRecords: [], projectFacts: null!,
+            bindingUncertainty: null, projectFacts: null!,
             factsById: [], subtreeByType: [], conventions: new());
 
         Assert.NotNull(verdict);
@@ -110,7 +110,7 @@ public sealed class DeadCandidateClassificationTests
 
         var verdict = DeadCandidateStore.ClassifyCandidate(
             cand, decl, incoming, false, false, false,
-            overlapsBinding: false, bindingRecords: [], projectFacts: null!,
+            bindingUncertainty: null, projectFacts: null!,
             factsById: [], subtreeByType: [], conventions: new());
 
         Assert.NotNull(verdict);

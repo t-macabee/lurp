@@ -262,7 +262,6 @@ internal sealed class DeadCandidateStore
         foreach (var cand in filteredCandidates)
         {
             var decl = declInfo.TryGetValue(cand.SymbolId, out var d) ? d : DeclInfo.Empty();
-            var assemblyName = cand.AssemblyName;
 
             var incoming = BuildEffectiveIncoming(cand, incomingByTarget, typeUseByTarget, subtreeByType, accessorsByAssociatedSymbol,
                 dispatchSourceAccessorKinds);
@@ -284,11 +283,15 @@ internal sealed class DeadCandidateStore
             var summary = BuildIncomingSummary(incoming);
 
             // Determine if overlaps binding incompleteness (unobservable)
-            var overlapsBinding = OverlapsBindingIncompleteness(decl.DocumentPaths, assemblyName, incompletenessByDocument, incompletenessProjects);
+            var bindingUncertainty = linkedCopies.Prepend(cand)
+                .Select(copy => (Copy: copy, Paths: declInfo.TryGetValue(copy.SymbolId, out var copyDecl) ? copyDecl.DocumentPaths : []))
+                .Where(scope => OverlapsBindingIncompleteness(scope.Paths, scope.Copy.AssemblyName, incompletenessByDocument, incompletenessProjects))
+                .Select(scope => MakeBindingIncompletenessUncertainty(cand.SymbolId, bindingRecords, projectFacts, scope.Paths, scope.Copy.AssemblyName))
+                .FirstOrDefault();
 
             var verdict = ClassifyCandidate(
                 cand, decl, incoming, includePublic, includeGenerated, includeTests,
-                overlapsBinding, bindingRecords, projectFacts,
+                bindingUncertainty, projectFacts,
                 factsById, subtreeByType, conventions, assemblyScanOwners, linkedCopies);
             if (verdict is null)
                 continue;
@@ -384,8 +387,7 @@ internal sealed class DeadCandidateStore
         bool includePublic,
         bool includeGenerated,
         bool includeTests,
-        bool overlapsBinding,
-        List<BindingIncompletenessRecord> bindingRecords,
+        DeadCandidateUncertainty? bindingUncertainty,
         ProjectFacts projectFacts,
         Dictionary<string, CandidateFacts> factsById,
         Dictionary<string, TypeSubtree> subtreeByType,
@@ -396,14 +398,15 @@ internal sealed class DeadCandidateStore
         string status;
         string reason;
         List<DeadCandidateUncertainty> uncertainties;
+        var copies = (linkedCopies ?? []).Prepend(cand).ToList();
 
-        if (overlapsBinding)
+        if (bindingUncertainty != null)
         {
             status = DeadCandidateStatus.Unresolved;
             reason = DeadCandidateReason.BindingIncompleteness;
-            uncertainties = [MakeBindingIncompletenessUncertainty(cand.SymbolId, bindingRecords, projectFacts, decl.DocumentPaths, cand.AssemblyName)];
+            uncertainties = [bindingUncertainty];
         }
-        else if (IsProcessEntryPoint(cand))
+        else if (copies.Any(IsProcessEntryPoint))
         {
             // Checked ahead of the public/protected suppression below: the entry point's own
             // accessibility varies by coding style (private for top-level statements, often
@@ -426,18 +429,18 @@ internal sealed class DeadCandidateStore
             if (!includePublic)
                 return null;
 
-            if (incoming.Count == 0 && GetConventionVerdict(cand, linkedCopies ?? [], factsById, subtreeByType, conventions) is { } publicConvention)
+            if (incoming.Count == 0 && GetConventionVerdict(copies, factsById, subtreeByType, conventions) is { } publicConvention)
                 return publicConvention;
 
             status = DeadCandidateStatus.UncertainDead;
             reason = DeadCandidateReason.PublicSurface;
             uncertainties = [MakePublicSurfaceUncertainty(cand.SymbolId)];
         }
-        else if (IsInUnmodeledScanScope(cand, factsById, assemblyScanOwners, out var scanOwners))
+        else if (FindUnmodeledScan(copies, factsById, assemblyScanOwners) is { } scan)
         {
             status = DeadCandidateStatus.Unresolved;
             reason = DeadCandidateReason.BindingIncompleteness;
-            uncertainties = [MakeAssemblyScanUncertainty(cand.SymbolId, cand.AssemblyName, scanOwners)];
+            uncertainties = [MakeAssemblyScanUncertainty(cand.SymbolId, scan.AssemblyName, scan.Owners)];
         }
         else if (decl.IsGenerated && includeGenerated)
         {
@@ -481,7 +484,7 @@ internal sealed class DeadCandidateStore
                         $"Unknown weak provenance '{best.Provenance}' on {best.Kind} edge from '{best.SourceSymbolId}' to '{best.TargetSymbolId}'.");
             }
         }
-        else if (GetConventionVerdict(cand, linkedCopies ?? [], factsById, subtreeByType, conventions) is { } convention)
+        else if (GetConventionVerdict(copies, factsById, subtreeByType, conventions) is { } convention)
             return convention;
         else
         {
@@ -644,6 +647,17 @@ internal sealed class DeadCandidateStore
             kvp => kvp.Key,
             kvp => kvp.Value.OrderBy(static id => id, StringComparer.Ordinal).ToList(),
             StringComparer.Ordinal);
+    }
+
+    private static (string AssemblyName, List<string> Owners)? FindUnmodeledScan(
+        List<CandidateFacts> copies,
+        Dictionary<string, CandidateFacts> factsById,
+        Dictionary<string, List<string>>? assemblyScanOwners)
+    {
+        foreach (var copy in copies)
+            if (IsInUnmodeledScanScope(copy, factsById, assemblyScanOwners, out var owners))
+                return (copy.AssemblyName, owners);
+        return null;
     }
 
     private static bool IsInUnmodeledScanScope(
@@ -1302,12 +1316,11 @@ internal sealed class DeadCandidateStore
     }
 
     private static CandidateVerdict? GetConventionVerdict(
-        CandidateFacts cand,
-        IReadOnlyList<CandidateFacts> linkedCopies,
+        List<CandidateFacts> copies,
         Dictionary<string, CandidateFacts> factsById,
         Dictionary<string, TypeSubtree> subtreeByType,
         ConventionFacts conventions) =>
-        linkedCopies.Prepend(cand)
+        copies
             .Select(copy => GetOwnConventionVerdict(copy, factsById, subtreeByType, conventions))
             .FirstOrDefault(static verdict => verdict is not null);
 
