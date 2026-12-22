@@ -231,7 +231,7 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
 
         var upstreamSquareGet = reachability.Trace(squareGet, ImpactDirection.Upstream, 3, defaultKinds);
         Assert.DoesNotContain(upstreamSquareGet.Symbols, s => s.SymbolId == w);
-        Assert.Equal(1, DepthOf(upstreamSquareGet, shapeGet));
+        Assert.Equal(1, DepthOf(upstreamSquareGet, shapeValue));
         Assert.Equal(2, DepthOf(upstreamSquareGet, rdr));
         Assert.Equal(2, DepthOf(upstreamSquareGet, compound));
 
@@ -242,7 +242,7 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
         var markerShapeGet = reachability.Trace(shapeGet, ImpactDirection.Upstream, 2, markerKinds);
         Assert.Empty(markerShapeGet.Symbols);
         var markerSquareGet = reachability.Trace(squareGet, ImpactDirection.Upstream, 2, markerKinds);
-        Assert.Equal(1, DepthOf(markerSquareGet, shapeGet));
+        Assert.Equal(1, DepthOf(markerSquareGet, shapeValue));
         Assert.DoesNotContain(markerSquareGet.Symbols, s => s.SymbolId == w);
 
         var upstreamShapeSet = reachability.Trace(shapeSet, ImpactDirection.Upstream, 3, defaultKinds);
@@ -251,7 +251,7 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
         Assert.DoesNotContain(upstreamShapeSet.Symbols, s => s.SymbolId == rdr);
 
         var upstreamSquareSet = reachability.Trace(squareSet, ImpactDirection.Upstream, 3, defaultKinds);
-        Assert.Equal(1, DepthOf(upstreamSquareSet, shapeSet));
+        Assert.Equal(1, DepthOf(upstreamSquareSet, shapeValue));
         Assert.Equal(2, DepthOf(upstreamSquareSet, w));
         Assert.Equal(2, DepthOf(upstreamSquareSet, compound));
         Assert.DoesNotContain(upstreamSquareSet.Symbols, s => s.SymbolId == rdr);

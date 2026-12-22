@@ -607,10 +607,7 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
             E(pMid, pBase, nameof(EdgeKind.Inherits)),
             E(pGetOnly, pBase, nameof(EdgeKind.Inherits)),
             E(baseValue, midValue, nameof(EdgeKind.MayDispatchTo), mappingProvenance),
-            E(baseGet, midGet, nameof(EdgeKind.MayDispatchTo), mappingProvenance),
-            E(baseSet, midSet, nameof(EdgeKind.MayDispatchTo), mappingProvenance),
             E(baseValue, getOnlyValue, nameof(EdgeKind.MayDispatchTo), mappingProvenance),
-            E(baseGet, getOnlyGet, nameof(EdgeKind.MayDispatchTo), mappingProvenance),
             E(baseGet, baseGetBody, nameof(EdgeKind.Calls)),
             E(baseSet, baseSetBody, nameof(EdgeKind.Calls)),
             E(midGet, midGetBody, nameof(EdgeKind.Calls)),
@@ -660,7 +657,7 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         Assert.Equal(3, Depth(fromCompound, midSetBody));
 
         var upstreamMidGet = Trace(propertyEdges, propertyDeclarations, midGet, ImpactDirection.Upstream, 3, defaultKinds);
-        Assert.Equal(1, Depth(upstreamMidGet, baseGet));
+        Assert.Equal(1, Depth(upstreamMidGet, baseValue));
         Assert.Equal(2, Depth(upstreamMidGet, reader));
         Assert.Equal(2, Depth(upstreamMidGet, compound));
         Assert.DoesNotContain(upstreamMidGet.Symbols, symbol => symbol.SymbolId == writer);
@@ -686,8 +683,9 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         var implRemove = Id("M:Ns.EImpl.Changed.remove");
         var subscriber = Id("M:Ns.Subscriber.Run");
         var raiser = Id("M:Ns.Raiser.Run");
+        var implAddBody = Id("M:Ns.Body.ImplAdd");
         var eventDeclarations = Decls(eBase, eImpl, baseEvent, implEvent, baseAdd, baseRemove, implAdd, implRemove,
-            subscriber, raiser);
+            subscriber, raiser, implAddBody);
         void AddEventAccessor(string accessor, string role, string associated)
         {
             eventDeclarations.Add(accessor, accessor, IndexedSymbolKind.Method, null,
@@ -706,8 +704,7 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
             E(eImpl, implEvent, nameof(EdgeKind.Declares)),
             E(eImpl, eBase, nameof(EdgeKind.Inherits)),
             E(baseEvent, implEvent, nameof(EdgeKind.MayDispatchTo)),
-            E(baseAdd, implAdd, nameof(EdgeKind.MayDispatchTo)),
-            E(baseRemove, implRemove, nameof(EdgeKind.MayDispatchTo)),
+            E(implAdd, implAddBody, nameof(EdgeKind.Calls)),
             E(subscriber, baseEvent, nameof(EdgeKind.Writes)),
             E(subscriber, baseEvent, nameof(EdgeKind.StaticallyCalls)),
             E(raiser, baseEvent, nameof(EdgeKind.Reads)),
@@ -715,7 +712,7 @@ public sealed class DispatchTraversalTests : IntegrationTestBase
         };
         var fromSubscriber = Trace(eventEdges, eventDeclarations, subscriber, ImpactDirection.Downstream, 3, defaultKinds);
         Assert.Equal(2, Depth(fromSubscriber, implEvent));
-        Assert.Equal(2, Depth(fromSubscriber, implAdd));
+        Assert.Equal(3, Depth(fromSubscriber, implAddBody));
         var upstreamImplAdd = Trace(eventEdges, eventDeclarations, implAdd, ImpactDirection.Upstream, 3, defaultKinds);
         Assert.Equal(2, Depth(upstreamImplAdd, subscriber));
         Assert.DoesNotContain(upstreamImplAdd.Symbols, symbol => symbol.SymbolId == raiser);

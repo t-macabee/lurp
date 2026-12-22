@@ -217,6 +217,9 @@ internal sealed class ReachabilityWalk
         var expansions = new List<Expansion>();
         foreach (var expansion in graph.Expand(state.SymbolId, state, _direction, _policy, _token))
         {
+            if (_direction == ImpactDirection.Downstream && IsBridged(expansion.Edge, state) &&
+                _seedIds.Contains(expansion.Edge.SourceSymbolId))
+                continue;
             if ((kinds == null || kinds.Contains(expansion.Edge.Kind)) &&
                 (_provenance == null || _provenance.Contains(expansion.Edge.Provenance)))
                 expansions.Add(expansion);
@@ -628,8 +631,8 @@ internal sealed class ReachabilityWalk
             {
                 var (permits, supports, guardSource, guardTarget, chainAllPossible, support) =
                     AssessDownstreamMapping(parent, expansion, neighborId);
-                var result = new State(neighborId, resultAccess, IsDispatchSource: true,
-                    GuardSupports: supports, GuardSourceId: guardSource, GuardTargetId: guardTarget,
+                var result = new State(neighborId, DispatchedAccess(parent, edge, neighborId, supports),
+                    IsDispatchSource: true, GuardSupports: supports, GuardSourceId: guardSource, GuardTargetId: guardTarget,
                     ChainAllPossible: chainAllPossible);
                 return new SupportAssessment(expansion, permits, result, support);
             }
@@ -684,6 +687,28 @@ internal sealed class ReachabilityWalk
         }
 
         return new SupportAssessment(expansion, true, new State(neighborId, resultAccess));
+    }
+
+    private static bool IsBridged(EdgeRecord edge, State state) =>
+        edge.Kind == nameof(EdgeKind.MayDispatchTo) && edge.SourceSymbolId != state.SymbolId;
+
+    private MemberAccess DispatchedAccess(State parent, EdgeRecord edge, string neighborId, DispatchSupport supports)
+    {
+        if (SymbolId.DocCommentIdOf(neighborId) is not [('P' or 'E'), ':', ..])
+            return MemberAccess.None;
+
+        MemberAccess access;
+        if (IsBridged(edge, parent))
+            access = _graph.GetAccessorInfo(parent.SymbolId, _token) is { } accessor
+                ? TraversalGraph.AccessOfRole(accessor.Role)
+                : MemberAccess.None;
+        else if (parent.Access == MemberAccess.None && _seedIds.Contains(parent.SymbolId))
+            access = MemberAccess.Read | MemberAccess.Write;
+        else
+            access = parent.Access;
+
+        var supported = SupportsToAccess(supports);
+        return supported == MemberAccess.None ? access : access & supported;
     }
 
     private bool Permits(string edgeKind, DispatchEligibility.AccessEvidence evidence, string implementationId,

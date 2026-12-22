@@ -233,13 +233,23 @@ public sealed class ImpactReachabilityResult
         while (!_seeds.Contains(current.SymbolId))
         {
             var witness = _parents[current];
-            var (edge, parentAccess) = support ?? witness.HopFor(access);
+            var (edge, parentAccess) = support is { } supporting && Supplies(supporting.Edge, access)
+                ? supporting
+                : witness.HopFor(access);
             yield return edge;
-            access = parentAccess;
+            if (edge.Kind != nameof(EdgeKind.MayDispatchTo) || parentAccess != MemberAccess.None)
+                access = parentAccess;
             support = witness.Support;
             current = witness.Parent;
         }
     }
+
+    private static bool Supplies(EdgeRecord support, MemberAccess access) => access switch
+    {
+        MemberAccess.Read => support.Kind != nameof(EdgeKind.Writes),
+        MemberAccess.Write => support.Kind != nameof(EdgeKind.Reads),
+        _ => true
+    };
 
     /// <summary>
     ///     One <see cref="ImpactPath" /> per reached symbol that is not the parent

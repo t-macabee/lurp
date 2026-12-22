@@ -193,32 +193,6 @@ public sealed class EdgeRecord
             Sites = sites
         };
     }
-
-    internal EdgeRecord WithEndpoints(string sourceSymbolId, string targetSymbolId) => new()
-    {
-        SourceSymbolId = sourceSymbolId,
-        TargetSymbolId = targetSymbolId,
-        Kind = Kind,
-        Provenance = Provenance,
-        SnapshotId = SnapshotId,
-        ExtractorVersion = ExtractorVersion,
-        SourceDocumentPath = SourceDocumentPath,
-        SourceStartLine = SourceStartLine,
-        SourceStartColumn = SourceStartColumn,
-        SourceEndLine = SourceEndLine,
-        SourceEndColumn = SourceEndColumn,
-        IsCrossGenerated = IsCrossGenerated,
-        TypeArgumentsJson = TypeArgumentsJson,
-        ReceiverTypeConstraintsJson = ReceiverTypeConstraintsJson,
-        SourceIsBoundary = SourceIsBoundary,
-        TargetIsBoundary = TargetIsBoundary,
-        CatchFilterJson = CatchFilterJson,
-        RegistrationJson = RegistrationJson,
-        TargetAssemblyIdentitiesJson = TargetAssemblyIdentitiesJson,
-        Evidence = Evidence,
-        Sites = Sites,
-        MarkerVisibility = MarkerVisibility
-    };
 }
 
 public sealed class DiagnosticRecord
