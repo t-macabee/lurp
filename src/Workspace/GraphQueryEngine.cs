@@ -64,7 +64,8 @@ internal sealed class GraphQueryEngine
         IReadOnlyDictionary<(string Source, string Target, string Kind), IReadOnlyList<QueryRowSite>> SitesByRelationship,
         bool Exact,
         bool SitesExact,
-        QueryScan Scan);
+        QueryScan Scan,
+        GeneratedExclusions Excluded);
 
     internal sealed record DirectionScan(
         string Direction,
@@ -72,12 +73,21 @@ internal sealed class GraphQueryEngine
         string? StopReason,
         long ExaminedEdges,
         long PendingEdges,
-        int Nodes)
+        int Nodes,
+        GeneratedExclusions Excluded)
     {
         internal bool Exact => StopReason == null;
     }
 
-    internal sealed record FacetResult(IReadOnlyList<QueryFacet> Facets, QueryScan Scan);
+    internal sealed record GeneratedExclusions(IReadOnlyList<EdgeRecord> Seed, IReadOnlyList<EdgeRecord> Dispatch, bool Exact)
+    {
+        internal static GeneratedExclusions Combine(IReadOnlyList<DirectionScan> scans) => new(
+            scans.SelectMany(static scan => scan.Excluded.Seed).ToList(),
+            scans.SelectMany(static scan => scan.Excluded.Dispatch).ToList(),
+            scans.All(static scan => scan.Excluded.Exact));
+    }
+
+    internal sealed record FacetResult(IReadOnlyList<QueryFacet> Facets, QueryScan Scan, GeneratedExclusions Excluded);
 
     internal QueryAnchor DescribeAnchor(string anchorId, CancellationToken token)
     {
@@ -174,12 +184,12 @@ internal sealed class GraphQueryEngine
             stop,
             scans.Sum(static scan => scan.ExaminedEdges),
             scans.Sum(static scan => scan.PendingEdges),
-            scans.Sum(static scan => scan.Nodes)));
+            scans.Sum(static scan => scan.Nodes)), GeneratedExclusions.Combine(scans));
     }
 
     internal sealed record CountResults(QueryUnresolved Unresolved, IReadOnlyList<QueryUnmodeled> Unmodeled);
 
-    internal CountResults ComputeCounts(string anchorId, CancellationToken token)
+    internal CountResults ComputeCounts(string anchorId, GeneratedExclusions excluded, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var registration = RegistrationMarkers.Resolve(_graph, anchorId, _graph.IncludeGenerated, token);
@@ -188,7 +198,33 @@ internal sealed class GraphQueryEngine
         var unmodeled = new List<QueryUnmodeled>();
         unmodeled.AddRange(BuildReflectionUnmodeled(registration.Seeds, token));
         unmodeled.AddRange(BuildBindingUnmodeled(anchorId, token));
+        unmodeled.AddRange(BuildGeneratedExcluded(excluded));
         return new CountResults(unresolved, unmodeled);
+    }
+
+    private IEnumerable<QueryUnmodeled> BuildGeneratedExcluded(GeneratedExclusions excluded)
+    {
+        var scopes = new[] { (Name: "seed", Edges: excluded.Seed), (Name: "dispatch", Edges: excluded.Dispatch) };
+        var sitesByTriple = EdgeSiteSelection.Read(_edges, _snapshotId, includeGenerated: true,
+            scopes.SelectMany(static scope => scope.Edges).Select(static edge => new EdgeSiteSelection.Relationship(
+                edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind, edge.Provenance, edge.SourceDocumentPath)));
+        foreach (var (name, edges) in scopes)
+        {
+            if (edges.Count == 0)
+                continue;
+            var sites = new HashSet<EdgeSite>();
+            var located = true;
+            foreach (var edge in edges)
+            {
+                if (sitesByTriple.TryGetValue((edge.SourceSymbolId, edge.TargetSymbolId, edge.Kind), out var edgeSites))
+                    sites.UnionWith(edgeSites);
+                else
+                    located = false;
+            }
+
+            yield return new QueryUnmodeled("generated_excluded", name, sites.Count, excluded.Exact && located,
+                ["include_generated_false"]);
+        }
     }
 
     private QueryUnresolved BuildUnresolved(RegistrationMarkerSet registration, CancellationToken token)
@@ -427,6 +463,16 @@ internal sealed class GraphQueryEngine
             nodes.Add(seed);
         }
 
+        var excludedSeed = new List<EdgeRecord>();
+        var excludedDispatch = new List<EdgeRecord>();
+        void CollectExcluded(TraversalGraph graph, List<string> owners, IReadOnlySet<string> kinds)
+        {
+            foreach (var owner in owners)
+                (seedIds.Contains(owner) ? excludedSeed : excludedDispatch).AddRange(
+                    graph.GeneratedExcludedEdges(owner, direction, kinds, token)
+                        .Where(edge => !seedIds.Contains(TraversalGraph.NeighborOf(edge, direction))));
+        }
+
         long examined = 0;
         long pending = 0;
         string? stopReason = null;
@@ -460,6 +506,7 @@ internal sealed class GraphQueryEngine
                 {
                     var (levelGraph, edgesRead) = _graph.ReadPartialLevel(owners, direction, levelKinds, edgeBudget, token);
                     walk.AdvanceFinalLevel(levelGraph);
+                    CollectExcluded(levelGraph, owners, levelKinds);
                     examined += edgesRead;
                     pending -= edgesRead;
                 }
@@ -467,6 +514,7 @@ internal sealed class GraphQueryEngine
             }
 
             walk.AdvanceTo(walk.CompletedDepth + 1);
+            CollectExcluded(_graph, owners, levelKinds);
             if (nodeCapReached)
             {
                 stopReason = QueryStopReasons.NodeCap;
@@ -480,7 +528,8 @@ internal sealed class GraphQueryEngine
         var rows = upstream ? IncomingRows(events, seedIds, options, token) : OutgoingRows(events, seedIds, options, token);
         return new DirectionScan(
             upstream ? QueryDirections.Incoming : QueryDirections.Outgoing,
-            rows, stopReason, examined, pending, nodes.Count);
+            rows, stopReason, examined, pending, nodes.Count,
+            new GeneratedExclusions(excludedSeed, excludedDispatch, stopReason == null));
     }
 
     private Dictionary<(string Source, string Target, string Kind), string> RouteClasses(
@@ -910,7 +959,8 @@ internal sealed class GraphQueryEngine
             sitesByRelationship,
             scanExact,
             scanExact && !matchedUnlocated,
-            scan);
+            scan,
+            GeneratedExclusions.Combine(scans));
     }
 
     private static bool SitesMatchScope(Row row, Dictionary<(string Source, string Target, string Kind), IReadOnlyList<EdgeSite>> sitesByTriple, string scope)

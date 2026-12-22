@@ -451,6 +451,19 @@ sections that feed it. The `continue_with` list of such a section also holds a
 `lurp_impact` request, which has no scan cap, and
 `inclusion_reasons["omitted_tiers_scan_capped"]` explains it.
 
+### `query` reports the generated relationships it leaves out
+
+`query` and `lurp_query` leave out generated code by default, and Razor files
+compile to generated C#. A member called only from Razor files returned zero
+callers with `exact` `true` and an empty `unmodeled` list, so it looked unused.
+
+`unmodeled` now has an entry with `source` `generated_excluded`, the number of
+`sites` left out and the reason `include_generated_false`. `scope` is `seed` for
+the anchor and its members and `dispatch` for symbols that the scan reached from
+there, such as the interface member that an implementation serves. Use
+`include_generated` or `--include-generated` to list these relationships. The
+default and the counts do not change.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

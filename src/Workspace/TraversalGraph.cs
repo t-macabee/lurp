@@ -23,6 +23,7 @@ internal sealed class TraversalGraph
     {
         internal Dictionary<(ImpactDirection Direction, string Owner), OwnerEdges> Owners { get; } = [];
         internal Dictionary<(ImpactDirection Direction, string Owner, string Kind), List<EdgeRecord>> Visible { get; } = [];
+        internal Dictionary<(ImpactDirection Direction, string Owner, string Kind), List<EdgeRecord>> GeneratedExcluded { get; } = [];
         internal Dictionary<string, bool> GeneratedOnly { get; } = symbolFacts?.GeneratedOnly ?? new(StringComparer.Ordinal);
         internal Dictionary<string, bool> RecordBoilerplate { get; } = symbolFacts?.RecordBoilerplate ?? new(StringComparer.Ordinal);
         internal Dictionary<string, ScopedEvidenceCache> ScopedEvidence { get; } = new(StringComparer.Ordinal);
@@ -518,7 +519,28 @@ internal sealed class TraversalGraph
         }
 
         foreach (var (key, result) in results)
+        {
             _state.Visible[key] = result.OfType<EdgeRecord>().ToList();
+            var excluded = pending[key].Where((_, index) => result[index] == null).ToList();
+            if (excluded.Count > 0)
+                _state.GeneratedExcluded[key] = excluded;
+        }
+    }
+
+    internal List<EdgeRecord> GeneratedExcludedEdges(string ownerId, ImpactDirection direction,
+        IReadOnlySet<string> kinds, CancellationToken token)
+    {
+        var result = new List<EdgeRecord>();
+        if (IncludeGenerated || _state.GeneratedExcluded.Count == 0)
+            return result;
+
+        foreach (var kind in kinds)
+            result.AddRange(_state.GeneratedExcluded.GetValueOrDefault((direction, ownerId, kind), []));
+        if (direction == ImpactDirection.Upstream && GetAccessorInfo(ownerId, token) is { } accessor)
+            foreach (var kind in kinds)
+                result.AddRange(_state.GeneratedExcluded.GetValueOrDefault((direction, accessor.AssociatedId, kind), [])
+                    .Where(edge => ReachesAccessor(edge, accessor.Role, token)));
+        return result;
     }
 
     private static int CompareRelation(EdgeRecord left, EdgeRecord right, ImpactDirection direction)
@@ -702,7 +724,7 @@ internal sealed class TraversalGraph
             _state.GeneratedOnly[candidate] = generated.Contains(candidate);
     }
 
-    private static string NeighborOf(EdgeRecord edge, ImpactDirection direction) =>
+    internal static string NeighborOf(EdgeRecord edge, ImpactDirection direction) =>
         direction switch
         {
             ImpactDirection.Downstream => edge.TargetSymbolId,
@@ -901,9 +923,7 @@ internal sealed class TraversalGraph
             PrepareAccessorRoles(dispatchSources, token);
         foreach (var edge in accessorEdges)
         {
-            var inherited = edge.Kind == nameof(EdgeKind.MayDispatchTo)
-                ? GetAccessorRoles(edge.SourceSymbolId, token).Contains(accessor.Role)
-                : AccessorEdges.Inherits(accessor.Role, edge.Kind);
+            var inherited = ReachesAccessor(edge, accessor.Role, token);
             if (policy == ReachabilityWalk.Policy.Impact)
             {
                 if (edge.SourceSymbolId != symbolId && edge.SourceSymbolId != accessor.AssociatedId &&
@@ -917,6 +937,11 @@ internal sealed class TraversalGraph
                 yield return new ReachabilityWalk.Expansion(edge);
         }
     }
+
+    private bool ReachesAccessor(EdgeRecord edge, string role, CancellationToken token) =>
+        edge.Kind == nameof(EdgeKind.MayDispatchTo)
+            ? GetAccessorRoles(edge.SourceSymbolId, token).Contains(role)
+            : AccessorEdges.Inherits(role, edge.Kind);
 
     private IEnumerable<EdgeRecord> ReadAccessorDispatch(
         (string Role, string AssociatedId, string AssociatedDocId, string Assembly) accessor, CancellationToken token)
