@@ -18,7 +18,8 @@ accessor lists, and field and enum initializers from their signatures. Diffs
 attribute edits to the member even when header spacing also changes. Existing
 snapshots keep their ranges. The differ can recover older bodies from stored text.
 MCP `lurp_get_symbol` now accepts the CLI's `signature`, `body`, `declaration`
-and `surrounding` views; `metadata` and `containing-type` remain CLI-only.
+and `surrounding` views. The `metadata` and `containing-type` views remain
+CLI-only; every reply carries the `metadata` object.
 
 Capsules list the nested siblings of a nested type in
 `surrounding_source` (querying the enclosing type with outgoing `Contains` and
@@ -805,7 +806,7 @@ description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 - `lurp_diff`: changed pagination reference from `next_cursor` to `page.next_cursor`.
 - `lurp_get_annotations`: replaced `annotation_count` / `next_cursor` text with `page` and `page.total`.
 - `lurp_get_source`: added the `context_lines` cap (`475`) and the `max_bytes` line-boundary cut (`truncated=true`, `end_line`).
-- `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), CLI-only `metadata`/`containing-type`, `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
+- `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), the CLI-only `metadata` and `containing-type` views (every reply carries the `metadata` object), `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
 - `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`.
 - `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it), and states when `implementers` and `implementers_total` are present.
 - `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`.

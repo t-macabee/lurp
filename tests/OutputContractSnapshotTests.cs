@@ -214,6 +214,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         // is_record and type_kind, which a method anchor does not.
         ExtractJsonShape("cli:get-symbol:json",
             await RunMode("get-symbol", $"--symbol={fixture.ContractImplSymbolId}", "--view=metadata"));
+        ExtractJsonShape("cli:get-symbol:json",
+            await RunMode("get-symbol", $"--symbol={fixture.ExternalMemberImplSymbolId}", "--view=metadata"));
 
         ExtractJsonShape("cli:navigate:json",
             await RunMode("navigate", $"--file={fixture.NavDocPath}", $"--line={fixture.NavLine}"));
@@ -406,6 +408,7 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         // Type anchor (T11), CLI/MCP parity.
         ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.ContractImplSymbolId, view: "summary"));
+        ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.ExternalMemberImplSymbolId, view: "summary"));
 
         ExtractToolShape("lurp_get_annotations", () => new AnnotationsTool(session).LurpGetAnnotations(symbol: fixture.MethodGroupSymbolId));
         ExtractToolShape("lurp_diagnostics", () => new DiagnosticsTool(session).LurpDiagnostics(document: fixture.DocPath));
@@ -1127,6 +1130,7 @@ public sealed class OutputContractFixture : IAsyncLifetime
     public string DiffSymbolId { get; private set; } = null!;
     public string TypeSymbolId { get; private set; } = null!;
     public string ContractImplSymbolId { get; private set; } = null!;
+    public string ExternalMemberImplSymbolId { get; private set; } = null!;
     public string DocPath { get; private set; } = null!;
     public string NavDocPath { get; private set; } = null!;
     public int NavLine { get; private set; }
@@ -1148,6 +1152,17 @@ public sealed class OutputContractFixture : IAsyncLifetime
         OutputDir = Path.Combine(TempDir, "out");
         Directory.CreateDirectory(OutputDir);
         DbPath = Path.Combine(OutputDir, "index.db");
+
+        var coreProjectPath = Path.Combine(treeDir, "CallShapes", "Core", "CallShapes.Core.csproj");
+        var coreProjectContent = File.ReadAllText(coreProjectPath);
+        coreProjectContent = coreProjectContent.Insert(coreProjectContent.LastIndexOf("</Project>", StringComparison.Ordinal),
+            "  <ItemGroup>\n" +
+            "    <FrameworkReference Include=\"Microsoft.AspNetCore.App\" />\n" +
+            "  </ItemGroup>\n\n");
+        File.WriteAllText(coreProjectPath, coreProjectContent);
+
+        var coreApiPath = Path.Combine(treeDir, "CallShapes", "Core", "CoreApi.cs");
+        File.WriteAllText(coreApiPath, "using Microsoft.Extensions.DependencyInjection;\n" + File.ReadAllText(coreApiPath));
 
         TestProcess.RestoreSolution(SolutionPath);
 
@@ -1178,10 +1193,13 @@ public sealed class OutputContractFixture : IAsyncLifetime
         File.WriteAllText(shapeCallersPath, shapeCallersContent);
         Assert.Contains("OutputContractCaller", File.ReadAllText(shapeCallersPath));
 
-        var coreApiPath = Path.Combine(treeDir, "CallShapes", "Core", "CoreApi.cs");
         var coreApiContent = File.ReadAllText(coreApiPath);
         coreApiContent = coreApiContent.Insert(coreApiContent.LastIndexOf('}'),
-            "    public static int OutputContractTarget() => 23;\n");
+            "    public static int OutputContractTarget()\n" +
+            "    {\n" +
+            "        new ServiceCollection().AddLogging();\n" +
+            "        return 23;\n" +
+            "    }\n");
         File.WriteAllText(coreApiPath, coreApiContent);
         Assert.Contains("OutputContractTarget", File.ReadAllText(coreApiPath));
         RunIndex(new[] { $"--solution={SolutionPath}", $"--output-dir={OutputDir}" });
@@ -1198,6 +1216,7 @@ public sealed class OutputContractFixture : IAsyncLifetime
             DiffSymbolId = ResolveSymbolIdByPrefix(store, SnapshotB, "M:CallShapes.Core.CoreApi.OutputContractTarget|");
             TypeSymbolId = ResolveSymbolIdByPrefix(store, SnapshotB, "T:CallShapes.App.ShapeCallers|");
             ContractImplSymbolId = ResolveSymbolIdByPrefix(store, SnapshotB, "T:CallShapes.Core.ShapeContractImpl|");
+            ExternalMemberImplSymbolId = ResolveSymbolIdByPrefix(store, SnapshotB, "M:CallShapes.Core.ShapeBaseResource.Dispose|");
 
             var documentVersions = store.GetDocumentVersionIdsByPath(SnapshotB);
             DocPath = documentVersions.Keys.FirstOrDefault(path => path.EndsWith("App/ShapeCallers.cs", StringComparison.Ordinal))

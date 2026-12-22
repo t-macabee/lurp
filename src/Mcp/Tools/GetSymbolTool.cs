@@ -24,7 +24,7 @@ internal sealed class GetSymbolTool
 
     [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(McpGetSymbolResponse))]
-    [Description("Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; metadata and containing-type are CLI-only. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_source and the next line.")]
+    [Description("Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; the `metadata` and `containing-type` views are CLI-only; every reply carries the `metadata` object. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_source and the next line.")]
     public CallToolResult LurpGetSymbol(
         string? symbol = null,
         string[]? symbols = null,

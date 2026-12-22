@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lurp.Handlers;
@@ -26,6 +28,15 @@ public sealed class McpGetSymbolTests : IntegrationTestBase
     }
 
     private McpSessionContext CreateSession() => McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
+
+    [Fact]
+    public void DescriptionNamesCliOnlyViews()
+    {
+        var description = typeof(GetSymbolTool).GetMethod(nameof(GetSymbolTool.LurpGetSymbol))!
+            .GetCustomAttribute<DescriptionAttribute>()!.Description;
+        Assert.Contains("views are CLI-only", description, StringComparison.Ordinal);
+        Assert.Contains("every reply carries the `metadata` object", description, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task GetSymbol_ThreeForms_ResolveIdentically()
