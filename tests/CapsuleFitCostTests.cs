@@ -144,7 +144,7 @@ public sealed class CapsuleFitCostTests : IntegrationTestBase
         var snapshot = await IndexHubAsync("Large", HubCallers, 6_000);
         var anchor = ResolveSymbolId(snapshot, anchorName);
         var mandatory = ContextCapsuleJson.Measure(Assemble(snapshot, anchor, 1_000).Capsule);
-        Assert.InRange(mandatory, 1_000, 3_000);
+        Assert.InRange(mandatory, 1_000, 4_000);
 
         for (var budget = 2_000; budget <= 150_000; budget += 4_000)
         {

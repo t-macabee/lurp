@@ -1319,15 +1319,6 @@ internal sealed class ContextAssembler
                      .Where(static key => key.StartsWith("omitted_tiers_", StringComparison.Ordinal))
                      .ToList())
             capsule.InclusionReasons.Remove(key);
-        while (Over())
-        {
-            var index = capsule.OmittedTiers.FindIndex(static entry => entry.Category is not ("anchor" or "uncertainties"));
-            if (index < 0)
-                index = capsule.OmittedTiers.FindIndex(static entry => entry.Category != "anchor");
-            if (index < 0)
-                break;
-            capsule.OmittedTiers.RemoveAt(index);
-        }
     }
 
     private bool TryCutAnchor(ContextCapsule capsule, string source, int minimum, string suffix)

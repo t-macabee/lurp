@@ -169,6 +169,72 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task TightBudgetNeverDropsOmittedTiers()
+    {
+        CreateProject("BudgetProj", new Dictionary<string, string>
+        {
+            ["Models.cs"] = """
+                namespace BudgetProj;
+                public class Target
+                {
+                    public void Hit()
+                    {
+                        Helper.First();
+                        Helper.Second();
+                    }
+                }
+                public static class Helper
+                {
+                    public static void First() => Leaf.End();
+                    public static void Second() => Leaf.End();
+                }
+                public static class Leaf { public static void End() { } }
+                public class Middle { public void Run() => new Target().Hit(); }
+                public class Outer { public void Start() => new Middle().Run(); }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var method = ResolveSymbolId(snapshot, "global::BudgetProj.Target.Hit");
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
+        await server.Client.InitializeAsync("byte-omitted-tiers", Timeout);
+
+        var full = Capsule(await SendAsync(server, new { symbol = method }));
+        Assert.Equal(JsonValueKind.Object, full.GetProperty("topology").ValueKind);
+        string[] pathCategories = ["incoming_paths", "outgoing_paths"];
+        Assert.All(pathCategories, name => Assert.NotEqual(0, full.GetProperty(name).GetArrayLength()));
+
+        var topologyCuts = 0;
+        for (var budget = 6_000; budget > 0; budget -= 50)
+        {
+            var response = await SendAsync(server, new { symbol = method, content_budget = budget });
+            if (response.GetProperty("result").TryGetProperty("isError", out var isError) && isError.GetBoolean())
+            {
+                Assert.Contains("mandatory capsule metadata", ToolError(response), StringComparison.Ordinal);
+                break;
+            }
+
+            var capsule = Capsule(response);
+            var omitted = capsule.GetProperty("omitted_tiers").EnumerateArray().ToDictionary(
+                static entry => entry.GetProperty("category").GetString()!,
+                static entry => entry.GetProperty("reason").GetString()!, StringComparer.Ordinal);
+            var unrecorded = capsule.GetProperty("truncated_categories").EnumerateArray()
+                .Select(static entry => entry.GetString()!)
+                .Where(category => !omitted.ContainsKey(category))
+                .Concat(pathCategories.Where(name =>
+                    capsule.GetProperty(name).GetArrayLength() == 0 && !omitted.ContainsKey(name)))
+                .Distinct(StringComparer.Ordinal).ToList();
+            Assert.True(unrecorded.Count == 0,
+                $"budget {budget}: cuts without an omitted_tiers record: {string.Join(", ", unrecorded)}");
+            if (capsule.GetProperty("topology").ValueKind != JsonValueKind.Null)
+                continue;
+            topologyCuts++;
+            Assert.True(omitted.GetValueOrDefault("topology") == "budget_exhausted",
+                $"budget {budget}: topology is null without a budget_exhausted record");
+        }
+        Assert.NotEqual(0, topologyCuts);
+    }
+
+    [Fact]
     public async Task AboveMaxBytes()
     {
         var (method, _) = await IndexFixtureAsync();
