@@ -781,6 +781,95 @@ public sealed class QueryEvidenceTests : QueryFixture
         Assert.Contains($"{droppedBytes} UTF-8 bytes", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("signature", null)]
+    [InlineData("site_line", null)]
+    [InlineData("member_body", null)]
+    [InlineData("signature", "project")]
+    [InlineData("site_line", "project")]
+    [InlineData("member_body", "project")]
+    public async Task NonResumedFirstRowTooSmallBudgetErrorsInsteadOfDroppingEvidence(string evidence, string? groupBy)
+    {
+        var lines = new List<string>
+        {
+            "namespace FirstRow;",
+            "public static class Hub { public static void Go(string s) { } }",
+            "public class Caller",
+            "{",
+            "    public void RunBig(int " + new string('p', 2_000) + ")",
+            "    {",
+            "        global::FirstRow.Hub.Go(\"" + new string('x', 2_000) + "\");"
+        };
+        for (var index = 0; index < 200; index++)
+            lines.Add($"        System.Console.WriteLine({index});");
+        lines.AddRange(["    }", "    public void Second() { global::FirstRow.Hub.Go(\"\"); }", "}", ""]);
+        var snapshotId = await IndexFullAsync("FirstRow",
+            new Dictionary<string, string> { ["FirstRow.cs"] = string.Join('\n', lines) });
+        var anchor = SymbolIdOf(snapshotId, "M:FirstRow.Hub.Go(System.String)");
+
+        using var store = new SqliteIndexStore(DbPath);
+        store.Open();
+        var snapshot = store.LoadSnapshotMetadata(snapshotId);
+        var (request, parseError) = QueryRequest.Parse(
+            anchor, null, null, "incoming", "Calls", "direct", null, false, null, null,
+            groupBy, evidence, groupBy != null ? "RunBig" : null, "1", null, false);
+        Assert.Null(parseError);
+        var (binding, bindError) = request!.Bind(store, snapshotId, snapshot);
+        Assert.Null(bindError);
+
+        static int MeasureCompact(QueryResponse candidate) =>
+            PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate, LurpJsonOptions.Compact));
+
+        QueryResponse Build(int budget) => QueryHandler.BuildResponse(
+            store, snapshotId, snapshot, request, binding!,
+            new { state = "fresh" },
+            MeasureCompact, budget, pinned: false, CancellationToken.None);
+
+        QueryRow RowOf(QueryResponse response) => groupBy == null
+            ? Assert.Single(response.rows!)
+            : Assert.Single(Assert.Single(response.groups!).rows);
+
+        var full = Build(PageByteCap.MaxBytes);
+        var fullRow = RowOf(full);
+        Assert.Contains("RunBig", fullRow.symbol.symbol_id, StringComparison.Ordinal);
+        Assert.Null(fullRow.shortened);
+        var fullBytes = MeasureCompact(full);
+        var bareRow = fullRow with { evidence = [] };
+        var bare = groupBy == null
+            ? full with { rows = [bareRow], sources = [] }
+            : full with { groups = [full.groups![0] with { rows = [bareRow] }], sources = [] };
+        var budget = MeasureCompact(bare) + 50;
+        Assert.True(budget < fullBytes);
+
+        var response = Build(budget);
+        var row = RowOf(response);
+        Assert.NotEmpty(row.evidence);
+        Assert.NotEmpty(response.sources!);
+        var needed = MeasureCompact(response);
+        var error = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(response, budget));
+        Assert.Contains($"{needed} UTF-8 bytes", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"{budget}-byte ceiling", error.Message, StringComparison.Ordinal);
+
+        if (evidence == "member_body")
+        {
+            Assert.True(needed < fullBytes);
+            Assert.True(row.shortened);
+            Assert.Contains(row.evidence, static entry => entry.view == "signature");
+            var pending = Assert.Single(response.sources!, static source => source.ranges != null);
+            Assert.False(Assert.Single(pending.ranges!).delivered);
+            Assert.Equal(6, CursorResume(response.page.next_cursor!).Line);
+        }
+        else
+        {
+            Assert.Equal(fullBytes, needed);
+            Assert.Null(row.shortened);
+        }
+
+        var retried = Build(needed);
+        Assert.Equal(needed, MeasureCompact(retried));
+        Assert.NotEmpty(RowOf(retried).evidence);
+    }
+
     [Fact]
     public async Task OversizedPartialType()
     {

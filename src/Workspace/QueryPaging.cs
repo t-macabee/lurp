@@ -372,6 +372,7 @@ internal static class QueryPaging
         if (full is { } fullCount && fullCount > 0)
             return Compose(fullCount, null);
 
+        var canShortenFirst = false;
         if (window.Count > 0 && evidence != null && prepared != null && cap > 0 &&
             evidence.Level == QueryEvidenceLevels.MemberBody)
         {
@@ -380,6 +381,7 @@ internal static class QueryPaging
             var totalLines = prepared.BodyLineCount(window[0], resumePart, resumeLine);
             if (totalLines > 0)
             {
+                canShortenFirst = true;
                 var lowLine = resumed ? 1 : 0;
                 var highLine = totalLines - 1;
                 if (highLine >= lowLine)
@@ -392,11 +394,17 @@ internal static class QueryPaging
             }
         }
 
-        if (window.Count > 0)
+        if (window.Count > 0 && resumed)
             return Compose(1, null, dropFirstEvidence: evidence != null);
+        if (window.Count > 0)
+            return SmallerPage(Compose(1, null), canShortenFirst ? Compose(1, 0) : null, measureBytes);
 
         return Compose(0, null);
     }
+
+    private static QueryResponse SmallerPage(QueryResponse whole, QueryResponse? shortened,
+        Func<QueryResponse, int> measureBytes) =>
+        shortened != null && measureBytes(shortened) < measureBytes(whole) ? shortened : whole;
 
     private static QueryResponse BuildGroupPage(
         GraphQueryEngine.SelectionResult selection,
@@ -685,15 +693,18 @@ internal static class QueryPaging
                     return Compose(fullGroups, rowsFit, null, out _);
             }
 
+            var isResumed = resumedRowKey != null && boundaryAll > 0 &&
+                            KeySequenceComparer.Ordinal.Equals(KeyOf(listedRowsByGroup[fullGroups][0]), resumedRowKey);
+            var canShortenFirst = false;
             if (boundaryMax > 0 && boundaryAll > 0 && evidence != null && prepared != null &&
                 evidence.Level == QueryEvidenceLevels.MemberBody)
             {
                 var firstRow = listedRowsByGroup[fullGroups][0];
-                var isResumed = resumedRowKey != null && KeySequenceComparer.Ordinal.Compare(KeyOf(firstRow), resumedRowKey) == 0;
                 var totalLines = prepared.BodyLineCount(firstRow,
                     isResumed ? resumedPart : null, isResumed ? resumedLine : null);
                 if (totalLines > 0)
                 {
+                    canShortenFirst = true;
                     var lowLine = isResumed ? 1 : 0;
                     var highLine = totalLines - 1;
                     if (highLine >= lowLine)
@@ -703,13 +714,14 @@ internal static class QueryPaging
                         if (bestLines is { } linesFit)
                             return Compose(fullGroups, 1, linesFit, out _);
                     }
-                    if (isResumed)
-                        return Compose(fullGroups, 1, null, out _, dropBoundaryEvidence: true);
                 }
             }
 
-            if (fullGroups == 0 && boundaryMax > 0)
+            if (boundaryMax > 0 && isResumed)
                 return Compose(fullGroups, 1, null, out _, dropBoundaryEvidence: evidence != null);
+            if (fullGroups == 0 && boundaryMax > 0)
+                return SmallerPage(Compose(fullGroups, 1, null, out _),
+                    canShortenFirst ? Compose(fullGroups, 1, 0, out _) : null, measureBytes);
         }
 
         if (fullGroups == 0 && windowGroups.Count > 0 && listedRowsByGroup[0].Count == 0)

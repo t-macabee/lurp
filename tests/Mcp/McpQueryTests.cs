@@ -152,6 +152,16 @@ public sealed class McpQueryTests : IntegrationTestBase
         return node;
     }
 
+    private static string SizeError(int payloadBytes, int budget) =>
+        $"max_bytes: the payload is {payloadBytes} UTF-8 bytes, over the {budget}-byte ceiling. Narrow the scope or raise max_bytes.";
+
+    private static int PayloadBytesOf(string sizeError)
+    {
+        const string prefix = "max_bytes: the payload is ";
+        Assert.StartsWith(prefix, sizeError, StringComparison.Ordinal);
+        return int.Parse(sizeError[prefix.Length..].Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private static void AssertCoverage(JsonElement payload)
     {
         Assert.Equal(JsonValueKind.Object, payload.GetProperty("anchor").ValueKind);
@@ -319,38 +329,27 @@ public sealed class McpQueryTests : IntegrationTestBase
         var minimal = Encoding.UTF8.GetByteCount(minimalNode.ToJsonString(LurpJsonOptions.Compact));
         Assert.True(minimal < fullBytes);
 
-        var minimalOutcome = await SendQueryInProcessAsync(session, Arguments(minimal));
-        Assert.False(minimalOutcome.IsError, minimalOutcome.ErrorText);
-        var minimalText = minimalOutcome.Text!;
-        Assert.Equal(minimal, Encoding.UTF8.GetByteCount(minimalText));
-        Assert.True(JsonNode.DeepEquals(minimalNode, JsonNode.Parse(minimalText)));
-        Assert.Equal(1, minimalOutcome.Payload.GetProperty("rows").GetArrayLength());
-        var minimalRow = minimalOutcome.Payload.GetProperty("rows")[0];
-        Assert.True(minimalRow.GetProperty("shortened").GetBoolean());
-        Assert.Empty(minimalRow.GetProperty("evidence").EnumerateArray());
-        Assert.Empty(minimalOutcome.Payload.GetProperty("sources").EnumerateArray());
-        Assert.Equal("size", minimalOutcome.Payload.GetProperty("page").GetProperty("page_end").GetString());
-        var minimalCursor = minimalOutcome.Payload.GetProperty("page").GetProperty("next_cursor").GetString();
-        Assert.NotNull(minimalCursor);
-        AssertCoverage(minimalOutcome.Payload);
+        var bareError = await CallQueryErrorInProcessAsync(session, Arguments(minimal));
+        var needed = PayloadBytesOf(bareError);
+        Assert.Equal(SizeError(needed, minimal), bareError);
+        Assert.InRange(needed, minimal + 1, fullBytes - 1);
+        Assert.Equal(SizeError(needed, 1), await CallQueryErrorInProcessAsync(session, Arguments(1)));
+        Assert.Equal(SizeError(needed, needed - 1), await CallQueryErrorInProcessAsync(session, Arguments(needed - 1)));
 
-        using var minimalDocument = JsonDocument.Parse(minimalText);
-        var minimalElement = minimalDocument.RootElement.Clone();
+        var atNeeded = await CallQueryInProcessAsync(session, Arguments(needed));
+        Assert.Equal(needed, Encoding.UTF8.GetByteCount(atNeeded.Text));
+        var neededRow = Assert.Single(atNeeded.Payload.GetProperty("rows").EnumerateArray());
+        Assert.True(neededRow.GetProperty("shortened").GetBoolean());
+        Assert.NotNull(EvidenceOf(neededRow, "signature"));
+        Assert.NotNull(EvidenceOf(neededRow, "body"));
+        Assert.NotEmpty(atNeeded.Payload.GetProperty("sources").EnumerateArray());
+        Assert.Equal("size", atNeeded.Payload.GetProperty("page").GetProperty("page_end").GetString());
+        AssertCoverage(atNeeded.Payload);
 
-        var oneError = await CallQueryErrorInProcessAsync(session, Arguments(1));
-        var expectedOne = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(minimalElement, 1));
-        Assert.Equal(expectedOne.Message, oneError);
-        Assert.Contains("1-byte ceiling", oneError, StringComparison.Ordinal);
-
-        var belowError = await CallQueryErrorInProcessAsync(session, Arguments(minimal - 1));
-        var expectedBelow = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(minimalElement, minimal - 1));
-        Assert.Equal(expectedBelow.Message, belowError);
-
-        var nextAtMinimal = await CallQueryInProcessAsync(session, Arguments(minimal, minimalCursor));
-        var nextMinimalRow = nextAtMinimal.Payload.GetProperty("rows")[0];
-        Assert.NotEqual(minimalRow.GetProperty("symbol").GetProperty("symbol_id").GetString(),
-            nextMinimalRow.GetProperty("symbol").GetProperty("symbol_id").GetString());
-        AssertCoverage(nextAtMinimal.Payload);
+        var resumedAtNeeded = await CallQueryInProcessAsync(session,
+            Arguments(cursor: atNeeded.Payload.GetProperty("page").GetProperty("next_cursor").GetString()));
+        Assert.Equal(neededRow.GetProperty("symbol").GetProperty("symbol_id").GetString(),
+            resumedAtNeeded.Payload.GetProperty("rows")[0].GetProperty("symbol").GetProperty("symbol_id").GetString());
 
         var belowFull = await CallQueryInProcessAsync(session, Arguments(fullBytes - 1));
         Assert.True(Encoding.UTF8.GetByteCount(belowFull.Text) <= fullBytes - 1);
@@ -378,7 +377,7 @@ public sealed class McpQueryTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task MaxBytesDropsEvidenceAtMinimalPage()
+    public async Task MaxBytesKeepsFirstRowEvidence()
     {
         var (_, anchorId) = await IndexFixtureAsync();
         await using var session = CreateInProcessSession();
@@ -403,14 +402,15 @@ public sealed class McpQueryTests : IntegrationTestBase
             var (_, fullText) = await CallQueryInProcessAsync(session, Arguments(evidence));
             var minimalNode = MinimalPageNode(fullText);
             var minimal = Encoding.UTF8.GetByteCount(minimalNode.ToJsonString(LurpJsonOptions.Compact));
-            var outcome = await SendQueryInProcessAsync(session, Arguments(evidence, minimal));
-            Assert.False(outcome.IsError, outcome.ErrorText);
-            Assert.Equal(minimal, Encoding.UTF8.GetByteCount(outcome.Text!));
-            Assert.True(JsonNode.DeepEquals(minimalNode, JsonNode.Parse(outcome.Text!)));
-            Assert.True(outcome.Payload.GetProperty("rows")[0].GetProperty("shortened").GetBoolean());
-            Assert.Empty(outcome.Payload.GetProperty("rows")[0].GetProperty("evidence").EnumerateArray());
-            Assert.Empty(outcome.Payload.GetProperty("sources").EnumerateArray());
-            AssertCoverage(outcome.Payload);
+            var fullBytes = Encoding.UTF8.GetByteCount(fullText);
+            Assert.True(minimal < fullBytes);
+            foreach (var budget in new[] { minimal, fullBytes - 1 })
+                Assert.Equal(SizeError(fullBytes, budget),
+                    await CallQueryErrorInProcessAsync(session, Arguments(evidence, budget)));
+
+            var atFull = await CallQueryInProcessAsync(session, Arguments(evidence, fullBytes));
+            Assert.Equal(fullBytes, Encoding.UTF8.GetByteCount(atFull.Text));
+            Assert.NotEmpty(atFull.Payload.GetProperty("rows")[0].GetProperty("evidence").EnumerateArray());
         }
     }
 

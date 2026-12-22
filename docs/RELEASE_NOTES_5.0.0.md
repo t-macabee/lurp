@@ -306,7 +306,9 @@ larger values are rejected with the cap in the message. A resumed
 `lurp_query` evidence row whose next source line is larger than the budget
 drops that row's evidence rather than returning an oversized payload, in both
 ungrouped and grouped pages; if the dropped page still exceeds the budget, it
-is returned so the size error reports the mandatory metadata bytes.
+is returned so the size error reports the mandatory metadata bytes. A first row
+that is not resumed keeps its evidence: when its smallest form is over the
+budget, `lurp_query` returns the size error with the bytes that the page needs.
 Replies under 40000 bytes stay byte-identical.
 
 `lurp_get_source` `truncated` now means only that the reply was cut at
