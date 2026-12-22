@@ -7,13 +7,15 @@ namespace Lurp.Workspace;
 
 internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext context)
 {
+    internal static readonly AsyncLocal<Action<InvocationExpressionSyntax>?> BindObserver = new();
+
     internal List<EdgeRecord> Extract(IReadOnlyList<InvocationExpressionSyntax> invocations, SemanticModel semanticModel)
     {
         var edges = new List<EdgeRecord>();
 
         foreach (var invocation in invocations)
         {
-            if (!IsNameOfInvocation(invocation, semanticModel))
+            if (!HasNameOfSyntax(invocation) || context.NameOfOperation(invocation, semanticModel) == null)
                 continue;
 
             EmitNameOfEdge(invocation, semanticModel, edges);
@@ -27,11 +29,6 @@ internal sealed class NameOfReflectionExtractor(ReflectionExtractionContext cont
         return invocation.Expression is IdentifierNameSyntax identifier
                && identifier.Identifier.Text.Equals("nameof", StringComparison.Ordinal)
                && invocation.ArgumentList.Arguments.Count == 1;
-    }
-
-    internal static bool IsNameOfInvocation(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
-    {
-        return HasNameOfSyntax(invocation) && semanticModel.GetOperation(invocation) is INameOfOperation;
     }
 
     /// <summary>

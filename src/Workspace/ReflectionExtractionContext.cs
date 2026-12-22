@@ -93,7 +93,7 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
 
     internal void RegisterBoundOperation(IOperation operation)
     {
-        if (operation.IsImplicit || operation is not (IInvocationOperation or IObjectCreationOperation))
+        if (operation.IsImplicit || operation is not (IInvocationOperation or IObjectCreationOperation or INameOfOperation))
             return;
 
         var syntax = operation.Syntax;
@@ -119,6 +119,15 @@ internal sealed class ReflectionExtractionContext : ExtractionContextBase
         return TryGetBoundOperation(syntax, out var operation)
             ? operation as IObjectCreationOperation
             : semanticModel.GetOperation(syntax) as IObjectCreationOperation;
+    }
+
+    internal INameOfOperation? NameOfOperation(InvocationExpressionSyntax syntax, SemanticModel semanticModel)
+    {
+        if (TryGetBoundOperation(syntax, out var operation))
+            return operation as INameOfOperation;
+
+        NameOfReflectionExtractor.BindObserver.Value?.Invoke(syntax);
+        return semanticModel.GetOperation(syntax) as INameOfOperation;
     }
 
     internal void ClearBoundOperations(SyntaxTree tree)

@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 using System.Diagnostics;
 
@@ -8,7 +9,7 @@ namespace Lurp.Workspace;
 
 public sealed class ReflectionExtractor
 {
-    internal static readonly AsyncLocal<Action<SyntaxTree>?> CandidateScanObserver = new();
+    internal static readonly AsyncLocal<Action<SyntaxNode>?> CandidateScanObserver = new();
 
     private readonly ProjectExtractionInputs _inputs;
     private readonly ReflectionExtractionContext _context;
@@ -50,6 +51,7 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
     private readonly ReflectionExtractionContext _context;
     private readonly Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>> _rootIndex = [];
     private readonly Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>> _attributeIndex = [];
+    private readonly Dictionary<SyntaxTree, ReflectionCandidates> _candidates = [];
     private readonly List<EdgeRecord> _edges = [];
     private readonly List<CompilationFactExtractor.ExtractionMeasurement> _measurements = [];
     private ReflectionExtractionOutput _output = new([], []);
@@ -71,7 +73,15 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
     {
         Add(_rootIndex, root.Node.SyntaxTree, root.Node.Span, root.Owner);
         foreach (var operation in root.Operations)
+        {
             _context.RegisterBoundOperation(operation);
+            var syntax = operation.Syntax;
+            if (ReflectionCandidates.IsCandidate(syntax))
+                CandidatesOf(syntax.SyntaxTree).Add(syntax);
+
+            if (operation is ILocalFunctionOperation or IAnonymousFunctionOperation)
+                AddAttributeCandidates(syntax);
+        }
     }
 
     public void OnComplete()
@@ -82,6 +92,8 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
         foreach (var (tree, entries) in _attributeIndex)
             GetOrAdd(index, tree).AddRange(entries);
         _context.SetRootIndex(index);
+        foreach (var declaration in ExecutableRoots.Declarations(_context))
+            AddAttributeCandidates(declaration);
 
         var typeOf = new TypeOfReflectionExtractor(_context);
         var nameOf = new NameOfReflectionExtractor(_context);
@@ -101,9 +113,15 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
             if (!_context.IsInScope(syntaxTree))
                 continue;
 
-            var root = syntaxTree.GetRoot();
+            AddAttributeCandidates(syntaxTree.GetRoot());
+            if (!_candidates.Remove(syntaxTree, out var candidates))
+            {
+                _context.ClearBoundOperations(syntaxTree);
+                continue;
+            }
+
+            candidates.SortBySyntaxOrder();
             var semanticModel = _context.GetOrCreateSemanticModel(syntaxTree);
-            var candidates = ReflectionCandidates.Collect(root);
             for (var i = 0; i < extractors.Length; i++)
             {
                 var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
@@ -128,6 +146,23 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
         _output = new ReflectionExtractionOutput(_edges, _measurements);
     }
 
+    private void AddAttributeCandidates(SyntaxNode declaration)
+    {
+        foreach (var attributeList in ExecutableRoots.AttributeListsOf(declaration))
+            CandidatesOf(attributeList.SyntaxTree).AddSubtree(attributeList);
+    }
+
+    private ReflectionCandidates CandidatesOf(SyntaxTree tree)
+    {
+        if (!_candidates.TryGetValue(tree, out var candidates))
+        {
+            candidates = new ReflectionCandidates();
+            _candidates.Add(tree, candidates);
+        }
+
+        return candidates;
+    }
+
     private static void Add(
         Dictionary<SyntaxTree, List<(TextSpan Span, ISymbol Owner)>> index,
         SyntaxTree tree, TextSpan span, ISymbol owner)
@@ -147,34 +182,57 @@ internal sealed class ReflectionBodyConsumer : IExecutableBodyConsumer
         return roots;
     }
 
-    private sealed record ReflectionCandidates(
-        List<TypeOfExpressionSyntax> TypeOfs,
-        List<InvocationExpressionSyntax> Invocations,
-        List<LiteralExpressionSyntax> Literals)
+    private sealed class ReflectionCandidates
     {
-        internal static ReflectionCandidates Collect(SyntaxNode root)
-        {
-            ReflectionExtractor.CandidateScanObserver.Value?.Invoke(root.SyntaxTree);
-            var typeOfs = new List<TypeOfExpressionSyntax>();
-            var invocations = new List<InvocationExpressionSyntax>();
-            var literals = new List<LiteralExpressionSyntax>();
-            foreach (var node in root.DescendantNodes())
-            {
-                switch (node)
-                {
-                    case TypeOfExpressionSyntax typeOf:
-                        typeOfs.Add(typeOf);
-                        break;
-                    case InvocationExpressionSyntax invocation:
-                        invocations.Add(invocation);
-                        break;
-                    case LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression):
-                        literals.Add(literal);
-                        break;
-                }
-            }
+        private readonly HashSet<(SyntaxKind Kind, TextSpan Span)> _seen = [];
 
-            return new ReflectionCandidates(typeOfs, invocations, literals);
+        internal List<TypeOfExpressionSyntax> TypeOfs { get; } = [];
+        internal List<InvocationExpressionSyntax> Invocations { get; } = [];
+        internal List<LiteralExpressionSyntax> Literals { get; } = [];
+
+        internal static bool IsCandidate(SyntaxNode node) =>
+            node.Kind() is SyntaxKind.TypeOfExpression or SyntaxKind.InvocationExpression or SyntaxKind.StringLiteralExpression;
+
+        internal void Add(SyntaxNode node)
+        {
+            if (!_seen.Add((node.Kind(), node.Span)))
+                return;
+
+            switch (node)
+            {
+                case TypeOfExpressionSyntax typeOf:
+                    TypeOfs.Add(typeOf);
+                    break;
+                case InvocationExpressionSyntax invocation:
+                    Invocations.Add(invocation);
+                    break;
+                case LiteralExpressionSyntax literal:
+                    Literals.Add(literal);
+                    break;
+            }
+        }
+
+        internal void AddSubtree(AttributeListSyntax attributeList)
+        {
+            ReflectionExtractor.CandidateScanObserver.Value?.Invoke(attributeList);
+            foreach (var node in attributeList.DescendantNodes())
+            {
+                if (IsCandidate(node))
+                    Add(node);
+            }
+        }
+
+        internal void SortBySyntaxOrder()
+        {
+            TypeOfs.Sort(CompareSyntaxOrder);
+            Invocations.Sort(CompareSyntaxOrder);
+            Literals.Sort(CompareSyntaxOrder);
+        }
+
+        private static int CompareSyntaxOrder(SyntaxNode left, SyntaxNode right)
+        {
+            var byStart = left.SpanStart.CompareTo(right.SpanStart);
+            return byStart != 0 ? byStart : right.Span.Length.CompareTo(left.Span.Length);
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Lurp.Shared;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
@@ -8,7 +7,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Lurp.Tests;
 
-public sealed class Phase1dPassProofTests : InMemoryTestBase
+public sealed class Phase1dPassProofTests
 {
     private static CSharpCompilation BuildCompilation(string source)
     {
@@ -249,42 +248,5 @@ public sealed class Phase1dPassProofTests : InMemoryTestBase
         Assert.False(nestedExplicit.IsImplicit);
         Assert.Equal("int?", nestedExplicit.Type?.ToDisplayString());
         Assert.IsAssignableFrom<ILiteralOperation>(ExtractionUtils.WithoutConversions(initializerValue));
-    }
-
-    [Fact]
-    public async Task Reflection_ScansEachTreeOnce()
-    {
-        var scans = new ConcurrentBag<SyntaxTree>();
-        ReflectionExtractor.CandidateScanObserver.Value = tree => scans.Add(tree);
-        try
-        {
-            await ExtractAsync(new Dictionary<string, string>
-            {
-                ["One.cs"] = """
-                             using System;
-                             namespace N;
-                             public class Target { public void Run() { } }
-                             public class User { public void Use() { var m = typeof(Target).GetMethod("Run"); } }
-                             """,
-                ["Two.cs"] = """
-                             using System;
-                             namespace N;
-                             public class Other
-                             {
-                                 public void Use() { var m = typeof(Target).GetMethod("Run"); }
-                             }
-                             """
-            });
-        }
-        finally
-        {
-            ReflectionExtractor.CandidateScanObserver.Value = null;
-        }
-
-        Assert.Equal(2, scans.Count);
-        Assert.Equal(2, scans.Distinct(ReferenceEqualityComparer.Instance).Count());
-        Assert.Equal(
-            ["One.cs", "Two.cs"],
-            scans.Select(static tree => Path.GetFileName(tree.FilePath)).OrderBy(static name => name, StringComparer.Ordinal).ToList());
     }
 }

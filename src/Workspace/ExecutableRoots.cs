@@ -334,6 +334,45 @@ internal static class ExecutableRoots
         }
     }
 
+    internal static IEnumerable<SyntaxNode> Declarations(ExtractionContextBase context)
+    {
+        foreach (var typeSymbol in context.GetAllNamedTypes())
+        {
+            foreach (var syntax in InScopeDeclarations(context, typeSymbol))
+                yield return syntax;
+
+            foreach (var member in typeSymbol.GetMembers())
+            {
+                if (member is INamedTypeSymbol)
+                    continue;
+                foreach (var syntax in InScopeDeclarations(context, member))
+                    yield return syntax;
+            }
+        }
+    }
+
+    internal static IEnumerable<AttributeListSyntax> AttributeListsOf(SyntaxNode declaration)
+    {
+        var holder = declaration is VariableDeclaratorSyntax { Parent.Parent: BaseFieldDeclarationSyntax field } ? field : declaration;
+        foreach (var child in holder.ChildNodes())
+        {
+            switch (child)
+            {
+                case AttributeListSyntax attributeList:
+                    yield return attributeList;
+                    break;
+                case TypeParameterListSyntax typeParameters:
+                    foreach (var attributeList in typeParameters.Parameters.SelectMany(static parameter => parameter.AttributeLists))
+                        yield return attributeList;
+                    break;
+                case BaseParameterListSyntax parameters:
+                    foreach (var attributeList in parameters.Parameters.SelectMany(static parameter => parameter.AttributeLists))
+                        yield return attributeList;
+                    break;
+            }
+        }
+    }
+
     /// <summary>The declaring syntax of every part of <paramref name="symbol" /> that lies in the extraction scope.</summary>
     private static IEnumerable<SyntaxNode> InScopeDeclarations(ExtractionContextBase context, ISymbol symbol)
     {

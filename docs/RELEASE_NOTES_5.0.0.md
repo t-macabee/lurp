@@ -435,6 +435,21 @@ Lurp runs analyzers sequentially and stores compiler and analyzer diagnostics
 in a fixed order. Analyzers may take longer on large solutions. Use
 `--skip-analyzers` to skip analyzers and keep compiler diagnostics.
 
+### A full index takes longer than in 4.4.0 because analyzers run sequentially
+
+On eNoteV2 at `4ba9901`, a full index takes a median of 18.5 s, against 15.6 s
+in 4.4.0. The `extraction_loop` step takes 13,073 ms against 10,302 ms, and
+`orphan_edge_cleanup` takes 372 ms against 174 ms. The analyzers take 6,258 ms
+of the loop, against 2,994 ms when they ran concurrently in 4.4.0. The rest of
+the loop is not slower than in 4.4.0. The peak working set is 529 MB against
+501 MB. Each value is the median of three alternating runs per version on one
+machine.
+
+The reflection extractor now takes its candidates from the shared operation walk
+and from attribute lists, and no longer scans each syntax tree a second time. A
+`nameof` in a member body is bound once. The extracted facts do not change. The
+loop took 13,077 ms before this change, so the gain on eNoteV2 is not measurable.
+
 ### `surrounding_source` shows the nested siblings of a nested type
 
 For a nested type anchor, Lurp listed the members that its containing type
