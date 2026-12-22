@@ -296,7 +296,7 @@ public sealed class QueryCountTests : QueryFixture
 
         var anchors = new[] { ifoo, opts, worker, external, resolved, lost, plainRun };
         using var store = OpenStore(DbPath);
-        var emptyTiers = 0;
+        var emptyTiers = new List<string>();
         foreach (var anchorId in anchors)
         {
             using var document = await QueryJsonAsync($"--symbol={anchorId}");
@@ -308,13 +308,13 @@ public sealed class QueryCountTests : QueryFixture
             Assert.Equal(relationships > 0, context.HasUnmodeledRegistrations());
             if (capsule.RegisteredImplementations.Rows.Count == 0)
             {
-                emptyTiers++;
+                emptyTiers.Add(anchorId);
                 var reason = capsule.OmittedTiers.FirstOrDefault(entry => entry.Category == "registered_implementations")?.Reason;
                 Assert.Equal(relationships > 0, reason == "unmodeled_construct");
             }
         }
 
-        Assert.Equal(5, emptyTiers);
+        Assert.Equal([external, lost, plainRun], emptyTiers);
         Assert.True(Sql<long>(
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND kind = 'Registers' AND source_symbol_id = target_symbol_id AND provenance = 'runtime_unknown';",
             ("@s", snapshotId)) > 0);

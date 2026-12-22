@@ -118,6 +118,7 @@ internal sealed class ContextAssembler
         public required string? Scope { get; init; }
         public required bool ExcludeTests { get; init; }
         public required List<QueryRow> Rows { get; init; }
+        public required List<int> QueryPositions { get; init; }
         public required bool Exact { get; init; }
         public required QueryEvidence EvidenceSource { get; init; }
         public required string Fingerprint { get; init; }
@@ -467,9 +468,23 @@ internal sealed class ContextAssembler
                         true, true, QueryEvidenceLevels.Signature, context, engine, MarkDirectCallee, cancellationToken);
                     break;
                 case "registered_implementations":
+                    AddRequest(requests, name, SymbolId.Value, QueryDirections.Outgoing,
+                        [nameof(EdgeKind.Registers), nameof(EdgeKind.Handles), nameof(EdgeKind.MayDispatchTo)],
+                        true, true, QueryEvidenceLevels.SiteLine, context, engine, null, cancellationToken);
                     AddRequest(requests, name, SymbolId.Value, QueryDirections.Incoming,
                         [nameof(EdgeKind.Registers), nameof(EdgeKind.Handles)],
                         true, true, QueryEvidenceLevels.SiteLine, context, engine, null, cancellationToken);
+                    foreach (var declaringType in DeclaringRegistrationTypes(context))
+                    {
+                        AddRequest(requests, name, declaringType, QueryDirections.Outgoing,
+                            [nameof(EdgeKind.Registers)],
+                            true, false, QueryEvidenceLevels.SiteLine, context, engine, null, cancellationToken,
+                            row => row.RelationshipSourceId == declaringType);
+                        AddRequest(requests, name, declaringType, QueryDirections.Incoming,
+                            [nameof(EdgeKind.Registers)],
+                            true, false, QueryEvidenceLevels.SiteLine, context, engine, null, cancellationToken,
+                            row => row.RelationshipTargetId == declaringType);
+                    }
                     break;
                 case "surrounding_source":
                     if (SymbolId.IsType && EnclosingType(context, cancellationToken) is { } outerType)
@@ -505,7 +520,7 @@ internal sealed class ContextAssembler
     private void AddRequest(List<SectionRequestState> requests, string section, string anchorId, string direction,
         IReadOnlyList<string> relations, bool includeDirect, bool includePolymorphic, string evidence,
         ContextTierContext context, GraphQueryEngine engine, Func<QueryRow, QueryRow>? transform,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<QueryRow, bool>? include = null)
     {
         var canonicalRelations = relations.Order(StringComparer.Ordinal).ToList();
         var relationSet = new HashSet<string>(canonicalRelations, StringComparer.Ordinal);
@@ -518,10 +533,15 @@ internal sealed class ContextAssembler
         var selection = engine.Select(anchorId, directions, relationSet, includeDirect, includePolymorphic,
             new GraphQueryEngine.QueryNodeFilter(null, excludeTests, null, normalizedScope), null, cancellationToken);
         var rows = new List<QueryRow>();
-        foreach (var row in selection.Rows)
+        var positions = new List<int>();
+        for (var position = 0; position < selection.Rows.Count; position++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var row = selection.Rows[position];
+            if (include != null && !include(row))
+                continue;
             rows.Add(transform == null ? row : transform(row));
+            positions.Add(position);
         }
 
         var fingerprint = QueryRequest.ComputeFingerprint(anchorId, direction, canonicalRelations,
@@ -538,11 +558,16 @@ internal sealed class ContextAssembler
             Scope = normalizedScope,
             ExcludeTests = excludeTests,
             Rows = rows,
+            QueryPositions = positions,
             Exact = selection.Exact,
             EvidenceSource = new QueryEvidence(context.Cache, evidence),
             Fingerprint = fingerprint
         });
     }
+
+    private IEnumerable<string> DeclaringRegistrationTypes(ContextTierContext context) => SymbolId.IsType
+        ? []
+        : context.RegistrationScopeIds.Where(static id => SymbolId.DocCommentIdOf(id) is ['T', ':', ..]);
 
     private string? EnclosingType(ContextTierContext context, CancellationToken cancellationToken)
     {
@@ -765,7 +790,7 @@ internal sealed class ContextAssembler
         };
         if (request.ShownCount > 0)
             arguments["cursor"] = QueryPaging.RowCursor(SnapshotId, request.Fingerprint,
-                request.ShownCount - 1, request.Rows[request.ShownCount - 1]);
+                request.QueryPositions[request.ShownCount - 1], request.Rows[request.ShownCount - 1]);
         if (request.Scope is not null)
             arguments["scope"] = request.Scope;
         if (request.ExcludeTests)

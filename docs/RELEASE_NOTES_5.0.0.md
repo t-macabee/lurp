@@ -349,7 +349,11 @@ paths and the rest) stay as before. Each section uses its `lurp_query`
 dispatch contract: `contracts` incoming `MayDispatchTo` uses dispatch
 `polymorphic`, `direct_callers` uses dispatch `direct,polymorphic` with
 `Handles` and `RoutesTo` as bridges only, and `direct_callees` uses dispatch
-`direct,polymorphic`. `scope` filters mapped rows and `lurp_query` rows by
+`direct,polymorphic`. `registered_implementations` lists the implementations,
+handlers and registrations in both directions (outgoing `Registers`, `Handles`
+and `MayDispatchTo`, incoming `Registers` and `Handles`), and for a member
+anchor also the `Registers` relations of its declaring type. Incoming
+`MayDispatchTo` rows are in `contracts` only. `scope` filters mapped rows and `lurp_query` rows by
 document-path prefix, is bound into the query cursor fingerprint, and is
 carried in `continue_with`; query cursors issued before this change are
 rejected, so request a fresh page. To migrate, read `section.rows` instead of

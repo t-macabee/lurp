@@ -226,6 +226,116 @@ public sealed class ContextPresetTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task RegisteredImplementationsIncludesOutgoingHandlesAndDeclaringTypeRegisters()
+    {
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = """
+                namespace Core;
+                public interface IService { void Work(); }
+                public class ServiceImpl : IService { public void Work() { } }
+                public class Other { }
+                public class MyQuery { }
+                public class MyHandler { public void Handle(MyQuery query) { } }
+                public static class Setup
+                {
+                    public static void AddService() { }
+                    public static void AddOther() { }
+                    public static void AddNothing() { }
+                }
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var service = ResolveSymbolId(snapshot, "global::Core.IService");
+        var serviceWork = ResolveSymbolId(snapshot, "global::Core.IService.Work");
+        var impl = ResolveSymbolId(snapshot, "global::Core.ServiceImpl");
+        var implWork = ResolveSymbolId(snapshot, "global::Core.ServiceImpl.Work");
+        var other = ResolveSymbolId(snapshot, "global::Core.Other");
+        var query = ResolveSymbolId(snapshot, "global::Core.MyQuery");
+        var handle = ResolveSymbolId(snapshot, "global::Core.MyHandler.Handle");
+        var addService = ResolveSymbolId(snapshot, "global::Core.Setup.AddService");
+        var addOther = ResolveSymbolId(snapshot, "global::Core.Setup.AddOther");
+        var addNothing = ResolveSymbolId(snapshot, "global::Core.Setup.AddNothing");
+        SeedBridgeEdges(snapshot,
+            (service, impl, "Registers"),
+            (addService, impl, "Registers"),
+            (addOther, other, "Registers"),
+            (query, handle, "Handles"));
+
+        var expected = new (string Anchor, (string Direction, string Relation, string Symbol)[] Rows)[]
+        {
+            (query, [("outgoing", "Handles", handle)]),
+            (service, [("outgoing", "MayDispatchTo", implWork), ("outgoing", "Registers", impl)]),
+            (serviceWork, [("outgoing", "MayDispatchTo", implWork), ("outgoing", "Registers", impl)]),
+            (implWork, [("incoming", "Registers", addService), ("incoming", "Registers", service)]),
+            (addService, [("outgoing", "Registers", impl)]),
+            (addNothing, [])
+        };
+
+        using var server = await StartAsync();
+        foreach (var (anchor, rows) in expected)
+        {
+            var capsule = (await CallAsync(server, "lurp_context",
+                new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule");
+            var section = capsule.GetProperty("registered_implementations");
+            var actual = section.GetProperty("rows").EnumerateArray()
+                .Select(static row => (row.GetProperty("direction").GetString()!, row.GetProperty("relation").GetString()!,
+                    row.GetProperty("symbol").GetProperty("symbol_id").GetString()!))
+                .Order().ToArray();
+            Assert.Equal(rows.Order().ToArray(), actual);
+            Assert.Equal(rows.Length, section.GetProperty("total").GetInt32());
+            Assert.Equal(rows.Length == 0, capsule.GetProperty("omitted_tiers").EnumerateArray().Any(static entry =>
+                entry.GetProperty("category").GetString() == "registered_implementations"));
+        }
+    }
+
+    [Fact]
+    public async Task DeclaringTypeRegistrationsContinueAfterTheLastShownRow()
+    {
+        const int count = 40;
+        var targets = string.Join('\n', Enumerable.Range(0, count).Select(static i =>
+            $"public class T{i:D2}A {{ }}\npublic class T{i:D2}B {{ }}"));
+        CreateProject("Core", new Dictionary<string, string>
+        {
+            ["Core.cs"] = $$"""
+                namespace Core;
+                public class Service
+                {
+                    public void Work() { }
+                    public void Configure() { }
+                }
+                {{targets}}
+                """
+        });
+        RestoreSolution();
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var type = ResolveSymbolId(snapshot, "global::Core.Service");
+        var work = ResolveSymbolId(snapshot, "global::Core.Service.Work");
+        var configure = ResolveSymbolId(snapshot, "global::Core.Service.Configure");
+        var own = Enumerable.Range(0, count).Select(i => ResolveSymbolId(snapshot, $"global::Core.T{i:D2}B")).ToList();
+        SeedBridgeEdges(snapshot, own.Select(target => (type, target, "Registers"))
+            .Concat(Enumerable.Range(0, count).Select(i =>
+                (configure, ResolveSymbolId(snapshot, $"global::Core.T{i:D2}A"), "Registers")))
+            .ToArray());
+
+        using var server = await StartAsync();
+        var section = (await CallAsync(server, "lurp_context",
+                new { symbol = work, content_budget = 12_000, max_bytes = 40_000 })).GetProperty("capsule")
+            .GetProperty("registered_implementations");
+        Assert.Equal(count, section.GetProperty("total").GetInt32());
+        var shown = section.GetProperty("rows").EnumerateArray()
+            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
+        Assert.InRange(shown.Count, 1, count - 1);
+        var continuation = Assert.Single(section.GetProperty("continue_with").EnumerateArray());
+        Assert.Equal(type, continuation.GetProperty("arguments").GetProperty("symbol").GetString());
+        var continued = (await WalkQueryAsync(server, ArgumentsOf(continuation)))
+            .Where(row => row.GetProperty("relationship_source_id").GetString() == type)
+            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!);
+        Assert.Equal(own.Order(StringComparer.Ordinal), shown.Concat(continued));
+    }
+
+    [Fact]
     public async Task ScopeFiltersQueryAndContinueWith()
     {
         var coreCallers = string.Join('\n', Enumerable.Range(0, 60).Select(i => $"    public void C{i:D2}(Target t) => t.Hit();"));
@@ -398,7 +508,10 @@ public sealed class ContextPresetTests : IntegrationTestBase
             ("contracts", "incoming", ["MayDispatchTo"], ["polymorphic"], "signature", null),
             ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "member_body", null),
             ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "StaticallyCalls", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
+            ("registered_implementations", "outgoing", ["Handles", "MayDispatchTo", "Registers"], ["direct", "polymorphic"], "site_line", null),
             ("registered_implementations", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
+            ("registered_implementations", "outgoing", ["Registers"], ["direct"], "site_line", "containing"),
+            ("registered_implementations", "incoming", ["Registers"], ["direct"], "site_line", "containing"),
             ("surrounding_source", "outgoing", ["Declares"], ["direct"], "signature", "containing")
         };
 
@@ -742,9 +855,11 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var siteReads = 2 * sites + 1;
         var documentReads = separateFiles ? 2 : 1;
         var assemblies = assemblyPasses;
-        var perAssembly = 3 + spans + documentReads + 3 + pages + later + 3 + 3 + 4 + siteReads + 1 + 1 + 1 + 1;
+        const int incomingRequests = 4;
+        const int outgoingRequests = 5;
+        var perAssembly = 3 + spans + documentReads + incomingRequests + pages + later + 3 + outgoingRequests + 4 + siteReads + 1 + 1 + 1 + 1;
         return new StatementTerms.Terms(0, 2, 0, 1, 3 * assemblies, spans * assemblies, documentReads * assemblies,
-            3 * assemblies, pages * assemblies, later * assemblies, 3 * assemblies, 3 * assemblies, 4 * assemblies,
+            incomingRequests * assemblies, pages * assemblies, later * assemblies, 3 * assemblies, outgoingRequests * assemblies, 4 * assemblies,
             siteReads * assemblies, 4 + 3 * assemblies, assemblies, 0, 8 + assemblies * (3 + perAssembly),
             1, assemblies, assemblies, assemblies, 0);
     }
@@ -761,7 +876,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         }
         if (section == "surrounding_source")
             return new StatementTerms.Terms(0, 2, 0, 1, 2, 2, 2, 0, 2, 0, 2, 1, 3, 1, 7, 1, 0, 27, 1, 0, 0);
-        if (section is "contracts-outgoing" or "direct_callees")
+        if (section is "contracts-outgoing" or "direct_callees" or "registered_implementations-outgoing")
             return new StatementTerms.Terms(0, 2, 0, 1, 1, 1, 1, 0, 2, 0, 1, 1, 3, 0, 7, 1, 0, 22, 1, 0, 0);
         return new StatementTerms.Terms(0, 2, 0, 1, 1, 1, 1, 1, 3, 0, 1, 0, 2, 0, 7, 1, 0, 22, 1, 0, 0);
     }
@@ -772,7 +887,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
         ("contracts-incoming", "incoming", ["MayDispatchTo"], ["polymorphic"], "signature", null),
         ("direct_callers", "incoming", ["Calls", "Constructs", "MethodGroupRef", "Reads", "Writes"], ["direct", "polymorphic"], "member_body", null),
         ("direct_callees", "outgoing", ["Calls", "Catches", "Constructs", "MethodGroupRef", "Reads", "StaticallyCalls", "Throws", "Writes"], ["direct", "polymorphic"], "signature", null),
-        ("registered_implementations", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
+        ("registered_implementations-outgoing", "outgoing", ["Handles", "MayDispatchTo", "Registers"], ["direct", "polymorphic"], "site_line", null),
+        ("registered_implementations-incoming", "incoming", ["Handles", "Registers"], ["direct", "polymorphic"], "site_line", null),
         ("surrounding_source", "outgoing", ["Declares"], ["direct"], "signature", "containing")
     ];
 
