@@ -828,6 +828,19 @@ prints no other error line and does not try to mark its snapshot as failed.
 Other SQLite errors, such as a locked database, do not change. `LURP_DEBUG=1`
 still prints the stack trace.
 
+### A tool call with malformed `params` or `arguments` returns error -32602
+
+A `tools/call` request whose `params` or `params.arguments` was a string, a
+number, a boolean or an array returned the JSON-RPC error `-32603` with the
+text `An error occurred.`, and the server wrote a stack trace to standard
+error.
+
+Such a request now returns `-32602` with `Invalid params: params must be a
+JSON object.` or `Invalid params: arguments must be a JSON object.`, and
+writes no stack trace. `null` still counts as absent. A wrong value inside
+`arguments` is still a tool result with `isError: true`. The change does not
+move the CLI/MCP contract, and no index run is needed.
+
 ### MCP sessions reuse two read connections
 
 Each MCP read call used to open a fresh read-only store and dispose it at the

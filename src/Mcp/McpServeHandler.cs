@@ -7,6 +7,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Lurp.Mcp;
 
@@ -77,6 +78,20 @@ internal static class McpServeHandler
                                 await next(context, linked.Token);
                                 return;
                             }
+                            if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall } request &&
+                                FindInvalidParams(request.Params) is { } message)
+                            {
+                                await context.Server.SendMessageAsync(new JsonRpcError
+                                {
+                                    Id = request.Id,
+                                    Error = new JsonRpcErrorDetail
+                                    {
+                                        Code = (int)McpErrorCode.InvalidParams,
+                                        Message = message
+                                    }
+                                }, cancellationToken);
+                                return;
+                            }
                             await next(context, cancellationToken);
                         }
                         finally
@@ -138,6 +153,15 @@ internal static class McpServeHandler
             }
         }
     }
+
+    private static string? FindInvalidParams(JsonNode? parameters) => parameters switch
+    {
+        null => null,
+        JsonObject values => values["arguments"] is null or JsonObject
+            ? null
+            : "Invalid params: arguments must be a JSON object.",
+        _ => "Invalid params: params must be a JSON object."
+    };
 
     private sealed class EofObservingStream : Stream
     {

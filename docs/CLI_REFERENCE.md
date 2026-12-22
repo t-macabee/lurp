@@ -26,7 +26,7 @@ no per-project or per-directory scoping flag. To point Lurp at one part of a lar
 codebase, index the whole `.sln`/`.slnx` once and then query narrowly (`--mode=search`,
 `--mode=context`, etc.). You cannot index a subset up front.
 
-**MCP tool errors** return a result with `isError: true` and a message in `content[0].text`. This covers invalid arguments, snapshot mismatches, missing symbols or documents, and store failures that prevent the tool from running. Messages name plain parameters, as in `document is required.`, and omit the CLI's `ERROR:` prefix. A corrupt `index.db` gives the [unreadable-database message](#schema-version-of-the-database), which names the file and the fix. Unknown tools and malformed requests return JSON-RPC errors.
+**MCP tool errors** return a result with `isError: true` and a message in `content[0].text`. This covers invalid arguments, snapshot mismatches, missing symbols or documents, and store failures that prevent the tool from running. Messages name plain parameters, as in `document is required.`, and omit the CLI's `ERROR:` prefix. A corrupt `index.db` gives the [unreadable-database message](#schema-version-of-the-database), which names the file and the fix. Unknown tools and malformed requests return JSON-RPC errors. A `tools/call` request whose `params` or `params.arguments` is not a JSON object is malformed and returns error `-32602` (Invalid params); `null` counts as absent. A wrong value inside `arguments` is a tool result with `isError: true`.
 
 ## Read-command options
 
