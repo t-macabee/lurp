@@ -155,9 +155,15 @@ internal static class ContextHandler
 
         foreach (var omitted in capsule.OmittedTiers)
         {
-            var recoverable = omitted.Reason is "budget_exhausted" or "summarized"
+            var continuationTool = omitted.Reason switch
+            {
+                "budget_exhausted" or "summarized" => "lurp_query",
+                "scan_capped" => "lurp_impact",
+                _ => null
+            };
+            var recoverable = continuationTool != null
                               && ContextAssembler.MappedSectionNames.Contains(omitted.Category, StringComparer.Ordinal);
-            var continuation = recoverable ? " : continue with the section's continue_with lurp_query request" : string.Empty;
+            var continuation = recoverable ? $" : continue with the section's continue_with {continuationTool} request" : string.Empty;
             output.WriteLine($"  omitted: {omitted.Category} ({omitted.Reason}){continuation}");
         }
 

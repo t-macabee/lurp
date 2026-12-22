@@ -367,6 +367,14 @@ public abstract class IntegrationTestBase : IDisposable
         store.SaveEdges(snapshotId, records);
     }
 
+    internal void RefreshPlannerStatistics()
+    {
+        using var connection = OpenDbConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA analysis_limit=1000; ANALYZE;";
+        command.ExecuteNonQuery();
+    }
+
     internal static string SyntheticId(string prefix, int index, string assemblyIdentity) =>
         $"M:Q.{prefix}.S{index.ToString("D5", CultureInfo.InvariantCulture)}|{assemblyIdentity}";
 

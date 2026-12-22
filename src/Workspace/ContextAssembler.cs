@@ -1,3 +1,4 @@
+using System.Globalization;
 using Lurp.Handlers;
 using Lurp.Storage;
 
@@ -129,6 +130,7 @@ internal sealed class ContextAssembler
     {
         public required string Name { get; init; }
         public required List<SectionRequestState> Requests { get; init; }
+        public bool ScanCapped => Requests.Exists(static request => !request.Exact);
     }
 
     private sealed class RelevantTestsState
@@ -309,7 +311,7 @@ internal sealed class ContextAssembler
                     RecordTruncation(status, entry);
                 foreach (var name in SectionNames)
                     status.InclusionReasons[name] = InclusionReasons[name];
-                RecordSurfaceOutcome(status, ledger.HasSurfaces, cutNames, ledger.MissingFriendFacts, observation);
+                RecordSurfaceOutcome(status, ledger.HasSurfaces, cutNames, plans, ledger.MissingFriendFacts, observation);
                 RecordSectionOutcomes(status, plans, cutNames, relevantTests.Items.Count, context, observation, cancellationToken);
                 return StatusBytes(status);
             }
@@ -350,7 +352,7 @@ internal sealed class ContextAssembler
             capsule.RelevantTests.Clear();
             capsule.RelevantTests.AddRange(relevantTests.Items.Take(relevantTests.ShownCount));
             var cutNames = CutNames(lists);
-            RecomputeCapsuleOnly(capsule, context, cutNames, bindingIncompleteness, snapshotMetadata,
+            RecomputeCapsuleOnly(capsule, context, cutNames, plans, bindingIncompleteness, snapshotMetadata,
                 observation, annotations, detector, cancellationToken);
             RecordSectionOutcomes(capsule, plans, cutNames, relevantTests.Items.Count, context, observation, cancellationToken);
         }
@@ -669,7 +671,7 @@ internal sealed class ContextAssembler
     }
 
     private void RecomputeCapsuleOnly(ContextCapsule capsule, ContextTierContext context, HashSet<string> cutNames,
-        IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
+        List<SectionState> plans, IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
         BindingObservation observation, CapsuleAnnotationScope annotations, UncertaintyDetector detector,
         CancellationToken cancellationToken)
     {
@@ -680,7 +682,7 @@ internal sealed class ContextAssembler
         detector.PopulateSuggestedVerification(capsule);
         detector.PopulateUncertainties(capsule, annotations.MediatRPatterns(capsule));
         capsule.OmittedTiers.RemoveAll(static entry => entry.Category == "affected_public_surfaces");
-        PopulateDerivedSections(capsule, context, cutNames, bindingIncompleteness, snapshotMetadata,
+        PopulateDerivedSections(capsule, context, cutNames, plans, bindingIncompleteness, snapshotMetadata,
             observation, cancellationToken);
         BoundReserveLists(capsule);
     }
@@ -735,7 +737,7 @@ internal sealed class ContextAssembler
 
     private CapsuleSection SectionHeader(SectionState plan)
     {
-        var exact = plan.Requests.TrueForAll(static request => request.Exact);
+        var exact = !plan.ScanCapped;
         var total = plan.Requests.Sum(static request => request.Rows.Count);
         var returned = plan.Requests.Sum(static request => request.ShownCount);
         return new CapsuleSection
@@ -745,7 +747,9 @@ internal sealed class ContextAssembler
             Returned = returned,
             Remaining = exact ? total - returned : null,
             ContinueWith = plan.Requests.Where(static request => request.ShownCount < request.Rows.Count)
-                .Select(Continuation).ToList()
+                .Select(Continuation)
+                .Concat(plan.Requests.Where(static request => !request.Exact).Select(ImpactContinuation))
+                .ToList()
         };
     }
 
@@ -769,6 +773,22 @@ internal sealed class ContextAssembler
         if (IncludeGenerated)
             arguments["include_generated"] = true;
         return new CapsuleContinuation("lurp_query", arguments);
+    }
+
+    private CapsuleContinuation ImpactContinuation(SectionRequestState request)
+    {
+        var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["symbol"] = request.AnchorId,
+            ["direction"] = request.Direction == QueryDirections.Incoming ? "upstream" : "downstream",
+            ["kinds"] = request.IncludePolymorphic
+                ? request.Relations.Union(GraphQueryEngine.BridgeKinds, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
+                : request.Relations,
+            ["max_depth"] = 1
+        };
+        if (!IncludeGenerated)
+            arguments["exclude_generated"] = true;
+        return new CapsuleContinuation("lurp_impact", arguments);
     }
 
     private static int ParseSourceIndex(string id) =>
@@ -804,7 +824,7 @@ internal sealed class ContextAssembler
     };
 
     private void PopulateDerivedSections(ContextCapsule capsule, ContextTierContext context, HashSet<string> cutNames,
-        IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
+        List<SectionState> plans, IReadOnlyList<BindingIncompletenessRecord> bindingIncompleteness, SnapshotRow? snapshotMetadata,
         BindingObservation observation, CancellationToken cancellationToken)
     {
         foreach (var name in SectionNames)
@@ -852,7 +872,7 @@ internal sealed class ContextAssembler
             missingFriendFacts |= exposure == ExposureState.Unknown;
         }
 
-        RecordSurfaceOutcome(capsule, capsule.AffectedPublicSurfaces.Count > 0, cutNames, missingFriendFacts, observation);
+        RecordSurfaceOutcome(capsule, capsule.AffectedPublicSurfaces.Count > 0, cutNames, plans, missingFriendFacts, observation);
 
         if (capsule.OmittedTiers.Any(entry => entry.Reason == "unresolved"))
             capsule.InclusionReasons["omitted_tiers_unresolved"] =
@@ -876,10 +896,12 @@ internal sealed class ContextAssembler
     }
 
     private static void RecordSurfaceOutcome(ContextCapsule capsule, bool hasSurfaces, HashSet<string> cutNames,
-        bool missingFriendFacts, BindingObservation observation)
+        List<SectionState> plans, bool missingFriendFacts, BindingObservation observation)
     {
         if (cutNames.Overlaps(PublicSurfaceFeederTiers))
             RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "budget_exhausted"));
+        else if (plans.Exists(static plan => plan.ScanCapped && PublicSurfaceFeederTiers.Contains(plan.Name, StringComparer.Ordinal)))
+            RecordTruncation(capsule, new TruncationEntry("affected_public_surfaces", "scan_capped"));
         else if (!hasSurfaces)
             RecordOmission(capsule, new TruncationEntry("affected_public_surfaces",
                 observation.IsUnobservable(TierBindingScope.CallerProjects) || missingFriendFacts ? "unresolved" : "empty"));
@@ -954,8 +976,11 @@ internal sealed class ContextAssembler
         foreach (var plan in plans)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var totalRows = plan.Requests.Sum(static request => request.Rows.Count);
-            if (totalRows == 0)
+            if (cutNames.Contains(plan.Name))
+                RecordTruncation(capsule, new TruncationEntry(plan.Name, "budget_exhausted"));
+            else if (plan.ScanCapped)
+                RecordTruncation(capsule, new TruncationEntry(plan.Name, "scan_capped"));
+            else if (plan.Requests.TrueForAll(static request => request.Rows.Count == 0))
             {
                 var scope = plan.Name is "contracts" or "direct_callees" or "surrounding_source"
                     ? TierBindingScope.AnchorDocuments
@@ -964,10 +989,7 @@ internal sealed class ContextAssembler
                     ? "unmodeled_construct"
                     : observation.IsUnobservable(scope) ? "unresolved" : "empty";
                 RecordOmission(capsule, new TruncationEntry(plan.Name, reason));
-                continue;
             }
-            if (cutNames.Contains(plan.Name))
-                RecordTruncation(capsule, new TruncationEntry(plan.Name, "budget_exhausted"));
         }
 
         var testsCut = cutNames.Contains("relevant_tests");
@@ -989,6 +1011,11 @@ internal sealed class ContextAssembler
         else
             capsule.InclusionReasons.Remove("omitted_tiers_budget_exhausted");
 
+        if (plans.Exists(static plan => plan.ScanCapped))
+            capsule.InclusionReasons["omitted_tiers_scan_capped"] = ScanCappedReason;
+        else
+            capsule.InclusionReasons.Remove("omitted_tiers_scan_capped");
+
         if (capsule.OmittedTiers.Any(static entry => entry.Reason == "unresolved"))
             capsule.InclusionReasons["omitted_tiers_unresolved"] =
                 observation.Explain(capsule.OmittedTiers.Any(
@@ -996,6 +1023,9 @@ internal sealed class ContextAssembler
         else
             capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
+
+    private static readonly string ScanCappedReason = string.Create(CultureInfo.InvariantCulture,
+        $"The scan of a section with exact false stopped at {GraphQueryEngine.MaxExaminedEdges:N0} edges or {GraphQueryEngine.MaxNodes:N0} nodes, so a missing row is NOT evidence of absence. The section's continue_with lurp_impact request has no scan cap and lists the direct relations; raise its max_depth to follow contracts, overrides and framework routes.");
 
     private const int MaxReserveBytes = 1500;
 

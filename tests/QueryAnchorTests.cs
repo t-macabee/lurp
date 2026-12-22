@@ -423,8 +423,12 @@ public sealed class QueryAnchorTests : QueryFixture
         using var capped = await QueryJsonAsync($"--symbol={typeId}");
         var cappedScan = capped.RootElement.GetProperty("scan");
         Assert.Equal("edge_cap", cappedScan.GetProperty("stop_reason").GetString());
-        Assert.Equal(incident, cappedScan.GetProperty("pending_edges").GetInt64());
-        Assert.Equal(0, cappedScan.GetProperty("examined_edges").GetInt64());
+        Assert.Equal(1, cappedScan.GetProperty("pending_edges").GetInt64());
+        Assert.Equal(20_000, cappedScan.GetProperty("examined_edges").GetInt64());
+        var cappedCalls = FacetsOf(capped.RootElement)[("incoming", "Calls")];
+        Assert.Equal(4001, cappedCalls.GetProperty("symbols").GetInt32());
+        Assert.Equal(20_000, cappedCalls.GetProperty("relationships").GetInt32());
+        Assert.Equal(19_999, cappedCalls.GetProperty("sites").GetInt32());
         foreach (var facet in capped.RootElement.GetProperty("facets").EnumerateArray()
                      .Where(static facet => facet.GetProperty("direction").GetString() == "incoming"))
         {

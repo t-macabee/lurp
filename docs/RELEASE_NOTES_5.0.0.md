@@ -406,6 +406,26 @@ its copies, as it already shared incoming edges. A member that a serializer, an
 attribute `typeof` or another convention reaches in one project is no longer
 `proved_dead` in the other.
 
+### A capped scan keeps the rows it read and is never reported as `empty`
+
+A `query` or `lurp_query` scan used to skip a whole level when that level had
+more than 20,000 edges. A member with 22,000 callers returned no rows, while
+one with 12,000 callers returned 9,999. A capsule then recorded
+`direct_callers` as `empty`, which means proved absence, next to a topology
+that counted 22,000 incoming symbols.
+
+The scan now reads that level up to the edge cap in a fixed order and keeps the
+rows. After `edge_cap`, `examined_edges` includes the edges read from that
+level, and `pending_edges` counts the edges of that level that were not read.
+Counts stay lower bounds with `exact` `false`.
+
+A capsule section whose scan stopped early is never `empty`. It is
+`budget_exhausted` when rows were cut, and otherwise it has the new
+`omitted_tiers` reason `scan_capped`. `affected_public_surfaces` follows the
+sections that feed it. The `continue_with` list of such a section also holds a
+`lurp_impact` request, which has no scan cap, and
+`inclusion_reasons["omitted_tiers_scan_capped"]` explains it.
+
 ### New read tool `lurp_query`
 
 `--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It

@@ -364,7 +364,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
     }
 
     [Fact]
-    public async Task EdgeCapAtDepthZeroSkipsOutgoingRead()
+    public async Task EdgeCapAtDepthZeroReadsOutgoingUpToTheCap()
     {
         CreateProject("P", new Dictionary<string, string>
         {
@@ -401,15 +401,48 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
                 .Select(index => (run, SyntheticId("Targets", index, assembly)))
                 .ToList(),
             assembly);
+        RefreshPlannerStatistics();
 
         var capped = TraceSelection(snapshotId, $"--symbol={baseType}", "--direction=outgoing", "--relations=Calls");
         var scan = capped.Root.GetProperty("scan");
         Assert.Equal("edge_cap", scan.GetProperty("stop_reason").GetString());
-        Assert.Equal(0, scan.GetProperty("examined_edges").GetInt64());
-        Assert.Equal(25_002, scan.GetProperty("pending_edges").GetInt64());
-        Assert.Equal(0, capped.Root.GetProperty("rows").GetArrayLength());
-        Assert.DoesNotContain(capped.Statements, ReadsOutgoingCalls);
+        Assert.Equal(20_000, scan.GetProperty("examined_edges").GetInt64());
+        Assert.Equal(5_002, scan.GetProperty("pending_edges").GetInt64());
+        Assert.Equal(10_000, scan.GetProperty("nodes").GetInt32());
+        Assert.NotEqual(0, capped.Root.GetProperty("rows").GetArrayLength());
+        var relationships = capped.Root.GetProperty("counts").GetProperty("relationships");
+        Assert.InRange(relationships.GetProperty("matched").GetInt32(), 9_990, 10_000);
+        Assert.False(relationships.GetProperty("exact").GetBoolean());
+        Assert.Contains(capped.Statements, ReadsOutgoingCalls);
         Assert.Equal(0, StatementTerms.Classify(capped.Statements).Unknown);
+    }
+
+    [Fact]
+    public async Task EdgeCapStopsIncomingPagesAtTheCap()
+    {
+        CreateProject("Hub", Fixture(1, false, false));
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        var anchorId = SymbolIdOf(snapshotId, "M:Hub.Anchor.Go");
+        var assembly = AssemblyOf(anchorId);
+        SeedCalls(snapshotId,
+            Enumerable.Range(0, 39_999).Select(index => (SyntheticId("Callers", index, assembly), anchorId)).ToList(),
+            assembly);
+        RefreshPlannerStatistics();
+        Assert.Equal(40_000L, Sql<long>(
+            "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
+            ("@s", snapshotId), ("@a", anchorId)));
+
+        var capped = TraceSelection(snapshotId, $"--symbol={anchorId}", "--direction=incoming", "--relations=Calls");
+
+        var scan = capped.Root.GetProperty("scan");
+        Assert.Equal("edge_cap", scan.GetProperty("stop_reason").GetString());
+        Assert.Equal(20_000, scan.GetProperty("examined_edges").GetInt64());
+        Assert.Equal(20_000, scan.GetProperty("pending_edges").GetInt64());
+        Assert.InRange(capped.Root.GetProperty("rows").GetArrayLength(), 1, 50);
+        Assert.Equal(9_999, capped.Root.GetProperty("counts").GetProperty("symbols").GetProperty("matched").GetInt32());
+        Assert.Equal(JsonValueKind.String, capped.Root.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        var pages = StatementTerms.Classify(capped.Statements).IncomingPages;
+        Assert.InRange(pages, 79, 85);
     }
 
     [Fact]

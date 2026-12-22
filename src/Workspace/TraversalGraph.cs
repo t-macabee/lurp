@@ -19,12 +19,12 @@ internal sealed class TraversalGraph
         internal Dictionary<string, List<ScopedEvidenceEdge>> ByContributingId { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed class SharedState
+    private sealed class SharedState(SharedState? symbolFacts = null)
     {
         internal Dictionary<(ImpactDirection Direction, string Owner), OwnerEdges> Owners { get; } = [];
         internal Dictionary<(ImpactDirection Direction, string Owner, string Kind), List<EdgeRecord>> Visible { get; } = [];
-        internal Dictionary<string, bool> GeneratedOnly { get; } = new(StringComparer.Ordinal);
-        internal Dictionary<string, bool> RecordBoilerplate { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, bool> GeneratedOnly { get; } = symbolFacts?.GeneratedOnly ?? new(StringComparer.Ordinal);
+        internal Dictionary<string, bool> RecordBoilerplate { get; } = symbolFacts?.RecordBoilerplate ?? new(StringComparer.Ordinal);
         internal Dictionary<string, ScopedEvidenceCache> ScopedEvidence { get; } = new(StringComparer.Ordinal);
     }
 
@@ -65,12 +65,12 @@ internal sealed class TraversalGraph
         _expansionKinds = null;
     }
 
-    private TraversalGraph(TraversalGraph source, IReadOnlySet<string>? expansionKinds)
+    private TraversalGraph(TraversalGraph source, IReadOnlySet<string>? expansionKinds, SharedState? state = null)
     {
         _edgeStore = source._edgeStore;
         _snapshotId = source._snapshotId;
         _cache = source._cache;
-        _state = source._state;
+        _state = state ?? source._state;
         IncludeGenerated = source.IncludeGenerated;
         _expansionKinds = expansionKinds == null ? null : new HashSet<string>(expansionKinds, StringComparer.Ordinal);
     }
@@ -107,6 +107,19 @@ internal sealed class TraversalGraph
     internal string SnapshotId => _snapshotId;
 
     internal TraversalGraph WithExpansionKinds(IReadOnlySet<string>? kinds) => new(this, kinds);
+
+    private TraversalGraph WithSeparateRows() => new(this, _expansionKinds, new SharedState(_state));
+
+    internal (TraversalGraph Graph, long EdgesRead) ReadPartialLevel(IEnumerable<string> ownerIds, ImpactDirection direction,
+        IEnumerable<string> kinds, long edgeLimit, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(edgeLimit);
+        var partial = WithSeparateRows();
+        var read = partial.FetchWave(direction, ownerIds.Distinct(StringComparer.Ordinal).ToList(),
+            kinds.Distinct(StringComparer.Ordinal).OrderBy(static kind => kind, SqliteBinaryComparer.Instance).ToList(),
+            token, edgeLimit);
+        return (partial, read);
+    }
 
     internal Dictionary<string, List<EdgeRecord>> ReadIncoming(IEnumerable<string> ownerIds, IReadOnlyCollection<string>? kinds, CancellationToken token) =>
         ReadEdges(ownerIds, ImpactDirection.Upstream, kinds, token);
@@ -324,9 +337,31 @@ internal sealed class TraversalGraph
         }
     }
 
-    private void FetchWave(ImpactDirection direction, List<string> owners, List<string>? kinds, CancellationToken token)
+    private long FetchWave(ImpactDirection direction, List<string> owners, List<string>? kinds, CancellationToken token,
+        long edgeLimit = long.MaxValue)
     {
         var local = new Dictionary<string, List<EdgeRecord>>(StringComparer.Ordinal);
+        long read = 0;
+
+        void Collect(IReadOnlyList<EdgePageGroup> groups)
+        {
+            foreach (var group in groups)
+            {
+                if (read >= edgeLimit)
+                    return;
+                if (!local.TryGetValue(group.OwnerId, out var rows))
+                    local[group.OwnerId] = rows = [];
+                foreach (var edge in group.Edges)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (read >= edgeLimit)
+                        return;
+                    rows.Add(edge);
+                    read++;
+                }
+            }
+        }
+
         var boundOwners = owners.OrderBy(static owner => owner, SqliteBinaryComparer.Instance).ToList();
         if (direction == ImpactDirection.Upstream)
         {
@@ -336,18 +371,9 @@ internal sealed class TraversalGraph
                 token.ThrowIfCancellationRequested();
                 var page = _edgeStore.ReadIncomingPage(_snapshotId, boundOwners, kinds, after, token);
                 token.ThrowIfCancellationRequested();
-                foreach (var group in page.Groups)
-                {
-                    if (!local.TryGetValue(group.OwnerId, out var rows))
-                        local[group.OwnerId] = rows = [];
-                    foreach (var edge in group.Edges)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        rows.Add(edge);
-                    }
-                }
+                Collect(page.Groups);
                 after = page.Next;
-            } while (after != null);
+            } while (after != null && read < edgeLimit);
         }
         else
         {
@@ -357,18 +383,9 @@ internal sealed class TraversalGraph
                 token.ThrowIfCancellationRequested();
                 var page = _edgeStore.ReadOutgoingPage(_snapshotId, boundOwners, kinds, after, token);
                 token.ThrowIfCancellationRequested();
-                foreach (var group in page.Groups)
-                {
-                    if (!local.TryGetValue(group.OwnerId, out var rows))
-                        local[group.OwnerId] = rows = [];
-                    foreach (var edge in group.Edges)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        rows.Add(edge);
-                    }
-                }
+                Collect(page.Groups);
                 after = page.Next;
-            } while (after != null);
+            } while (after != null && read < edgeLimit);
         }
 
         token.ThrowIfCancellationRequested();
@@ -385,6 +402,8 @@ internal sealed class TraversalGraph
                 foreach (var kind in kinds)
                     state.CompletedKinds.Add(kind);
         }
+
+        return read;
     }
 
     private void EnsureVisible(ImpactDirection direction, List<string> owners, List<string>? requestedKinds, CancellationToken token)

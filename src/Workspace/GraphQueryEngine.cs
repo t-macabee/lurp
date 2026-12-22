@@ -451,10 +451,18 @@ internal sealed class GraphQueryEngine
             var count = upstream
                 ? _edges.CountIncomingEdges(_snapshotId, owners, levelKinds, token)
                 : _edges.CountOutgoingEdges(_snapshotId, owners, levelKinds, token);
-            if (examined + count > MaxExaminedEdges)
+            var edgeBudget = MaxExaminedEdges - examined;
+            if (count > edgeBudget)
             {
                 stopReason = QueryStopReasons.EdgeCap;
                 pending = count;
+                if (edgeBudget > 0)
+                {
+                    var (levelGraph, edgesRead) = _graph.ReadPartialLevel(owners, direction, levelKinds, edgeBudget, token);
+                    walk.AdvanceFinalLevel(levelGraph);
+                    examined += edgesRead;
+                    pending -= edgesRead;
+                }
                 break;
             }
 

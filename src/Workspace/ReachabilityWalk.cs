@@ -124,7 +124,8 @@ internal sealed class ReachabilityWalk
         Func<bool>? StopRequested = null);
 
     private readonly TraversalGraph _graph;
-    private readonly TraversalGraph _expansionGraph;
+    private TraversalGraph _expansionSource;
+    private TraversalGraph _expansionGraph;
     private readonly string _anchorId;
     private readonly ImpactDirection _direction;
     private readonly IReadOnlySet<string>? _kinds;
@@ -151,6 +152,7 @@ internal sealed class ReachabilityWalk
     {
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
         _hooks = hooks;
+        _expansionSource = graph;
         _expansionGraph = graph.WithExpansionKinds(kinds);
         _anchorId = string.IsNullOrEmpty(anchorId) ? throw new ArgumentException("Symbol id is required.", nameof(anchorId)) : anchorId;
         _direction = direction;
@@ -196,6 +198,15 @@ internal sealed class ReachabilityWalk
         }
     }
 
+    internal void AdvanceFinalLevel(TraversalGraph levelGraph)
+    {
+        _expansionSource = levelGraph;
+        _expansionGraph = levelGraph.WithExpansionKinds(_kinds);
+        _graphsByKinds.Clear();
+        AdvanceTo(CompletedDepth + 1);
+        _exhausted = true;
+    }
+
     internal void Initialize() => EnsureInitialized(1);
 
     internal void PrepareLastLevel() => PrepareParents(_lastLevel);
@@ -218,7 +229,7 @@ internal sealed class ReachabilityWalk
         if (kinds == null)
             return (_expansionGraph, _kinds);
         if (!_graphsByKinds.TryGetValue(kinds, out var graph))
-            _graphsByKinds[kinds] = graph = _graph.WithExpansionKinds(kinds);
+            _graphsByKinds[kinds] = graph = _expansionSource.WithExpansionKinds(kinds);
         return (graph, kinds);
     }
 
