@@ -1,3 +1,4 @@
+using Lurp.Handlers;
 using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
@@ -160,6 +161,23 @@ public sealed class McpContextTests : IntegrationTestBase
             cts.Cancel();
             Assert.ThrowsAny<OperationCanceledException>(() =>
                 McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo", cancellationToken: cts.Token)));
+        }
+    }
+
+    [Fact]
+    public async Task Context_UnknownFile_IsInvalidParams()
+    {
+        var snapshotId = await IndexFixtureAndGetSnapshot();
+        var (session, tool) = CreateSessionTool();
+        await using (session)
+        {
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpContext(file: "no/such.cs", line: 1)));
+            Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+            Assert.Equal($"Document 'no/such.cs' not found in snapshot '{snapshotId}'.", ex.Message);
+
+            var cli = CapturingOutputSink.Capture(sink => ContextHandler.Run(
+                ["--file=no/such.cs", "--line=1", $"--output-dir={Path.GetDirectoryName(DbPath)!}"], sink));
+            Assert.Equal($"ERROR: Document 'no/such.cs' not found in snapshot '{snapshotId}'.", cli.Failure?.Message);
         }
     }
 }

@@ -619,4 +619,18 @@ public sealed class DiagnosticGeneratedFilterTests : IDisposable
         Assert.True(allocated < 1_450_000, $"allocated bytes for 1000 rows: {allocated}");
         Assert.Equal(1000, _store.GetDiagnostics(SnapshotId).Count(d => d.Message.StartsWith("alloc-", StringComparison.Ordinal) && !d.Message.StartsWith("alloc-warm-", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void DocumentOutsideTheSnapshotWithDiagnostics_IsNotReportedAsMissing()
+    {
+        var found = RunDiagnosticsCli("--document=src/Gone.cs");
+        Assert.Equal(1, found.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.False(found.GetProperty("diagnostics")[0].GetProperty("in_snapshot").GetBoolean());
+
+        var otherId = RunDiagnosticsCli("--document=src/Gone.cs", "--id=CS9999");
+        Assert.Equal(0, otherId.GetProperty("page").GetProperty("total").GetInt32());
+
+        var hiddenByGenerated = RunDiagnosticsCli("--document=obj/Debug/net10.0/A.AssemblyInfo.cs");
+        Assert.Equal(0, hiddenByGenerated.GetProperty("page").GetProperty("total").GetInt32());
+    }
 }

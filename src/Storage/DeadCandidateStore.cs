@@ -1,3 +1,4 @@
+using Lurp.Shared;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -107,6 +108,8 @@ internal sealed class DeadCandidateStore
         var assemblyScanOwners = FetchAssemblyScanOwners(snapshotId);
         var bindingRecords = FetchBindingIncompleteness(snapshotId);
         var projectFacts = ProjectFacts.Load(_connection, snapshotId);
+        if (!string.IsNullOrEmpty(project) && !projectFacts.HasAssembly(project))
+            throw new ArgumentException(ProjectMessages.NotFound(project, snapshotId));
         var incompletenessByDocument = BuildUnobservableByDocument(bindingRecords);
         var incompletenessProjects = BuildUnobservableProjects(bindingRecords, projectFacts);
         // Pre-fetch declarations for all candidates in batches

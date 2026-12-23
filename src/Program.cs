@@ -165,7 +165,7 @@ public static class Program
             Sync(AnnotationHandler.RunGetAnnotations)),
         new("diagnostics", "List compiler and analyzer diagnostics captured at index time (--document=, --project=, --severity=, --id=).",
             [
-                FlagCatalog.Document with { Description = "Filter to diagnostics in this document." },
+                FlagCatalog.Document with { Description = "Filter to diagnostics in this document. A path that is not in the snapshot and has no diagnostics is an error." },
                 FlagCatalog.Project,
                 FlagCatalog.Severity, FlagCatalog.Id,
                 FlagCatalog.Limit with { Description = $"Max diagnostics per page (default: {DiagnosticsHandler.DefaultLimit})." },
@@ -188,7 +188,7 @@ public static class Program
             Sync(GrepHandler.Run)),
         new("dead-candidates", "List dead-code candidates: symbols with no incoming LIVE edge after suppression-ladder filtering.",
             [
-                FlagCatalog.Project with { Description = "Filter to this project (assembly simple name, e.g. `eNote.API`)." },
+                FlagCatalog.Project with { Description = "Filter to this project (assembly simple name, e.g. `eNote.API`). A name that is not in the snapshot is an error." },
                 FlagCatalog.Document with { Description = "Filter to symbols declared in this document (forward-slash, relative to the solution root, not the repo root)." },
                 FlagCatalog.Kind with { Description = "Filter by symbol kind (case-insensitive).", AllowedValues = DeadCandidateLiveness.CandidateKinds },
                 FlagCatalog.DeadStatus,

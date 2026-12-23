@@ -1,3 +1,4 @@
+using ModelContextProtocol;
 using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
@@ -61,5 +62,42 @@ public sealed class DeadCandidatesEnvelopeTests : IntegrationTestBase
         Assert.DoesNotContain("candidates", jsonlMetaKeys);
         var cliWithoutCandidates = cliKeys.Where(k => k != "candidates").ToHashSet(StringComparer.Ordinal);
         Assert.Equal(cliWithoutCandidates, jsonlMetaKeys);
+    }
+
+    [Fact]
+    public async Task DeadCandidates_UnknownProject_IsInvalidParams()
+    {
+        CreateProject("RoslynName", new Dictionary<string, string>
+        {
+            ["Sample.cs"] = "namespace N; internal sealed class Sample { internal void Unused() { } }"
+        }, msbuildProperties: new Dictionary<string, string> { ["AssemblyName"] = "Assembly.Name" });
+        var snapshotId = await RunFullIndexAsync(DbPath);
+
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
+        var tool = new DeadCandidatesTool(session);
+
+        foreach (var unknown in new[] { "NoSuch", "RoslynName" })
+        {
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDeadCandidates(project: unknown)));
+            Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
+            Assert.Equal($"Project '{unknown}' not found in snapshot '{snapshotId}'.", ex.Message);
+
+            var cli = CapturingOutputSink.Capture(sink => DeadCandidatesHandler.Run([$"--project={unknown}", $"--output-dir={TestDir}"], sink));
+            Assert.Equal($"ERROR: Project '{unknown}' not found in snapshot '{snapshotId}'.", cli.Failure?.Message);
+        }
+
+        using var known = JsonDocument.Parse(McpToolText.Of(tool.LurpDeadCandidates(project: "assembly.name")));
+        Assert.True(known.RootElement.GetProperty("page").GetProperty("total").GetInt32() > 0);
+
+        using var emptyKnown = JsonDocument.Parse(McpToolText.Of(tool.LurpDeadCandidates(project: "Assembly.Name", kind: "Event")));
+        Assert.Equal(0, emptyKnown.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+
+        using var document = JsonDocument.Parse(McpToolText.Of(tool.LurpDeadCandidates(document: "no/such.cs")));
+        Assert.Equal(0, document.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+
+        var diagnostics = new DiagnosticsTool(session);
+        using var byProjectName = JsonDocument.Parse(McpToolText.Of(diagnostics.LurpDiagnostics(project: "RoslynName", id: "CS9999")));
+        Assert.Equal(0, byProjectName.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Throws<McpProtocolException>(() => McpToolText.Of(diagnostics.LurpDiagnostics(project: "Assembly.Name", id: "CS9999")));
     }
 }

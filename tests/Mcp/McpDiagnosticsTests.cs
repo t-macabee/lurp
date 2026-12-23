@@ -1,3 +1,4 @@
+using Lurp.Handlers;
 using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
@@ -628,5 +629,41 @@ public sealed class McpDiagnosticsTests : IntegrationTestBase
             .Select(m => ((ModelContextProtocol.Server.McpServerToolAttribute)m.GetCustomAttributes(typeof(ModelContextProtocol.Server.McpServerToolAttribute), false)[0]).Name)
             .ToList();
         Assert.Contains("lurp_diagnostics", tools);
+    }
+
+    [Fact]
+    public async Task Diagnostics_UnknownDocumentOrProject_IsInvalidParams()
+    {
+        var snapshotId = await IndexDiagnosticsFixtureAsync();
+        await using var session = CreateSession();
+        var tool = new DiagnosticsTool(session);
+
+        var document = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiagnostics(document: "no/such.cs")));
+        Assert.Equal(McpErrorCode.InvalidParams, document.ErrorCode);
+        Assert.Equal($"Document 'no/such.cs' not found in snapshot '{snapshotId}'.", document.Message);
+
+        var project = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiagnostics(project: "NoSuch")));
+        Assert.Equal(McpErrorCode.InvalidParams, project.ErrorCode);
+        Assert.Equal($"Project 'NoSuch' not found in snapshot '{snapshotId}'.", project.Message);
+
+        var outputDir = $"--output-dir={Path.GetDirectoryName(DbPath)!}";
+        var cliDocument = CapturingOutputSink.Capture(sink => DiagnosticsHandler.Run(["--document=no/such.cs", outputDir], sink));
+        Assert.Equal($"ERROR: Document 'no/such.cs' not found in snapshot '{snapshotId}'.", cliDocument.Failure?.Message);
+        var cliProject = CapturingOutputSink.Capture(sink => DiagnosticsHandler.Run(["--project=NoSuch", outputDir], sink));
+        Assert.Equal($"ERROR: Project 'NoSuch' not found in snapshot '{snapshotId}'.", cliProject.Failure?.Message);
+    }
+
+    [Fact]
+    public async Task Diagnostics_KnownFilterWithNoMatch_ReturnsAnEmptyPage()
+    {
+        await IndexDiagnosticsFixtureAsync();
+        await using var session = CreateSession();
+        var tool = new DiagnosticsTool(session);
+
+        using var byDocument = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(document: "src/DiagProj/Models.cs", id: "CS9999")));
+        Assert.Equal(0, byDocument.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+
+        using var byProject = JsonDocument.Parse(McpToolText.Of(tool.LurpDiagnostics(project: "DiagProj", id: "CS9999")));
+        Assert.Equal(0, byProject.RootElement.GetProperty("page").GetProperty("total").GetInt32());
     }
 }

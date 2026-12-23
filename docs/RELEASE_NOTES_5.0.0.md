@@ -101,8 +101,10 @@ of the live schema and future migrations, because missing exception facts stay
 unknown. This rebuild is separate from the schema upgrade and triggers no
 re-extraction by itself. An existing snapshot stays readable in the upgraded
 database, and a persistent pin stays on it until you advance or clear the pin;
-a pin blocks the fact-generation rebuild until cleared. Corrected rows appear
-only on the rebuilt snapshot. No manual migration or deletion of an index is
+the pin does not block the new snapshot, because its ID differs from the
+pinned one. A pin blocks only an in-place rebuild, when the run computes the
+ID of the pinned snapshot itself. Corrected rows appear only on the rebuilt
+snapshot, so clear or advance the pin to read them. No manual migration or deletion of an index is
 needed.
 
 ## Changes
@@ -268,9 +270,12 @@ top-level `snapshot_id`, `freshness` and `pinned`.
 `content_budget` (CLI `--content-budget=`) is now a UTF-8 byte budget on the
 compact serialized capsule, measured with `PageByteCap.Utf8Bytes` once per
 decision by both budget passes. The defaults are 24000 bytes for a member
-anchor and 40000 bytes for a type anchor; the value may not exceed 400000 or an
-explicit `max_bytes`, and a budget smaller than the mandatory metadata is a
-size error naming the measured bytes and the budget. The capsule `budget`
+anchor and 40000 bytes for a type anchor; the value may not exceed 400000. Over
+MCP it also may not exceed `max_bytes`, which defaults to 40000: a call with a
+`content_budget` above 40000 must now pass a `max_bytes` at least as large,
+where 4.4.0 and 4.4.1 accepted up to 200000 without `max_bytes`. A budget
+smaller than the mandatory metadata is a size error naming the measured bytes
+and the budget. The capsule `budget`
 field reports the byte budget. The estimate fields `estimated_tokens`,
 `estimated_artifact_tokens` and `token_estimate` are removed, along with the
 character-based estimator (`CharsPerToken`, `EstimateTokens`,
@@ -961,6 +966,29 @@ Previously these values were silently ignored. `lurp_query` also checks its
 missing-direction guard against the raw `scope` argument so an empty scope
 without `direction` is rejected.
 
+### Newly rejected unknown documents and projects
+
+A mistyped filter gave an answer that looked like a clean result. These
+filters now report the unknown value on the CLI (exit code 1) and in MCP
+(invalid params):
+
+- `--file=` of `context` and `file` of `lurp_context`: a file outside the
+  snapshot returned a gap capsule. The error is now
+  `Document '<path>' not found in snapshot '<id>'.` A line without a symbol in a
+  known file still returns a gap capsule.
+- `--document=` of `diagnostics` and `document` of `lurp_diagnostics`: the same
+  error replaces an empty page. A path outside the snapshot that a stored
+  diagnostic names (`in_snapshot: false`) is still accepted.
+- `--project=` of `diagnostics` and `project` of `lurp_diagnostics` (project
+  name), and `--project=` of `dead-candidates` and `project` of
+  `lurp_dead_candidates` (assembly simple name): the error
+  `Project '<name>' not found in snapshot '<id>'.` replaces an empty page.
+
+A known document or project with no matching rows still returns an empty page.
+`dead-candidates --document=` stays a filter that does not report an unknown
+path. The descriptions of the three CLI filters on `diagnostics` and
+`dead-candidates` state the new error.
+
 ### The two longest tool descriptions are shorter
 
 Every `tools/list` reply carried the full `lurp_diagnostics` description
@@ -1583,8 +1611,9 @@ whole pending list in one transaction with each marker in order and one final
 foreign-key check. Snapshots below the minimum fact generation 62 stay directly
 readable with their stored facts and stamps; the next index run rebuilds once,
 including when no DI edges exist, adapters are disabled, the aggregate extractor
-version matches or a workspace load would otherwise skip, and a pin blocks that
-rebuild until cleared.
+version matches or a workspace load would otherwise skip. When that run computes the
+ID of a pinned snapshot, the pin blocks the in-place rebuild until cleared; a
+run that computes a new ID builds a new snapshot and leaves the pin in place.
 
 ### Dependency injection keeps unresolved registrations local
 

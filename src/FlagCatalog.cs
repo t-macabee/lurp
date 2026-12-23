@@ -97,7 +97,7 @@ internal static class FlagCatalog
     public static readonly FlagSpec Detail = new("--detail=", "Comma-separated sections to expand in `--json` output: `documents` restores the per-document version map and the per-project document paths, `references` the full metadata reference identities, `completeness` the per-document binding-incompleteness rows. Each is summarized by default; `all` expands every section. Unknown values are an error.", "list", AllowedValues: ["documents", "references", "completeness", "all"]);
     public static readonly FlagSpec MaxMismatches = new("--max-mismatches=", $"Cap on the `mismatches` list in `--json` output (default: {StatusHandler.DefaultMaxMismatches}; positive integer).", "n");
 
-    public static readonly FlagSpec Project = new("--project=", "Filter to diagnostics in this project.", "name");
+    public static readonly FlagSpec Project = new("--project=", "Filter to diagnostics in this project (project name). A name that is not in the snapshot is an error.", "name");
 
     public static readonly FlagSpec AnnotationKind = new("--annotation-kind=", "Annotation kind.", "kind", Requirement: FlagRequirement.Required);
     public static readonly FlagSpec Value = new("--value=", "Annotation value.", "text", Requirement: FlagRequirement.Required);

@@ -116,6 +116,12 @@ internal sealed record ContextRequest(
 
     internal (ContextBinding? Binding, RequestError? Error) Bind(SqliteIndexStore store, string snapshotId)
     {
+        if (!string.IsNullOrEmpty(File) && !store.DocumentExists(File, snapshotId))
+            return (null, new RequestError(
+                RequestErrorKind.DocumentNotFound,
+                FlagCatalog.File,
+                Message: DocumentMessages.NotFound(File, snapshotId)));
+
         string? resolvedSymbol = null;
         if (!string.IsNullOrEmpty(Symbol))
             resolvedSymbol = HandlerBootstrap.ResolveSymbolArg(store, Symbol, snapshotId, IncludeGenerated);

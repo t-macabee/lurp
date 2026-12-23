@@ -16,6 +16,7 @@ internal enum RequestErrorKind
     HalfPair,
     InvalidCursor,
     NoSymbolAtLocation,
+    DocumentNotFound,
     Requires,
     ConflictsWith,
     AboveMaximum,
@@ -80,6 +81,8 @@ internal sealed record RequestError(
                 $"no symbol found at {File}:{Line}; query needs an anchor symbol.",
             RequestErrorKind.NoSymbolAtLocation =>
                 $"no symbol found at {File}:{Line}; {name} needs an anchor symbol.",
+            RequestErrorKind.DocumentNotFound =>
+                Message!,
             RequestErrorKind.Requires =>
                 $"{name} requires {nameOf(SecondaryParameter!)}.",
             RequestErrorKind.ConflictsWith =>

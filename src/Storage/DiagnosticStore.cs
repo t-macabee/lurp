@@ -188,6 +188,16 @@ internal sealed class DiagnosticStore
             totalCount = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
+        if (totalCount == 0)
+        {
+            if (projectName != null && !ProjectExists(snapshotId, projectName))
+                throw new ArgumentException(ProjectMessages.NotFound(projectName, snapshotId));
+            if (documentPath != null
+                && !new SnapshotDocumentStore(_connection).DocumentExists(documentPath, snapshotId)
+                && !HasDiagnosticsForDocument(snapshotId, documentPath, normalizedGitRoot, gitRootInvalid))
+                throw new ArgumentException(DocumentMessages.NotFound(documentPath, snapshotId));
+        }
+
         var consumedBefore = 0;
         if (cursor != null)
         {
@@ -271,6 +281,25 @@ internal sealed class DiagnosticStore
             command.Parameters.AddWithValue("@id", id!);
         if (documentPath != null)
             command.Parameters.AddWithValue("@documentPath", System.Text.Encoding.UTF8.GetBytes(documentPath));
+    }
+
+    private bool ProjectExists(string snapshotId, string projectName)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS (SELECT 1 FROM projects WHERE snapshot_id = @snapshotId AND name = @projectName);";
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        command.Parameters.AddWithValue("@projectName", projectName);
+        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) != 0;
+    }
+
+    private bool HasDiagnosticsForDocument(string snapshotId, string documentPath, string? normalizedGitRoot, bool gitRootInvalid)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = DiagnosticsCountSql(hasProject: false, hasSeverityFilter: false, severityIsWildcard: true,
+            excludeHidden: false, hasId: false, hasDocument: true, includeGenerated: true);
+        BindDiagnosticParameters(command, snapshotId, normalizedGitRoot, gitRootInvalid, projectName: null,
+            hasSeverityFilter: false, severity: null, hasId: false, id: null, documentPath);
+        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) != 0;
     }
 
     private const string SnapshotDocumentExistsSql = """
