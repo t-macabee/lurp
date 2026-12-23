@@ -19,7 +19,7 @@ public sealed class PerfBaselineOperationNamesTests
         Assert.All(namesRequired, name => Assert.Contains(name, OperationNames.All()));
     }
 
-    [Fact(Skip = "Pending real-parity.yml measure_only baseline refresh")]
+    [Fact]
     public void BaselineOperationNamesMatchHarness()
     {
         var root = TestRepoRoot.Find();

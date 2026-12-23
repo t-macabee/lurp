@@ -1,19 +1,19 @@
 {
   "schema_version": 2,
   "tool_cmd": "D:/a/lurp/lurp/t/lurp.exe",
-  "tool_version": "lurp 4.1.0",
-  "repo_commit": "40fbbf3",
+  "tool_version": "lurp 5.0.0",
+  "repo_commit": "d25524a",
   "repo_dirty": false,
   "os": "Microsoft Windows 10.0.26100",
-  "runner_image": "20261116.315.1",
+  "runner_image": "20261213.340.1",
   "runner_os": "win25-vs2026",
   "solution_commit": "4ba9901a527b12978d3d86996026ce16fe2475e1",
   "fixture": null,
   "solution": "D:\\a\\_temp\\eNoteV2\\eNote\\eNote.sln",
   "work_dir": "D:\\a\\_temp\\perf-work",
-  "run_dir": "D:\\a\\_temp\\perf-work\\run-20261124-103957-1284",
-  "started_at_utc": "2026-11-24T10:39:57.4981870Z",
-  "finished_at_utc": "2026-11-24T10:45:21.1218679Z",
+  "run_dir": "D:\\a\\_temp\\perf-work\\run-20261223-181332-6784",
+  "started_at_utc": "2026-12-23T18:13:32.2273946Z",
+  "finished_at_utc": "2026-12-23T18:17:54.0968394Z",
   "protocol": "gate",
   "runs": 5,
   "warmup": 3,
@@ -32,250 +32,270 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 27529,
-          "peak_working_set_bytes": 459911168,
-          "peak_working_set_mb": 439,
+          "wall_ms": 20112,
+          "peak_working_set_bytes": 498540544,
+          "peak_working_set_mb": 476,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": null,
-          "timings_total_ms": 27206,
+          "timings_total_ms": 17721,
           "timings_steps": [
             {
               "step": "solution_load",
-              "elapsed_ms": 3549
+              "elapsed_ms": 3271
             },
             {
               "step": "workspace_info",
-              "elapsed_ms": 180
+              "elapsed_ms": 170
+            },
+            {
+              "step": "restore_gate",
+              "elapsed_ms": 520
             },
             {
               "step": "manifest_save",
-              "elapsed_ms": 48
+              "elapsed_ms": 21
             },
             {
               "step": "extraction_loop",
-              "elapsed_ms": 22552
+              "elapsed_ms": 13137
             },
             {
               "step": "orphan_edge_cleanup",
-              "elapsed_ms": 808
+              "elapsed_ms": 481
             },
             {
               "step": "fts_build",
-              "elapsed_ms": 47
+              "elapsed_ms": 101
             },
             {
               "step": "planner_statistics",
-              "elapsed_ms": 21
+              "elapsed_ms": 19
             },
             {
               "step": "prune_snapshots",
               "elapsed_ms": 1
             }
           ],
-          "metric_peak_working_set_bytes": 459911168,
+          "metric_peak_working_set_bytes": 498524160,
           "metric_peak_working_set_exact": true,
           "peak_cross_check": "ok",
           "error": null
         },
         {
-          "wall_ms": 24653,
-          "peak_working_set_bytes": 452255744,
-          "peak_working_set_mb": 432,
+          "wall_ms": 19964,
+          "peak_working_set_bytes": 506413056,
+          "peak_working_set_mb": 483,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
-          "timings_total_ms": 24327,
+          "timings_total_ms": 17544,
           "timings_steps": [
             {
               "step": "solution_load",
-              "elapsed_ms": 3473
+              "elapsed_ms": 3139
             },
             {
               "step": "workspace_info",
-              "elapsed_ms": 179
+              "elapsed_ms": 176
+            },
+            {
+              "step": "restore_gate",
+              "elapsed_ms": 494
             },
             {
               "step": "manifest_save",
-              "elapsed_ms": 45
+              "elapsed_ms": 21
             },
             {
               "step": "extraction_loop",
-              "elapsed_ms": 19721
+              "elapsed_ms": 13273
             },
             {
               "step": "orphan_edge_cleanup",
-              "elapsed_ms": 839
+              "elapsed_ms": 308
             },
             {
               "step": "fts_build",
-              "elapsed_ms": 47
+              "elapsed_ms": 112
             },
             {
               "step": "planner_statistics",
-              "elapsed_ms": 22
+              "elapsed_ms": 20
             },
             {
               "step": "prune_snapshots",
               "elapsed_ms": 1
             }
           ],
-          "metric_peak_working_set_bytes": 452255744,
+          "metric_peak_working_set_bytes": 506413056,
           "metric_peak_working_set_exact": true,
           "peak_cross_check": "ok",
           "error": null
         },
         {
-          "wall_ms": 25022,
-          "peak_working_set_bytes": 451899392,
-          "peak_working_set_mb": 431,
+          "wall_ms": 19552,
+          "peak_working_set_bytes": 500826112,
+          "peak_working_set_mb": 478,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
-          "timings_total_ms": 24702,
+          "timings_total_ms": 17246,
           "timings_steps": [
             {
               "step": "solution_load",
-              "elapsed_ms": 3520
+              "elapsed_ms": 3030
             },
             {
               "step": "workspace_info",
-              "elapsed_ms": 180
+              "elapsed_ms": 167
+            },
+            {
+              "step": "restore_gate",
+              "elapsed_ms": 507
             },
             {
               "step": "manifest_save",
-              "elapsed_ms": 37
+              "elapsed_ms": 21
             },
             {
               "step": "extraction_loop",
-              "elapsed_ms": 20095
+              "elapsed_ms": 13060
             },
             {
               "step": "orphan_edge_cleanup",
-              "elapsed_ms": 801
+              "elapsed_ms": 339
             },
             {
               "step": "fts_build",
-              "elapsed_ms": 47
+              "elapsed_ms": 102
             },
             {
               "step": "planner_statistics",
-              "elapsed_ms": 21
+              "elapsed_ms": 19
             },
             {
               "step": "prune_snapshots",
               "elapsed_ms": 1
             }
           ],
-          "metric_peak_working_set_bytes": 451883008,
+          "metric_peak_working_set_bytes": 500813824,
           "metric_peak_working_set_exact": true,
           "peak_cross_check": "ok",
           "error": null
         },
         {
-          "wall_ms": 24993,
-          "peak_working_set_bytes": 452374528,
-          "peak_working_set_mb": 432,
+          "wall_ms": 19546,
+          "peak_working_set_bytes": 496709632,
+          "peak_working_set_mb": 474,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
-          "timings_total_ms": 24658,
+          "timings_total_ms": 17237,
           "timings_steps": [
             {
               "step": "solution_load",
-              "elapsed_ms": 3535
+              "elapsed_ms": 3153
             },
             {
               "step": "workspace_info",
-              "elapsed_ms": 180
+              "elapsed_ms": 172
+            },
+            {
+              "step": "restore_gate",
+              "elapsed_ms": 521
             },
             {
               "step": "manifest_save",
-              "elapsed_ms": 38
+              "elapsed_ms": 21
             },
             {
               "step": "extraction_loop",
-              "elapsed_ms": 20004
+              "elapsed_ms": 12856
             },
             {
               "step": "orphan_edge_cleanup",
-              "elapsed_ms": 832
+              "elapsed_ms": 380
             },
             {
               "step": "fts_build",
-              "elapsed_ms": 47
+              "elapsed_ms": 110
             },
             {
               "step": "planner_statistics",
-              "elapsed_ms": 21
+              "elapsed_ms": 23
             },
             {
               "step": "prune_snapshots",
               "elapsed_ms": 1
             }
           ],
-          "metric_peak_working_set_bytes": 452374528,
+          "metric_peak_working_set_bytes": 496693248,
           "metric_peak_working_set_exact": true,
           "peak_cross_check": "ok",
           "error": null
         },
         {
-          "wall_ms": 25396,
-          "peak_working_set_bytes": 474718208,
-          "peak_working_set_mb": 453,
+          "wall_ms": 19097,
+          "peak_working_set_bytes": 500617216,
+          "peak_working_set_mb": 478,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
-          "timings_total_ms": 25063,
+          "timings_total_ms": 16785,
           "timings_steps": [
             {
               "step": "solution_load",
-              "elapsed_ms": 3537
+              "elapsed_ms": 2959
             },
             {
               "step": "workspace_info",
-              "elapsed_ms": 188
+              "elapsed_ms": 163
+            },
+            {
+              "step": "restore_gate",
+              "elapsed_ms": 494
             },
             {
               "step": "manifest_save",
-              "elapsed_ms": 39
+              "elapsed_ms": 36
             },
             {
               "step": "extraction_loop",
-              "elapsed_ms": 20421
+              "elapsed_ms": 12709
             },
             {
               "step": "orphan_edge_cleanup",
-              "elapsed_ms": 810
+              "elapsed_ms": 302
             },
             {
               "step": "fts_build",
-              "elapsed_ms": 46
+              "elapsed_ms": 102
             },
             {
               "step": "planner_statistics",
-              "elapsed_ms": 21
+              "elapsed_ms": 19
             },
             {
               "step": "prune_snapshots",
               "elapsed_ms": 1
             }
           ],
-          "metric_peak_working_set_bytes": 474718208,
+          "metric_peak_working_set_bytes": 500600832,
           "metric_peak_working_set_exact": true,
           "peak_cross_check": "ok",
           "error": null
         }
       ],
       "median": {
-        "wall_ms": 25022,
-        "peak_working_set_bytes": 452374528,
-        "peak_working_set_mb": 432
+        "wall_ms": 19552,
+        "peak_working_set_bytes": 500617216,
+        "peak_working_set_mb": 478
       },
       "max": {
-        "wall_ms": 27529,
-        "peak_working_set_bytes": 474718208,
-        "peak_working_set_mb": 453
+        "wall_ms": 20112,
+        "peak_working_set_bytes": 506413056,
+        "peak_working_set_mb": 483
       }
     },
     {
@@ -291,11 +311,11 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 273,
-          "peak_working_set_bytes": 53010432,
-          "peak_working_set_mb": 51,
+          "wall_ms": 267,
+          "peak_working_set_bytes": 59621376,
+          "peak_working_set_mb": 57,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": null,
           "timings_total_ms": null,
           "timings_steps": null,
@@ -305,11 +325,11 @@
           "error": null
         },
         {
-          "wall_ms": 277,
-          "peak_working_set_bytes": 51908608,
-          "peak_working_set_mb": 50,
+          "wall_ms": 252,
+          "peak_working_set_bytes": 59318272,
+          "peak_working_set_mb": 57,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
           "timings_total_ms": null,
           "timings_steps": null,
@@ -319,11 +339,11 @@
           "error": null
         },
         {
-          "wall_ms": 274,
-          "peak_working_set_bytes": 47460352,
-          "peak_working_set_mb": 46,
+          "wall_ms": 252,
+          "peak_working_set_bytes": 58531840,
+          "peak_working_set_mb": 56,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
           "timings_total_ms": null,
           "timings_steps": null,
@@ -333,11 +353,11 @@
           "error": null
         },
         {
-          "wall_ms": 274,
-          "peak_working_set_bytes": 53116928,
-          "peak_working_set_mb": 51,
+          "wall_ms": 282,
+          "peak_working_set_bytes": 54935552,
+          "peak_working_set_mb": 53,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
           "timings_total_ms": null,
           "timings_steps": null,
@@ -347,11 +367,11 @@
           "error": null
         },
         {
-          "wall_ms": 275,
-          "peak_working_set_bytes": 53088256,
-          "peak_working_set_mb": 51,
+          "wall_ms": 254,
+          "peak_working_set_bytes": 57188352,
+          "peak_working_set_mb": 55,
           "exit_code": 0,
-          "db_bytes": 77479936,
+          "db_bytes": 50151424,
           "db_delta_bytes": 0,
           "timings_total_ms": null,
           "timings_steps": null,
@@ -362,14 +382,14 @@
         }
       ],
       "median": {
-        "wall_ms": 274,
-        "peak_working_set_bytes": 53010432,
-        "peak_working_set_mb": 51
+        "wall_ms": 254,
+        "peak_working_set_bytes": 58531840,
+        "peak_working_set_mb": 56
       },
       "max": {
-        "wall_ms": 277,
-        "peak_working_set_bytes": 53116928,
-        "peak_working_set_mb": 51
+        "wall_ms": 282,
+        "peak_working_set_bytes": 59621376,
+        "peak_working_set_mb": 57
       }
     },
     {
@@ -415,9 +435,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 271,
-          "peak_working_set_bytes": 44347392,
-          "peak_working_set_mb": 43,
+          "wall_ms": 349,
+          "peak_working_set_bytes": 67403776,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -429,9 +449,9 @@
           "error": null
         },
         {
-          "wall_ms": 275,
-          "peak_working_set_bytes": 47169536,
-          "peak_working_set_mb": 45,
+          "wall_ms": 336,
+          "peak_working_set_bytes": 67526656,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -443,9 +463,9 @@
           "error": null
         },
         {
-          "wall_ms": 271,
-          "peak_working_set_bytes": 47038464,
-          "peak_working_set_mb": 45,
+          "wall_ms": 340,
+          "peak_working_set_bytes": 67092480,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -457,9 +477,9 @@
           "error": null
         },
         {
-          "wall_ms": 276,
-          "peak_working_set_bytes": 46411776,
-          "peak_working_set_mb": 45,
+          "wall_ms": 341,
+          "peak_working_set_bytes": 67399680,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -471,9 +491,9 @@
           "error": null
         },
         {
-          "wall_ms": 274,
-          "peak_working_set_bytes": 44539904,
-          "peak_working_set_mb": 43,
+          "wall_ms": 334,
+          "peak_working_set_bytes": 67211264,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -486,14 +506,14 @@
         }
       ],
       "median": {
-        "wall_ms": 274,
-        "peak_working_set_bytes": 46411776,
-        "peak_working_set_mb": 45
+        "wall_ms": 340,
+        "peak_working_set_bytes": 67399680,
+        "peak_working_set_mb": 65
       },
       "max": {
-        "wall_ms": 276,
-        "peak_working_set_bytes": 47169536,
-        "peak_working_set_mb": 45
+        "wall_ms": 349,
+        "peak_working_set_bytes": 67526656,
+        "peak_working_set_mb": 65
       }
     },
     {
@@ -509,9 +529,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 278,
-          "peak_working_set_bytes": 46419968,
-          "peak_working_set_mb": 45,
+          "wall_ms": 345,
+          "peak_working_set_bytes": 65449984,
+          "peak_working_set_mb": 63,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -523,9 +543,9 @@
           "error": null
         },
         {
-          "wall_ms": 278,
-          "peak_working_set_bytes": 47357952,
-          "peak_working_set_mb": 46,
+          "wall_ms": 348,
+          "peak_working_set_bytes": 67653632,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -537,9 +557,9 @@
           "error": null
         },
         {
-          "wall_ms": 273,
-          "peak_working_set_bytes": 45916160,
-          "peak_working_set_mb": 44,
+          "wall_ms": 335,
+          "peak_working_set_bytes": 66928640,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -551,9 +571,9 @@
           "error": null
         },
         {
-          "wall_ms": 279,
-          "peak_working_set_bytes": 45625344,
-          "peak_working_set_mb": 44,
+          "wall_ms": 349,
+          "peak_working_set_bytes": 66994176,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -565,9 +585,9 @@
           "error": null
         },
         {
-          "wall_ms": 275,
-          "peak_working_set_bytes": 45146112,
-          "peak_working_set_mb": 44,
+          "wall_ms": 343,
+          "peak_working_set_bytes": 66875392,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -580,14 +600,14 @@
         }
       ],
       "median": {
-        "wall_ms": 278,
-        "peak_working_set_bytes": 45916160,
-        "peak_working_set_mb": 44
+        "wall_ms": 345,
+        "peak_working_set_bytes": 66928640,
+        "peak_working_set_mb": 64
       },
       "max": {
-        "wall_ms": 279,
-        "peak_working_set_bytes": 47357952,
-        "peak_working_set_mb": 46
+        "wall_ms": 349,
+        "peak_working_set_bytes": 67653632,
+        "peak_working_set_mb": 65
       }
     },
     {
@@ -603,9 +623,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 268,
-          "peak_working_set_bytes": 45363200,
-          "peak_working_set_mb": 44,
+          "wall_ms": 287,
+          "peak_working_set_bytes": 50819072,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -617,9 +637,9 @@
           "error": null
         },
         {
-          "wall_ms": 279,
-          "peak_working_set_bytes": 45056000,
-          "peak_working_set_mb": 43,
+          "wall_ms": 283,
+          "peak_working_set_bytes": 52027392,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -631,9 +651,9 @@
           "error": null
         },
         {
-          "wall_ms": 271,
-          "peak_working_set_bytes": 44875776,
-          "peak_working_set_mb": 43,
+          "wall_ms": 303,
+          "peak_working_set_bytes": 50802688,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -645,9 +665,9 @@
           "error": null
         },
         {
-          "wall_ms": 279,
-          "peak_working_set_bytes": 44818432,
-          "peak_working_set_mb": 43,
+          "wall_ms": 305,
+          "peak_working_set_bytes": 49778688,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -659,9 +679,9 @@
           "error": null
         },
         {
-          "wall_ms": 274,
-          "peak_working_set_bytes": 44630016,
-          "peak_working_set_mb": 43,
+          "wall_ms": 313,
+          "peak_working_set_bytes": 50978816,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -674,14 +694,14 @@
         }
       ],
       "median": {
-        "wall_ms": 274,
-        "peak_working_set_bytes": 44875776,
-        "peak_working_set_mb": 43
+        "wall_ms": 303,
+        "peak_working_set_bytes": 50819072,
+        "peak_working_set_mb": 49
       },
       "max": {
-        "wall_ms": 279,
-        "peak_working_set_bytes": 45363200,
-        "peak_working_set_mb": 44
+        "wall_ms": 313,
+        "peak_working_set_bytes": 52027392,
+        "peak_working_set_mb": 50
       }
     },
     {
@@ -697,9 +717,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 399,
-          "peak_working_set_bytes": 64589824,
-          "peak_working_set_mb": 62,
+          "wall_ms": 282,
+          "peak_working_set_bytes": 50782208,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -711,9 +731,9 @@
           "error": null
         },
         {
-          "wall_ms": 398,
-          "peak_working_set_bytes": 64225280,
-          "peak_working_set_mb": 62,
+          "wall_ms": 286,
+          "peak_working_set_bytes": 52076544,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -725,9 +745,9 @@
           "error": null
         },
         {
-          "wall_ms": 394,
-          "peak_working_set_bytes": 66494464,
-          "peak_working_set_mb": 64,
+          "wall_ms": 277,
+          "peak_working_set_bytes": 49872896,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -739,9 +759,9 @@
           "error": null
         },
         {
-          "wall_ms": 394,
-          "peak_working_set_bytes": 63643648,
-          "peak_working_set_mb": 61,
+          "wall_ms": 283,
+          "peak_working_set_bytes": 50827264,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -753,9 +773,9 @@
           "error": null
         },
         {
-          "wall_ms": 399,
-          "peak_working_set_bytes": 65368064,
-          "peak_working_set_mb": 63,
+          "wall_ms": 274,
+          "peak_working_set_bytes": 52170752,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -768,14 +788,14 @@
         }
       ],
       "median": {
-        "wall_ms": 398,
-        "peak_working_set_bytes": 64589824,
-        "peak_working_set_mb": 62
+        "wall_ms": 282,
+        "peak_working_set_bytes": 50827264,
+        "peak_working_set_mb": 49
       },
       "max": {
-        "wall_ms": 399,
-        "peak_working_set_bytes": 66494464,
-        "peak_working_set_mb": 64
+        "wall_ms": 286,
+        "peak_working_set_bytes": 52170752,
+        "peak_working_set_mb": 50
       }
     },
     {
@@ -791,9 +811,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 547,
-          "peak_working_set_bytes": 76726272,
-          "peak_working_set_mb": 74,
+          "wall_ms": 555,
+          "peak_working_set_bytes": 82243584,
+          "peak_working_set_mb": 79,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -805,9 +825,9 @@
           "error": null
         },
         {
-          "wall_ms": 551,
-          "peak_working_set_bytes": 74977280,
-          "peak_working_set_mb": 72,
+          "wall_ms": 587,
+          "peak_working_set_bytes": 81473536,
+          "peak_working_set_mb": 78,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -819,9 +839,9 @@
           "error": null
         },
         {
-          "wall_ms": 549,
-          "peak_working_set_bytes": 77246464,
-          "peak_working_set_mb": 74,
+          "wall_ms": 548,
+          "peak_working_set_bytes": 81895424,
+          "peak_working_set_mb": 79,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -833,9 +853,9 @@
           "error": null
         },
         {
-          "wall_ms": 550,
-          "peak_working_set_bytes": 77176832,
-          "peak_working_set_mb": 74,
+          "wall_ms": 555,
+          "peak_working_set_bytes": 82042880,
+          "peak_working_set_mb": 79,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -847,9 +867,9 @@
           "error": null
         },
         {
-          "wall_ms": 547,
-          "peak_working_set_bytes": 74977280,
-          "peak_working_set_mb": 72,
+          "wall_ms": 545,
+          "peak_working_set_bytes": 80592896,
+          "peak_working_set_mb": 77,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -862,14 +882,14 @@
         }
       ],
       "median": {
-        "wall_ms": 549,
-        "peak_working_set_bytes": 76726272,
-        "peak_working_set_mb": 74
+        "wall_ms": 555,
+        "peak_working_set_bytes": 81895424,
+        "peak_working_set_mb": 79
       },
       "max": {
-        "wall_ms": 551,
-        "peak_working_set_bytes": 77246464,
-        "peak_working_set_mb": 74
+        "wall_ms": 587,
+        "peak_working_set_bytes": 82243584,
+        "peak_working_set_mb": 79
       }
     },
     {
@@ -885,9 +905,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 828,
-          "peak_working_set_bytes": 125366272,
-          "peak_working_set_mb": 120,
+          "wall_ms": 570,
+          "peak_working_set_bytes": 83578880,
+          "peak_working_set_mb": 80,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -899,9 +919,9 @@
           "error": null
         },
         {
-          "wall_ms": 795,
-          "peak_working_set_bytes": 125480960,
-          "peak_working_set_mb": 120,
+          "wall_ms": 583,
+          "peak_working_set_bytes": 81653760,
+          "peak_working_set_mb": 78,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -913,9 +933,9 @@
           "error": null
         },
         {
-          "wall_ms": 813,
-          "peak_working_set_bytes": 125333504,
-          "peak_working_set_mb": 120,
+          "wall_ms": 580,
+          "peak_working_set_bytes": 81342464,
+          "peak_working_set_mb": 78,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -927,9 +947,9 @@
           "error": null
         },
         {
-          "wall_ms": 806,
-          "peak_working_set_bytes": 125313024,
-          "peak_working_set_mb": 120,
+          "wall_ms": 573,
+          "peak_working_set_bytes": 82640896,
+          "peak_working_set_mb": 79,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -941,9 +961,9 @@
           "error": null
         },
         {
-          "wall_ms": 812,
-          "peak_working_set_bytes": 125247488,
-          "peak_working_set_mb": 120,
+          "wall_ms": 578,
+          "peak_working_set_bytes": 81248256,
+          "peak_working_set_mb": 78,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -956,14 +976,14 @@
         }
       ],
       "median": {
-        "wall_ms": 812,
-        "peak_working_set_bytes": 125333504,
-        "peak_working_set_mb": 120
+        "wall_ms": 578,
+        "peak_working_set_bytes": 81653760,
+        "peak_working_set_mb": 78
       },
       "max": {
-        "wall_ms": 828,
-        "peak_working_set_bytes": 125480960,
-        "peak_working_set_mb": 120
+        "wall_ms": 583,
+        "peak_working_set_bytes": 83578880,
+        "peak_working_set_mb": 80
       }
     },
     {
@@ -979,9 +999,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 258,
-          "peak_working_set_bytes": 43900928,
-          "peak_working_set_mb": 42,
+          "wall_ms": 280,
+          "peak_working_set_bytes": 51920896,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -993,9 +1013,9 @@
           "error": null
         },
         {
-          "wall_ms": 255,
-          "peak_working_set_bytes": 42393600,
-          "peak_working_set_mb": 41,
+          "wall_ms": 276,
+          "peak_working_set_bytes": 51703808,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1007,9 +1027,9 @@
           "error": null
         },
         {
-          "wall_ms": 253,
-          "peak_working_set_bytes": 42266624,
-          "peak_working_set_mb": 41,
+          "wall_ms": 282,
+          "peak_working_set_bytes": 51675136,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1021,9 +1041,9 @@
           "error": null
         },
         {
-          "wall_ms": 258,
-          "peak_working_set_bytes": 41721856,
-          "peak_working_set_mb": 40,
+          "wall_ms": 274,
+          "peak_working_set_bytes": 51073024,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1035,9 +1055,9 @@
           "error": null
         },
         {
-          "wall_ms": 256,
-          "peak_working_set_bytes": 42233856,
-          "peak_working_set_mb": 41,
+          "wall_ms": 278,
+          "peak_working_set_bytes": 51904512,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1050,14 +1070,14 @@
         }
       ],
       "median": {
-        "wall_ms": 256,
-        "peak_working_set_bytes": 42266624,
-        "peak_working_set_mb": 41
+        "wall_ms": 278,
+        "peak_working_set_bytes": 51703808,
+        "peak_working_set_mb": 50
       },
       "max": {
-        "wall_ms": 258,
-        "peak_working_set_bytes": 43900928,
-        "peak_working_set_mb": 42
+        "wall_ms": 282,
+        "peak_working_set_bytes": 51920896,
+        "peak_working_set_mb": 50
       }
     },
     {
@@ -1073,9 +1093,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 255,
-          "peak_working_set_bytes": 42528768,
-          "peak_working_set_mb": 41,
+          "wall_ms": 276,
+          "peak_working_set_bytes": 51105792,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1087,9 +1107,9 @@
           "error": null
         },
         {
-          "wall_ms": 254,
-          "peak_working_set_bytes": 42647552,
-          "peak_working_set_mb": 41,
+          "wall_ms": 275,
+          "peak_working_set_bytes": 51949568,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1101,9 +1121,9 @@
           "error": null
         },
         {
-          "wall_ms": 255,
-          "peak_working_set_bytes": 42229760,
-          "peak_working_set_mb": 41,
+          "wall_ms": 278,
+          "peak_working_set_bytes": 51920896,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1115,9 +1135,9 @@
           "error": null
         },
         {
-          "wall_ms": 257,
-          "peak_working_set_bytes": 41893888,
-          "peak_working_set_mb": 40,
+          "wall_ms": 275,
+          "peak_working_set_bytes": 51568640,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1129,9 +1149,9 @@
           "error": null
         },
         {
-          "wall_ms": 255,
-          "peak_working_set_bytes": 42012672,
-          "peak_working_set_mb": 41,
+          "wall_ms": 275,
+          "peak_working_set_bytes": 48148480,
+          "peak_working_set_mb": 46,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1144,14 +1164,14 @@
         }
       ],
       "median": {
-        "wall_ms": 255,
-        "peak_working_set_bytes": 42229760,
-        "peak_working_set_mb": 41
+        "wall_ms": 275,
+        "peak_working_set_bytes": 51568640,
+        "peak_working_set_mb": 50
       },
       "max": {
-        "wall_ms": 257,
-        "peak_working_set_bytes": 42647552,
-        "peak_working_set_mb": 41
+        "wall_ms": 278,
+        "peak_working_set_bytes": 51949568,
+        "peak_working_set_mb": 50
       }
     },
     {
@@ -1167,9 +1187,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 358,
-          "peak_working_set_bytes": 58675200,
-          "peak_working_set_mb": 56,
+          "wall_ms": 334,
+          "peak_working_set_bytes": 64167936,
+          "peak_working_set_mb": 62,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1181,9 +1201,9 @@
           "error": null
         },
         {
-          "wall_ms": 359,
-          "peak_working_set_bytes": 58630144,
-          "peak_working_set_mb": 56,
+          "wall_ms": 325,
+          "peak_working_set_bytes": 67080192,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1195,8 +1215,8 @@
           "error": null
         },
         {
-          "wall_ms": 358,
-          "peak_working_set_bytes": 63844352,
+          "wall_ms": 329,
+          "peak_working_set_bytes": 63258624,
           "peak_working_set_mb": 61,
           "exit_code": 0,
           "db_bytes": null,
@@ -1209,9 +1229,9 @@
           "error": null
         },
         {
-          "wall_ms": 358,
-          "peak_working_set_bytes": 58171392,
-          "peak_working_set_mb": 56,
+          "wall_ms": 362,
+          "peak_working_set_bytes": 63029248,
+          "peak_working_set_mb": 61,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1223,9 +1243,9 @@
           "error": null
         },
         {
-          "wall_ms": 354,
-          "peak_working_set_bytes": 58679296,
-          "peak_working_set_mb": 56,
+          "wall_ms": 366,
+          "peak_working_set_bytes": 60243968,
+          "peak_working_set_mb": 58,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1238,14 +1258,14 @@
         }
       ],
       "median": {
-        "wall_ms": 358,
-        "peak_working_set_bytes": 58675200,
-        "peak_working_set_mb": 56
+        "wall_ms": 334,
+        "peak_working_set_bytes": 63258624,
+        "peak_working_set_mb": 61
       },
       "max": {
-        "wall_ms": 359,
-        "peak_working_set_bytes": 63844352,
-        "peak_working_set_mb": 61
+        "wall_ms": 366,
+        "peak_working_set_bytes": 67080192,
+        "peak_working_set_mb": 64
       }
     },
     {
@@ -1261,9 +1281,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 442,
-          "peak_working_set_bytes": 74788864,
-          "peak_working_set_mb": 72,
+          "wall_ms": 351,
+          "peak_working_set_bytes": 66179072,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1275,9 +1295,9 @@
           "error": null
         },
         {
-          "wall_ms": 439,
-          "peak_working_set_bytes": 75927552,
-          "peak_working_set_mb": 73,
+          "wall_ms": 355,
+          "peak_working_set_bytes": 67072000,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1289,9 +1309,9 @@
           "error": null
         },
         {
-          "wall_ms": 445,
-          "peak_working_set_bytes": 74919936,
-          "peak_working_set_mb": 72,
+          "wall_ms": 347,
+          "peak_working_set_bytes": 66301952,
+          "peak_working_set_mb": 64,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1303,9 +1323,9 @@
           "error": null
         },
         {
-          "wall_ms": 447,
-          "peak_working_set_bytes": 74092544,
-          "peak_working_set_mb": 71,
+          "wall_ms": 386,
+          "peak_working_set_bytes": 67194880,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1317,9 +1337,9 @@
           "error": null
         },
         {
-          "wall_ms": 447,
-          "peak_working_set_bytes": 74706944,
-          "peak_working_set_mb": 72,
+          "wall_ms": 379,
+          "peak_working_set_bytes": 67219456,
+          "peak_working_set_mb": 65,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1332,14 +1352,14 @@
         }
       ],
       "median": {
-        "wall_ms": 445,
-        "peak_working_set_bytes": 74788864,
-        "peak_working_set_mb": 72
+        "wall_ms": 355,
+        "peak_working_set_bytes": 67072000,
+        "peak_working_set_mb": 64
       },
       "max": {
-        "wall_ms": 447,
-        "peak_working_set_bytes": 75927552,
-        "peak_working_set_mb": 73
+        "wall_ms": 386,
+        "peak_working_set_bytes": 67219456,
+        "peak_working_set_mb": 65
       }
     },
     {
@@ -1355,9 +1375,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 590,
-          "peak_working_set_bytes": 82616320,
-          "peak_working_set_mb": 79,
+          "wall_ms": 560,
+          "peak_working_set_bytes": 73666560,
+          "peak_working_set_mb": 71,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1369,9 +1389,9 @@
           "error": null
         },
         {
-          "wall_ms": 584,
-          "peak_working_set_bytes": 81063936,
-          "peak_working_set_mb": 78,
+          "wall_ms": 550,
+          "peak_working_set_bytes": 73392128,
+          "peak_working_set_mb": 70,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1383,9 +1403,9 @@
           "error": null
         },
         {
-          "wall_ms": 595,
-          "peak_working_set_bytes": 80314368,
-          "peak_working_set_mb": 77,
+          "wall_ms": 556,
+          "peak_working_set_bytes": 71131136,
+          "peak_working_set_mb": 68,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1397,9 +1417,9 @@
           "error": null
         },
         {
-          "wall_ms": 592,
-          "peak_working_set_bytes": 80674816,
-          "peak_working_set_mb": 77,
+          "wall_ms": 554,
+          "peak_working_set_bytes": 71938048,
+          "peak_working_set_mb": 69,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1411,9 +1431,9 @@
           "error": null
         },
         {
-          "wall_ms": 594,
-          "peak_working_set_bytes": 80797696,
-          "peak_working_set_mb": 78,
+          "wall_ms": 554,
+          "peak_working_set_bytes": 73375744,
+          "peak_working_set_mb": 70,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1426,14 +1446,14 @@
         }
       ],
       "median": {
-        "wall_ms": 592,
-        "peak_working_set_bytes": 80797696,
-        "peak_working_set_mb": 78
+        "wall_ms": 554,
+        "peak_working_set_bytes": 73375744,
+        "peak_working_set_mb": 70
       },
       "max": {
-        "wall_ms": 595,
-        "peak_working_set_bytes": 82616320,
-        "peak_working_set_mb": 79
+        "wall_ms": 560,
+        "peak_working_set_bytes": 73666560,
+        "peak_working_set_mb": 71
       }
     },
     {
@@ -1449,9 +1469,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 791,
-          "peak_working_set_bytes": 132694016,
-          "peak_working_set_mb": 127,
+          "wall_ms": 561,
+          "peak_working_set_bytes": 74854400,
+          "peak_working_set_mb": 72,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1463,9 +1483,9 @@
           "error": null
         },
         {
-          "wall_ms": 786,
-          "peak_working_set_bytes": 132722688,
-          "peak_working_set_mb": 127,
+          "wall_ms": 637,
+          "peak_working_set_bytes": 75190272,
+          "peak_working_set_mb": 72,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1477,9 +1497,9 @@
           "error": null
         },
         {
-          "wall_ms": 822,
-          "peak_working_set_bytes": 132694016,
-          "peak_working_set_mb": 127,
+          "wall_ms": 582,
+          "peak_working_set_bytes": 74993664,
+          "peak_working_set_mb": 72,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1491,9 +1511,9 @@
           "error": null
         },
         {
-          "wall_ms": 790,
-          "peak_working_set_bytes": 132648960,
-          "peak_working_set_mb": 127,
+          "wall_ms": 568,
+          "peak_working_set_bytes": 75157504,
+          "peak_working_set_mb": 72,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1505,9 +1525,9 @@
           "error": null
         },
         {
-          "wall_ms": 774,
-          "peak_working_set_bytes": 132952064,
-          "peak_working_set_mb": 127,
+          "wall_ms": 588,
+          "peak_working_set_bytes": 74907648,
+          "peak_working_set_mb": 72,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1520,14 +1540,14 @@
         }
       ],
       "median": {
-        "wall_ms": 790,
-        "peak_working_set_bytes": 132694016,
-        "peak_working_set_mb": 127
+        "wall_ms": 582,
+        "peak_working_set_bytes": 74993664,
+        "peak_working_set_mb": 72
       },
       "max": {
-        "wall_ms": 822,
-        "peak_working_set_bytes": 132952064,
-        "peak_working_set_mb": 127
+        "wall_ms": 637,
+        "peak_working_set_bytes": 75190272,
+        "peak_working_set_mb": 72
       }
     },
     {
@@ -1543,9 +1563,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 259,
-          "peak_working_set_bytes": 43376640,
-          "peak_working_set_mb": 42,
+          "wall_ms": 308,
+          "peak_working_set_bytes": 50061312,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1557,9 +1577,9 @@
           "error": null
         },
         {
-          "wall_ms": 256,
-          "peak_working_set_bytes": 41623552,
-          "peak_working_set_mb": 40,
+          "wall_ms": 320,
+          "peak_working_set_bytes": 49999872,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1571,9 +1591,9 @@
           "error": null
         },
         {
-          "wall_ms": 261,
-          "peak_working_set_bytes": 43708416,
-          "peak_working_set_mb": 42,
+          "wall_ms": 311,
+          "peak_working_set_bytes": 50302976,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1585,9 +1605,9 @@
           "error": null
         },
         {
-          "wall_ms": 259,
-          "peak_working_set_bytes": 41820160,
-          "peak_working_set_mb": 40,
+          "wall_ms": 301,
+          "peak_working_set_bytes": 49946624,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1599,9 +1619,9 @@
           "error": null
         },
         {
-          "wall_ms": 255,
-          "peak_working_set_bytes": 43233280,
-          "peak_working_set_mb": 42,
+          "wall_ms": 301,
+          "peak_working_set_bytes": 51478528,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1614,14 +1634,14 @@
         }
       ],
       "median": {
-        "wall_ms": 259,
-        "peak_working_set_bytes": 43233280,
-        "peak_working_set_mb": 42
+        "wall_ms": 308,
+        "peak_working_set_bytes": 50061312,
+        "peak_working_set_mb": 48
       },
       "max": {
-        "wall_ms": 261,
-        "peak_working_set_bytes": 43708416,
-        "peak_working_set_mb": 42
+        "wall_ms": 320,
+        "peak_working_set_bytes": 51478528,
+        "peak_working_set_mb": 50
       }
     },
     {
@@ -1637,9 +1657,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 260,
-          "peak_working_set_bytes": 45281280,
-          "peak_working_set_mb": 44,
+          "wall_ms": 320,
+          "peak_working_set_bytes": 51433472,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1651,9 +1671,9 @@
           "error": null
         },
         {
-          "wall_ms": 262,
-          "peak_working_set_bytes": 43282432,
-          "peak_working_set_mb": 42,
+          "wall_ms": 325,
+          "peak_working_set_bytes": 52330496,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1665,9 +1685,9 @@
           "error": null
         },
         {
-          "wall_ms": 257,
-          "peak_working_set_bytes": 43798528,
-          "peak_working_set_mb": 42,
+          "wall_ms": 319,
+          "peak_working_set_bytes": 51470336,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1679,9 +1699,9 @@
           "error": null
         },
         {
-          "wall_ms": 256,
-          "peak_working_set_bytes": 42438656,
-          "peak_working_set_mb": 41,
+          "wall_ms": 325,
+          "peak_working_set_bytes": 51142656,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1693,9 +1713,9 @@
           "error": null
         },
         {
-          "wall_ms": 258,
-          "peak_working_set_bytes": 42848256,
-          "peak_working_set_mb": 41,
+          "wall_ms": 321,
+          "peak_working_set_bytes": 51978240,
+          "peak_working_set_mb": 50,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1708,14 +1728,14 @@
         }
       ],
       "median": {
-        "wall_ms": 258,
-        "peak_working_set_bytes": 43282432,
-        "peak_working_set_mb": 42
+        "wall_ms": 321,
+        "peak_working_set_bytes": 51470336,
+        "peak_working_set_mb": 50
       },
       "max": {
-        "wall_ms": 262,
-        "peak_working_set_bytes": 45281280,
-        "peak_working_set_mb": 44
+        "wall_ms": 325,
+        "peak_working_set_bytes": 52330496,
+        "peak_working_set_mb": 50
       }
     },
     {
@@ -1731,9 +1751,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 308,
-          "peak_working_set_bytes": 51179520,
-          "peak_working_set_mb": 49,
+          "wall_ms": 324,
+          "peak_working_set_bytes": 54161408,
+          "peak_working_set_mb": 52,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1745,51 +1765,51 @@
           "error": null
         },
         {
-          "wall_ms": 303,
-          "peak_working_set_bytes": 51613696,
-          "peak_working_set_mb": 50,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 304,
-          "peak_working_set_bytes": 51269632,
-          "peak_working_set_mb": 49,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 303,
-          "peak_working_set_bytes": 51507200,
-          "peak_working_set_mb": 50,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 306,
-          "peak_working_set_bytes": 52633600,
+          "wall_ms": 310,
+          "peak_working_set_bytes": 52953088,
           "peak_working_set_mb": 51,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 325,
+          "peak_working_set_bytes": 54403072,
+          "peak_working_set_mb": 52,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 309,
+          "peak_working_set_bytes": 54763520,
+          "peak_working_set_mb": 53,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 313,
+          "peak_working_set_bytes": 55488512,
+          "peak_working_set_mb": 53,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1802,14 +1822,14 @@
         }
       ],
       "median": {
-        "wall_ms": 304,
-        "peak_working_set_bytes": 51507200,
-        "peak_working_set_mb": 50
+        "wall_ms": 313,
+        "peak_working_set_bytes": 54403072,
+        "peak_working_set_mb": 52
       },
       "max": {
-        "wall_ms": 308,
-        "peak_working_set_bytes": 52633600,
-        "peak_working_set_mb": 51
+        "wall_ms": 325,
+        "peak_working_set_bytes": 55488512,
+        "peak_working_set_mb": 53
       }
     },
     {
@@ -1825,9 +1845,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 434,
-          "peak_working_set_bytes": 74563584,
-          "peak_working_set_mb": 72,
+          "wall_ms": 332,
+          "peak_working_set_bytes": 58454016,
+          "peak_working_set_mb": 56,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1839,9 +1859,9 @@
           "error": null
         },
         {
-          "wall_ms": 439,
-          "peak_working_set_bytes": 74379264,
-          "peak_working_set_mb": 71,
+          "wall_ms": 328,
+          "peak_working_set_bytes": 58150912,
+          "peak_working_set_mb": 56,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1853,9 +1873,9 @@
           "error": null
         },
         {
-          "wall_ms": 439,
-          "peak_working_set_bytes": 74207232,
-          "peak_working_set_mb": 71,
+          "wall_ms": 331,
+          "peak_working_set_bytes": 60665856,
+          "peak_working_set_mb": 58,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1867,9 +1887,9 @@
           "error": null
         },
         {
-          "wall_ms": 447,
-          "peak_working_set_bytes": 75476992,
-          "peak_working_set_mb": 72,
+          "wall_ms": 325,
+          "peak_working_set_bytes": 61247488,
+          "peak_working_set_mb": 59,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1881,9 +1901,9 @@
           "error": null
         },
         {
-          "wall_ms": 439,
-          "peak_working_set_bytes": 72376320,
-          "peak_working_set_mb": 70,
+          "wall_ms": 360,
+          "peak_working_set_bytes": 58462208,
+          "peak_working_set_mb": 56,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1896,14 +1916,14 @@
         }
       ],
       "median": {
-        "wall_ms": 439,
-        "peak_working_set_bytes": 74379264,
-        "peak_working_set_mb": 71
+        "wall_ms": 331,
+        "peak_working_set_bytes": 58462208,
+        "peak_working_set_mb": 56
       },
       "max": {
-        "wall_ms": 447,
-        "peak_working_set_bytes": 75476992,
-        "peak_working_set_mb": 72
+        "wall_ms": 360,
+        "peak_working_set_bytes": 61247488,
+        "peak_working_set_mb": 59
       }
     },
     {
@@ -1919,9 +1939,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 493,
-          "peak_working_set_bytes": 74407936,
-          "peak_working_set_mb": 71,
+          "wall_ms": 487,
+          "peak_working_set_bytes": 71401472,
+          "peak_working_set_mb": 69,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1933,9 +1953,9 @@
           "error": null
         },
         {
-          "wall_ms": 502,
-          "peak_working_set_bytes": 72663040,
-          "peak_working_set_mb": 70,
+          "wall_ms": 473,
+          "peak_working_set_bytes": 71270400,
+          "peak_working_set_mb": 68,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1947,9 +1967,9 @@
           "error": null
         },
         {
-          "wall_ms": 492,
-          "peak_working_set_bytes": 75354112,
-          "peak_working_set_mb": 72,
+          "wall_ms": 478,
+          "peak_working_set_bytes": 71569408,
+          "peak_working_set_mb": 69,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1961,9 +1981,9 @@
           "error": null
         },
         {
-          "wall_ms": 488,
-          "peak_working_set_bytes": 75644928,
-          "peak_working_set_mb": 73,
+          "wall_ms": 485,
+          "peak_working_set_bytes": 71577600,
+          "peak_working_set_mb": 69,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1975,9 +1995,9 @@
           "error": null
         },
         {
-          "wall_ms": 491,
-          "peak_working_set_bytes": 72581120,
-          "peak_working_set_mb": 70,
+          "wall_ms": 480,
+          "peak_working_set_bytes": 71299072,
+          "peak_working_set_mb": 68,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -1990,14 +2010,14 @@
         }
       ],
       "median": {
-        "wall_ms": 492,
-        "peak_working_set_bytes": 74407936,
-        "peak_working_set_mb": 71
+        "wall_ms": 480,
+        "peak_working_set_bytes": 71401472,
+        "peak_working_set_mb": 69
       },
       "max": {
-        "wall_ms": 502,
-        "peak_working_set_bytes": 75644928,
-        "peak_working_set_mb": 73
+        "wall_ms": 487,
+        "peak_working_set_bytes": 71577600,
+        "peak_working_set_mb": 69
       }
     },
     {
@@ -2013,9 +2033,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 758,
-          "peak_working_set_bytes": 145014784,
-          "peak_working_set_mb": 139,
+          "wall_ms": 515,
+          "peak_working_set_bytes": 73863168,
+          "peak_working_set_mb": 71,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2027,9 +2047,9 @@
           "error": null
         },
         {
-          "wall_ms": 800,
-          "peak_working_set_bytes": 140300288,
-          "peak_working_set_mb": 134,
+          "wall_ms": 511,
+          "peak_working_set_bytes": 73830400,
+          "peak_working_set_mb": 71,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2041,9 +2061,9 @@
           "error": null
         },
         {
-          "wall_ms": 778,
-          "peak_working_set_bytes": 139468800,
-          "peak_working_set_mb": 134,
+          "wall_ms": 500,
+          "peak_working_set_bytes": 74838016,
+          "peak_working_set_mb": 72,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2055,9 +2075,9 @@
           "error": null
         },
         {
-          "wall_ms": 788,
-          "peak_working_set_bytes": 139407360,
-          "peak_working_set_mb": 133,
+          "wall_ms": 506,
+          "peak_working_set_bytes": 75583488,
+          "peak_working_set_mb": 73,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2069,9 +2089,9 @@
           "error": null
         },
         {
-          "wall_ms": 784,
-          "peak_working_set_bytes": 140419072,
-          "peak_working_set_mb": 134,
+          "wall_ms": 512,
+          "peak_working_set_bytes": 74022912,
+          "peak_working_set_mb": 71,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2084,14 +2104,14 @@
         }
       ],
       "median": {
-        "wall_ms": 784,
-        "peak_working_set_bytes": 140300288,
-        "peak_working_set_mb": 134
+        "wall_ms": 511,
+        "peak_working_set_bytes": 74022912,
+        "peak_working_set_mb": 71
       },
       "max": {
-        "wall_ms": 800,
-        "peak_working_set_bytes": 145014784,
-        "peak_working_set_mb": 139
+        "wall_ms": 515,
+        "peak_working_set_bytes": 75583488,
+        "peak_working_set_mb": 73
       }
     },
     {
@@ -2107,9 +2127,23 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 237,
-          "peak_working_set_bytes": 46424064,
-          "peak_working_set_mb": 45,
+          "wall_ms": 248,
+          "peak_working_set_bytes": 59060224,
+          "peak_working_set_mb": 57,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 239,
+          "peak_working_set_bytes": 59596800,
+          "peak_working_set_mb": 57,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2122,22 +2156,8 @@
         },
         {
           "wall_ms": 240,
-          "peak_working_set_bytes": 45289472,
-          "peak_working_set_mb": 44,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 238,
-          "peak_working_set_bytes": 45756416,
-          "peak_working_set_mb": 44,
+          "peak_working_set_bytes": 60166144,
+          "peak_working_set_mb": 58,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2150,8 +2170,8 @@
         },
         {
           "wall_ms": 244,
-          "peak_working_set_bytes": 45830144,
-          "peak_working_set_mb": 44,
+          "peak_working_set_bytes": 55181312,
+          "peak_working_set_mb": 53,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2163,9 +2183,9 @@
           "error": null
         },
         {
-          "wall_ms": 238,
-          "peak_working_set_bytes": 46911488,
-          "peak_working_set_mb": 45,
+          "wall_ms": 241,
+          "peak_working_set_bytes": 57311232,
+          "peak_working_set_mb": 55,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2178,14 +2198,14 @@
         }
       ],
       "median": {
-        "wall_ms": 238,
-        "peak_working_set_bytes": 45830144,
-        "peak_working_set_mb": 44
+        "wall_ms": 241,
+        "peak_working_set_bytes": 59060224,
+        "peak_working_set_mb": 57
       },
       "max": {
-        "wall_ms": 244,
-        "peak_working_set_bytes": 46911488,
-        "peak_working_set_mb": 45
+        "wall_ms": 248,
+        "peak_working_set_bytes": 60166144,
+        "peak_working_set_mb": 58
       }
     },
     {
@@ -2201,9 +2221,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 225,
-          "peak_working_set_bytes": 38387712,
-          "peak_working_set_mb": 37,
+          "wall_ms": 192,
+          "peak_working_set_bytes": 43610112,
+          "peak_working_set_mb": 42,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2215,9 +2235,9 @@
           "error": null
         },
         {
-          "wall_ms": 219,
-          "peak_working_set_bytes": 37482496,
-          "peak_working_set_mb": 36,
+          "wall_ms": 189,
+          "peak_working_set_bytes": 44539904,
+          "peak_working_set_mb": 43,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2229,9 +2249,9 @@
           "error": null
         },
         {
-          "wall_ms": 218,
-          "peak_working_set_bytes": 41459712,
-          "peak_working_set_mb": 40,
+          "wall_ms": 195,
+          "peak_working_set_bytes": 42504192,
+          "peak_working_set_mb": 41,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2243,9 +2263,9 @@
           "error": null
         },
         {
-          "wall_ms": 228,
-          "peak_working_set_bytes": 41603072,
-          "peak_working_set_mb": 40,
+          "wall_ms": 198,
+          "peak_working_set_bytes": 42651648,
+          "peak_working_set_mb": 41,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2257,9 +2277,9 @@
           "error": null
         },
         {
-          "wall_ms": 224,
-          "peak_working_set_bytes": 41463808,
-          "peak_working_set_mb": 40,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 46706688,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2272,18 +2292,18 @@
         }
       ],
       "median": {
-        "wall_ms": 224,
-        "peak_working_set_bytes": 41459712,
-        "peak_working_set_mb": 40
+        "wall_ms": 192,
+        "peak_working_set_bytes": 43610112,
+        "peak_working_set_mb": 42
       },
       "max": {
-        "wall_ms": 228,
-        "peak_working_set_bytes": 41603072,
-        "peak_working_set_mb": 40
+        "wall_ms": 198,
+        "peak_working_set_bytes": 46706688,
+        "peak_working_set_mb": 45
       }
     },
     {
-      "name": "find_symbol",
+      "name": "symbol_metadata",
       "anchor": null,
       "skipped": false,
       "skip_reason": null,
@@ -2295,9 +2315,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 226,
-          "peak_working_set_bytes": 41598976,
-          "peak_working_set_mb": 40,
+          "wall_ms": 184,
+          "peak_working_set_bytes": 46100480,
+          "peak_working_set_mb": 44,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2309,9 +2329,9 @@
           "error": null
         },
         {
-          "wall_ms": 220,
-          "peak_working_set_bytes": 41447424,
-          "peak_working_set_mb": 40,
+          "wall_ms": 191,
+          "peak_working_set_bytes": 43974656,
+          "peak_working_set_mb": 42,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2323,9 +2343,9 @@
           "error": null
         },
         {
-          "wall_ms": 229,
-          "peak_working_set_bytes": 41312256,
-          "peak_working_set_mb": 40,
+          "wall_ms": 193,
+          "peak_working_set_bytes": 45711360,
+          "peak_working_set_mb": 44,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2337,9 +2357,9 @@
           "error": null
         },
         {
-          "wall_ms": 219,
-          "peak_working_set_bytes": 41787392,
-          "peak_working_set_mb": 40,
+          "wall_ms": 213,
+          "peak_working_set_bytes": 47333376,
+          "peak_working_set_mb": 46,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2351,9 +2371,9 @@
           "error": null
         },
         {
-          "wall_ms": 222,
-          "peak_working_set_bytes": 41537536,
-          "peak_working_set_mb": 40,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 45776896,
+          "peak_working_set_mb": 44,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2366,14 +2386,14 @@
         }
       ],
       "median": {
-        "wall_ms": 222,
-        "peak_working_set_bytes": 41537536,
-        "peak_working_set_mb": 40
+        "wall_ms": 191,
+        "peak_working_set_bytes": 45776896,
+        "peak_working_set_mb": 44
       },
       "max": {
-        "wall_ms": 229,
-        "peak_working_set_bytes": 41787392,
-        "peak_working_set_mb": 40
+        "wall_ms": 213,
+        "peak_working_set_bytes": 47333376,
+        "peak_working_set_mb": 46
       }
     },
     {
@@ -2389,9 +2409,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 241,
-          "peak_working_set_bytes": 41418752,
-          "peak_working_set_mb": 40,
+          "wall_ms": 191,
+          "peak_working_set_bytes": 48640000,
+          "peak_working_set_mb": 47,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2403,9 +2423,9 @@
           "error": null
         },
         {
-          "wall_ms": 241,
-          "peak_working_set_bytes": 41590784,
-          "peak_working_set_mb": 40,
+          "wall_ms": 192,
+          "peak_working_set_bytes": 48586752,
+          "peak_working_set_mb": 47,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2417,9 +2437,9 @@
           "error": null
         },
         {
-          "wall_ms": 234,
-          "peak_working_set_bytes": 42754048,
-          "peak_working_set_mb": 41,
+          "wall_ms": 188,
+          "peak_working_set_bytes": 50626560,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2431,9 +2451,9 @@
           "error": null
         },
         {
-          "wall_ms": 236,
-          "peak_working_set_bytes": 41943040,
-          "peak_working_set_mb": 40,
+          "wall_ms": 188,
+          "peak_working_set_bytes": 47648768,
+          "peak_working_set_mb": 46,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2445,9 +2465,9 @@
           "error": null
         },
         {
-          "wall_ms": 237,
-          "peak_working_set_bytes": 37683200,
-          "peak_working_set_mb": 36,
+          "wall_ms": 191,
+          "peak_working_set_bytes": 46653440,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2460,14 +2480,14 @@
         }
       ],
       "median": {
-        "wall_ms": 237,
-        "peak_working_set_bytes": 41590784,
-        "peak_working_set_mb": 40
+        "wall_ms": 191,
+        "peak_working_set_bytes": 48586752,
+        "peak_working_set_mb": 47
       },
       "max": {
-        "wall_ms": 241,
-        "peak_working_set_bytes": 42754048,
-        "peak_working_set_mb": 41
+        "wall_ms": 192,
+        "peak_working_set_bytes": 50626560,
+        "peak_working_set_mb": 49
       }
     },
     {
@@ -2483,9 +2503,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 222,
-          "peak_working_set_bytes": 42442752,
-          "peak_working_set_mb": 41,
+          "wall_ms": 182,
+          "peak_working_set_bytes": 49115136,
+          "peak_working_set_mb": 47,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2497,9 +2517,9 @@
           "error": null
         },
         {
-          "wall_ms": 218,
-          "peak_working_set_bytes": 38957056,
-          "peak_working_set_mb": 38,
+          "wall_ms": 179,
+          "peak_working_set_bytes": 50167808,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2511,9 +2531,9 @@
           "error": null
         },
         {
-          "wall_ms": 220,
-          "peak_working_set_bytes": 42405888,
-          "peak_working_set_mb": 41,
+          "wall_ms": 184,
+          "peak_working_set_bytes": 45547520,
+          "peak_working_set_mb": 44,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2525,9 +2545,9 @@
           "error": null
         },
         {
-          "wall_ms": 224,
-          "peak_working_set_bytes": 38973440,
-          "peak_working_set_mb": 38,
+          "wall_ms": 179,
+          "peak_working_set_bytes": 49942528,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2539,9 +2559,9 @@
           "error": null
         },
         {
-          "wall_ms": 214,
-          "peak_working_set_bytes": 42729472,
-          "peak_working_set_mb": 41,
+          "wall_ms": 186,
+          "peak_working_set_bytes": 49442816,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2554,14 +2574,14 @@
         }
       ],
       "median": {
-        "wall_ms": 220,
-        "peak_working_set_bytes": 42405888,
-        "peak_working_set_mb": 41
+        "wall_ms": 182,
+        "peak_working_set_bytes": 49442816,
+        "peak_working_set_mb": 48
       },
       "max": {
-        "wall_ms": 224,
-        "peak_working_set_bytes": 42729472,
-        "peak_working_set_mb": 41
+        "wall_ms": 186,
+        "peak_working_set_bytes": 50167808,
+        "peak_working_set_mb": 48
       }
     },
     {
@@ -2577,9 +2597,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 220,
-          "peak_working_set_bytes": 39428096,
-          "peak_working_set_mb": 38,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 45785088,
+          "peak_working_set_mb": 44,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2591,9 +2611,9 @@
           "error": null
         },
         {
-          "wall_ms": 218,
-          "peak_working_set_bytes": 41869312,
-          "peak_working_set_mb": 40,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 46161920,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2605,9 +2625,9 @@
           "error": null
         },
         {
-          "wall_ms": 221,
-          "peak_working_set_bytes": 41713664,
-          "peak_working_set_mb": 40,
+          "wall_ms": 184,
+          "peak_working_set_bytes": 46206976,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2619,9 +2639,9 @@
           "error": null
         },
         {
-          "wall_ms": 222,
-          "peak_working_set_bytes": 41623552,
-          "peak_working_set_mb": 40,
+          "wall_ms": 189,
+          "peak_working_set_bytes": 44802048,
+          "peak_working_set_mb": 43,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2633,9 +2653,9 @@
           "error": null
         },
         {
-          "wall_ms": 220,
-          "peak_working_set_bytes": 39800832,
-          "peak_working_set_mb": 38,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 47079424,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2648,14 +2668,14 @@
         }
       ],
       "median": {
-        "wall_ms": 220,
-        "peak_working_set_bytes": 41623552,
-        "peak_working_set_mb": 40
+        "wall_ms": 185,
+        "peak_working_set_bytes": 46161920,
+        "peak_working_set_mb": 45
       },
       "max": {
-        "wall_ms": 222,
-        "peak_working_set_bytes": 41869312,
-        "peak_working_set_mb": 40
+        "wall_ms": 189,
+        "peak_working_set_bytes": 47079424,
+        "peak_working_set_mb": 45
       }
     },
     {
@@ -2671,9 +2691,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 219,
-          "peak_working_set_bytes": 39616512,
-          "peak_working_set_mb": 38,
+          "wall_ms": 240,
+          "peak_working_set_bytes": 46567424,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2685,9 +2705,9 @@
           "error": null
         },
         {
-          "wall_ms": 213,
-          "peak_working_set_bytes": 43008000,
-          "peak_working_set_mb": 42,
+          "wall_ms": 187,
+          "peak_working_set_bytes": 47534080,
+          "peak_working_set_mb": 46,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2699,9 +2719,9 @@
           "error": null
         },
         {
-          "wall_ms": 221,
-          "peak_working_set_bytes": 42586112,
-          "peak_working_set_mb": 41,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 46989312,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2713,9 +2733,9 @@
           "error": null
         },
         {
-          "wall_ms": 216,
-          "peak_working_set_bytes": 43053056,
-          "peak_working_set_mb": 42,
+          "wall_ms": 186,
+          "peak_working_set_bytes": 44511232,
+          "peak_working_set_mb": 43,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2727,9 +2747,9 @@
           "error": null
         },
         {
-          "wall_ms": 216,
-          "peak_working_set_bytes": 42913792,
-          "peak_working_set_mb": 41,
+          "wall_ms": 185,
+          "peak_working_set_bytes": 45133824,
+          "peak_working_set_mb": 44,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2742,14 +2762,14 @@
         }
       ],
       "median": {
-        "wall_ms": 216,
-        "peak_working_set_bytes": 42913792,
-        "peak_working_set_mb": 41
+        "wall_ms": 186,
+        "peak_working_set_bytes": 46567424,
+        "peak_working_set_mb": 45
       },
       "max": {
-        "wall_ms": 221,
-        "peak_working_set_bytes": 43053056,
-        "peak_working_set_mb": 42
+        "wall_ms": 240,
+        "peak_working_set_bytes": 47534080,
+        "peak_working_set_mb": 46
       }
     },
     {
@@ -2765,9 +2785,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 220,
-          "peak_working_set_bytes": 43782144,
-          "peak_working_set_mb": 42,
+          "wall_ms": 195,
+          "peak_working_set_bytes": 46616576,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2779,9 +2799,9 @@
           "error": null
         },
         {
-          "wall_ms": 220,
-          "peak_working_set_bytes": 43438080,
-          "peak_working_set_mb": 42,
+          "wall_ms": 198,
+          "peak_working_set_bytes": 49278976,
+          "peak_working_set_mb": 47,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2793,9 +2813,9 @@
           "error": null
         },
         {
-          "wall_ms": 217,
-          "peak_working_set_bytes": 40722432,
-          "peak_working_set_mb": 39,
+          "wall_ms": 195,
+          "peak_working_set_bytes": 50462720,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2807,9 +2827,9 @@
           "error": null
         },
         {
-          "wall_ms": 218,
-          "peak_working_set_bytes": 43802624,
-          "peak_working_set_mb": 42,
+          "wall_ms": 198,
+          "peak_working_set_bytes": 50683904,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2821,9 +2841,9 @@
           "error": null
         },
         {
-          "wall_ms": 230,
-          "peak_working_set_bytes": 43479040,
-          "peak_working_set_mb": 42,
+          "wall_ms": 197,
+          "peak_working_set_bytes": 48967680,
+          "peak_working_set_mb": 47,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2836,14 +2856,14 @@
         }
       ],
       "median": {
-        "wall_ms": 220,
-        "peak_working_set_bytes": 43479040,
-        "peak_working_set_mb": 42
+        "wall_ms": 197,
+        "peak_working_set_bytes": 49278976,
+        "peak_working_set_mb": 47
       },
       "max": {
-        "wall_ms": 230,
-        "peak_working_set_bytes": 43802624,
-        "peak_working_set_mb": 42
+        "wall_ms": 198,
+        "peak_working_set_bytes": 50683904,
+        "peak_working_set_mb": 49
       }
     },
     {
@@ -2862,7 +2882,7 @@
       "max": null
     },
     {
-      "name": "find_symbol.freshness_auto_untouched",
+      "name": "symbol_metadata.freshness_auto_untouched",
       "anchor": null,
       "skipped": false,
       "skip_reason": null,
@@ -2874,9 +2894,9 @@
       "freshness_changed_document_count": 0,
       "runs": [
         {
-          "wall_ms": 215,
-          "peak_working_set_bytes": 41897984,
-          "peak_working_set_mb": 40,
+          "wall_ms": 188,
+          "peak_working_set_bytes": 47058944,
+          "peak_working_set_mb": 45,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2888,9 +2908,103 @@
           "error": null
         },
         {
-          "wall_ms": 222,
-          "peak_working_set_bytes": 41943040,
-          "peak_working_set_mb": 40,
+          "wall_ms": 181,
+          "peak_working_set_bytes": 45846528,
+          "peak_working_set_mb": 44,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 189,
+          "peak_working_set_bytes": 46321664,
+          "peak_working_set_mb": 45,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 183,
+          "peak_working_set_bytes": 46034944,
+          "peak_working_set_mb": 44,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 184,
+          "peak_working_set_bytes": 46075904,
+          "peak_working_set_mb": 44,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        }
+      ],
+      "median": {
+        "wall_ms": 184,
+        "peak_working_set_bytes": 46075904,
+        "peak_working_set_mb": 44
+      },
+      "max": {
+        "wall_ms": 189,
+        "peak_working_set_bytes": 47058944,
+        "peak_working_set_mb": 45
+      }
+    },
+    {
+      "name": "symbol_metadata.freshness_hash_untouched",
+      "anchor": null,
+      "skipped": false,
+      "skip_reason": null,
+      "failed": false,
+      "failure": null,
+      "server_exit_code": null,
+      "touched_files": null,
+      "freshness_state": "fresh",
+      "freshness_changed_document_count": 0,
+      "runs": [
+        {
+          "wall_ms": 201,
+          "peak_working_set_bytes": 52559872,
+          "peak_working_set_mb": 51,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
+          "wall_ms": 203,
+          "peak_working_set_bytes": 50778112,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2903,8 +3017,8 @@
         },
         {
           "wall_ms": 217,
-          "peak_working_set_bytes": 42020864,
-          "peak_working_set_mb": 41,
+          "peak_working_set_bytes": 55492608,
+          "peak_working_set_mb": 53,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2916,9 +3030,9 @@
           "error": null
         },
         {
-          "wall_ms": 214,
-          "peak_working_set_bytes": 39538688,
-          "peak_working_set_mb": 38,
+          "wall_ms": 207,
+          "peak_working_set_bytes": 50348032,
+          "peak_working_set_mb": 49,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2930,9 +3044,9 @@
           "error": null
         },
         {
-          "wall_ms": 222,
-          "peak_working_set_bytes": 37163008,
-          "peak_working_set_mb": 36,
+          "wall_ms": 197,
+          "peak_working_set_bytes": 50323456,
+          "peak_working_set_mb": 48,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -2945,108 +3059,14 @@
         }
       ],
       "median": {
+        "wall_ms": 203,
+        "peak_working_set_bytes": 50778112,
+        "peak_working_set_mb": 49
+      },
+      "max": {
         "wall_ms": 217,
-        "peak_working_set_bytes": 41897984,
-        "peak_working_set_mb": 40
-      },
-      "max": {
-        "wall_ms": 222,
-        "peak_working_set_bytes": 42020864,
-        "peak_working_set_mb": 41
-      }
-    },
-    {
-      "name": "find_symbol.freshness_hash_untouched",
-      "anchor": null,
-      "skipped": false,
-      "skip_reason": null,
-      "failed": false,
-      "failure": null,
-      "server_exit_code": null,
-      "touched_files": null,
-      "freshness_state": "fresh",
-      "freshness_changed_document_count": 0,
-      "runs": [
-        {
-          "wall_ms": 247,
-          "peak_working_set_bytes": 49856512,
-          "peak_working_set_mb": 48,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 240,
-          "peak_working_set_bytes": 49430528,
-          "peak_working_set_mb": 48,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 247,
-          "peak_working_set_bytes": 48775168,
-          "peak_working_set_mb": 47,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 239,
-          "peak_working_set_bytes": 49516544,
-          "peak_working_set_mb": 48,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 242,
-          "peak_working_set_bytes": 48726016,
-          "peak_working_set_mb": 47,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        }
-      ],
-      "median": {
-        "wall_ms": 242,
-        "peak_working_set_bytes": 49430528,
-        "peak_working_set_mb": 48
-      },
-      "max": {
-        "wall_ms": 247,
-        "peak_working_set_bytes": 49856512,
-        "peak_working_set_mb": 48
+        "peak_working_set_bytes": 55492608,
+        "peak_working_set_mb": 53
       }
     },
     {
@@ -3062,9 +3082,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 572,
-          "peak_working_set_bytes": 91205632,
-          "peak_working_set_mb": 87,
+          "wall_ms": 506,
+          "peak_working_set_bytes": 105263104,
+          "peak_working_set_mb": 101,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3076,9 +3096,9 @@
           "error": null
         },
         {
-          "wall_ms": 568,
-          "peak_working_set_bytes": 92758016,
-          "peak_working_set_mb": 89,
+          "wall_ms": 457,
+          "peak_working_set_bytes": 105218048,
+          "peak_working_set_mb": 101,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3090,9 +3110,9 @@
           "error": null
         },
         {
-          "wall_ms": 578,
-          "peak_working_set_bytes": 92307456,
-          "peak_working_set_mb": 89,
+          "wall_ms": 457,
+          "peak_working_set_bytes": 105644032,
+          "peak_working_set_mb": 101,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3104,9 +3124,9 @@
           "error": null
         },
         {
-          "wall_ms": 577,
-          "peak_working_set_bytes": 91799552,
-          "peak_working_set_mb": 88,
+          "wall_ms": 449,
+          "peak_working_set_bytes": 104992768,
+          "peak_working_set_mb": 101,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3118,9 +3138,9 @@
           "error": null
         },
         {
-          "wall_ms": 580,
-          "peak_working_set_bytes": 92930048,
-          "peak_working_set_mb": 89,
+          "wall_ms": 444,
+          "peak_working_set_bytes": 103501824,
+          "peak_working_set_mb": 99,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3133,14 +3153,14 @@
         }
       ],
       "median": {
-        "wall_ms": 577,
-        "peak_working_set_bytes": 92307456,
-        "peak_working_set_mb": 89
+        "wall_ms": 457,
+        "peak_working_set_bytes": 105218048,
+        "peak_working_set_mb": 101
       },
       "max": {
-        "wall_ms": 580,
-        "peak_working_set_bytes": 92930048,
-        "peak_working_set_mb": 89
+        "wall_ms": 506,
+        "peak_working_set_bytes": 105644032,
+        "peak_working_set_mb": 101
       }
     },
     {
@@ -3156,9 +3176,23 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
+          "wall_ms": 12,
+          "peak_working_set_bytes": 81403904,
+          "peak_working_set_mb": 78,
+          "exit_code": 0,
+          "db_bytes": null,
+          "db_delta_bytes": null,
+          "timings_total_ms": null,
+          "timings_steps": null,
+          "metric_peak_working_set_bytes": null,
+          "metric_peak_working_set_exact": null,
+          "peak_cross_check": null,
+          "error": null
+        },
+        {
           "wall_ms": 13,
-          "peak_working_set_bytes": 63410176,
-          "peak_working_set_mb": 61,
+          "peak_working_set_bytes": 81403904,
+          "peak_working_set_mb": 78,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3170,9 +3204,9 @@
           "error": null
         },
         {
-          "wall_ms": 14,
-          "peak_working_set_bytes": 64929792,
-          "peak_working_set_mb": 62,
+          "wall_ms": 16,
+          "peak_working_set_bytes": 81989632,
+          "peak_working_set_mb": 79,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3184,9 +3218,9 @@
           "error": null
         },
         {
-          "wall_ms": 21,
-          "peak_working_set_bytes": 66789376,
-          "peak_working_set_mb": 64,
+          "wall_ms": 16,
+          "peak_working_set_bytes": 83095552,
+          "peak_working_set_mb": 80,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3198,23 +3232,9 @@
           "error": null
         },
         {
-          "wall_ms": 14,
-          "peak_working_set_bytes": 71340032,
-          "peak_working_set_mb": 69,
-          "exit_code": 0,
-          "db_bytes": null,
-          "db_delta_bytes": null,
-          "timings_total_ms": null,
-          "timings_steps": null,
-          "metric_peak_working_set_bytes": null,
-          "metric_peak_working_set_exact": null,
-          "peak_cross_check": null,
-          "error": null
-        },
-        {
-          "wall_ms": 14,
-          "peak_working_set_bytes": 71340032,
-          "peak_working_set_mb": 69,
+          "wall_ms": 13,
+          "peak_working_set_bytes": 83611648,
+          "peak_working_set_mb": 80,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3227,14 +3247,14 @@
         }
       ],
       "median": {
-        "wall_ms": 14,
-        "peak_working_set_bytes": 66789376,
-        "peak_working_set_mb": 64
+        "wall_ms": 13,
+        "peak_working_set_bytes": 81989632,
+        "peak_working_set_mb": 79
       },
       "max": {
-        "wall_ms": 21,
-        "peak_working_set_bytes": 71340032,
-        "peak_working_set_mb": 69
+        "wall_ms": 16,
+        "peak_working_set_bytes": 83611648,
+        "peak_working_set_mb": 80
       }
     },
     {
@@ -3250,9 +3270,9 @@
       "freshness_changed_document_count": null,
       "runs": [
         {
-          "wall_ms": 2959,
-          "peak_working_set_bytes": 225239040,
-          "peak_working_set_mb": 215,
+          "wall_ms": 2270,
+          "peak_working_set_bytes": 240947200,
+          "peak_working_set_mb": 230,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3264,9 +3284,9 @@
           "error": null
         },
         {
-          "wall_ms": 3074,
-          "peak_working_set_bytes": 225239040,
-          "peak_working_set_mb": 215,
+          "wall_ms": 2402,
+          "peak_working_set_bytes": 240947200,
+          "peak_working_set_mb": 230,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3278,9 +3298,9 @@
           "error": null
         },
         {
-          "wall_ms": 2940,
-          "peak_working_set_bytes": 233930752,
-          "peak_working_set_mb": 224,
+          "wall_ms": 2177,
+          "peak_working_set_bytes": 250077184,
+          "peak_working_set_mb": 239,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3292,9 +3312,9 @@
           "error": null
         },
         {
-          "wall_ms": 2938,
-          "peak_working_set_bytes": 237469696,
-          "peak_working_set_mb": 227,
+          "wall_ms": 2246,
+          "peak_working_set_bytes": 250077184,
+          "peak_working_set_mb": 239,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3306,9 +3326,9 @@
           "error": null
         },
         {
-          "wall_ms": 2882,
-          "peak_working_set_bytes": 237469696,
-          "peak_working_set_mb": 227,
+          "wall_ms": 2184,
+          "peak_working_set_bytes": 250077184,
+          "peak_working_set_mb": 239,
           "exit_code": 0,
           "db_bytes": null,
           "db_delta_bytes": null,
@@ -3321,18 +3341,18 @@
         }
       ],
       "median": {
-        "wall_ms": 2940,
-        "peak_working_set_bytes": 233930752,
-        "peak_working_set_mb": 224
+        "wall_ms": 2246,
+        "peak_working_set_bytes": 250077184,
+        "peak_working_set_mb": 239
       },
       "max": {
-        "wall_ms": 3074,
-        "peak_working_set_bytes": 237469696,
-        "peak_working_set_mb": 227
+        "wall_ms": 2402,
+        "peak_working_set_bytes": 250077184,
+        "peak_working_set_mb": 239
       }
     },
     {
-      "name": "find_symbol.freshness_auto_touched",
+      "name": "symbol_metadata.freshness_auto_touched",
       "anchor": null,
       "skipped": true,
       "skip_reason": "--solution runs never touch files",
@@ -3347,7 +3367,7 @@
       "max": null
     },
     {
-      "name": "find_symbol.freshness_hash_touched",
+      "name": "symbol_metadata.freshness_hash_touched",
       "anchor": null,
       "skipped": true,
       "skip_reason": "--solution runs never touch files",
@@ -3362,7 +3382,7 @@
       "max": null
     },
     {
-      "name": "find_symbol.freshness_auto_new_file",
+      "name": "symbol_metadata.freshness_auto_new_file",
       "anchor": null,
       "skipped": true,
       "skip_reason": "--solution runs never edit files",
