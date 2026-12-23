@@ -250,6 +250,8 @@ public sealed partial class AspNetCoreAdapter
 
         private IEnumerable<ITypeSymbol> ReturnedTypes(IMethodSymbol handler)
         {
+            var followed = new HashSet<ISymbol>(SymbolEqualityComparer.Default) { Implementation(handler) };
+            var arguments = new Dictionary<ISymbol, List<IOperation>>(SymbolEqualityComparer.Default);
             var pending = new Stack<IOperation>(ReturnedValues(handler));
             while (pending.TryPop(out var value))
             {
@@ -262,32 +264,96 @@ public sealed partial class AspNetCoreAdapter
                     continue;
                 }
 
-                IEnumerable<IOperation> sources = value switch
+                var sources = value switch
                 {
-                    IConversionOperation conversion => [conversion.Operand],
-                    IConditionalOperation { WhenFalse: { } whenFalse } conditional => [conditional.WhenTrue, whenFalse],
-                    ICoalesceOperation coalesce => [coalesce.Value, coalesce.WhenNull],
-                    ISwitchExpressionOperation choice => choice.Arms.Select(static arm => arm.Value),
-                    IInvocationOperation { TargetMethod: { Name: "FromResult" } factory, Arguments: [var argument] }
-                        when TaskFactories.Any(name => FrameworkTypes.Is(factory.ContainingType, name)) => [argument.Value],
-                    IObjectCreationOperation { Type: { } created, Arguments: [var argument] }
-                        when ValueWrappers.Any(name => FrameworkTypes.Is(created, name)) => [argument.Value],
-                    _ => []
+                    ILocalReferenceOperation local when followed.Add(local.Local) => WrittenValues(local, local.Local),
+                    IParameterReferenceOperation { Parameter: var parameter } reference when followed.Add(parameter) =>
+                        WrittenValues(reference, parameter).Concat(arguments.GetValueOrDefault(parameter, [])),
+                    IInvocationOperation call when context.IsSolutionSymbol(call.TargetMethod) => FollowCall(call, followed, arguments),
+                    _ => InnerValues(value)
                 };
                 foreach (var source in sources)
                     pending.Push(source);
             }
         }
 
-        private IEnumerable<IOperation> ReturnedValues(IMethodSymbol handler)
+        private static IEnumerable<IOperation> InnerValues(IOperation value) => value switch
         {
-            var implementation = (handler.PartialImplementationPart ?? handler).OriginalDefinition;
-            foreach (var reference in implementation.DeclaringSyntaxReferences)
+            IConversionOperation conversion => [conversion.Operand],
+            IConditionalOperation { WhenFalse: { } whenFalse } conditional => [conditional.WhenTrue, whenFalse],
+            ICoalesceOperation coalesce => [coalesce.Value, coalesce.WhenNull],
+            ISwitchExpressionOperation choice => choice.Arms.Select(static arm => arm.Value),
+            IAssignmentOperation assignment => [assignment.Target, assignment.Value],
+            IAwaitOperation { Operation: IInvocationOperation { TargetMethod.Name: "ConfigureAwait", Instance: { } task } } => [task],
+            IAwaitOperation awaited => [awaited.Operation],
+            IInvocationOperation { TargetMethod: { Name: "FromResult" } factory, Arguments: [var argument] }
+                when TaskFactories.Any(name => FrameworkTypes.Is(factory.ContainingType, name)) => [argument.Value],
+            IObjectCreationOperation { Type: { } created, Arguments: [var argument] }
+                when ValueWrappers.Any(name => FrameworkTypes.Is(created, name)) => [argument.Value],
+            _ => []
+        };
+
+        private List<IOperation> FollowCall(
+            IInvocationOperation call, HashSet<ISymbol> followed, Dictionary<ISymbol, List<IOperation>> arguments)
+        {
+            var method = Implementation(call.TargetMethod);
+            var values = new List<IOperation>();
+            foreach (var argument in call.Arguments)
+            {
+                if (argument.Parameter is not { } declared)
+                    continue;
+
+                var parameter = method.Parameters[declared.Ordinal];
+                if (followed.Contains(parameter))
+                    values.Add(argument.Value);
+                else if (arguments.TryGetValue(parameter, out var passed))
+                    passed.Add(argument.Value);
+                else
+                    arguments.Add(parameter, [argument.Value]);
+            }
+
+            if (followed.Add(method))
+                values.AddRange(ReturnedValues(method));
+            return values;
+        }
+
+        private static IEnumerable<IOperation> WrittenValues(IOperation reference, ISymbol variable)
+        {
+            var root = reference;
+            while (root.Parent is { } parent)
+                root = parent;
+
+            foreach (var operation in MinimalRoutes.Walk(root, includeLambdas: true, includeLocalFunctions: true))
+            {
+                switch (operation)
+                {
+                    case IVariableDeclaratorOperation declarator when IsVariable(declarator.Symbol) &&
+                        declarator.GetVariableInitializer() is { } initializer:
+                        yield return initializer.Value;
+                        break;
+                    case IAssignmentOperation { Target: ILocalReferenceOperation local } assignment when IsVariable(local.Local):
+                        yield return assignment.Value;
+                        break;
+                    case IAssignmentOperation { Target: IParameterReferenceOperation parameter } assignment when IsVariable(parameter.Parameter):
+                        yield return assignment.Value;
+                        break;
+                }
+            }
+
+            bool IsVariable(ISymbol symbol) => SymbolEqualityComparer.Default.Equals(symbol, variable);
+        }
+
+        private static IMethodSymbol Implementation(IMethodSymbol method) =>
+            (method.PartialImplementationPart ?? method).OriginalDefinition;
+
+        private IEnumerable<IOperation> ReturnedValues(IMethodSymbol method)
+        {
+            foreach (var reference in Implementation(method).DeclaringSyntaxReferences)
             {
                 var syntax = reference.GetSyntax();
                 IOperation? body = context.GetDeclaringSemanticModel(syntax.SyntaxTree)?.GetOperation(syntax) switch
                 {
-                    IMethodBodyOperation method => method.BlockBody ?? method.ExpressionBody,
+                    IMethodBodyOperation declaration => declaration.BlockBody ?? declaration.ExpressionBody,
                     ILocalFunctionOperation local => local.Body,
                     IAnonymousFunctionOperation lambda => lambda.Body,
                     _ => null

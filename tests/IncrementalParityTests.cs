@@ -355,6 +355,55 @@ public sealed class IncrementalParityTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Scenario_ObjectRouteHelperBodyChanges_WriteFactsFollow()
+    {
+        static string Helpers(string type) => $$"""
+                                                namespace TestProject;
+                                                internal static class Helpers { internal static object Build() => new {{type}}(); }
+                                                """;
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          namespace TestProject;
+                          internal class First { public int Id { get; set; } }
+                          internal class Second { public int Id { get; set; } }
+                          """,
+            ["Helpers.cs"] = Helpers("First"),
+            ["Handlers.cs"] = """
+                              namespace TestProject;
+                              internal static class Handlers { internal static object Run() => Helpers.Build(); }
+                              """,
+            ["Map.cs"] = """
+                         using Microsoft.AspNetCore.Builder;
+                         namespace TestProject;
+                         internal static class Map
+                         {
+                             internal static void Run(WebApplication app) => app.MapGet("/run", Handlers.Run);
+                         }
+                         """,
+            ["Other1.cs"] = "namespace TestProject; internal class Other1 { }",
+            ["Other2.cs"] = "namespace TestProject; internal class Other2 { }",
+            ["Other3.cs"] = "namespace TestProject; internal class Other3 { }",
+            ["Other4.cs"] = "namespace TestProject; internal class Other4 { }"
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        AssertWritten(snapshotA, "P:TestProject.First.Id");
+
+        WriteFile("TestProject", "Helpers.cs", Helpers("Second"));
+        var snapshotB = await RunIncrementalIndexAsync();
+        var clean = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, clean);
+        AssertWritten(snapshotB, "P:TestProject.Second.Id");
+
+        void AssertWritten(string snapshotId, string member)
+        {
+            using var store = OpenStore(DbPath);
+            Assert.Equal([member], ImplicitSerializationFacts(store, snapshotId).Select(static a => a.SymbolId.Split('|')[0]));
+        }
+    }
+
+    [Fact]
     public async Task Scenario_RouteHandlerParameterChanges_ReadFactsFollow()
     {
         static string Handlers(string type) => $$"""

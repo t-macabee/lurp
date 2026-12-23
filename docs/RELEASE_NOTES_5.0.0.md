@@ -448,8 +448,11 @@ contract version does not move.
   `ValueTask<T>` or `ActionResult<T>`, the types of the expressions that the
   handler or action returns count instead. For `Task.FromResult<object>(x)`,
   `ValueTask.FromResult<object>(x)`, `new ValueTask<object>(x)` and
-  `new ActionResult<object>(x)`, this is the type of `x`. A `RequestDelegate`
-  handler does not count, because ASP.NET Core discards its return value.
+  `new ActionResult<object>(x)`, this is the type of `x`. For a variable of type
+  `object`, these are the types of the values written to it, and for a solution
+  method that returns `object`, the types of the expressions that it returns. A
+  `RequestDelegate` handler does not count, because ASP.NET Core discards its
+  return value.
 - The setter and the constructor of a type that an ASP.NET Core request fills,
   with the reason `serialization_convention`. This covers the body, form and
   `[AsParameters]` parameters of a routed Minimal API handler, and the parameters

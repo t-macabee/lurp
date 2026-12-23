@@ -702,6 +702,126 @@ public sealed class SerializationConventionTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task ObjectReturnTypes_FollowVariablesAndHelperMethods()
+    {
+        CreateProject("Web", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          namespace Web;
+
+                          internal class VariableDto { public int Id { get; set; } }
+                          internal class ReassignedDto { public int Id { get; set; } }
+                          internal class CoalescedDto { public int Id { get; set; } }
+                          internal class CapturedDto { public int Id { get; set; } }
+                          internal class VarTaskDto { public int Id { get; set; } }
+                          internal class HelperDto { public int Id { get; set; } }
+                          internal class HelperLocalDto { public int Id { get; set; } }
+                          internal class ChainDto { public int Id { get; set; } }
+                          internal class AsyncHelperDto { public int Id { get; set; } }
+                          internal class ConfiguredDto { public int Id { get; set; } }
+                          internal class PassedDto { public int Id { get; set; } }
+                          internal class RecursiveDto { public int Id { get; set; } }
+                          internal class CtlVariableDto { public int Id { get; set; } }
+                          internal class CtlHelperDto { public int Id { get; set; } }
+                          internal class OverheardDto { public int Id { get; set; } }
+                          internal class UnreturnedDto { public int Id { get; set; } }
+                          internal class IgnoredArgumentDto { public int Id { get; set; } }
+                          internal class UncalledDto { public int Id { get; set; } }
+                          """,
+            ["Endpoints.cs"] = """
+                               using System;
+                               using System.Threading.Tasks;
+                               using Microsoft.AspNetCore.Builder;
+                               using Microsoft.AspNetCore.Mvc;
+
+                               namespace Web;
+
+                               internal static class Endpoints
+                               {
+                                   internal static void Map(WebApplication app)
+                                   {
+                                       object captured = new CapturedDto();
+                                       app.MapGet("/variable", object () => { object result = new VariableDto(); return result; });
+                                       app.MapGet("/reassigned", object (bool other) =>
+                                       {
+                                           object result = 1;
+                                           if (other)
+                                               result = new ReassignedDto();
+                                           return result;
+                                       });
+                                       app.MapGet("/coalesced", object () => { object result = null; result ??= new CoalescedDto(); return result; });
+                                       app.MapGet("/captured", object () => captured);
+                                       app.MapGet("/vartask", () => { var task = Task.FromResult<object>(new VarTaskDto()); return task; });
+                                       app.MapGet("/helper", object () => Helpers.Build());
+                                       app.MapGet("/helperlocal", object () => BuildLocal());
+                                       app.MapGet("/chain", Helpers.Chain);
+                                       app.MapGet("/asynchelper", async Task<object> () => await Helpers.BuildAsync());
+                                       app.MapGet("/configured", async Task<object> () => await Helpers.BuildConfiguredAsync().ConfigureAwait(false));
+                                       app.MapGet("/passed", object () => Helpers.Pass(new PassedDto(), new IgnoredArgumentDto()));
+                                       app.MapGet("/recursive", object () => Helpers.Recursive(3));
+                                       app.MapGet("/unreturned", object () =>
+                                       {
+                                           object other = new UnreturnedDto();
+                                           object overheard = Helpers.Overheard();
+                                           return other == overheard;
+                                       });
+
+                                       static object BuildLocal() => new HelperLocalDto();
+                                   }
+                               }
+
+                               internal static class Helpers
+                               {
+                                   internal static object Build() => new HelperDto();
+                                   internal static object Chain() => First();
+                                   private static object First() { object value = Second(); return value; }
+                                   private static object Second() => new ChainDto();
+                                   internal static async Task<object> BuildAsync() { await Task.Yield(); return new AsyncHelperDto(); }
+                                   internal static async Task<object> BuildConfiguredAsync() { await Task.Yield(); return new ConfiguredDto(); }
+                                   internal static object Pass(object value, object ignored) => value;
+                                   internal static object Recursive(int depth) => depth == 0 ? new RecursiveDto() : Recursive(depth - 1);
+                                   internal static object Overheard() => new OverheardDto();
+                                   internal static object Uncalled() => new UncalledDto();
+                               }
+
+                               [Route("items")]
+                               public class ItemsController : ControllerBase
+                               {
+                                   [HttpGet("variable")] public object Variable() { object result = new CtlVariableDto(); return result; }
+                                   [HttpGet("helper")] public ActionResult<object> Helper() => Build();
+                                   private object Build() => new CtlHelperDto();
+                               }
+                               """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+
+        AssertBound(page,
+        [
+            ("M:Web.VariableDto.get_Id", true),
+            ("M:Web.ReassignedDto.get_Id", true),
+            ("M:Web.CoalescedDto.get_Id", true),
+            ("M:Web.CapturedDto.get_Id", true),
+            ("M:Web.VarTaskDto.get_Id", true),
+            ("M:Web.HelperDto.get_Id", true),
+            ("M:Web.HelperLocalDto.get_Id", true),
+            ("M:Web.ChainDto.get_Id", true),
+            ("M:Web.AsyncHelperDto.get_Id", true),
+            ("M:Web.ConfiguredDto.get_Id", true),
+            ("M:Web.PassedDto.get_Id", true),
+            ("M:Web.RecursiveDto.get_Id", true),
+            ("M:Web.CtlVariableDto.get_Id", true),
+            ("M:Web.CtlHelperDto.get_Id", true),
+            ("M:Web.OverheardDto.get_Id", false),
+            ("M:Web.UnreturnedDto.get_Id", false),
+            ("M:Web.IgnoredArgumentDto.get_Id", false),
+            ("M:Web.UncalledDto.get_Id", false)
+        ]);
+    }
+
+    [Fact]
     public async Task ControllerActionReturnTypes_AreSerializationConvention()
     {
         CreateProject("Web", new Dictionary<string, string>
