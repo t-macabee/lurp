@@ -1518,7 +1518,7 @@ internal sealed class DeadCandidateStore
 
     private static DeadCandidateUncertainty MakeSerializationConventionUncertainty(string symbolId)
     {
-        return new DeadCandidateUncertainty([symbolId], "serialization_convention", "A serializer may use this member by reflection: a serializer call in the solution binds its type, or an explicit serialization contract, constructor attribute, or callback attribute names it.");
+        return new DeadCandidateUncertainty([symbolId], "serialization_convention", "A serializer may use this member by reflection: a serializer call or an ASP.NET Core request or response in the solution binds its type, or an explicit serialization contract, constructor attribute, or callback attribute names it.");
     }
 
     private static DeadCandidateUncertainty MakeConventionUncertainty(string reason, string symbolId)

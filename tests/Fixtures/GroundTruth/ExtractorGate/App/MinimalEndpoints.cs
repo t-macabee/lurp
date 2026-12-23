@@ -11,6 +11,16 @@ public static class MinimalEndpoints
         var items = app.MapGroup("/items");
         items.MapGet("/{id}", (Calculator calculator, int id) => calculator.Add(id, 1))
             .AddEndpointFilter<ItemEndpointFilter>();
+        items.MapGet("/by-key/{key}", (ItemKey key) => 1);
+    }
+}
+
+public sealed class ItemKey
+{
+    public static bool TryParse(string text, out ItemKey key)
+    {
+        key = new ItemKey();
+        return true;
     }
 }
 

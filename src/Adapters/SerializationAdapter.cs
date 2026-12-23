@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -26,7 +27,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         "System.Text.Json.Serialization.IJsonOnDeserialized"
     ];
 
-    private const string SerializationContract = "serialization_contract";
+    internal const string SerializationContract = "serialization_contract";
 
     private const string DataContractAttribute = "System.Runtime.Serialization.DataContractAttribute";
     private const string DataContractDataMember = "System.Runtime.Serialization.DataMemberAttribute";
@@ -34,9 +35,9 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
     private const int JsonIgnoreConditionAlways = 1;
 
-    private const string ImplicitReadContract = "implicit_read";
+    internal const string ImplicitReadContract = "implicit_read";
     private const string ImplicitWriteContract = "implicit_write";
-    private const string ImplicitConstructorContract = "implicit_ctor";
+    internal const string ImplicitConstructorContract = "implicit_ctor";
     private const string StjSerializer = "System.Text.Json.JsonSerializer";
     private const string NewtonsoftJsonConvert = "Newtonsoft.Json.JsonConvert";
     private const string HttpClientJsonExtensions = "System.Net.Http.Json.HttpClientJsonExtensions";
@@ -44,10 +45,18 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     private const string HttpRequestJsonExtensions = "Microsoft.AspNetCore.Http.HttpRequestJsonExtensions";
     private const string HttpResponseJsonExtensions = "Microsoft.AspNetCore.Http.HttpResponseJsonExtensions";
 
+    private const string HttpResults = "Microsoft.AspNetCore.Http.Results";
+    private const string HttpTypedResults = "Microsoft.AspNetCore.Http.TypedResults";
+    private const string MvcControllerBase = "Microsoft.AspNetCore.Mvc.ControllerBase";
+    private const string MvcController = "Microsoft.AspNetCore.Mvc.Controller";
+    private const string MvcObjectResult = "Microsoft.AspNetCore.Mvc.ObjectResult";
+    private const string MvcJsonResult = "Microsoft.AspNetCore.Mvc.JsonResult";
+
     private static readonly string[] ImplicitEntryPointTypes =
     [
         StjSerializer, NewtonsoftJsonConvert, HttpClientJsonExtensions, HttpContentJsonExtensions,
-        HttpRequestJsonExtensions, HttpResponseJsonExtensions
+        HttpRequestJsonExtensions, HttpResponseJsonExtensions, HttpResults, HttpTypedResults,
+        MvcControllerBase, MvcObjectResult, MvcJsonResult
     ];
 
     private static readonly string[] DictionaryInterfaces =
@@ -89,8 +98,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         private readonly AdapterExtractionContext _context;
         private readonly List<EdgeRecord> _edges = [];
         private readonly List<AnnotationRecord> _annotations = [];
-        private readonly Dictionary<(ITypeSymbol Type, BindDirection Direction), IReadOnlyCollection<(string SymbolId, string Contract)>> _boundMembers =
-            new(BoundTypeComparer.Instance);
+        private readonly BoundMemberCache _boundMembers = new();
         private readonly bool _enabled;
         private AdapterExtractionResult _result = new([], []);
 
@@ -142,25 +150,36 @@ public sealed class SerializationAdapter : IFrameworkAdapter
             if (!_enabled)
                 return;
 
-            foreach (var invocation in root.Invocations)
+            foreach (var operation in root.Operations)
             {
-                if (ClassifyEntryPoint(invocation.TargetMethod) is not { } direction)
-                    continue;
-
-                var members = new HashSet<(string SymbolId, string Contract)>();
-                foreach (var boundType in BoundTypes(invocation))
-                    members.UnionWith(BoundMembers(boundType, direction, _context, _boundMembers));
-
-                if (members.Count == 0)
-                    continue;
-
-                var documentPath = _context.LocationResolver.Resolve(invocation.Syntax.GetLocation()).path;
-                if (documentPath == null)
-                    continue;
-
-                foreach (var (memberId, contract) in members)
-                    _annotations.Add(new AnnotationRecord(memberId, SerializationContract, contract, documentPath));
+                switch (operation)
+                {
+                    case IInvocationOperation invocation when ClassifyEntryPoint(invocation.TargetMethod) is { } direction:
+                        Bind(invocation, invocation.TargetMethod, invocation.Arguments, direction);
+                        break;
+                    case IObjectCreationOperation { Constructor: { } constructor } creation when IsMvcValueResult(constructor.ContainingType):
+                        Bind(creation, constructor, creation.Arguments, BindDirection.Write);
+                        break;
+                }
             }
+        }
+
+        private void Bind(
+            IOperation operation, IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments, BindDirection direction)
+        {
+            var members = new HashSet<(string SymbolId, string Contract)>();
+            foreach (var boundType in BoundTypes(method, arguments))
+                members.UnionWith(BoundMembers(boundType, direction, _context, _boundMembers));
+
+            if (members.Count == 0)
+                return;
+
+            var documentPath = _context.LocationResolver.Resolve(operation.Syntax.GetLocation()).path;
+            if (documentPath == null)
+                return;
+
+            foreach (var (memberId, contract) in members)
+                _annotations.Add(new AnnotationRecord(memberId, SerializationContract, contract, documentPath));
         }
 
         public void OnComplete()
@@ -189,21 +208,32 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                 when name.Contains("FromJson", StringComparison.Ordinal) => BindDirection.Read,
             HttpClientJsonExtensions or HttpResponseJsonExtensions
                 when name.Contains("AsJson", StringComparison.Ordinal) => BindDirection.Write,
+            HttpResults or HttpTypedResults or MvcControllerBase or MvcController
+                when WritesResultValue(name) => BindDirection.Write,
             _ => null
         };
     }
+
+    private static bool WritesResultValue(string method) => method is
+        "Ok" or "Created" or "CreatedAtAction" or "CreatedAtRoute" or "Accepted" or "AcceptedAtAction" or "AcceptedAtRoute" or
+        "BadRequest" or "NotFound" or "Conflict" or "UnprocessableEntity" or "InternalServerError" or "StatusCode" or
+        "Json" or "ServerSentEvents";
+
+    private static bool IsMvcValueResult(INamedTypeSymbol type) =>
+        FrameworkTypes.Is(type, MvcJsonResult) ||
+        (FrameworkTypes.DerivesFrom(type, MvcObjectResult) && type.ContainingNamespace.ToDisplayString() == "Microsoft.AspNetCore.Mvc");
 
     /// <summary>
     ///     The types that an entry-point call binds: its type arguments, the operand of a
     ///     <c>typeof</c> argument of a non-generic overload, and the static type of a value argument
     ///     (a parameter of a type parameter's type or of type <c>object</c>).
     /// </summary>
-    private static IEnumerable<ITypeSymbol> BoundTypes(IInvocationOperation invocation)
+    private static IEnumerable<ITypeSymbol> BoundTypes(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments)
     {
-        foreach (var typeArgument in invocation.TargetMethod.TypeArguments)
+        foreach (var typeArgument in method.TypeArguments)
             yield return typeArgument;
 
-        foreach (var argument in invocation.Arguments)
+        foreach (var argument in arguments)
         {
             if (argument.Parameter is not { } parameter)
                 continue;
@@ -218,7 +248,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         }
     }
 
-    private static ITypeSymbol? InnerType(ITypeSymbol type) => type switch
+    internal static ITypeSymbol? InnerType(ITypeSymbol type) => type switch
     {
         IArrayTypeSymbol array => array.ElementType,
         INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => nullable.TypeArguments[0],
@@ -241,11 +271,11 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     ///     base types and the solution types of its bound members, closed over once per type and
     ///     direction.
     /// </summary>
-    private static IReadOnlyCollection<(string SymbolId, string Contract)> BoundMembers(
+    internal static IReadOnlyCollection<(string SymbolId, string Contract)> BoundMembers(
         ITypeSymbol type,
         BindDirection direction,
         AdapterExtractionContext context,
-        Dictionary<(ITypeSymbol Type, BindDirection Direction), IReadOnlyCollection<(string SymbolId, string Contract)>> cache)
+        BoundMemberCache cache)
     {
         if (cache.TryGetValue((type, direction), out var cached))
             return cached;
@@ -298,7 +328,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         return members;
     }
 
-    private static IMethodSymbol? CalledConstructor(INamedTypeSymbol type, BindDirection direction, bool isCollection)
+    internal static IMethodSymbol? CalledConstructor(INamedTypeSymbol type, BindDirection direction, bool isCollection)
     {
         if (direction == BindDirection.Write || type.IsAbstract)
             return null;
@@ -378,12 +408,15 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         return false;
     }
 
-    private enum BindDirection
+    internal enum BindDirection
     {
         Read,
         NewtonsoftRead,
         Write
     }
+
+    internal sealed class BoundMemberCache()
+        : Dictionary<(ITypeSymbol Type, BindDirection Direction), IReadOnlyCollection<(string SymbolId, string Contract)>>(BoundTypeComparer.Instance);
 
     /// <summary>Keys the bound-member cache by the constructed type, so <c>Page&lt;A&gt;</c> and <c>Page&lt;B&gt;</c> differ.</summary>
     private sealed class BoundTypeComparer : IEqualityComparer<(ITypeSymbol Type, BindDirection Direction)>

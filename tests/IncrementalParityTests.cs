@@ -220,6 +220,163 @@ public sealed class IncrementalParityTests : IntegrationTestBase
                 .Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task Scenario_RouteHandlerResponseChanges_WriteFactsFollow()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          namespace TestProject;
+                          internal class First { public int Id { get; set; } }
+                          internal class Second { public int Id { get; set; } }
+                          internal class Third { public int Id { get; set; } }
+                          """,
+            ["Handlers.cs"] = """
+                              using Microsoft.AspNetCore.Http;
+                              namespace TestProject;
+                              internal static class Handlers
+                              {
+                                  internal static First Typed() => null;
+                                  internal static IResult Erased() => Results.Ok(new Second());
+                              }
+                              """,
+            ["Map.cs"] = """
+                         using Microsoft.AspNetCore.Builder;
+                         namespace TestProject;
+                         internal static class Map
+                         {
+                             internal static void Run(WebApplication app)
+                             {
+                                 app.MapGet("/typed", Handlers.Typed);
+                                 app.MapGet("/erased", Handlers.Erased);
+                             }
+                         }
+                         """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+            Assert.Equal([("P:TestProject.First.Id", "Map.cs"), ("P:TestProject.Second.Id", "Handlers.cs")], WriteFacts(store, snapshotA));
+
+        WriteFile("TestProject", "Handlers.cs", """
+                                                using Microsoft.AspNetCore.Http;
+                                                namespace TestProject;
+                                                internal static class Handlers
+                                                {
+                                                    internal static First Typed() => null;
+                                                    internal static IResult Erased() => Results.Ok(new Third());
+                                                }
+                                                """);
+        var snapshotB = await RunIncrementalIndexAsync();
+        using (var store = OpenStore(DbPath))
+            Assert.Equal([("P:TestProject.First.Id", "Map.cs"), ("P:TestProject.Third.Id", "Handlers.cs")], WriteFacts(store, snapshotB));
+
+        WriteFile("TestProject", "Handlers.cs", """
+                                                using Microsoft.AspNetCore.Http;
+                                                namespace TestProject;
+                                                internal static class Handlers
+                                                {
+                                                    internal static Second Typed() => null;
+                                                    internal static IResult Erased() => Results.Ok();
+                                                }
+                                                """);
+        var snapshotC = await RunIncrementalIndexAsync();
+        var clean = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotC, _cleanRebuildDbPath, clean);
+        using (var store = OpenStore(DbPath))
+            Assert.Equal([("P:TestProject.Second.Id", "Map.cs")], WriteFacts(store, snapshotC));
+
+        static List<(string, string?)> WriteFacts(SqliteIndexStore store, string snapshotId) =>
+            ImplicitSerializationFacts(store, snapshotId)
+                .Select(static a => (a.SymbolId.Split('|')[0], Path.GetFileName(a.DocumentPath)))
+                .Order()
+                .ToList();
+    }
+
+    [Fact]
+    public async Task Scenario_RouteHandlerParameterChanges_ReadFactsFollow()
+    {
+        static string Handlers(string type) => $$"""
+                                                 namespace TestProject;
+                                                 internal static class Handlers { internal static int Run({{type}} body) => 1; }
+                                                 """;
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          namespace TestProject;
+                          internal class First { public int Id { get; set; } }
+                          internal class Second { public int Id { get; set; } }
+                          """,
+            ["Handlers.cs"] = Handlers("First"),
+            ["Map.cs"] = """
+                         using Microsoft.AspNetCore.Builder;
+                         namespace TestProject;
+                         internal static class Map
+                         {
+                             internal static void Run(WebApplication app) => app.MapPost("/run", Handlers.Run);
+                         }
+                         """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        AssertRead(snapshotA, "P:TestProject.First.Id");
+
+        WriteFile("TestProject", "Handlers.cs", Handlers("Second"));
+        var snapshotB = await RunIncrementalIndexAsync();
+        var clean = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, clean);
+        AssertRead(snapshotB, "P:TestProject.Second.Id");
+
+        void AssertRead(string snapshotId, string member)
+        {
+            using var store = OpenStore(DbPath);
+            var fact = Assert.Single(ImplicitSerializationFacts(store, snapshotId));
+            Assert.Equal((member, "implicit_read", "Map.cs"), (fact.SymbolId.Split('|')[0], fact.Value, Path.GetFileName(fact.DocumentPath)));
+        }
+    }
+
+    [Fact]
+    public async Task Scenario_RequestTypeGainsTryParse_BindingFactsBecomeACall()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Key.cs"] = """
+                         namespace TestProject;
+                         internal class Key { public int Id { get; set; } }
+                         """,
+            ["Map.cs"] = """
+                         using Microsoft.AspNetCore.Builder;
+                         namespace TestProject;
+                         internal static class Map
+                         {
+                             internal static void Run(WebApplication app) => app.MapPost("/run", (Key key) => 1);
+                         }
+                         """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        using (var store = OpenStore(DbPath))
+            Assert.Single(ImplicitSerializationFacts(store, snapshotA));
+
+        WriteFile("TestProject", "Key.cs", """
+                                           namespace TestProject;
+                                           internal class Key
+                                           {
+                                               public int Id { get; set; }
+                                               public static bool TryParse(string text, out Key key) { key = null; return true; }
+                                           }
+                                           """);
+        var snapshotB = await RunIncrementalIndexAsync();
+        var clean = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, clean);
+        using (var store = OpenStore(DbPath))
+        {
+            Assert.Empty(ImplicitSerializationFacts(store, snapshotB));
+            Assert.Single(store.GetEdges(snapshotB), e => e.Kind == "Calls" && e.Provenance == Provenance.FrameworkDerived &&
+                e.TargetSymbolId.StartsWith("M:TestProject.Key.TryParse(", StringComparison.Ordinal));
+        }
+    }
+
     // Both overloads declare PublicParameterlessConstructor. The caller gains an edge to the new constructor.
     [Theory]
     [InlineData("System.Activator.CreateInstance<Thing>()")]

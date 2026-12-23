@@ -10,7 +10,7 @@ namespace Lurp.Adapters;
 
 public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
 {
-    private const string AdapterVersion = "aspnetcore-v5";
+    private const string AdapterVersion = "aspnetcore-v6";
 
     public string Name => "ASP.NET Core";
     public string Version => AdapterVersion;
@@ -48,11 +48,12 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         internal BodyConsumer(AdapterExtractionContext context)
         {
             _context = context;
-            ExtractControllerRoutes(context, _edges, _annotations);
+            var contracts = new HandlerContracts(context, _edges, _annotations);
+            ExtractControllerRoutes(context, _edges, _annotations, contracts);
             _hasMiddleware = context.Compilation.GetTypeByMetadataName(MiddlewareExtensions) != null;
             _hasEndpoints = context.Compilation.GetTypeByMetadataName(EndpointRouteBuilder) != null;
             if (_hasEndpoints && ReachesRoutes(context.Compilation, context))
-                _routes = new MinimalRoutes(context, _edges);
+                _routes = new MinimalRoutes(context, _edges, contracts);
         }
 
         internal AdapterExtractionResult Result => _result;
@@ -111,7 +112,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
                         break;
                 }
                 if (body != null)
-                    _routes!.Record(call, body, kind);
+                    _routes!.Record(call, body, kind, ownerId);
             }
         }
 
@@ -127,7 +128,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
     }
 
     private static void ExtractControllerRoutes(
-        AdapterExtractionContext context, List<EdgeRecord> edges, List<AnnotationRecord> annotations)
+        AdapterExtractionContext context, List<EdgeRecord> edges, List<AnnotationRecord> annotations, HandlerContracts contracts)
     {
         foreach (var type in context.GetAllNamedTypes())
         {
@@ -156,7 +157,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
                     if (!IsAction(type, method))
                         continue;
 
-                    ProcessControllerAction(type, method, context, edges);
+                    ProcessControllerAction(type, method, context, edges, contracts);
                 }
             }
 
@@ -169,6 +170,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
 
     private const string MiddlewareExtensions = "Microsoft.AspNetCore.Builder.UseMiddlewareExtensions";
     private const string EndpointRouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
+    private const string RequestDelegate = "Microsoft.AspNetCore.Http.RequestDelegate";
     private const string EndpointFilter = "Microsoft.AspNetCore.Http.IEndpointFilter";
 
     private enum FrameworkCall
@@ -237,7 +239,6 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
     private static FrameworkCall ClassifyMap(IMethodSymbol method)
     {
         const string routePattern = "Microsoft.AspNetCore.Routing.Patterns.RoutePattern";
-        const string requestDelegate = "Microsoft.AspNetCore.Http.RequestDelegate";
 
         var parameters = ReceiverFirstParameters(method);
         if (parameters.IsEmpty || !FrameworkTypes.Is(parameters[0].Type, EndpointRouteBuilder))
@@ -247,7 +248,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         if (method.Name == "MapFallback")
         {
             var fallbackHandler = FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.FallbackEndpointRouteBuilderExtensions")
-                ? requestDelegate
+                ? RequestDelegate
                 : FrameworkTypes.Is(declaringType, "Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions")
                     ? "System.Delegate" : null;
             if (fallbackHandler == null)
@@ -272,7 +273,7 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
             return parameters.Length == 2 && hasPattern ? FrameworkCall.MapGroup : FrameworkCall.None;
 
         var handlerType = parameters[^1].Type;
-        if (handlerType.SpecialType != SpecialType.System_Delegate && !FrameworkTypes.Is(handlerType, requestDelegate))
+        if (handlerType.SpecialType != SpecialType.System_Delegate && !FrameworkTypes.Is(handlerType, RequestDelegate))
             return FrameworkCall.None;
 
         return method.Name switch
@@ -354,7 +355,8 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         }
     }
 
-    private static void ProcessControllerAction(INamedTypeSymbol controller, IMethodSymbol method, AdapterExtractionContext context, List<EdgeRecord> edges)
+    private static void ProcessControllerAction(INamedTypeSymbol controller, IMethodSymbol method,
+        AdapterExtractionContext context, List<EdgeRecord> edges, HandlerContracts contracts)
     {
         var methodId = context.MakeSymbolId(method.OriginalDefinition);
         if (methodId == null)
@@ -363,7 +365,11 @@ public sealed partial class AspNetCoreAdapter : IFrameworkAdapter
         var location = SymbolEqualityComparer.Default.Equals(method.ContainingType, controller)
             ? context.LocationResolver.Resolve(method)
             : context.LocationResolver.Resolve(controller);
-        foreach (var (httpMethod, template) in BuildRoutes(controller, method, context))
+        var routes = BuildRoutes(controller, method, context);
+        if (routes.Count != 0)
+            contracts.AddAction(method, new HandlerSite(methodId, location));
+
+        foreach (var (httpMethod, template) in routes)
         {
             var routeSourceId = $"{GraphNodeIds.RoutePrefix}{httpMethod} /{template}";
             edges.Add(context.MakeEdge(routeSourceId, methodId, nameof(EdgeKind.RoutesTo), Provenance.FrameworkDerived, AdapterVersion, location,

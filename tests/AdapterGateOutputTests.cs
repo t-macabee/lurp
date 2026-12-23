@@ -41,6 +41,7 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
                 ("M:ExtractorGate.App.SeedOptions.#ctor", "Product.cs", "implicit_ctor"),
                 ("M:ExtractorGate.App.SeedRow.#ctor(System.Int32)", "Product.cs", "implicit_ctor"),
                 ("M:ExtractorGate.App.SeedRows.#ctor", "Product.cs", "implicit_ctor"),
+                ("P:ExtractorGate.App.Item.Id", "ItemsController.cs", "implicit_write"),
                 ("P:ExtractorGate.App.Product.Name", "Product.cs", "implicit_write"),
                 ("P:ExtractorGate.App.SeedEntry.Id", "Product.cs", "implicit_read"),
                 ("P:ExtractorGate.App.SeedOptions.Limit", "Product.cs", "implicit_read"),

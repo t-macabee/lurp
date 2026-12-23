@@ -388,17 +388,7 @@ public sealed class SerializationConventionTests : IntegrationTestBase
             ("M:Demo.NewtonList.#ctor" + enumerableOfInt, false),
             ("M:Demo.NewtonCopyList.#ctor" + enumerableOfInt, true)
         ];
-        var actual = page.Candidates.ToDictionary(static c => c.SymbolId.Split('|')[0], static c => $"{c.Status}/{c.Reason}");
-        var wrong = expected
-            .Select(row => (row.Id,
-                Expected: row.Called
-                    ? $"{DeadCandidateStatus.UncertainDead}/{DeadCandidateReason.SerializationConvention}"
-                    : $"{DeadCandidateStatus.ProvedDead}/{DeadCandidateReason.NoIncomingLiveEdges}",
-                Actual: actual.GetValueOrDefault(row.Id, "absent")))
-            .Where(static row => row.Expected != row.Actual)
-            .Select(static row => $"{row.Id}: expected {row.Expected}, got {row.Actual}")
-            .ToList();
-        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        AssertBound(page, expected);
     }
 
     [Fact]
@@ -427,6 +417,383 @@ public sealed class SerializationConventionTests : IntegrationTestBase
         var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
 
         AssertVerdict(page, "M:Demo.Tree.#ctor", DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention);
+    }
+
+    [Fact]
+    public async Task MinimalApiReturnedDtoGetters_AreSerializationConvention()
+    {
+        CreateProject("Shared", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Web")]
+
+                          namespace Shared;
+
+                          internal class Dto { public string Value { get; set; } }
+                          internal class PureDto { public string Name { get; set; } }
+                          internal class OkDto { public string Title { get; set; } }
+                          internal class TaskDto { public int Id { get; set; } public Nested Child { get; set; } }
+                          internal class Nested { public int Id { get; set; } }
+                          internal class ValueTaskDto { public int Id { get; set; } }
+                          internal class ListDto { public int Id { get; set; } }
+                          internal class LocalDto { public int Id { get; set; } }
+                          internal class GroupedDto { public int Id { get; set; } }
+                          internal class TypedDto { public int Id { get; set; } }
+                          internal class WrappedDto { public int Id { get; set; } }
+                          internal class CreatedDto { public int Id { get; set; } }
+                          internal class JsonDto { public int Id { get; set; } }
+                          internal class BadDto { public int Id { get; set; } }
+                          internal class HelperDto { public int Id { get; set; } }
+                          internal class ControllerDto { public int Id { get; set; } }
+                          internal class StatusDto { public int Id { get; set; } }
+                          internal class ObjectResultDto { public int Id { get; set; } }
+                          internal class DiscardedDto { public int Id { get; set; } }
+                          internal class UnroutedDto { public int Id { get; set; } }
+                          """
+        });
+        CreateProject("Web", new Dictionary<string, string>
+        {
+            ["Endpoints.cs"] = """
+                               using System.Text.Json;
+                               using Microsoft.AspNetCore.Builder;
+                               using Microsoft.AspNetCore.Http;
+                               using Microsoft.AspNetCore.Http.HttpResults;
+                               using Microsoft.AspNetCore.Mvc;
+                               using Shared;
+
+                               namespace Web;
+
+                               internal static class Endpoints
+                               {
+                                   internal static void Map(WebApplication app)
+                                   {
+                                       app.MapGet("/dto", (string json) => JsonSerializer.Deserialize<Dto>(json));
+                                       app.MapGet("/pure", () => new PureDto { Name = "ok" });
+                                       app.MapGet("/ok", () => Results.Ok(new OkDto { Title = "hi" }));
+                                       app.MapGet("/task", async () => { await Task.Yield(); return new TaskDto(); });
+                                       app.MapGet("/valuetask", () => ValueTask.FromResult(new ValueTaskDto()));
+                                       app.MapGet("/list", () => new List<ListDto>());
+                                       app.MapGet("/local", Local);
+                                       app.MapGet("/typed", Handlers.Typed);
+                                       app.MapGet("/wrapped", Handlers.Wrapped);
+                                       app.MapGet("/created", () => Results.Created("/x", new CreatedDto()));
+                                       app.MapGet("/json", () => Results.Json(new JsonDto()));
+                                       app.MapGet("/bad", () => TypedResults.BadRequest(new BadDto()));
+                                       app.MapGet("/helper", () => Handlers.Help());
+                                       app.MapGet("/custom", () => new CustomResult());
+                                       app.MapGet("/discard", (RequestDelegate)Handlers.Discard);
+                                       MapDeferred(app, "/grouped");
+
+                                       static LocalDto Local() => new();
+                                   }
+
+                                   private static void MapDeferred(WebApplication app, string path) =>
+                                       app.MapGet(path, Handlers.Grouped);
+                               }
+
+                               internal static class Handlers
+                               {
+                                   internal static GroupedDto Grouped() => new();
+                                   internal static Results<Ok<TypedDto>, NotFound> Typed() => TypedResults.Ok(new TypedDto());
+                                   internal static Ok<WrappedDto> Wrapped() => Wrap(new WrappedDto());
+                                   private static Ok<T> Wrap<T>(T value) => TypedResults.Ok(value);
+                                   internal static IResult Help() => Results.NotFound(new HelperDto());
+                                   internal static Task<DiscardedDto> Discard(HttpContext context) => Task.FromResult(new DiscardedDto());
+                                   internal static UnroutedDto Unrouted() => new();
+                               }
+
+                               internal sealed class CustomResult : IResult
+                               {
+                                   public int Id { get; set; }
+                                   public Task ExecuteAsync(HttpContext context) => Task.CompletedTask;
+                               }
+
+                               [Route("items")]
+                               public class ItemsController : ControllerBase
+                               {
+                                   [HttpGet("ok")] public IActionResult Get() => Ok(new ControllerDto());
+                                   [HttpGet("status")] public IActionResult Status() => StatusCode(418, new StatusDto());
+                                   [HttpGet("result")] public IActionResult Result() => new ObjectResult(new ObjectResultDto());
+                               }
+                               """
+        }, projectReferences: ["Shared"], frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+
+        (string Getter, bool Written)[] expected =
+        [
+            ("M:Shared.Dto.get_Value", true),
+            ("M:Shared.PureDto.get_Name", true),
+            ("M:Shared.OkDto.get_Title", true),
+            ("M:Shared.TaskDto.get_Id", true),
+            ("M:Shared.Nested.get_Id", true),
+            ("M:Shared.ValueTaskDto.get_Id", true),
+            ("M:Shared.ListDto.get_Id", true),
+            ("M:Shared.LocalDto.get_Id", true),
+            ("M:Shared.GroupedDto.get_Id", true),
+            ("M:Shared.TypedDto.get_Id", true),
+            ("M:Shared.WrappedDto.get_Id", true),
+            ("M:Shared.CreatedDto.get_Id", true),
+            ("M:Shared.JsonDto.get_Id", true),
+            ("M:Shared.BadDto.get_Id", true),
+            ("M:Shared.HelperDto.get_Id", true),
+            ("M:Shared.ControllerDto.get_Id", true),
+            ("M:Shared.StatusDto.get_Id", true),
+            ("M:Shared.ObjectResultDto.get_Id", true),
+            ("M:Shared.DiscardedDto.get_Id", false),
+            ("M:Shared.UnroutedDto.get_Id", false),
+            ("M:Web.CustomResult.get_Id", false),
+            ("M:Shared.TaskDto.set_Id(System.Int32)", false)
+        ];
+        AssertBound(page, expected);
+    }
+
+    [Fact]
+    public async Task ControllerActionReturnTypes_AreSerializationConvention()
+    {
+        CreateProject("Web", new Dictionary<string, string>
+        {
+            ["Items.cs"] = """
+                           using Microsoft.AspNetCore.Mvc;
+
+                           namespace Web;
+
+                           public class PlainDto { public int Id { get; set; } }
+                           public class ActionDto { public int Id { get; set; } }
+                           public class AsyncDto { public int Id { get; set; } }
+                           public class InheritedDto { public int Id { get; set; } }
+                           public class NonActionDto { public int Id { get; set; } }
+
+                           public abstract class Crud<T> : ControllerBase
+                           {
+                               [HttpGet("inherited")] public T Inherited() => default;
+                           }
+
+                           [Route("items")]
+                           public class ItemsController : Crud<InheritedDto>
+                           {
+                               [HttpGet("plain")] public PlainDto Plain() => new();
+                               [HttpGet("action")] public ActionResult<ActionDto> Action() => new ActionDto();
+                               [HttpGet("async")] public async Task<IEnumerable<AsyncDto>> Async() { await Task.Yield(); return []; }
+                               [NonAction] public NonActionDto Helper() => new();
+                           }
+                           """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        Assert.Equal(
+            ["P:Web.ActionDto.Id", "P:Web.AsyncDto.Id", "P:Web.InheritedDto.Id", "P:Web.PlainDto.Id"],
+            store.GetAnnotations(snapshot)
+                .Where(static a => a is { Kind: "serialization_contract", Value: "implicit_write" })
+                .Select(static a => a.SymbolId.Split('|')[0])
+                .Order(StringComparer.Ordinal));
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, true, false, false, 200, null);
+        AssertVerdict(page, "M:Web.PlainDto.get_Id", DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention);
+        AssertVerdict(page, "M:Web.NonActionDto.get_Id", DeadCandidateStatus.UncertainDead, DeadCandidateReason.PublicSurface);
+    }
+
+    [Fact]
+    public async Task RouteHandlerParameters_BindOnlyWhatTheRequestFills()
+    {
+        CreateProject("Web", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          using Microsoft.AspNetCore.Http;
+
+                          namespace Web;
+
+                          internal class Inferred { public Inferred() { } public Inferred(int id) { } public int Id { get; set; } public Nested Child { get; set; } }
+                          internal class Nested { public int Id { get; set; } }
+                          internal class AnyVerb { public int Id { get; set; } }
+                          internal class DeleteBody { public int Id { get; set; } }
+                          internal class Form { public int Id { get; set; } }
+                          internal class ListItem { public int Id { get; set; } }
+                          internal class Named { public int Id { get; set; } }
+                          internal class Deferred { public int Id { get; set; } }
+                          internal class WithService { public int Id { get; set; } }
+                          internal class InPack { public int Id { get; set; } }
+                          internal class GetService { public int Id { get; set; } }
+                          internal class MixedVerb { public int Id { get; set; } }
+                          internal class ExplicitOther { public int Id { get; set; } }
+                          internal class Discarded { public int Id { get; set; } }
+                          internal class Unrouted { public int Id { get; set; } }
+                          internal class InjectedDep { public int Id { get; set; } }
+                          internal class PackEntity { public int Id { get; set; } }
+                          internal record Positional(int Id);
+                          internal class Parsed
+                          {
+                              public int Id { get; set; }
+                              public static bool TryParse(string text, out Parsed value) { value = null; return false; }
+                          }
+                          internal class Async
+                          {
+                              public int Id { get; set; }
+                              public static ValueTask<Async> BindAsync(HttpContext context) => default;
+                          }
+                          internal class ByProps { public ByProps() { } public int Id { get; set; } public int Hidden { get; private set; } }
+                          internal class Store
+                          {
+                              private readonly InjectedDep _dep;
+                              public Store(InjectedDep dep) { _dep = dep; }
+                              public List<PackEntity> Rows { get; set; }
+                          }
+                          internal class Pack
+                          {
+                              public Pack(Store store, InPack body) { }
+                              public Store Store { get; set; }
+                              public InPack Body { get; set; }
+                          }
+                          """,
+            ["Endpoints.cs"] = """
+                               using Microsoft.AspNetCore.Builder;
+                               using Microsoft.AspNetCore.Http;
+                               using Microsoft.AspNetCore.Mvc;
+
+                               namespace Web;
+
+                               internal static class Endpoints
+                               {
+                                   internal static void Map(WebApplication app)
+                                   {
+                                       app.MapPost("/inferred", (Inferred body) => 1);
+                                       app.MapPost("/positional", (Positional body) => 1);
+                                       app.Map("/any", (AnyVerb body) => 1);
+                                       app.MapDelete("/delete", ([FromBody] DeleteBody body) => 1);
+                                       app.MapPost("/form", ([FromForm] Form form) => 1);
+                                       app.MapPost("/list", (List<ListItem> items) => 1);
+                                       app.MapPut("/named", Handlers.Named);
+                                       app.MapPost("/with-service", (WithService body, Store store) => 1);
+                                       app.MapGet("/props", ([AsParameters] ByProps props) => 1);
+                                       app.MapPost("/pack", ([AsParameters] Pack pack) => 1);
+                                       app.MapGet("/get", (GetService service) => 1);
+                                       app.MapMethods("/mixed", ["GET", "POST"], (MixedVerb service) => 1);
+                                       app.MapPost("/parsed", (Parsed value) => 1);
+                                       app.MapPost("/async", (Async value) => 1);
+                                       app.MapPost("/explicit", ([FromBody] Nested body, ExplicitOther service) => 1);
+                                       app.MapPost("/discard", (RequestDelegate)Handlers.Discard);
+                                       MapDeferred(app, "/deferred");
+                                   }
+
+                                   private static void MapDeferred(WebApplication app, string path) =>
+                                       app.MapPatch(path, (Deferred body) => 1);
+                               }
+
+                               internal static class Handlers
+                               {
+                                   internal static int Named(Named body) => 1;
+                                   internal static Task Discard(HttpContext context) => Task.FromResult(new Discarded());
+                                   internal static int Unrouted(Unrouted body) => 1;
+                               }
+                               """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+
+        AssertBound(page,
+        [
+            ("M:Web.Inferred.set_Id(System.Int32)", true),
+            ("M:Web.Nested.set_Id(System.Int32)", true),
+            ("M:Web.AnyVerb.set_Id(System.Int32)", true),
+            ("M:Web.DeleteBody.set_Id(System.Int32)", true),
+            ("M:Web.Form.set_Id(System.Int32)", true),
+            ("M:Web.ListItem.set_Id(System.Int32)", true),
+            ("M:Web.Named.set_Id(System.Int32)", true),
+            ("M:Web.Deferred.set_Id(System.Int32)", true),
+            ("M:Web.WithService.set_Id(System.Int32)", true),
+            ("M:Web.ByProps.set_Id(System.Int32)", true),
+            ("M:Web.InPack.set_Id(System.Int32)", true),
+            ("M:Web.GetService.set_Id(System.Int32)", false),
+            ("M:Web.MixedVerb.set_Id(System.Int32)", false),
+            ("M:Web.Parsed.set_Id(System.Int32)", false),
+            ("M:Web.Async.set_Id(System.Int32)", false),
+            ("M:Web.ExplicitOther.set_Id(System.Int32)", false),
+            ("M:Web.Discarded.set_Id(System.Int32)", false),
+            ("M:Web.Unrouted.set_Id(System.Int32)", false),
+            ("M:Web.InjectedDep.set_Id(System.Int32)", false),
+            ("M:Web.PackEntity.set_Id(System.Int32)", false),
+            ("M:Web.Inferred.#ctor", true),
+            ("M:Web.Inferred.#ctor(System.Int32)", false),
+            ("M:Web.Positional.#ctor(System.Int32)", true),
+            ("M:Web.ByProps.#ctor", true),
+            ("M:Web.ByProps.set_Hidden(System.Int32)", false),
+            ("M:Web.Pack.#ctor(Web.Store,Web.InPack)", true),
+            ("M:Web.Pack.set_Body(Web.InPack)", false),
+            ("M:Web.Store.#ctor(Web.InjectedDep)", false),
+            ("M:Web.Store.set_Rows(System.Collections.Generic.List{Web.PackEntity})", false),
+            ("M:Web.Inferred.get_Id", false)
+        ]);
+    }
+
+    [Fact]
+    public async Task ControllerActionParameters_BindOnlyWhatTheRequestFills()
+    {
+        CreateProject("Web", new Dictionary<string, string>
+        {
+            ["Items.cs"] = """
+                           using Microsoft.AspNetCore.Mvc;
+
+                           namespace Web;
+
+                           public class BodyDto { public int Id { get; set; } }
+                           public class QueryDto { public int Id { get; set; } }
+                           public class PlainDto { public int Id { get; set; } }
+                           public class InheritedDto { public int Id { get; set; } }
+                           public class ServiceDto { public int Id { get; set; } }
+                           public class NonActionDto { public int Id { get; set; } }
+                           public class ParsedDto
+                           {
+                               public int Id { get; set; }
+                               public static bool TryParse(string text, out ParsedDto value) { value = null; return false; }
+                           }
+
+                           public abstract class Crud<T> : ControllerBase
+                           {
+                               [HttpPost("inherited")] public int Create(T item) => 1;
+                           }
+
+                           [Route("items")]
+                           public class ItemsController : Crud<InheritedDto>
+                           {
+                               [HttpPost("body")] public int Body([FromBody] BodyDto item) => 1;
+                               [HttpGet("query")] public int Query([FromQuery] QueryDto item) => 1;
+                               [HttpGet("plain")] public int Plain(PlainDto item) => 1;
+                               [HttpGet("parsed")] public int Parsed(ParsedDto item) => 1;
+                               [HttpPost("service")] public int Service([FromServices] ServiceDto service) => 1;
+                               [NonAction] public int Helper(NonActionDto item) => 1;
+                           }
+                           """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+
+        Assert.Equal(
+            ["P:Web.BodyDto.Id", "P:Web.InheritedDto.Id", "P:Web.PlainDto.Id", "P:Web.QueryDto.Id"],
+            store.GetAnnotations(snapshot)
+                .Where(static a => a is { Kind: "serialization_contract", Value: "implicit_read" })
+                .Select(static a => a.SymbolId.Split('|')[0])
+                .Order(StringComparer.Ordinal));
+    }
+
+    private static void AssertBound(DeadCandidatePage page, (string Id, bool Bound)[] expected)
+    {
+        var actual = page.Candidates.ToDictionary(static c => c.SymbolId.Split('|')[0], static c => $"{c.Status}/{c.Reason}");
+        var wrong = expected
+            .Select(row => (row.Id,
+                Expected: row.Bound
+                    ? $"{DeadCandidateStatus.UncertainDead}/{DeadCandidateReason.SerializationConvention}"
+                    : $"{DeadCandidateStatus.ProvedDead}/{DeadCandidateReason.NoIncomingLiveEdges}",
+                Actual: actual.GetValueOrDefault(row.Id, "absent")))
+            .Where(static row => row.Expected != row.Actual)
+            .Select(static row => $"{row.Id}: expected {row.Expected}, got {row.Actual}")
+            .ToList();
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 
     private static void AssertVerdict(DeadCandidatePage page, string docCommentId, string status, string reason)

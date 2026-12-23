@@ -412,7 +412,7 @@ contract version does not move.
 
 ### Members that the runtime calls are `uncertain_dead`
 
-`dead-candidates` and `lurp_dead_candidates` reported five kinds of members as
+`dead-candidates` and `lurp_dead_candidates` reported seven kinds of members as
 `proved_dead`, although the runtime or a framework calls them. They are now
 `uncertain_dead`, each with its own text:
 
@@ -430,6 +430,17 @@ contract version does not move.
 - The public parameterless constructor of `T` when `new Lazy<T>()` creates it,
   with the reason `framework_convention`. A `Lazy<T>` that gets a value or a
   value factory does not count.
+- The getter of a type that an ASP.NET Core response writes as JSON, with the
+  reason `serialization_convention`. This covers the return type of a routed
+  Minimal API handler or controller action, and the value of a result such as
+  `Results.Ok(x)`, `TypedResults.Created(uri, x)`, `Ok(x)` in a controller or
+  `new ObjectResult(x)`. A `RequestDelegate` handler does not count, because
+  ASP.NET Core discards its return value.
+- The setter and the constructor of a type that an ASP.NET Core request fills,
+  with the reason `serialization_convention`. This covers the body, form and
+  `[AsParameters]` parameters of a routed Minimal API handler, and the parameters
+  of a routed controller action. Injected services, and types that
+  ASP.NET Core creates with their own `TryParse` or `BindAsync`, do not count.
 
 More uses inside attributes now count as uses, so their targets are no longer
 `proved_dead`:
@@ -441,6 +452,12 @@ More uses inside attributes now count as uses, so their targets are no longer
 - A named argument, such as `[Use(Named = 1)]`, writes the property or field.
 - A type argument of a generic attribute, such as `[Use<Config>]`, is a reference
   to that type.
+
+ASP.NET Core creates some handler parameters with a static `TryParse` or
+`BindAsync` method of the parameter type. A routed Minimal API handler or
+controller action now has a `framework_derived` `Calls` edge to the method that
+the framework chooses, so it is no longer `proved_dead`. An overload that the
+framework does not choose stays a candidate.
 
 Indexing no longer hangs on a serializer call for a type that is a collection of
 itself, such as `JsonConvert.DeserializeObject<JToken>`.
@@ -1578,7 +1595,8 @@ no stored fact or version changes.
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with `di-v3` to `di-v4`,
 reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4,
 test-v6 to v7, `returns-v3` to `returns-v4`, `parameter-deps-v3` to
-`parameter-deps-v4` and `serialization-v5` to `serialization-v6`. Structural shares the aggregate label. The database schema move
+`parameter-deps-v4`, `serialization-v5` to `serialization-v6` and
+`aspnetcore-v5` to `aspnetcore-v6`. Structural shares the aggregate label. The database schema move
 to 62 is separate from this extractor change; this change does not move the
 CLI/MCP contract or output schema.
 OperationShapes stays at operation-shapes-v4 while its rows gain

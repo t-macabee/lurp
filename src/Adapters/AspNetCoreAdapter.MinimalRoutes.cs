@@ -10,7 +10,7 @@ public sealed partial class AspNetCoreAdapter
 {
     internal static readonly AsyncLocal<Action<IMethodSymbol>?> BuiltBodyProbe = new();
 
-    private sealed class MinimalRoutes(AdapterExtractionContext context, List<EdgeRecord> edges)
+    private sealed class MinimalRoutes(AdapterExtractionContext context, List<EdgeRecord> edges, HandlerContracts contracts)
     {
         private const int MaxDepth = 32;
         private const int MaxValueDepth = 128;
@@ -33,7 +33,7 @@ public sealed partial class AspNetCoreAdapter
         private sealed record Frame(Body Body, Dictionary<IParameterSymbol, Value>? Bindings = null);
         private sealed record Value(IOperation Operation, Frame Frame);
         private sealed record Summary(IInvocationOperation[] Routes, IInvocationOperation[] Calls);
-        private sealed record Evaluation(string[] Prefix, string Template, string[] Verbs, IOperation? Handler, bool Deferred);
+        private sealed record Evaluation(string[] Prefix, string Template, string[] Verbs, IOperation? Handler, bool IsRequestDelegate, bool Deferred);
         private enum ValueKind { Prefix, Text, Verb, Verbs, Handler }
 
         private sealed class Budget
@@ -107,18 +107,21 @@ public sealed partial class AspNetCoreAdapter
         private static IMethodSymbol BodyKey(IMethodSymbol method) =>
             (method.PartialImplementationPart ?? method).OriginalDefinition;
 
-        public void Record(IInvocationOperation call, Body body, FrameworkCall kind)
+        public void Record(IInvocationOperation call, Body body, FrameworkCall kind, string ownerId)
         {
             var frame = new Frame(body);
             if (kind == FrameworkCall.Route)
             {
-                Emit(EvaluateRoute(call, frame), call);
+                Emit(EvaluateRoute(call, frame), SiteOf(call, ownerId));
                 return;
             }
 
-            if (CanInline(call))
-                Inline(call, frame, call, new Budget(), 0, []);
+            if (CanInline(call) && ReachesDeferredRoute(Definition(call)))
+                Inline(call, frame, SiteOf(call, ownerId), new Budget(), 0, []);
         }
+
+        private HandlerSite SiteOf(IInvocationOperation call, string ownerId) =>
+            new(ownerId, context.LocationResolver.Resolve(call.Syntax.GetLocation()));
 
         private static FrameworkCall Kind(IInvocationOperation call) => ClassifyCall(call.TargetMethod, false, true);
 
@@ -162,7 +165,8 @@ public sealed partial class AspNetCoreAdapter
         {
             var deferred = false;
             var method = Definition(call);
-            var parameterCount = ReceiverFirstParameters(method).Length;
+            var parameters = ReceiverFirstParameters(method);
+            var parameterCount = parameters.Length;
             var prefix = (string[]?)Read(0, ValueKind.Prefix) ?? ["?"];
             var template = parameterCount == 2 ? "{*path:nonfile}" :
                 (string?)Read(1, ValueKind.Text) ?? "?";
@@ -173,7 +177,8 @@ public sealed partial class AspNetCoreAdapter
                 _ => [method.Name[3..].ToUpperInvariant()]
             };
             var handler = (IOperation?)Read(parameterCount - 1, ValueKind.Handler);
-            return new Evaluation(prefix, template, verbs, handler, deferred);
+            var isRequestDelegate = FrameworkTypes.Is(parameters[^1].Type, RequestDelegate);
+            return new Evaluation(prefix, template, verbs, handler, isRequestDelegate, deferred);
 
             object? Read(int position, ValueKind kind)
             {
@@ -610,7 +615,7 @@ public sealed partial class AspNetCoreAdapter
 
         // Emit the routes of a method that reaches a deferred call and recurse into its summary's
         // calls. A method that is not worth inlining, or that the budget stops, contributes nothing.
-        private void Inline(IInvocationOperation call, Frame caller, IInvocationOperation site, Budget budget,
+        private void Inline(IInvocationOperation call, Frame caller, HandlerSite site, Budget budget,
             int depth, Frame[] earlierCallers)
         {
             var method = Definition(call);
@@ -645,12 +650,14 @@ public sealed partial class AspNetCoreAdapter
             }
         }
 
-        private void Emit(Evaluation route, IInvocationOperation site)
+        private void Emit(Evaluation route, HandlerSite site)
         {
             if (route.Deferred || route.Handler == null || route.Verbs.Length == 0)
                 return;
 
-            var location = context.LocationResolver.Resolve(site.Syntax.GetLocation());
+            if (!route.IsRequestDelegate && HandlerMethod(route.Handler) is { } handler)
+                contracts.AddMinimalHandler(handler, route.Verbs, site);
+
             var template = "/" + string.Join("/", route.Prefix.Append(route.Template)
                 .Select(part => part.Trim('/')).Where(part => part.Length != 0));
             foreach (var target in HandlerTargets(route.Handler).Distinct<IMethodSymbol>(SymbolEqualityComparer.Default))
@@ -660,10 +667,17 @@ public sealed partial class AspNetCoreAdapter
 
                 foreach (var verb in route.Verbs.Distinct(StringComparer.Ordinal))
                     edges.Add(context.MakeEdge($"{GraphNodeIds.RoutePrefix}{verb} {template}", targetId,
-                        nameof(EdgeKind.RoutesTo), Provenance.FrameworkDerived, AdapterVersion, location,
+                        nameof(EdgeKind.RoutesTo), Provenance.FrameworkDerived, AdapterVersion, site.Location,
                         sourceIsBoundary: true));
             }
         }
+
+        private static IMethodSymbol? HandlerMethod(IOperation handler) => handler switch
+        {
+            IAnonymousFunctionOperation lambda => lambda.Symbol,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null
+        };
 
         private IEnumerable<IMethodSymbol> HandlerTargets(IOperation handler)
         {
