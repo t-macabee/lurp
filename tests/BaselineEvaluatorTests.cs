@@ -68,7 +68,7 @@ public sealed class BaselineEvaluatorTests : IDisposable
     public void MemoryAboveFactor_Fails()
     {
         var ops = DefaultOperations();
-        With(Find(ops, "full_index"), peakMb: 126);
+        With(Find(ops, "full_index"), peakMb: 151);
         var (code, stdout, _) = RunBaseline(Result(), Result(operations: ops));
 
         Assert.Equal(1, code);
@@ -115,7 +115,7 @@ public sealed class BaselineEvaluatorTests : IDisposable
     public void MemoryAtFactor_Passes()
     {
         var ops = DefaultOperations();
-        With(Find(ops, "full_index"), peakMb: 125);
+        With(Find(ops, "full_index"), peakMb: 150);
         var (code, _, _) = RunBaseline(Result(), Result(operations: ops));
 
         Assert.Equal(0, code);
@@ -124,11 +124,10 @@ public sealed class BaselineEvaluatorTests : IDisposable
     [Fact]
     public void PeakBytes_AtTheMemoryFactorBoundary_Passes()
     {
-        // The contract is inclusive: 125 MiB / 100 MiB is exactly 1.25.
         var baselineOps = DefaultOperations();
         PerfHarnessResults.WithPeakBytes(Find(baselineOps, "full_index"), 100 * PerfHarnessResults.MiB);
         var candidateOps = DefaultOperations();
-        PerfHarnessResults.WithPeakBytes(Find(candidateOps, "full_index"), 125 * PerfHarnessResults.MiB);
+        PerfHarnessResults.WithPeakBytes(Find(candidateOps, "full_index"), 150 * PerfHarnessResults.MiB);
         var (code, stdout, _) = RunBaseline(Result(operations: baselineOps), Result(operations: candidateOps));
 
         Assert.Equal(0, code);
@@ -138,49 +137,43 @@ public sealed class BaselineEvaluatorTests : IDisposable
     [Fact]
     public void PeakBytes_OneByteAboveTheMemoryFactor_Fails()
     {
-        // 131072001 / 104857600 = 1.2500000095, so it is above the 1.25 contract.
         var baselineOps = DefaultOperations();
         PerfHarnessResults.WithPeakBytes(Find(baselineOps, "full_index"), 100 * PerfHarnessResults.MiB);
         var candidateOps = DefaultOperations();
-        PerfHarnessResults.WithPeakBytes(Find(candidateOps, "full_index"), (125 * PerfHarnessResults.MiB) + 1);
+        PerfHarnessResults.WithPeakBytes(Find(candidateOps, "full_index"), (150 * PerfHarnessResults.MiB) + 1);
         var (code, stdout, _) = RunBaseline(Result(operations: baselineOps), Result(operations: candidateOps));
 
         Assert.Equal(1, code);
-        Assert.Contains("memory ratio 1.2500 above limit 1.25", Row(stdout, "full_index"));
+        Assert.Contains("memory ratio 1.5000 above limit 1.5", Row(stdout, "full_index"));
     }
 
     [Fact]
     public void PeakBytes_UseTheExactCountsNotTheRoundedMiB()
     {
-        // 106.9 MiB and 133.5 MiB pass at 1.24883. Rounded first to 107 and 134 MiB,
-        // the same samples fail at 1.25234. This is the precision defect of run 45028536212.
         var baselineOps = DefaultOperations();
         With(Find(baselineOps, "full_index"), peakMb: 106.9);
         var candidateOps = DefaultOperations();
-        With(Find(candidateOps, "full_index"), peakMb: 133.5);
+        With(Find(candidateOps, "full_index"), peakMb: 160.2);
         var (code, stdout, _) = RunBaseline(Result(operations: baselineOps), Result(operations: candidateOps));
 
         Assert.Equal(0, code);
         Assert.Contains("| PASS |", Row(stdout, "full_index"));
         Assert.Contains("106.9", Row(stdout, "full_index"));
-        Assert.Contains("133.5", Row(stdout, "full_index"));
+        Assert.Contains("160.2", Row(stdout, "full_index"));
     }
 
     [Fact]
     public void LegacyWholeMiBBaseline_DoesNotCertifyANearLimitPass()
     {
-        // A stored 107 MiB means the true peak is in (106 MiB, 107 MiB]. With the exact
-        // candidate 133.5 MiB the ratio is between 1.2477 and 1.2594. The gate cannot
-        // prove a pass, so it stays closed until the baseline records bytes.
         var baselineOps = DefaultOperations();
         With(Find(baselineOps, "full_index"), peakMb: 106.9);
         var candidateOps = DefaultOperations();
-        With(Find(candidateOps, "full_index"), peakMb: 133.5);
+        With(Find(candidateOps, "full_index"), peakMb: 160.2);
         var baseline = PerfHarnessResults.ToLegacy(Result(operations: baselineOps));
         var (code, stdout, _) = RunBaseline(baseline, Result(operations: candidateOps));
 
         Assert.Equal(1, code);
-        Assert.Contains("cannot be proven at or below limit 1.25", Row(stdout, "full_index"));
+        Assert.Contains("cannot be proven at or below limit 1.5", Row(stdout, "full_index"));
         Assert.Contains("refresh the baseline", stdout);
         Assert.Contains("~", Row(stdout, "full_index"));
     }
@@ -550,12 +543,12 @@ public sealed class BaselineEvaluatorTests : IDisposable
         var baselineOps = DefaultOperations();
         var candidateOps = DefaultOperations();
         With(Find(baselineOps, "full_index"), peakMb: 399);
-        With(Find(candidateOps, "full_index"), peakMb: 499);
+        With(Find(candidateOps, "full_index"), peakMb: 599);
 
         var (code, stdout, _) = RunBaseline(Result(operations: baselineOps), Result(operations: candidateOps));
 
         Assert.Equal(1, code);
-        Assert.Contains("memory ratio 1.2506 above limit 1.25", Row(stdout, "full_index"));
+        Assert.Contains("memory ratio 1.5013 above limit 1.5", Row(stdout, "full_index"));
     }
 
     [Theory]

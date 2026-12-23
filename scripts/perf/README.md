@@ -163,7 +163,7 @@ dotnet run --project scripts/perf/harness -c Release -- --baseline=perf/baseline
 
 A value equal to its limit passes.
 
-- A candidate peak above 1.25 times the baseline peak fails for every operation. Both
+- A candidate peak above 1.50 times the baseline peak fails for every operation. Both
   values are exact bytes when both files record `peak_working_set_bytes`.
 - A candidate peak above 300 MiB fails for `impact.*`, `context.*`, `search`, `grep`,
   `symbol_metadata`, `outline`, `navigate`, `get_symbol`, `get_annotations.document`

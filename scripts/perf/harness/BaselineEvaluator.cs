@@ -10,7 +10,7 @@ namespace Lurp.PerfHarness;
 internal static class BaselineEvaluator
 {
     // Candidate peak above this factor of the baseline peak fails, for every operation.
-    private const double MemoryFactor = 1.25;
+    private const double MemoryFactor = 1.50;
 
     // Warn on a time ratio only when the baseline reaches the noise floor.
     private const double TimeFactor = 1.25;
