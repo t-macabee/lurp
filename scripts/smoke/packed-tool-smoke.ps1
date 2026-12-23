@@ -1,4 +1,4 @@
-# Packed-tool smoke test: runs every CLI mode and every MCP
+﻿# Packed-tool smoke test: runs every CLI mode and every MCP
 # tool against the packed global tool, then kills stdin mid-`lurp_index` and
 # checks the next index recovers.
 #
@@ -192,16 +192,26 @@ function Wait-ExtractionProgress {
 # process exited.
 function Get-DescendantProcess {
     param([int]$RootId)
+    $all = @(Get-CimInstance Win32_Process -OperationTimeoutSec 10 -ErrorAction Stop |
+        Select-Object ProcessId, ParentProcessId, Name, CreationDate)
+    $byParent = @{}
+    foreach ($proc in $all) {
+        $parent = [int]$proc.ParentProcessId
+        if (-not $byParent.ContainsKey($parent)) {
+            $byParent[$parent] = [System.Collections.Generic.List[object]]::new()
+        }
+        $byParent[$parent].Add($proc)
+    }
     $children = [System.Collections.Generic.List[object]]::new()
     $frontier = @($RootId)
     while ($frontier.Count -gt 0) {
         $next = @()
         foreach ($parentId in $frontier) {
-            $found = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $parentId" -OperationTimeoutSec 10 -ErrorAction Stop |
-                Select-Object ProcessId, ParentProcessId, Name, CreationDate)
-            foreach ($child in $found) {
-                $children.Add($child)
-                $next += [int]$child.ProcessId
+            if ($byParent.ContainsKey($parentId)) {
+                foreach ($child in $byParent[$parentId]) {
+                    $children.Add($child)
+                    $next += [int]$child.ProcessId
+                }
             }
         }
         $frontier = $next
@@ -237,9 +247,7 @@ function Test-WindowsServeRestart {
     Write-Host '== Windows serve restart (Windows only): stop serve mid-index, restart, delete output dir =='
     $wr3Db = Join-Path $WorkDir 'wr3-db'
     New-Item -ItemType Directory -Path $wr3Db | Out-Null
-    $wr3Src = Join-Path $WorkDir 'wr3-src'
-    Copy-Item -Recurse $FixturesDir $wr3Src
-    $wr3Solution = Join-Path $wr3Src $SolutionName
+    $wr3Solution = Join-Path $RepoRoot 'Lurp.slnx'
 
     & dotnet restore $wr3Solution 2>&1 | Out-String | Out-Null
     Assert-True ($LASTEXITCODE -eq 0) "Windows serve restart: dotnet restore failed with exit code $LASTEXITCODE"
