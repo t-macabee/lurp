@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -173,6 +174,8 @@ internal sealed class SourceGeneratorTree : IDisposable
         IntegrationTestBase.Touch(path);
     }
 
+    private static readonly SearchValues<char> InvalidArtifactChars = SearchValues.Create("\":<>|*?\r\n");
+
     public void Dispose()
     {
         if (OperatingSystem.IsWindows())
@@ -185,6 +188,7 @@ internal sealed class SourceGeneratorTree : IDisposable
             try
             {
                 Directory.Move(_scratch, destination);
+                SanitizeArtifactPaths(destination);
                 return;
             }
             catch (IOException)
@@ -194,8 +198,43 @@ internal sealed class SourceGeneratorTree : IDisposable
             {
             }
             CopyDirectory(_scratch, destination);
+            SanitizeArtifactPaths(destination);
         }
         TestDatabase.DeleteDirectory(_scratch);
+    }
+
+    internal static void SanitizeArtifactPaths(string root)
+    {
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToList())
+        {
+            var name = Path.GetFileName(file);
+            var sanitized = SanitizeSegment(name);
+            if (!string.Equals(name, sanitized, StringComparison.Ordinal))
+                File.Move(file, Path.Combine(Path.GetDirectoryName(file)!, sanitized), overwrite: true);
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+                     .OrderByDescending(static path => path.Length)
+                     .ToList())
+        {
+            var name = Path.GetFileName(directory);
+            var sanitized = SanitizeSegment(name);
+            if (!string.Equals(name, sanitized, StringComparison.Ordinal))
+                Directory.Move(directory, Path.Combine(Path.GetDirectoryName(directory)!, sanitized));
+        }
+    }
+
+    private static string SanitizeSegment(string segment)
+    {
+        if (segment.AsSpan().IndexOfAny(InvalidArtifactChars) < 0)
+            return segment;
+        var chars = segment.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (InvalidArtifactChars.Contains(chars[i]))
+                chars[i] = '_';
+        }
+        return new string(chars);
     }
 
     private static void CopyDirectory(string source, string destination)

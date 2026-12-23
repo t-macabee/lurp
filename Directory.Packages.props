@@ -30,6 +30,8 @@
     <PackageVersion Include="xunit" Version="2.9.3" /> <!-- Test framework (v2; the move to xunit.v3 is planned, see CONTRIBUTING.md). -->
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" /> <!-- xunit runner adapter for VSTest. -->
     <PackageVersion Include="Xunit.SkippableFact" Version="1.5.61" /> <!-- Runtime Skip.If used across the suite. -->
+    <PackageVersion Include="Microsoft.ML.Tokenizers" Version="2.0.1" />
+    <PackageVersion Include="Microsoft.ML.Tokenizers.Data.O200kBase" Version="2.0.1" />
   </ItemGroup>
 
 </Project>

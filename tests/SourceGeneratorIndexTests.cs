@@ -208,6 +208,28 @@ public sealed class SourceGeneratorIndexTests(ITestOutputHelper output)
             .GetProperty("generated_trees_included").GetBoolean());
     }
 
+    [SkippableFact]
+    public void SanitizeArtifactPathsReplacesPipeInEvidenceFile()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Windows file names cannot contain '|'.");
+        var root = Path.Combine(Path.GetTempPath(), $"lurp-artifact-sanitize-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "Web"));
+        try
+        {
+            var raw = Path.Combine(root, "Web", "Invalid|Helper.cs");
+            File.WriteAllText(raw, "file class InvalidHelper { }");
+
+            SourceGeneratorTree.SanitizeArtifactPaths(root);
+
+            Assert.False(File.Exists(raw));
+            Assert.True(File.Exists(Path.Combine(root, "Web", "Invalid_Helper.cs")));
+        }
+        finally
+        {
+            TestDatabase.DeleteDirectory(root);
+        }
+    }
+
     private static void EditRegex(SourceGeneratorTree tree) =>
         tree.Replace("Web/GeneratedInputs.cs", "GeneratedRegex(\"a+\")", "GeneratedRegex(\"z{2,4}\")");
 

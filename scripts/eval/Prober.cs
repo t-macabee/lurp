@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Lurp.Parity.Shared;
+using Microsoft.ML.Tokenizers;
 
 namespace Lurp.Eval;
 
@@ -223,52 +224,9 @@ internal static partial class EvalProber
         _ => []
     };
 
-    private static long CountTokens(string text)
-    {
-        if (string.IsNullOrEmpty(text))
-            return 0;
-        const string script = "import sys\ntry:\n import tiktoken\nexcept Exception:\n sys.exit(3)\nenc=tiktoken.get_encoding('o200k_base')\nprint(len(enc.encode(sys.stdin.read())))";
-        var candidates = new[]
-        {
-            new[] { "python3", "-c", script },
-            new[] { "uv", "run", "--no-project", "--with", "tiktoken==0.12.0", "python", "-c", script }
-        };
-        foreach (var candidate in candidates)
-        {
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = candidate[0],
-                    UseShellExecute = false,
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-                foreach (var argument in candidate.Skip(1))
-                    psi.ArgumentList.Add(argument);
-                using var process = Process.Start(psi);
-                if (process is null)
-                    continue;
-                process.StandardInput.Write(text);
-                process.StandardInput.Close();
-                var outputTask = process.StandardOutput.ReadToEndAsync();
-                var errorTask = process.StandardError.ReadToEndAsync();
-                if (!process.WaitForExit(30000))
-                {
-                    try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                    continue;
-                }
-                var output = outputTask.GetAwaiter().GetResult();
-                _ = errorTask.GetAwaiter().GetResult();
-                if (process.ExitCode == 0 && long.TryParse(output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
-                    return count;
-            }
-            catch (Exception)
-            {
-            }
-        }
-        return -1;
-    }
+    private static readonly Lazy<TiktokenTokenizer> Tokenizer =
+        new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
+
+    private static long CountTokens(string text) =>
+        string.IsNullOrEmpty(text) ? 0 : Tokenizer.Value.CountTokens(text);
 }
