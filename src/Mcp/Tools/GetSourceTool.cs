@@ -19,7 +19,7 @@ internal sealed class GetSourceTool
 
     [McpServerTool(Name = "lurp_get_source", Title = "Lurp Get Source", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(GetSourceResponse))]
-    [Description("Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically and is at most 475. When no window is given the whole file is returned; a reply over max_bytes is cut at the last whole line within the budget with truncated=true and end_line naming the last line returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; compiler-generated members (record Equals, ToString and similar) are not listed.")]
+    [Description("Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically and is at most 475. When no window is given the whole file is returned; a reply over max_bytes is cut at the last whole line within the budget with truncated=true and end_line naming the last line returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; an outline that does not fit beside the source is cut with outline_page.page_end=size, and lurp_outline continues it from outline_page.next_cursor; compiler-generated members (record Equals, ToString and similar) are not listed.")]
     public CallToolResult LurpGetSource(
         [McpRequired] string? document = null,
         int? start_line = null,
@@ -67,18 +67,13 @@ internal sealed class GetSourceTool
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             List<SurfacePayloads.OutlineDeclarationPayload>? outlinePayload = null;
-            PageEnvelope? outlinePageEnvelope = null;
+            DeclarationOutlinePage? outlinePage = null;
             if (outline == true)
             {
                 try
                 {
-                    var outlinePage = store.GetDeclarationsOutline(normalized, snapshotId, false, OutlineHandler.DefaultLimit, null);
-                    if (outlinePage != null)
-                    {
-                        outlinePayload = outlinePage.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
-                        outlinePageEnvelope = PageEnvelope.Offset(outlinePayload.Count, outlinePage.TotalCount, 0,
-                            outlinePage.NextCursor, outlinePage.NextCursor is null ? null : PageEnds.Limit);
-                    }
+                    outlinePage = store.GetDeclarationsOutline(normalized, snapshotId, false, OutlineHandler.DefaultLimit, null);
+                    outlinePayload = outlinePage?.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
                 }
                 catch (ArgumentException ex)
                 {
@@ -95,23 +90,37 @@ internal sealed class GetSourceTool
             if (lineEnds.Count == 0 || lineEnds[^1] < slice.Source.Length)
                 lineEnds.Add(slice.Source.Length);
 
-            GetSourceResponse Compose(int lineCount)
+            GetSourceResponse Compose(int lineCount, int outlineCount)
             {
                 var full = lineCount == lineEnds.Count;
                 var text = slice.Source[..lineEnds[lineCount - 1]];
                 var endLine = full ? slice.EndLine : slice.StartLine + lineCount - 1;
                 return new GetSourceResponse(snapshotId, freshness, pinned: true,
                     text, normalized, slice.StartLine, endLine, slice.TotalLines, !full,
-                    outlinePayload, outlinePageEnvelope);
+                    outlinePayload?.Take(outlineCount).ToList(), ComposeOutlinePage(outlineCount));
             }
 
-            int Measure(GetSourceResponse response) =>
-                PageByteCap.Utf8Bytes(JsonSerializer.Serialize(response, LurpJsonOptions.Compact));
+            PageEnvelope? ComposeOutlinePage(int outlineCount)
+            {
+                if (outlinePage == null)
+                    return null;
+                var next = outlinePage.CursorAfter(outlineCount, snapshotId, normalized, false);
+                var pageEnd = next is null ? null : outlineCount < outlinePage.Items.Count ? PageEnds.Size : PageEnds.Limit;
+                return PageEnvelope.Offset(outlineCount, outlinePage.TotalCount, 0, next, pageEnd);
+            }
 
-            var fitting = PageByteCap.LargestFitting(1, lineEnds.Count, count => Measure(Compose(count)) <= budget);
-            var envelope = fitting is { } kept ? Compose(kept) : Compose(1);
+            bool Fits(int lineCount, int outlineCount, int maxBytes) =>
+                PageByteCap.Utf8Bytes(JsonSerializer.Serialize(Compose(lineCount, outlineCount), LurpJsonOptions.Compact)) <= maxBytes;
 
-            return McpToolResult.Success(envelope, budget);
+            var keptOutline = outlinePayload?.Count ?? 0;
+            if (keptOutline > 0 && !Fits(lineEnds.Count, keptOutline, budget))
+            {
+                var reservedLines = PageByteCap.LargestFitting(1, lineEnds.Count, count => Fits(count, 0, budget / 2)) ?? 1;
+                keptOutline = PageByteCap.LargestFitting(0, keptOutline, count => Fits(reservedLines, count, budget)) ?? 0;
+            }
+
+            var keptLines = PageByteCap.LargestFitting(1, lineEnds.Count, count => Fits(count, keptOutline, budget)) ?? 1;
+            return McpToolResult.Success(Compose(keptLines, keptOutline), budget);
         }, cancellationToken);
     }
 }

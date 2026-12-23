@@ -57,21 +57,10 @@ internal sealed class OutlineTool
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
 
             var declarations = page.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
-            var fingerprint = OutlineCursor.ComputeFingerprint(normalized, includeGenerated);
-            string? CursorAfter(int kept)
-            {
-                if (kept >= page.Items.Count)
-                    return page.NextCursor;
-                var last = page.Items[kept - 1];
-                return new OutlineCursor(snapshotId, fingerprint, last.FullStart, last.SymbolId, last.FullEnd)
-                {
-                    Consumed = page.ConsumedBefore + kept
-                }.Encode();
-            }
 
             OutlineResponse Compose(int kept)
             {
-                var next = CursorAfter(kept);
+                var next = page.CursorAfter(kept, snapshotId, normalized, includeGenerated);
                 var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
                 return new OutlineResponse(snapshotId, freshness, pinned: true, normalized,
                     declarations.Take(kept).ToList(),

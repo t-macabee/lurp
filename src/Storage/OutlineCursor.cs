@@ -41,6 +41,18 @@ public sealed class DeclarationOutlinePage(List<DeclarationOutlineEntry> items, 
     public string? NextCursor { get; } = nextCursor;
     public int TotalCount { get; } = totalCount;
     public int ConsumedBefore { get; } = consumedBefore;
+
+    public string? CursorAfter(int kept, string snapshotId, string document, bool includeGenerated)
+    {
+        if (kept >= Items.Count)
+            return NextCursor;
+
+        var fingerprint = OutlineCursor.ComputeFingerprint(document, includeGenerated);
+        var cursor = kept == 0
+            ? new OutlineCursor(snapshotId, fingerprint, -1, string.Empty, -1)
+            : new OutlineCursor(snapshotId, fingerprint, Items[kept - 1].FullStart, Items[kept - 1].SymbolId, Items[kept - 1].FullEnd);
+        return (cursor with { Consumed = ConsumedBefore + kept }).Encode();
+    }
 }
 
 public sealed record DeclarationOutlineEntry(

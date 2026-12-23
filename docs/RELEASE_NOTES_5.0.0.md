@@ -298,7 +298,10 @@ Every MCP read tool except `lurp_status` now has a default `max_bytes` of
 40000 for the compact JSON payload; an explicit value may range from 1 to
 400000. Paged tools fill pages to that budget, `lurp_get_source` and
 `lurp_get_symbol` cut source at the last whole line within the budget, and
-`lurp_navigate`, `lurp_timings` and `lurp_refresh` use it as a ceiling. A
+`lurp_navigate`, `lurp_timings` and `lurp_refresh` use it as a ceiling. When the
+source and the outline of `lurp_get_source` with `outline=true` do not fit
+together, the source keeps up to half of the budget and the outline gets the
+rest. An outline that is cut sets `outline_page.page_end` to `size`; pass `outline_page.next_cursor` to `lurp_outline` to continue it. A
 reply that cannot fit its mandatory metadata returns the existing size error
 naming the actual and allowed bytes. Previously an omitted or null `max_bytes`
 meant no ceiling. To migrate, pass a larger `max_bytes` for larger replies and
@@ -1014,7 +1017,7 @@ description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 - `lurp_context`: shortened to state default `inspect` and `continue_with`; `content_budget` now states the UTF-8 byte unit, defaults (`24000` / `40000`) and cap (`400000` and `max_bytes`).
 - `lurp_diff`: changed pagination reference from `next_cursor` to `page.next_cursor`.
 - `lurp_get_annotations`: replaced `annotation_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_get_source`: added the `context_lines` cap (`475`) and the `max_bytes` line-boundary cut (`truncated=true`, `end_line`).
+- `lurp_get_source`: added the `context_lines` cap (`475`), the `max_bytes` line-boundary cut (`truncated=true`, `end_line`) and the outline cut (`outline_page.page_end=size`), which `lurp_outline` continues from `outline_page.next_cursor`.
 - `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), the CLI-only `metadata` and `containing-type` views (every reply carries the `metadata` object), `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
 - `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`.
 - `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it), and states when `implementers` and `implementers_total` are present.
