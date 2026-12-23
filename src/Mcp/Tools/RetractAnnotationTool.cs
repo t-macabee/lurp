@@ -42,7 +42,7 @@ internal sealed class RetractAnnotationTool
             // The session's read connections are read-only; retraction requires a
             // short-lived writable connection against the same DbPath and pin scope.
             var writable = new SqliteIndexStore(_session.DbPath);
-            writable.Open();
+            writable.OpenExisting();
             try
             {
                 HandlerBootstrap.RequireCurrentSchemaVersion(writable);

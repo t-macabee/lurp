@@ -120,6 +120,53 @@ public sealed class UnreadableIndexTests(UnreadableIndexFixture fixture) : Integ
     }
 
     [Fact]
+    public async Task Serve_DeletedIndexDb_NamesPathAndFix()
+    {
+        CopyGood();
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], new CapturingOutputSink());
+        if (!OperatingSystem.IsWindows())
+            await new StatusTool(session).LurpStatus();
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+            TestFiles.DeleteWhileOpen(DbPath + suffix);
+
+        var status = await Assert.ThrowsAsync<McpProtocolException>(() => new StatusTool(session).LurpStatus());
+        var search = Assert.Throws<McpProtocolException>(() => new SearchTool(session).LurpSearch(query: "Foo"));
+
+        var expected = $"Index database not found at {DbPath}. Run 'lurp --mode=index' to rebuild it.";
+        Assert.Equal(expected, status.Message);
+        Assert.Equal(expected, search.Message);
+        Assert.False(File.Exists(DbPath));
+    }
+
+    [Fact]
+    public async Task RetractAnnotation_DeletedIndexDb_NamesPathAndDoesNotCreateDatabase()
+    {
+        CopyGood();
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], new CapturingOutputSink());
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+            TestFiles.DeleteFile(DbPath + suffix);
+
+        var exception = Assert.Throws<McpProtocolException>(() =>
+            new RetractAnnotationTool(session).LurpRetractAnnotation(annotation_id: 1));
+
+        Assert.Equal($"Index database not found at {DbPath}. Run 'lurp --mode=index' to rebuild it.", exception.Message);
+        Assert.False(File.Exists(DbPath));
+    }
+
+    [Fact]
+    public async Task Serve_CannotOpenExistingIndexDb_KeepsSqliteMessage()
+    {
+        CopyGood();
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], new CapturingOutputSink());
+        const string message = "SQLite Error 14: 'unable to open database file'.";
+
+        var exception = Assert.Throws<McpProtocolException>(() =>
+            session.RunTool<int>(() => throw new SqliteException(message, 14), CancellationToken.None));
+
+        Assert.Equal(message, exception.Message);
+    }
+
+    [Fact]
     public async Task IndexTool_NotADatabase()
     {
         CopyGood();

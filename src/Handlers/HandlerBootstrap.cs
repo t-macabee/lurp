@@ -293,7 +293,7 @@ internal static class HandlerBootstrap
     public static string ResolveDbPath(string outputDir)
     {
         var dbPath = IndexDbPath(outputDir);
-        if (!File.Exists(dbPath)) Fail("ERROR: Index database not found at " + dbPath);
+        if (!File.Exists(dbPath)) Fail("ERROR: " + SchemaVersionMessages.Missing(dbPath));
 
         return dbPath;
     }

@@ -8,6 +8,7 @@ namespace Lurp.Mcp;
 internal sealed class McpSessionContext : IAsyncDisposable
 {
     private const int MaxPooledReadStores = 2;
+    private const int SqliteCannotOpen = 14;
 
     private readonly object _pinLock = new();
     private string _pinnedSnapshotId;
@@ -379,10 +380,15 @@ internal sealed class McpSessionContext : IAsyncDisposable
             _drained?.TrySetResult(null);
     }
 
-    private McpProtocolException MapError(Exception ex) =>
-        IndexDatabaseErrors.IsUnreadable(ex)
+    private McpProtocolException MapError(Exception ex)
+    {
+        if (ex is SqliteException { SqliteErrorCode: SqliteCannotOpen } && !File.Exists(DbPath))
+            return new McpProtocolException(SchemaVersionMessages.MissingDuringSession(DbPath), McpErrorCode.InternalError);
+
+        return IndexDatabaseErrors.IsUnreadable(ex)
             ? new McpProtocolException(IndexDatabaseErrors.Describe(ex, DbPath), McpErrorCode.InternalError)
             : McpErrorMapper.Map(ex);
+    }
 
     public TResult RunTool<TResult>(Func<TResult> body, CancellationToken cancellationToken)
     {

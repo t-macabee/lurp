@@ -74,6 +74,15 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         AttachStores();
     }
 
+    public void OpenExisting()
+    {
+        if (_connection != null)
+            return;
+
+        _connection = CreateConnection(SqliteOpenMode.ReadWrite);
+        AttachStores();
+    }
+
     /// <summary>
     ///     Opens the database for reads only: the connection is opened with SQLite
     ///     <c>ReadOnly</c> mode and pinned with <c>query_only=ON</c>, so a read path

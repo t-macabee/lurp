@@ -15,7 +15,7 @@ internal static class PinSnapshotHandler
         var outputDirArg = HandlerBootstrap.ResolveOutputDir(args, output, Environment.GetEnvironmentVariable);
         var dbPath = Path.Combine(Path.GetFullPath(outputDirArg), "index.db");
         if (!File.Exists(dbPath))
-            HandlerBootstrap.Fail("ERROR: Index database not found at " + dbPath);
+            HandlerBootstrap.Fail("ERROR: " + SchemaVersionMessages.Missing(dbPath));
 
         var snapshotArg = HandlerBootstrap.GetArgValue(args, "--snapshot=");
         var clear = args.Contains("--clear");

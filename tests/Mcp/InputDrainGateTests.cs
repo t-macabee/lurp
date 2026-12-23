@@ -71,4 +71,70 @@ public sealed class InputDrainGateTests
         gate.EndMessage();
         await eof.WaitAsync(TimeSpan.FromSeconds(5));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverflowedLineCountsAsExpectedMessage(bool asynchronous)
+    {
+        using var gate = new McpServeHandler.InputDrainGate();
+        var overflowed = OverflowedNotification();
+        const string request = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}";
+        gate.Observe(Encoding.UTF8.GetBytes($"{overflowed}\n{request}\n"));
+        gate.BeginMessage(Parse(overflowed));
+        gate.EndMessage();
+        var eof = StartEndOfInput(gate, asynchronous);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        Assert.False(eof.IsCompleted);
+
+        var message = Parse(request);
+        gate.BeginMessage(message);
+        gate.EndMessage();
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        Assert.False(eof.IsCompleted);
+
+        gate.EndResponse((JsonRpcMessageWithId)message);
+        await eof.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EndOfInputWaitsForTrailingUnterminatedOverflowedLine(bool asynchronous)
+    {
+        using var gate = new McpServeHandler.InputDrainGate();
+        var overflowed = OverflowedNotification();
+        gate.Observe(Encoding.UTF8.GetBytes(overflowed));
+        var eof = StartEndOfInput(gate, asynchronous);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        Assert.False(eof.IsCompleted);
+
+        gate.BeginMessage(Parse(overflowed));
+        gate.EndMessage();
+        await eof.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverflowedWhitespaceLineDoesNotDelayEndOfInput(bool asynchronous)
+    {
+        using var gate = new McpServeHandler.InputDrainGate();
+        gate.Observe(Encoding.UTF8.GetBytes(new string(' ', OverflowedPayloadLength) + "\n"));
+
+        await StartEndOfInput(gate, asynchronous).WaitAsync(TimeSpan.FromMilliseconds(500));
+    }
+
+    private const int OverflowedPayloadLength = 1_100_000;
+
+    private static string OverflowedNotification() =>
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/test\",\"params\":{\"data\":\"" +
+        new string('x', OverflowedPayloadLength) + "\"}}";
+
+    private static Task StartEndOfInput(McpServeHandler.InputDrainGate gate, bool asynchronous) =>
+        asynchronous
+            ? gate.EndOfInputAsync(CancellationToken.None).AsTask()
+            : Task.Factory.StartNew(gate.EndOfInput, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 }

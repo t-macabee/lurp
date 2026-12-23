@@ -340,8 +340,13 @@ internal static class McpServeHandler
         private byte[]? TakeLineLocked()
         {
             byte[]? line = null;
-            if (_hasNonWhitespace && !_lineOverflow)
-                line = _line.ToArray();
+            if (_hasNonWhitespace)
+            {
+                if (_lineOverflow)
+                    _expectedMessages++;
+                else
+                    line = _line.ToArray();
+            }
             _line.Clear();
             _hasNonWhitespace = false;
             _lineOverflow = false;

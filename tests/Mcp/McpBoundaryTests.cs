@@ -821,7 +821,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")));
         Assert.Equal(McpErrorCode.InternalError, ex.ErrorCode);
-        Assert.Contains("unable to open", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"Index database not found at {DbPath}. Run 'lurp --mode=index' to rebuild it.", ex.Message, StringComparison.OrdinalIgnoreCase);
 
         TestFiles.DeleteWhileOpen(DbPath + "-wal");
         TestFiles.DeleteWhileOpen(DbPath + "-shm");
