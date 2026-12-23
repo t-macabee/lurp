@@ -164,11 +164,16 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start lurp serve");
         var stderr = process.StandardError.ReadToEndAsync();
         var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var stdout = Task.Run(async () =>
         {
             while (await process.StandardOutput.ReadLineAsync() is { } line)
+            {
                 if (line.Contains("subscriptions/acknowledged", StringComparison.Ordinal))
                     acknowledged.TrySetResult();
+                else if (line.Contains("\"id\":\"listen:0\"", StringComparison.Ordinal))
+                    reply.TrySetResult(line);
+            }
         });
         try
         {
@@ -195,8 +200,17 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
             await process.StandardInput.FlushAsync();
             await acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(10));
             process.StandardInput.Close();
+            var replyLine = await reply.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using (var document = JsonDocument.Parse(replyLine))
+            {
+                Assert.Equal("listen:0", document.RootElement.GetProperty("id").GetString());
+                Assert.True(document.RootElement.TryGetProperty("result", out _), replyLine);
+                Assert.False(document.RootElement.TryGetProperty("error", out _), replyLine);
+            }
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(0, process.ExitCode);
+            var stderrText = await stderr.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.DoesNotContain("OperationCanceledException", stderrText, StringComparison.Ordinal);
         }
         finally
         {
@@ -206,7 +220,6 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
             }
             try { await stdout.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
         }
-        _ = stderr;
     }
 
     [Fact]

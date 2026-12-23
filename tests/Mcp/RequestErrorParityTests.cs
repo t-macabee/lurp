@@ -84,6 +84,28 @@ public sealed class RequestErrorParityTests : IntegrationTestBase
             () => McpToolText.Of(contextTool.LurpContext(symbol: "ReqProj.Foo.Bar", max_hops: 0)));
     }
 
+    [Fact]
+    public async Task Query_UnknownFile_IsDocumentNotFoundOnBothSurfaces()
+    {
+        await IndexFixtureAsync();
+        var outputDir = Path.GetDirectoryName(DbPath)!;
+        string snapshotId;
+        using (var store = OpenStore(DbPath))
+            snapshotId = store.GetLatestSnapshotId()!;
+        const string missing = "no/such.cs";
+
+        var cli = CapturingOutputSink.Capture(sink => QueryHandler.Run(
+            [$"--file={missing}", "--line=1", $"--output-dir={outputDir}"], sink));
+        Assert.Equal($"ERROR: Document '{missing}' not found in snapshot '{snapshotId}'.", cli.Failure?.Message);
+
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={outputDir}"]);
+        var queryTool = new QueryTool(session);
+        var mcp = Assert.Throws<McpProtocolException>(() =>
+            McpToolText.Of(queryTool.LurpQuery(file: missing, line: 1)));
+        Assert.Equal(McpErrorCode.InvalidParams, mcp.ErrorCode);
+        Assert.Equal($"Document '{missing}' not found in snapshot '{snapshotId}'.", mcp.Message);
+    }
+
     private const string RetiredTierMcpMessage =
         "lurp_context tier continuation was removed in contract 12; use a section's continue_with lurp_query request instead.";
 

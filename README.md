@@ -120,7 +120,9 @@ lurp --mode=index --solution=path/to/Your.slnx
 Without `--output-dir`, the database and the capsule files go to
 `%LOCALAPPDATA%\lurp\<sha256-12 of the solution path>\` on Windows and to
 `~/.local/share/lurp/<sha256-12 of the solution path>/` on Linux (under
-`$XDG_DATA_HOME` when it is set). Pass `--output-dir=./out` to put them
+`$XDG_DATA_HOME` when it is set). If both `HOME` and `XDG_DATA_HOME` are missing
+on Linux, or `LOCALAPPDATA` is unavailable on Windows, the cache falls back to
+the system temp folder. Pass `--output-dir=./out` to put them
 elsewhere. All other write locations, including the MSBuild design-time
 intermediates, are in [SECURITY.md](SECURITY.md#what-lurp-writes).
 

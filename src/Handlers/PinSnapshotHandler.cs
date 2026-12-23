@@ -19,10 +19,20 @@ internal static class PinSnapshotHandler
 
         var snapshotArg = HandlerBootstrap.GetArgValue(args, "--snapshot=");
         var clear = args.Contains("--clear");
+        var isLatestLiteral = string.Equals(snapshotArg, "latest", StringComparison.OrdinalIgnoreCase);
+
+        // Clear path: --clear or --snapshot=latest
+        if (clear && !string.IsNullOrEmpty(snapshotArg) && !isLatestLiteral)
+            HandlerBootstrap.Fail("ERROR: --clear cannot be combined with --snapshot=<id>. Pass one of them.");
+        if (!clear && !isLatestLiteral && string.IsNullOrEmpty(snapshotArg))
+            HandlerBootstrap.Fail("ERROR: --snapshot=<id> is required for --mode=pin-snapshot (or pass --clear / --snapshot=latest to clear the pin).");
 
         var store = HandlerBootstrap.OpenStoreUnchecked(dbPath);
         try
         {
+            if (!clear && !isLatestLiteral)
+                HandlerBootstrap.RequireSnapshotExists(store, snapshotArg!, "pinned");
+
             try
             {
                 store.RunMigrations();
@@ -32,10 +42,6 @@ internal static class PinSnapshotHandler
                 HandlerBootstrap.Fail("ERROR: " + ex.Message);
             }
 
-            // Clear path: --clear or --snapshot=latest
-            var isLatestLiteral = string.Equals(snapshotArg, "latest", StringComparison.OrdinalIgnoreCase);
-            if (clear && !string.IsNullOrEmpty(snapshotArg) && !isLatestLiteral)
-                HandlerBootstrap.Fail("ERROR: --clear cannot be combined with --snapshot=<id>. Pass one of them.");
             if (clear || isLatestLiteral)
             {
                 var cleared = store.ClearPinnedSnapshot();
@@ -56,9 +62,6 @@ internal static class PinSnapshotHandler
                 }
                 return;
             }
-
-            if (string.IsNullOrEmpty(snapshotArg))
-                HandlerBootstrap.Fail("ERROR: --snapshot=<id> is required for --mode=pin-snapshot (or pass --clear / --snapshot=latest to clear the pin).");
 
             var snapshotId = snapshotArg!;
 

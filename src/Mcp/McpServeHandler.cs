@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -72,12 +73,6 @@ internal static class McpServeHandler
                         inputGate.BeginMessage(context.JsonRpcMessage);
                         try
                         {
-                            if (context.JsonRpcMessage is JsonRpcRequest { Method: "subscriptions/listen" })
-                            {
-                                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, inputGate.InputClosed);
-                                await next(context, linked.Token);
-                                return;
-                            }
                             if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall } request &&
                                 FindInvalidParams(request.Params) is { } message)
                             {
@@ -115,6 +110,8 @@ internal static class McpServeHandler
             .WithRequestFilters(filters => filters
                 .AddCallToolFilter(McpArgumentGuard.Filter)
                 .AddListToolsFilter(McpToolSchema.ListToolsFilter))
+            .WithSubscriptionsListenHandler((context, cancellationToken) =>
+                HandleSubscriptionsListenAsync(context, inputGate, cancellationToken))
             // The cast selects WithTools(IEnumerable<Type>). Without it the generic
             // WithTools<TTool>(TTool target) overload binds the array as one tool instance
             // and registers no tool.
@@ -152,6 +149,52 @@ internal static class McpServeHandler
             {
             }
         }
+    }
+
+    private static async ValueTask<EmptyResult> HandleSubscriptionsListenAsync(
+        RequestContext<SubscriptionsListenRequestParams> context,
+        InputDrainGate inputGate,
+        CancellationToken cancellationToken)
+    {
+        var requested = context.Params?.Notifications ?? new SubscriptionsListenNotifications();
+        var capabilities = context.Server.ServerOptions.Capabilities;
+        var granted = new SubscriptionsListenNotifications
+        {
+            ToolsListChanged = requested.ToolsListChanged == true && (capabilities?.Tools?.ListChanged ?? true) ? true : null,
+            PromptsListChanged = requested.PromptsListChanged == true && capabilities?.Prompts?.ListChanged == true ? true : null,
+            ResourcesListChanged = requested.ResourcesListChanged == true && capabilities?.Resources?.ListChanged == true ? true : null,
+            ResourceSubscriptions = requested.ResourceSubscriptions is { Count: > 0 } && capabilities?.Resources?.Subscribe == true
+                ? [.. requested.ResourceSubscriptions]
+                : null
+        };
+        var parameters = JsonSerializer.SerializeToNode(
+            new SubscriptionsAcknowledgedNotificationParams { Notifications = granted },
+            McpJsonUtilities.DefaultOptions) as JsonObject ?? new JsonObject();
+        var meta = new JsonObject();
+        var requestId = context.JsonRpcRequest.Id.Id;
+        if (requestId is string text)
+            meta[MetaKeys.SubscriptionId] = text;
+        else if (requestId is long number)
+            meta[MetaKeys.SubscriptionId] = number;
+        parameters["_meta"] = meta;
+        var notification = new JsonRpcNotification
+        {
+            Method = NotificationMethods.SubscriptionsAcknowledgedNotification,
+            Params = parameters
+        };
+        if (context.JsonRpcRequest.Context?.RelatedTransport is { } relatedTransport)
+            notification.Context = new JsonRpcMessageContext { RelatedTransport = relatedTransport };
+        await context.Server.SendMessageAsync(notification, cancellationToken).ConfigureAwait(false);
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, inputGate.InputClosed);
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        return new EmptyResult();
     }
 
     private static string? FindInvalidParams(JsonNode? parameters) => parameters switch

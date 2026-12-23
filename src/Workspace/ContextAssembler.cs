@@ -1033,6 +1033,11 @@ internal sealed class ContextAssembler
         else if (testsCut)
             capsule.InclusionReasons["omitted_tiers_budget_exhausted"] =
                 "Request a larger content budget to show more relevant tests in the capsule.";
+        else if (capsule.OmittedTiers.Any(entry =>
+                     entry.Reason is "summarized" or "budget_exhausted"
+                     && !HasContinueWith(capsule, entry.Category)))
+            capsule.InclusionReasons["omitted_tiers_budget_exhausted"] =
+                "Some sections were shortened to fit the capsule; request a larger content budget to show more.";
         else
             capsule.InclusionReasons.Remove("omitted_tiers_budget_exhausted");
 
@@ -1048,6 +1053,16 @@ internal sealed class ContextAssembler
         else
             capsule.InclusionReasons.Remove("omitted_tiers_unresolved");
     }
+
+    private static bool HasContinueWith(ContextCapsule capsule, string category) => category switch
+    {
+        "contracts" => capsule.Contracts.ContinueWith.Count > 0,
+        "direct_callees" => capsule.DirectCallees.ContinueWith.Count > 0,
+        "direct_callers" => capsule.DirectCallers.ContinueWith.Count > 0,
+        "registered_implementations" => capsule.RegisteredImplementations.ContinueWith.Count > 0,
+        "surrounding_source" => capsule.SurroundingSource.ContinueWith.Count > 0,
+        _ => false
+    };
 
     private static readonly string ScanCappedReason = string.Create(CultureInfo.InvariantCulture,
         $"The scan of a section with exact false stopped at {GraphQueryEngine.MaxExaminedEdges:N0} edges or {GraphQueryEngine.MaxNodes:N0} nodes, so a missing row is NOT evidence of absence. The section's continue_with lurp_impact request has no scan cap and lists the direct relations; raise its max_depth to follow contracts, overrides and framework routes.");

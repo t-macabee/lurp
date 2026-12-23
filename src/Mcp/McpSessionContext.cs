@@ -480,7 +480,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         if (store.LoadSnapshotMetadata(requestedSnapshotId) == null)
             throw new McpProtocolException($"snapshot '{requestedSnapshotId}' not found.", McpErrorCode.InvalidParams);
 
-        throw new McpProtocolException($"snapshot mismatch: session pinned to {pinnedSnapshotId}; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
+        throw new McpProtocolException($"snapshot mismatch: session pinned to {pinnedSnapshotId}; call lurp_refresh to advance, or pass --snapshot=<id> to the CLI to read an older snapshot.", McpErrorCode.InvalidParams);
     }
 
     public static void RequireReadablePin(SqliteIndexStore store, string snapshotId)

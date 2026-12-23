@@ -144,6 +144,25 @@ public sealed class SchemaVersionGuardTests : IDisposable
     }
 
     [Fact]
+    public void PinSnapshot_RejectedArgumentsOrSnapshotId_DoNotUpgradeStaleSchema()
+    {
+        var conflict = Assert.Throws<CliExitException>(() =>
+            PinSnapshotHandler.Run([$"--output-dir={_outputDir}", "--snapshot=s1", "--clear"], new CapturingOutputSink()));
+        Assert.Contains("--clear cannot be combined with --snapshot=<id>", conflict.Message);
+        Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+
+        var missingArgument = Assert.Throws<CliExitException>(() =>
+            PinSnapshotHandler.Run([$"--output-dir={_outputDir}"], new CapturingOutputSink()));
+        Assert.Contains("--snapshot=<id> is required", missingArgument.Message);
+        Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+
+        var missingSnapshot = Assert.Throws<CliExitException>(() =>
+            PinSnapshotHandler.Run([$"--output-dir={_outputDir}", "--snapshot=no-such"], new CapturingOutputSink()));
+        Assert.Equal("ERROR: snapshot 'no-such' not found.", missingSnapshot.Message);
+        Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
+    }
+
+    [Fact]
     public async Task McpIndex_OnNewerSchema_ReportsTheNewerMessage()
     {
         UseCurrentSchemaDatabase();

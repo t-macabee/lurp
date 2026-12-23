@@ -11,6 +11,59 @@ public sealed class LurpCacheTests
 {
     private const string FixedSolutionPath = @"C:\lurp-pin\Fixed.sln";
 
+
+    [SkippableFact]
+    public void CacheRoot_CreatesMissingHomeDataFolder_InsteadOfFallingBackToTemp()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "HOME/XDG_DATA_HOME resolution is Linux-specific.");
+
+        var root = Path.Combine(Path.GetTempPath(), $"lurp-cache-home-{Guid.NewGuid():N}");
+        var home = Path.Combine(root, "home");
+        var fallback = Path.Combine(root, "tmp");
+        Directory.CreateDirectory(fallback);
+        try
+        {
+            var lurpDll = typeof(Lurp.Program).Assembly.Location;
+            var result = TestProcess.Run("dotnet", [lurpDll, "--help"], TimeSpan.FromSeconds(60),
+                environment: new Dictionary<string, string> { ["HOME"] = home, ["TMPDIR"] = fallback },
+                removeEnvironment: ["XDG_DATA_HOME", "LURP_OUTPUT_DIR", "LURP_SOLUTION_PATH"]);
+            Assert.Equal(0, result.ExitCode);
+            var expected = Path.Combine(home, ".local", "share", "lurp", "<hash of the solution path>");
+            Assert.Contains(expected, result.Stdout, StringComparison.Ordinal);
+            Assert.True(Directory.Exists(Path.Combine(home, ".local", "share", "lurp")));
+            Assert.DoesNotContain(Path.Combine(fallback, "lurp"), result.Stdout, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) TestFiles.DeleteDirectory(root);
+        }
+    }
+
+    [SkippableFact]
+    public void CacheRoot_FallsBackToTempOnlyWhenHomeAndXdgAreMissing()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "HOME/XDG_DATA_HOME resolution is Linux-specific.");
+
+        var root = Path.Combine(Path.GetTempPath(), $"lurp-cache-fallback-{Guid.NewGuid():N}");
+        var fallback = Path.Combine(root, "tmp");
+        Directory.CreateDirectory(fallback);
+        try
+        {
+            var lurpDll = typeof(Lurp.Program).Assembly.Location;
+            var result = TestProcess.Run("dotnet", [lurpDll, "--help"], TimeSpan.FromSeconds(60),
+                environment: new Dictionary<string, string> { ["TMPDIR"] = fallback },
+                removeEnvironment: ["HOME", "XDG_DATA_HOME", "LURP_OUTPUT_DIR", "LURP_SOLUTION_PATH"]);
+            Assert.Equal(0, result.ExitCode);
+            var expected = Path.Combine(fallback, "lurp", "<hash of the solution path>");
+            Assert.Contains(expected, result.Stdout, StringComparison.Ordinal);
+            Assert.True(Directory.Exists(Path.Combine(fallback, "lurp")));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) TestFiles.DeleteDirectory(root);
+        }
+    }
+
     [SkippableFact]
     public void CanonicalKey_FixedPath_IsLowerCasedFullPath()
     {

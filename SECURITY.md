@@ -128,6 +128,10 @@ writes only here:
 | `index.db.lock` beside the database | database lock file |
 | the `--output-json=` path | the snapshot manifest export of `--mode=index` |
 
+Lurp creates the default cache folder when it is missing. It falls back to the
+system temp folder (`<temp>/lurp`) only when both `HOME` and `XDG_DATA_HOME` are
+missing on Linux, or `LOCALAPPDATA` is unavailable on Windows.
+
 `<path hash>` is MSBuild's `StableStringHash` of the project file path. It keeps
 projects with the same name in separate intermediate folders.
 The cache folder name uses the first 12 lowercase hexadecimal characters of

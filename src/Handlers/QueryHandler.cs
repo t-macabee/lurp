@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lurp.Mcp;
@@ -158,7 +159,11 @@ internal static class QueryHandler
         }
         if (response.counts is { } counts)
         {
-            output.WriteLine($"  matched: {counts.symbols.matched} symbol(s), {counts.relationships.matched} relationship(s), {counts.sites.matched} site(s); excluded: {counts.symbols.excluded} symbol(s), {counts.relationships.excluded} relationship(s), {counts.sites.excluded} site(s); shown: {counts.relationships.shown} row(s), remaining: {counts.relationships.remaining}");
+            var unit = response.groups != null ? "group(s)" : "row(s)";
+            var remaining = response.page.remaining is { } value
+                ? value.ToString(CultureInfo.InvariantCulture)
+                : "unknown";
+            output.WriteLine($"  matched: {counts.symbols.matched} symbol(s), {counts.relationships.matched} relationship(s), {counts.sites.matched} site(s); excluded: {counts.symbols.excluded} symbol(s), {counts.relationships.excluded} relationship(s), {counts.sites.excluded} site(s); shown: {response.page.returned} {unit}, remaining: {remaining}");
             foreach (var group in response.groups ?? [])
             {
                 var parts = new List<string> { group.direction };

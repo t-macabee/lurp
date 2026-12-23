@@ -324,6 +324,8 @@ public sealed class QueryAnchorTests : QueryFixture
             "ERROR: no symbol found at src/Q/Two.cs:1; query needs an anchor symbol.");
         await AssertFailure(["--file=src/Q/Two.cs", "--line=99"],
             "ERROR: no symbol found at src/Q/Two.cs:99; query needs an anchor symbol.");
+        await AssertFailure(["--file=src/Q/Missing.cs", "--line=1"],
+            $"ERROR: Document 'src/Q/Missing.cs' not found in snapshot '{snapshotId}'.");
         await AssertFailure(["--symbol=Q.Two.Missing"],
             $"ERROR: Symbol 'Q.Two.Missing' not found in snapshot '{snapshotId}'. {HandlerBootstrap.AcceptedSymbolFormsText}");
         await AssertFailure(["--symbol=Q.Two.Over"],

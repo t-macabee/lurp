@@ -99,7 +99,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         Assert.True(to.RootElement.GetProperty("pinned").GetBoolean());
 
         var mismatch = Assert.Throws<McpProtocolException>(() => McpToolText.Of(timings.LurpTimings(snapshot_id: snapshot2)));
-        Assert.Equal($"snapshot mismatch: session pinned to {snapshot1}; call lurp_refresh to advance.", mismatch.Message);
+        Assert.Equal($"snapshot mismatch: session pinned to {snapshot1}; call lurp_refresh to advance, or pass --snapshot=<id> to the CLI to read an older snapshot.", mismatch.Message);
     }
 
     [Fact]
@@ -303,7 +303,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         Assert.Equal(snapshot2, session.PinnedSnapshotId);
-        var expected = $"snapshot mismatch: session pinned to {snapshot2}; call lurp_refresh to advance.";
+        var expected = $"snapshot mismatch: session pinned to {snapshot2}; call lurp_refresh to advance, or pass --snapshot=<id> to the CLI to read an older snapshot.";
 
         // The id exists but is not the pinned one: the caller is told how to advance.
         var contextTool = new Lurp.Mcp.Tools.ContextTool(session);

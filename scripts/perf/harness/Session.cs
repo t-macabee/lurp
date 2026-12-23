@@ -55,7 +55,7 @@ internal sealed class Session(
 
     public OperationRecord FullIndex()
     {
-        var op = new OperationRecord { Name = "full_index" };
+        var op = new OperationRecord { Name = OperationNames.FullIndex };
         for (var i = 1; i <= options.Warmup + options.Runs; i++)
         {
             var dir = Path.Combine(runDir, "full-index", $"run-{i:D2}");
@@ -175,8 +175,8 @@ internal sealed class Session(
             foreach (var (fullPath, _) in originals)
                 File.SetLastWriteTimeUtc(fullPath, touchedAtUtc);
 
-            Operations.Add(Freshness("symbol_metadata.freshness_auto_touched", "auto", symbolFqn, dbDir, touched.Count, ("stale", touched.Count)));
-            Operations.Add(Freshness("symbol_metadata.freshness_hash_touched", "hash", symbolFqn, dbDir, touched.Count, ("fresh", 0)));
+            Operations.Add(Freshness(OperationNames.FreshnessAutoTouched, "auto", symbolFqn, dbDir, touched.Count, ("stale", touched.Count)));
+            Operations.Add(Freshness(OperationNames.FreshnessHashTouched, "hash", symbolFqn, dbDir, touched.Count, ("fresh", 0)));
         }
         finally
         {
@@ -205,7 +205,7 @@ internal sealed class Session(
                 created = true;
                 file.Write("namespace Perf.P0; internal sealed class LurpPerfNewFile { }\n"u8);
             }
-            Operations.Add(Freshness("symbol_metadata.freshness_auto_new_file", "auto", symbolFqn, dbDir, expected: ("stale", 1)));
+            Operations.Add(Freshness(OperationNames.FreshnessAutoNewFile, "auto", symbolFqn, dbDir, expected: ("stale", 1)));
         }
         finally
         {

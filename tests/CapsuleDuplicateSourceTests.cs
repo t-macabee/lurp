@@ -143,6 +143,47 @@ public sealed class CapsuleDuplicateSourceTests : IntegrationTestBase
         _ = outerB;
     }
 
+
+    [Fact]
+    public async Task PathsOnlySummarizedCut_WritesLargerBudgetHint()
+    {
+        var callers = string.Join('\n', Enumerable.Range(0, 60).Select(i =>
+            $"    public void Call{i:D2}(Target t) => t.Hit();"));
+        CreateProject("PathsCut", new Dictionary<string, string>
+        {
+            ["Target.cs"] = "namespace PathsCut; public class Target { public void Hit() { } }",
+            ["Callers.cs"] = $$"""
+                namespace PathsCut;
+                public class Callers
+                {
+                {{callers}}
+                }
+                """
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        var anchor = ResolveSymbolId(snapshot, "global::PathsCut.Target.Hit");
+        using var store = OpenStore(DbPath);
+        ContextCapsule? found = null;
+        foreach (var budget in new[] { 3000, 4000, 5000, 6000, 8000, 10000, 12000, 16000, 20000 })
+        {
+            var capsule = ContextAssembler.ResolveAndAssemble(store, store,
+                new ContextLookup(snapshot, anchor, null, null),
+                new ContextAssemblyOptions(ContextIntent.Inspect, budget, 1, Scope: "src/PathsCut/Target.cs"), store, store);
+            if (capsule.OmittedTiers.Any(static entry => entry.Category == "incoming_paths" && entry.Reason == "summarized")
+                && !capsule.OmittedTiers.Any(static entry => entry.Category != "incoming_paths"
+                    && entry.Reason is "summarized" or "budget_exhausted"))
+            {
+                found = capsule;
+                break;
+            }
+        }
+
+        Assert.NotNull(found);
+        Assert.True(found.InclusionReasons.TryGetValue("omitted_tiers_budget_exhausted", out var hint),
+            "omitted_tiers_budget_exhausted is missing");
+        Assert.Contains("content budget", hint, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task CapsuleOnlyTrimWritesBudgetHint()
     {

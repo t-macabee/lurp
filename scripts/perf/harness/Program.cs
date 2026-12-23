@@ -13,8 +13,8 @@ internal static class Program
     private const string WorkMarkerContent = "lurp-perf-harness 1.0.0\n";
     private const string FixtureMarkerFileName = ".lurp-perf-gen";
     private static readonly string[] VersionArgs = ["--version"];
-    private static readonly string[] Directions = ["upstream", "downstream"];
-    private static readonly int[] Depths = [3, 6];
+    private static readonly string[] Directions = OperationNames.Directions;
+    private static readonly int[] Depths = OperationNames.Depths;
     private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
     public static int Main(string[] args)
@@ -164,17 +164,17 @@ internal static class Program
         if (anchors != null && !ResolveAnchors(session, toolArgv, primaryDir))
             return 2;
 
-        operations.Add(session.Incremental("noop_incremental", 0));
+        operations.Add(session.Incremental(OperationNames.NoopIncremental, 0));
 
         if (fixtureRoot != null)
         {
-            operations.Add(session.Incremental("incremental_1_file", 1));
-            operations.Add(session.Incremental("incremental_20_files", 20));
+            operations.Add(session.Incremental(OperationNames.IncrementalOneFile, 1));
+            operations.Add(session.Incremental(OperationNames.IncrementalTwentyFiles, 20));
         }
         else
         {
-            operations.Add(Skipped("incremental_1_file", null, SkipReasons.NeverEdits));
-            operations.Add(Skipped("incremental_20_files", null, SkipReasons.NeverEdits));
+            operations.Add(Skipped(OperationNames.IncrementalOneFile, null, SkipReasons.NeverEdits));
+            operations.Add(Skipped(OperationNames.IncrementalTwentyFiles, null, SkipReasons.NeverEdits));
         }
 
         if (fullSnapshotPinned)
@@ -194,18 +194,18 @@ internal static class Program
                     foreach (var depth in Depths)
                     {
                         operations.Add(session.Read(
-                            $"impact.{direction}.d{depth}.{role}",
+                            OperationNames.Impact(direction, depth, role),
                             ["--mode=impact", $"--symbol={fqn}", $"--direction={direction}", $"--max-depth={depth}", "--output=json", "--quiet", $"--output-dir={primaryDir}"],
                             role));
                     }
                 }
 
                 operations.Add(session.Read(
-                    $"context.default.{role}",
+                    OperationNames.ContextDefault(role),
                     ["--mode=context", $"--symbol={fqn}", "--output=summary", "--quiet", $"--output-dir={primaryDir}"],
                     role));
                 operations.Add(session.Read(
-                    $"context.maxhops6.{role}",
+                    OperationNames.ContextMaxHops6(role),
                     ["--mode=context", $"--symbol={fqn}", "--max-hops=6", "--output=summary", "--quiet", $"--output-dir={primaryDir}"],
                     role));
             }
@@ -224,60 +224,60 @@ internal static class Program
             string[] symbolMetadataArgs = ["--mode=get-symbol", $"--symbol={middleFqn}", "--view=metadata", "--quiet", $"--output-dir={primaryDir}"];
             var (document, line) = ReadMiddleAnchorLocation(toolArgv, symbolMetadataArgs, middleFqn);
 
-            operations.Add(session.Read("search", ["--mode=search", $"--query={simpleName}", .. jsonArgs]));
-            operations.Add(session.Read("grep", ["--mode=grep", $"--query={simpleName}", .. jsonArgs]));
-            operations.Add(session.Read("symbol_metadata", symbolMetadataArgs));
-            operations.Add(session.Read("outline", ["--mode=outline", $"--document={document}", .. jsonArgs]));
-            operations.Add(session.Read("navigate", ["--mode=navigate", $"--file={document}", $"--line={line.ToString(CultureInfo.InvariantCulture)}", .. readArgs]));
-            operations.Add(session.Read("get_symbol", ["--mode=get-symbol", $"--symbol={middleFqn}", "--view=metadata", .. readArgs]));
-            operations.Add(session.Read("get_annotations.document", ["--mode=get-annotations", $"--document={document}", .. jsonArgs]));
-            operations.Add(session.Read("grep.ignore_case", ["--mode=grep", $"--query={simpleName}", "--ignore-case", .. jsonArgs]));
+            operations.Add(session.Read(OperationNames.Search, ["--mode=search", $"--query={simpleName}", .. jsonArgs]));
+            operations.Add(session.Read(OperationNames.Grep, ["--mode=grep", $"--query={simpleName}", .. jsonArgs]));
+            operations.Add(session.Read(OperationNames.SymbolMetadata, symbolMetadataArgs));
+            operations.Add(session.Read(OperationNames.Outline, ["--mode=outline", $"--document={document}", .. jsonArgs]));
+            operations.Add(session.Read(OperationNames.Navigate, ["--mode=navigate", $"--file={document}", $"--line={line.ToString(CultureInfo.InvariantCulture)}", .. readArgs]));
+            operations.Add(session.Read(OperationNames.GetSymbol, ["--mode=get-symbol", $"--symbol={middleFqn}", "--view=metadata", .. readArgs]));
+            operations.Add(session.Read(OperationNames.GetAnnotationsDocument, ["--mode=get-annotations", $"--document={document}", .. jsonArgs]));
+            operations.Add(session.Read(OperationNames.GrepIgnoreCase, ["--mode=grep", $"--query={simpleName}", "--ignore-case", .. jsonArgs]));
         }
 
         if (fixtureRoot == null)
         {
-            operations.Add(Skipped("diff", null, SkipReasons.NeverEdits));
+            operations.Add(Skipped(OperationNames.Diff, null, SkipReasons.NeverEdits));
         }
         else
         {
             var latestSnapshot = session.GetLatestSnapshotId(primaryDir);
             if (latestSnapshot == null)
-                operations.Add(Skipped("diff", null, "no latest snapshot id available"));
+                operations.Add(Skipped(OperationNames.Diff, null, "no latest snapshot id available"));
             else
-                operations.Add(session.Read("diff",
+                operations.Add(session.Read(OperationNames.Diff,
                     ["--mode=diff", $"--from-snapshot={primarySnapshot}", $"--to-snapshot={latestSnapshot}", $"--output-dir={primaryDir}"],
                     checkOutput: Session.CheckDiffOutput));
         }
 
         if (anchors == null)
         {
-            operations.Add(Skipped("symbol_metadata.freshness_auto_untouched", null, SkipReasons.NoAnchors));
-            operations.Add(Skipped("symbol_metadata.freshness_hash_untouched", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped(OperationNames.FreshnessAutoUntouched, null, SkipReasons.NoAnchors));
+            operations.Add(Skipped(OperationNames.FreshnessHashUntouched, null, SkipReasons.NoAnchors));
         }
         else
         {
             var middleFqn = session.AnchorFqn("middle")!;
-            operations.Add(session.Freshness("symbol_metadata.freshness_auto_untouched", "auto", middleFqn, primaryDir));
-            operations.Add(session.Freshness("symbol_metadata.freshness_hash_untouched", "hash", middleFqn, primaryDir));
+            operations.Add(session.Freshness(OperationNames.FreshnessAutoUntouched, "auto", middleFqn, primaryDir));
+            operations.Add(session.Freshness(OperationNames.FreshnessHashUntouched, "hash", middleFqn, primaryDir));
         }
 
-        operations.Add(session.Read("dead_candidates", ["--mode=dead-candidates", "--output=json", "--quiet", $"--output-dir={primaryDir}"]));
-        operations.Add(session.McpStatus("mcp_status.default", full: false));
-        operations.Add(session.McpStatus("mcp_status.full", full: true));
+        operations.Add(session.Read(OperationNames.DeadCandidates, ["--mode=dead-candidates", "--output=json", "--quiet", $"--output-dir={primaryDir}"]));
+        operations.Add(session.McpStatus(OperationNames.McpStatusDefault, full: false));
+        operations.Add(session.McpStatus(OperationNames.McpStatusFull, full: true));
 
         // Change the tree after all other reads. Add the new file after the mtime touch
         // to keep it out of the touched file selection.
         if (fixtureRoot == null)
         {
-            operations.Add(Skipped("symbol_metadata.freshness_auto_touched", null, SkipReasons.NeverTouches));
-            operations.Add(Skipped("symbol_metadata.freshness_hash_touched", null, SkipReasons.NeverTouches));
-            operations.Add(Skipped("symbol_metadata.freshness_auto_new_file", null, SkipReasons.NeverEdits));
+            operations.Add(Skipped(OperationNames.FreshnessAutoTouched, null, SkipReasons.NeverTouches));
+            operations.Add(Skipped(OperationNames.FreshnessHashTouched, null, SkipReasons.NeverTouches));
+            operations.Add(Skipped(OperationNames.FreshnessAutoNewFile, null, SkipReasons.NeverEdits));
         }
         else if (anchors == null)
         {
-            operations.Add(Skipped("symbol_metadata.freshness_auto_touched", null, SkipReasons.NoAnchors));
-            operations.Add(Skipped("symbol_metadata.freshness_hash_touched", null, SkipReasons.NoAnchors));
-            operations.Add(Skipped("symbol_metadata.freshness_auto_new_file", null, SkipReasons.NoAnchors));
+            operations.Add(Skipped(OperationNames.FreshnessAutoTouched, null, SkipReasons.NoAnchors));
+            operations.Add(Skipped(OperationNames.FreshnessHashTouched, null, SkipReasons.NoAnchors));
+            operations.Add(Skipped(OperationNames.FreshnessAutoNewFile, null, SkipReasons.NoAnchors));
         }
         else
         {
@@ -357,38 +357,37 @@ internal static class Program
             foreach (var direction in Directions)
             {
                 foreach (var depth in Depths)
-                    operations.Add(Skipped($"impact.{direction}.d{depth}.{role}", role, reason));
+                    operations.Add(Skipped(OperationNames.Impact(direction, depth, role), role, reason));
             }
 
-            operations.Add(Skipped($"context.default.{role}", role, reason));
-            operations.Add(Skipped($"context.maxhops6.{role}", role, reason));
+            operations.Add(Skipped(OperationNames.ContextDefault(role), role, reason));
+            operations.Add(Skipped(OperationNames.ContextMaxHops6(role), role, reason));
         }
     }
 
     private static void AddMiddleReadSkips(List<OperationRecord> operations, string reason)
     {
-        foreach (var name in (string[])["search", "grep", "symbol_metadata", "outline", "navigate",
-                     "get_symbol", "get_annotations.document", "grep.ignore_case"])
+        foreach (var name in OperationNames.MiddleReads)
             operations.Add(Skipped(name, null, reason));
     }
 
     private static void AddAllSkipped(List<OperationRecord> operations, AnchorSet? anchors, bool fixturePresent, string reason)
     {
-        operations.Add(Skipped("noop_incremental", null, reason));
+        operations.Add(Skipped(OperationNames.NoopIncremental, null, reason));
         var editReason = fixturePresent ? reason : SkipReasons.NeverEdits;
-        operations.Add(Skipped("incremental_1_file", null, editReason));
-        operations.Add(Skipped("incremental_20_files", null, editReason));
+        operations.Add(Skipped(OperationNames.IncrementalOneFile, null, editReason));
+        operations.Add(Skipped(OperationNames.IncrementalTwentyFiles, null, editReason));
         AddAnchorSkipped(operations, anchors == null ? SkipReasons.NoAnchorsPassAnchors : reason);
         AddMiddleReadSkips(operations, anchors == null ? SkipReasons.NoAnchors : reason);
-        operations.Add(Skipped("diff", null, editReason));
-        operations.Add(Skipped("symbol_metadata.freshness_auto_untouched", null, anchors == null ? SkipReasons.NoAnchors : reason));
-        operations.Add(Skipped("symbol_metadata.freshness_hash_untouched", null, anchors == null ? SkipReasons.NoAnchors : reason));
-        operations.Add(Skipped("symbol_metadata.freshness_auto_touched", null, fixturePresent ? reason : SkipReasons.NeverTouches));
-        operations.Add(Skipped("symbol_metadata.freshness_hash_touched", null, fixturePresent ? reason : SkipReasons.NeverTouches));
-        operations.Add(Skipped("symbol_metadata.freshness_auto_new_file", null, editReason));
-        operations.Add(Skipped("dead_candidates", null, reason));
-        operations.Add(Skipped("mcp_status.default", null, reason));
-        operations.Add(Skipped("mcp_status.full", null, reason));
+        operations.Add(Skipped(OperationNames.Diff, null, editReason));
+        operations.Add(Skipped(OperationNames.FreshnessAutoUntouched, null, anchors == null ? SkipReasons.NoAnchors : reason));
+        operations.Add(Skipped(OperationNames.FreshnessHashUntouched, null, anchors == null ? SkipReasons.NoAnchors : reason));
+        operations.Add(Skipped(OperationNames.FreshnessAutoTouched, null, fixturePresent ? reason : SkipReasons.NeverTouches));
+        operations.Add(Skipped(OperationNames.FreshnessHashTouched, null, fixturePresent ? reason : SkipReasons.NeverTouches));
+        operations.Add(Skipped(OperationNames.FreshnessAutoNewFile, null, editReason));
+        operations.Add(Skipped(OperationNames.DeadCandidates, null, reason));
+        operations.Add(Skipped(OperationNames.McpStatusDefault, null, reason));
+        operations.Add(Skipped(OperationNames.McpStatusFull, null, reason));
     }
 
     private static OperationRecord Skipped(string name, string? anchor, string reason)

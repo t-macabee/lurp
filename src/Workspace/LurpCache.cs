@@ -100,16 +100,27 @@ internal static class LurpCache
     /// <summary>
     ///     The folder that holds every solution cache: <c>%LOCALAPPDATA%\lurp</c> on
     ///     Windows, <c>~/.local/share/lurp</c> on Linux (<c>$XDG_DATA_HOME/lurp</c> when
-    ///     that is set). Falls back to the temp folder when the OS gives no
-    ///     local-application-data folder.
+    ///     that is set). Falls back to the temp folder only when both HOME and
+    ///     XDG_DATA_HOME are missing on Linux, or the OS gives no local-app-data folder.
     /// </summary>
     public static string CacheRoot()
     {
-        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrEmpty(root))
-            root = Path.GetTempPath();
+        var root = ResolveDataRoot();
+        var cacheRoot = Path.Combine(root, "lurp");
+        Directory.CreateDirectory(cacheRoot);
+        return cacheRoot;
+    }
 
-        return Path.Combine(root, "lurp");
+    private static string ResolveDataRoot()
+    {
+        if (!OperatingSystem.IsWindows() &&
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HOME")) &&
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XDG_DATA_HOME")))
+            return Path.GetTempPath();
+
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
+        return string.IsNullOrEmpty(root) ? Path.GetTempPath() : root;
     }
 
     /// <summary>

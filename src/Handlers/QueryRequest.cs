@@ -293,6 +293,12 @@ internal sealed record QueryRequest(
         }
         else
         {
+            if (!store.DocumentExists(File!, snapshotId))
+                return (null, new RequestError(
+                    RequestErrorKind.DocumentNotFound,
+                    FlagCatalog.File,
+                    Message: DocumentMessages.NotFound(File!, snapshotId)));
+
             resolved = store.NavigateToLocation(File!, Line!.Value, snapshotId, IncludeGenerated)?.SymbolId ?? string.Empty;
             if (string.IsNullOrEmpty(resolved))
                 return (null, new RequestError(
