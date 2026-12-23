@@ -59,7 +59,9 @@ continuation flags are rejected, and empty, whitespace or slash-only `scope`
 values are rejected in `lurp_query` and `lurp_context`. Incremental
 invalidation now follows every evidence file of an incoming edge, not only its
 projected source path, and the incremental precheck triggers a workspace load
-for new `.razor`, `.cshtml`, `.resx` or recorded extra-input extensions.
+for new `.razor`, `.cshtml` or `.resx` files, files that match an
+`<AdditionalFiles>` pattern, and recorded extra-input extensions. The cheap read
+check behind `--require-fresh` also reports the last two kinds as stale.
 
 Extraction records a complete `nameof` overload group instead of keeping
 only the first candidate. It also keeps receiver bounds beside special
@@ -1131,7 +1133,7 @@ use this path.
 ### An MCP session reuses a cheap freshness check for one second
 
 Every MCP read tool used to re-run the cheap freshness check on each call.
-The check stats every tracked document and walks the tree for new `.cs`
+The check stats every tracked document and walks the tree for new
 files, so a burst of summaries from one client repeated the same scan many
 times a second.
 
@@ -1264,6 +1266,18 @@ workspace load when an untracked `.razor`, `.cshtml` or `.resx` file is added,
 or any file whose extension matches an extra input recorded in the previous
 snapshot's `snapshot_build_inputs` (excluding walked build-input paths,
 `project.assets.json` and `.dll`).
+
+The index run also records the evaluated `<AdditionalFiles>`,
+`<EditorConfigFiles>` and `<GlobalAnalyzerConfigFiles>` patterns of each loaded
+project, with their `Exclude` and `Remove` patterns, in `snapshot_build_inputs`.
+The first file that matches such a pattern now triggers a workspace load; before,
+the precheck skipped it because no file with its extension was recorded, and the
+snapshot lacked the types that a source generator builds from it.
+The cheap read check (`--freshness=auto` or `hash`, `--require-fresh`) applies the
+same pattern and recorded-extension rules, so it no longer reports `fresh` for a
+new generator input. It still does not list a `.razor`, `.cshtml` or `.resx` file
+by its extension alone. Each check makes one more indexed read. It also reports a recorded extra input
+that changed after the last index run. The database schema does not change.
 
 ### Incremental indexing copies only surviving facts and filters replacements once
 

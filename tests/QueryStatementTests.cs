@@ -202,7 +202,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
         Assert.Equal(anchorId, baseline.AnchorId);
         Assert.Equal("Method", baseline.Anchor.GetProperty("kind").GetString());
         var baselineTerms = StatementTerms.Classify(baseline.Statements);
-        var expected = new StatementTerms.Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 2, 3, 2, 4, 1, 0, 28);
+        var expected = new StatementTerms.Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 2, 3, 2, 5, 1, 0, 29);
         output.WriteLine($"TERMS markers: {baselineTerms}");
         Assert.Equal(expected, baselineTerms);
         Assert.Equal(expected.Total, baseline.Statements.Count);
@@ -490,7 +490,7 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             "SELECT COUNT(*) FROM edges WHERE snapshot_id = @s AND target_symbol_id = @a AND kind = 'Calls';",
             ("@s", snapshotId), ("@a", anchorId)));
 
-        var expected = new StatementTerms.Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 24);
+        var expected = new StatementTerms.Terms(0, 2, 3, 1, 2, 1, 1, 1, 3, 0, 2, 0, 2, 1, 5, 1, 0, 25);
         var cursor = (string?)null;
         var baseline = new List<List<string>>();
         var pageRows = new List<int>();
@@ -573,8 +573,8 @@ public sealed class QueryStatementTests(ITestOutputHelper output) : QueryFixture
             "--relations=Calls", "--dispatch=direct", $"--evidence={evidence}", "--limit=50");
         var terms = StatementTerms.Classify(traced.Statements);
         var expected = evidence == "member_body"
-            ? new StatementTerms.Terms(0, 2, 3, 1, 2, 3, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 27)
-            : new StatementTerms.Terms(0, 2, 3, 1, 2, 2, 2, 1, 3, 0, 2, 0, 2, 1, 4, 1, 0, 26);
+            ? new StatementTerms.Terms(0, 2, 3, 1, 2, 3, 2, 1, 3, 0, 2, 0, 2, 1, 5, 1, 0, 28)
+            : new StatementTerms.Terms(0, 2, 3, 1, 2, 2, 2, 1, 3, 0, 2, 0, 2, 1, 5, 1, 0, 27);
         output.WriteLine($"TERMS evidence={evidence} count={count}: {terms}");
         Assert.Equal(expected, terms);
         Assert.Equal(expected.Total, traced.Statements.Count);

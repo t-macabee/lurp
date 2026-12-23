@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Lurp.Workspace;
 
@@ -121,6 +122,18 @@ internal sealed class WorkspaceBuildInputs
         }
     }
 
+    public void CaptureInputGlobs(IEnumerable<BuildInputGlob> globs)
+    {
+        if (_captureFailed)
+            return;
+
+        foreach (var glob in globs)
+        {
+            var key = glob.ToKey(_normalizedRoot);
+            _hashes.TryAdd(key, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
+        }
+    }
+
     /// <summary>
     ///     Compares the stored input hashes with the current files. The method is
     ///     read-only: it never adds a key to <see cref="_hashes" />. Captured keys are
@@ -141,9 +154,10 @@ internal sealed class WorkspaceBuildInputs
 
         foreach (var (path, hash) in stored)
         {
-            if (_hashes.ContainsKey(path))
+            if (_hashes.ContainsKey(path) || BuildInputGlob.IsKey(path))
                 continue;
 
+            _cancellationToken.ThrowIfCancellationRequested();
             var currentHash = TryHashFile(Path.GetFullPath(path, _root));
             if (currentHash is null || !string.Equals(currentHash, hash, StringComparison.Ordinal))
                 return false;
@@ -196,9 +210,8 @@ internal sealed class WorkspaceBuildInputs
     }
 
     /// <summary>Hashes one file. Returns null when the file is missing or unreadable.</summary>
-    private string? TryHashFile(string path)
+    internal static string? TryHashFile(string path)
     {
-        _cancellationToken.ThrowIfCancellationRequested();
         try
         {
             using var file = File.OpenRead(path);
@@ -215,7 +228,7 @@ internal sealed class WorkspaceBuildInputs
         var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in storedBuildInputPaths)
         {
-            if (IsBuildInputPath(path))
+            if (IsBuildInputPath(path) || BuildInputGlob.IsKey(path))
                 continue;
 
             if (Path.GetFileName(path).Equals("project.assets.json", StringComparison.OrdinalIgnoreCase))
@@ -228,16 +241,6 @@ internal sealed class WorkspaceBuildInputs
             extensions.Add(extension);
         }
         return extensions;
-    }
-
-    internal static bool IsUntrackedInputPath(string path, IReadOnlySet<string> extraInputExtensions)
-    {
-        var extension = Path.GetExtension(path);
-        return extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".razor", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".cshtml", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".resx", StringComparison.OrdinalIgnoreCase) ||
-               (extension.Length > 0 && extraInputExtensions.Contains(extension));
     }
 
     private static bool IsBuildInputPath(string path)

@@ -86,14 +86,15 @@ public static class IndexRunner
                 .Concat(solution.Projects
                     .SelectMany(p => p.AnalyzerConfigDocuments.Concat(p.AdditionalDocuments))
                     .Select(d => d.FilePath)));
-        var buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
 
         sink.WriteLine("done.");
         swWorkspaceInfo.Stop();
 
         var swRestoreGate = Stopwatch.StartNew();
-        var unrestoredProjects = WorkspaceLoadGate.GetUnrestoredProjectNames(solution, solutionPath, sink, cancellationToken);
+        var (unrestoredProjects, inputGlobs) = WorkspaceLoadGate.EvaluateProjects(solution, solutionPath, sink, cancellationToken);
         swRestoreGate.Stop();
+        capturedBuildInputs.CaptureInputGlobs(inputGlobs);
+        var buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
         var restoreGateTiming = new SnapshotTimingRow(SnapshotTimingSteps.RestoreGate, swRestoreGate.ElapsedMilliseconds);
         if (unrestoredProjects.Count > 0)
         {

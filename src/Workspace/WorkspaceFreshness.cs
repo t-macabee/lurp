@@ -36,8 +36,8 @@ public static class WorkspaceFreshness
     ///     mode, every tracked document is re-hashed and compared with the stored content
     ///     hash (a touched but unchanged file stays fresh; an edit that kept an old
     ///     timestamp is caught). Both <see cref="FreshnessMode.Auto" /> and
-    ///     <see cref="FreshnessMode.Hash" /> also walk the repository for new <c>.cs</c>
-    ///     source files newer than <see cref="SnapshotRow.SelectedAtUtc" /> (or in a
+    ///     <see cref="FreshnessMode.Hash" /> also walk the repository for new source
+    ///     files and build inputs (<see cref="RecordedBuildInputs" />) newer than <see cref="SnapshotRow.SelectedAtUtc" /> (or in a
     ///     directory modified after it).
     /// </summary>
     public static FreshnessStamp CheckFreshnessCheap(SqliteIndexStore store, string snapshotId, FreshnessMode mode,
@@ -55,7 +55,7 @@ public static class WorkspaceFreshness
         try
         {
             return CheckFreshnessCheapCore(store, metadata, mode, gitRootOverride: null, checkedAt,
-                extraInputExtensions: null);
+                store.LoadBuildInputs(snapshotId), isPrecheck: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
         {
@@ -69,7 +69,8 @@ public static class WorkspaceFreshness
         FreshnessMode mode,
         string? gitRootOverride,
         DateTime checkedAt,
-        IReadOnlySet<string>? extraInputExtensions)
+        IReadOnlyDictionary<string, string> storedBuildInputs,
+        bool isPrecheck)
     {
         var snapshotId = metadata.SnapshotId;
         var gitRoot = gitRootOverride ?? metadata.GitRoot;
@@ -120,7 +121,7 @@ public static class WorkspaceFreshness
                 changed.Add(relativePath);
         }
 
-        changed.AddRange(WalkUntrackedFiles(gitRoot, versionsByPath.Keys, selectedAtUtc, extraInputExtensions));
+        changed.AddRange(WalkUntrackedFiles(gitRoot, versionsByPath.Keys, selectedAtUtc, storedBuildInputs, mode, isPrecheck));
         changed.Sort(StringComparer.Ordinal);
 
         var method = mode == FreshnessMode.Hash ? "stat+hash" : "stat";
@@ -251,8 +252,7 @@ public static class WorkspaceFreshness
             if (!buildInputs.Matches(storedBuildInputs))
                 return null;
 
-            var extraInputExtensions = WorkspaceBuildInputs.ExtraInputExtensions(storedBuildInputs.Keys);
-            var stamp = CheckFreshnessCheapCore(store, built, FreshnessMode.Hash, gitRoot, DateTime.UtcNow, extraInputExtensions);
+            var stamp = CheckFreshnessCheapCore(store, built, FreshnessMode.Hash, gitRoot, DateTime.UtcNow, storedBuildInputs, isPrecheck: true);
             if (stamp.State != "fresh")
                 return null;
 
@@ -280,22 +280,32 @@ public static class WorkspaceFreshness
         string gitRoot,
         IEnumerable<string> knownDocumentPaths,
         DateTime selectedAtUtc,
-        IReadOnlySet<string>? extraInputExtensions)
+        IReadOnlyDictionary<string, string> storedBuildInputs,
+        FreshnessMode mode,
+        bool isPrecheck)
     {
         var normalizedRoot = PathNormalizer.NormalizeRoot(gitRoot);
+        var recordedInputs = new RecordedBuildInputs(storedBuildInputs, normalizedRoot);
         var knownDocuments = new HashSet<string>(knownDocumentPaths, PathNormalizer.PathComparer);
         foreach (var (currentDir, _) in WalkInputDirectories(normalizedRoot, includeObj: false))
         {
             var dirLastWriteUtc = Directory.GetLastWriteTimeUtc(currentDir);
             foreach (var fullPath in Directory.EnumerateFiles(currentDir, "*", WalkEnumerationOptions))
             {
+                if (!recordedInputs.IsSnapshotInput(fullPath) &&
+                    !(isPrecheck && RecordedBuildInputs.IsPrecheckOnlyInput(fullPath)))
+                    continue;
+
                 var relativePath = PathNormalizer.ToGitRelativeFromNormalizedRoot(fullPath, normalizedRoot);
-                var isInputPath = extraInputExtensions is null
-                    ? Path.GetExtension(relativePath).Equals(".cs", StringComparison.OrdinalIgnoreCase)
-                    : WorkspaceBuildInputs.IsUntrackedInputPath(relativePath, extraInputExtensions);
-                if (isInputPath &&
-                    !knownDocuments.Contains(relativePath) &&
-                    (File.GetLastWriteTimeUtc(fullPath) > selectedAtUtc || dirLastWriteUtc > selectedAtUtc))
+                if (knownDocuments.Contains(relativePath))
+                    continue;
+
+                var isNewer = File.GetLastWriteTimeUtc(fullPath) > selectedAtUtc;
+                var isChanged = recordedInputs.TryGetHash(relativePath, out var storedHash)
+                    ? isNewer && (mode != FreshnessMode.Hash ||
+                                  !string.Equals(WorkspaceBuildInputs.TryHashFile(fullPath), storedHash, StringComparison.Ordinal))
+                    : isNewer || dirLastWriteUtc > selectedAtUtc;
+                if (isChanged)
                     yield return relativePath;
             }
         }

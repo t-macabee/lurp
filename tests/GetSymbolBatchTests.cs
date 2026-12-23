@@ -485,7 +485,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
     }
 
     private static StatementTerms.Terms GetSymbolTerms(int count) =>
-        new(0, 2, 0, count, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 10 + count, 1, 1, 0);
+        new(0, 2, 0, count, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 11 + count, 1, 1, 0);
 
     [Fact]
     public async Task Statements()

@@ -452,8 +452,8 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         var pages = Math.Max(1, (callers + 255) / 256) + 2;
         var later = callers > 256 ? 1 : 0;
         var sites = Math.Max(1, (callers + 1999) / 2000);
-        return new StatementTerms.Terms(0, 2, 0, 1, 2, 1, 1, 1, pages, later, 2, 0, 2, sites, 7, 1, 0,
-            21 + pages + later + sites, 1, 0, 0);
+        return new StatementTerms.Terms(0, 2, 0, 1, 2, 1, 1, 1, pages, later, 2, 0, 2, sites, 8, 1, 0,
+            22 + pages + later + sites, 1, 0, 0);
     }
 
     private static async Task WalkAsync(McpServeProcess server, int callers, string tool, object baseArgs, string itemsProperty, bool nestedSymbol)

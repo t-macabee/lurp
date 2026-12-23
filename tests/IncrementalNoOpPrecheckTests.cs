@@ -836,6 +836,117 @@ public sealed class IncrementalNoOpPrecheckTests : IntegrationTestBase
         Assert.NotEqual(originalId, selectedId);
     }
 
+    private void AddProjectItems(string items)
+    {
+        var projectPath = Path.Combine(TestDir, "src", Project, $"{Project}.csproj");
+        File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>",
+            $"<ItemGroup>{items}</ItemGroup></Project>", StringComparison.Ordinal));
+    }
+
+    private string WriteProjectFile(string relativePath)
+    {
+        var path = Path.Combine(TestDir, "src", Project, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "content\n");
+        return path;
+    }
+
+    [Theory]
+    [InlineData("<AdditionalFiles Include=\"data\\*.proto2\" />", "data/first.proto2")]
+    [InlineData("<AdditionalFiles Include=\"data\\**\\*.proto2\" />", "data/a/b/first.proto2")]
+    [InlineData("<AdditionalFiles Include=\"$(MSBuildProjectDirectory)\\data\\**\" />", "data/a/LICENSE")]
+    [InlineData("<AdditionalFiles Include=\"data\\v?.proto2\" />", "data/v1.proto2")]
+    [InlineData("<AdditionalFiles Include=\"data\\first.proto2\" />", "data/first.proto2")]
+    public async Task NewAdditionalFileOfUnseenExtensionTriggersReindex(string item, string newFile)
+    {
+        Seed();
+        AddProjectItems(item);
+        var originalId = await RunFullIndexAsync(DbPath);
+        Assert.Contains("Workspace load skipped", await RunIncrementalAsync());
+        await Task.Delay(1100);
+
+        WriteProjectFile(newFile);
+        using (var store = OpenStore(DbPath))
+        {
+            foreach (var mode in new[] { FreshnessMode.Auto, FreshnessMode.Hash })
+            {
+                var stamp = WorkspaceFreshness.CheckFreshnessCheap(store, originalId, mode);
+                Assert.Equal("stale", stamp.State);
+                Assert.Equal([$"src/{Project}/{newFile}"], stamp.ChangedDocumentsSample);
+            }
+        }
+
+        var output = await RunIncrementalAsync();
+
+        Assert.DoesNotContain("Workspace load skipped", output);
+        using (var store = OpenStore(DbPath))
+        {
+            var selectedId = store.GetSelectedLatestSnapshotId(WorkspaceId.Create(TestDir, SolutionPath).Value);
+            Assert.NotNull(selectedId);
+            Assert.NotEqual(originalId, selectedId);
+            Assert.Equal("fresh", WorkspaceFreshness.CheckFreshnessCheap(store, selectedId, FreshnessMode.Auto).State);
+        }
+
+        Assert.Contains("Workspace load skipped", await RunIncrementalAsync());
+    }
+
+    [Fact]
+    public async Task NewAdditionalFileOfOneTargetFrameworkTriggersReindex()
+    {
+        CreateProject(Project, new Dictionary<string, string> { ["Widget.cs"] = WidgetSource },
+            targetFramework: "net9.0;net10.0");
+        AddProjectItems("<AdditionalFiles Include=\"data\\*.proto2\" Condition=\"'$(TargetFramework)' == 'net10.0'\" />");
+        RestoreSolution();
+        await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        WriteProjectFile("data/first.proto2");
+
+        Assert.DoesNotContain("Workspace load skipped", await RunIncrementalAsync());
+    }
+
+    [Theory]
+    [InlineData("other/first.proto2")]
+    [InlineData("data/skip/first.proto2")]
+    [InlineData("data/removed.proto2")]
+    [InlineData("data/first.md")]
+    public async Task NewFileOutsideTheAdditionalFilesGlobStillSkips(string newFile)
+    {
+        Seed();
+        AddProjectItems("<AdditionalFiles Include=\"data\\**\\*.proto2\" Exclude=\"data\\skip\\**\" /><AdditionalFiles Remove=\"data\\removed.proto2\" />");
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        WriteProjectFile(newFile);
+
+        using (var store = OpenStore(DbPath))
+            Assert.Equal("fresh", WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Auto).State);
+        Assert.Contains("Workspace load skipped", await RunIncrementalAsync());
+    }
+
+    [Fact]
+    public async Task RecordedAdditionalFile_IsStaleOnlyAfterItsOwnEdit()
+    {
+        Seed();
+        AddProjectItems("<AdditionalFiles Include=\"data\\*.proto2\" />");
+        var recorded = WriteProjectFile("data/one.proto2");
+        var snapshotId = await RunFullIndexAsync(DbPath);
+        await Task.Delay(1100);
+
+        WriteProjectFile("data/notes.md");
+        using var store = OpenStore(DbPath);
+        Assert.Equal("fresh", WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Auto).State);
+
+        File.SetLastWriteTimeUtc(recorded, DateTime.UtcNow.AddSeconds(5));
+        Assert.Equal("stale", WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Auto).State);
+        Assert.Equal("fresh", WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Hash).State);
+
+        File.WriteAllText(recorded, "edited\n");
+        File.SetLastWriteTimeUtc(recorded, DateTime.UtcNow.AddSeconds(5));
+        var stamp = WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Hash);
+        Assert.Equal([$"src/{Project}/data/one.proto2"], stamp.ChangedDocumentsSample);
+    }
+
     [Fact]
     public async Task UnrelatedNewFileStillSkips()
     {

@@ -15,8 +15,8 @@ internal static class StatementTerms
             var pages = Math.Max(1, (callers + 255) / 256) + 2;
             var later = callers > 256 ? 1 : 0;
             var sites = Math.Max(1, (callers + 1999) / 2000);
-            return new Terms(0, 2, 3, 1, 1, 1, 1, 1, pages, later, 2, 1, 2, sites, 4, 1, 0,
-                0 + 2 + 3 + 1 + 1 + 1 + 1 + 1 + pages + later + 2 + 1 + 2 + sites + 4 + 1);
+            return new Terms(0, 2, 3, 1, 1, 1, 1, 1, pages, later, 2, 1, 2, sites, 5, 1, 0,
+                0 + 2 + 3 + 1 + 1 + 1 + 1 + 1 + pages + later + 2 + 1 + 2 + sites + 5 + 1);
         }
     }
 
@@ -26,8 +26,8 @@ internal static class StatementTerms
         var later = callers > 256 ? 1 : 0;
         const int declaringTypeEdgeRead = 1;
         const int declaringTypeMetadataRead = 1;
-        return new Terms(0, 2, 0, 1, 2 + declaringTypeMetadataRead, 0, 0, 0, pages + declaringTypeEdgeRead, later, 0, 0, 0, 1, 4, 0, 0,
-            12 + pages + later + declaringTypeEdgeRead + declaringTypeMetadataRead, 1, 0, 1);
+        return new Terms(0, 2, 0, 1, 2 + declaringTypeMetadataRead, 0, 0, 0, pages + declaringTypeEdgeRead, later, 0, 0, 0, 1, 5, 0, 0,
+            13 + pages + later + declaringTypeEdgeRead + declaringTypeMetadataRead, 1, 0, 1);
     }
 
     internal static Terms Classify(List<string> statements)
@@ -176,6 +176,7 @@ internal static class StatementTerms
             if (sql.Contains("FROM snapshots s JOIN workspaces w", StringComparison.Ordinal) ||
                 sql.Contains("FROM project_references pr JOIN projects p", StringComparison.Ordinal) ||
                 sql.Contains("FROM projects WHERE snapshot_id =", StringComparison.Ordinal) ||
+                sql.Contains("FROM snapshot_build_inputs WHERE snapshot_id =", StringComparison.Ordinal) ||
                 sql.Contains("FROM snapshot_documents sd JOIN document_versions dv", StringComparison.Ordinal))
             {
                 freshnessReads++;

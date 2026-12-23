@@ -4,6 +4,7 @@ using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Microsoft.CodeAnalysis;
+using Project = Microsoft.Build.Evaluation.Project;
 
 namespace Lurp.Workspace;
 
@@ -35,6 +36,8 @@ internal enum CompilationReadability
 /// </remarks>
 internal static class WorkspaceLoadGate
 {
+    private static readonly string[] InputItemTypes = ["AdditionalFiles", "EditorConfigFiles", "GlobalAnalyzerConfigFiles"];
+
     internal static CompilationReadability Classify(Compilation compilation)
     {
         // System.Object binding to an error type means the compilation has no corlib:
@@ -85,6 +88,10 @@ internal static class WorkspaceLoadGate
     ///     blind because the SDK/resolved corlib is present.
     /// </summary>
     internal static List<string> GetUnrestoredProjectNames(
+        Solution solution, string solutionPath, IOutputSink output, CancellationToken cancellationToken = default) =>
+        EvaluateProjects(solution, solutionPath, output, cancellationToken).Unrestored;
+
+    internal static (List<string> Unrestored, List<BuildInputGlob> InputGlobs) EvaluateProjects(
         Solution solution, string solutionPath, IOutputSink output, CancellationToken cancellationToken = default)
     {
         var globalProperties = LurpCache.CreateWorkspaceGlobalProperties(solutionPath);
@@ -95,7 +102,7 @@ internal static class WorkspaceLoadGate
             : solutionDir + Path.DirectorySeparatorChar;
         var projectPaths = solution.Projects.Select(project => project.FilePath).OfType<string>()
             .Distinct(PathNormalizer.PathComparer).ToArray();
-        var results = new (bool Missing, string? Error)[projectPaths.Length];
+        var results = new (bool Missing, List<BuildInputGlob> InputGlobs, string? Error)[projectPaths.Length];
         var context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
 
         // Each worker owns its collection. They share the evaluation cache.
@@ -105,43 +112,86 @@ internal static class WorkspaceLoadGate
             {
                 ProjectCollection = new ProjectCollection(),
                 GlobalProperties = globalProperties,
-                EvaluationContext = context
+                EvaluationContext = context,
+                LoadSettings = ProjectLoadSettings.RecordEvaluatedItemElements
             },
             (index, _, options) =>
             {
-                results[index] = CheckRestoreAssets(projectPaths[index], options);
+                results[index] = EvaluateProject(projectPaths[index], options);
                 return options;
             },
             options => options.ProjectCollection.Dispose());
 
         var unrestored = new List<string>();
+        var inputGlobs = new List<BuildInputGlob>();
         for (var index = 0; index < projectPaths.Length; index++)
         {
             var path = projectPaths[index];
-            var (missing, error) = results[index];
+            var (missing, projectGlobs, error) = results[index];
+            inputGlobs.AddRange(projectGlobs);
             if (error != null)
-                output.WriteErrorLine($"WARNING: Could not check restore assets for '{path}'. {error}");
+                output.WriteErrorLine($"WARNING: Could not check restore assets and additional-file patterns for '{path}'. {error}");
             if (missing)
                 unrestored.Add(Path.GetFileNameWithoutExtension(path));
         }
 
-        return unrestored;
+        return (unrestored, inputGlobs);
     }
 
-    private static (bool Missing, string? Error) CheckRestoreAssets(string path, ProjectOptions options)
+    private static (bool Missing, List<BuildInputGlob> InputGlobs, string? Error) EvaluateProject(
+        string path, ProjectOptions options)
     {
+        var inputGlobs = new List<BuildInputGlob>();
         try
         {
-            // Read the evaluated property without creating an editable project model.
-            var project = ProjectInstance.FromFile(path, options);
+            var project = Project.FromFile(path, options);
             var assetsPath = project.GetPropertyValue("ProjectAssetsFile");
             var missing = string.IsNullOrEmpty(assetsPath) ||
-                          !File.Exists(Path.Combine(project.Directory, assetsPath));
-            return (missing, null);
+                          !File.Exists(Path.Combine(project.DirectoryPath, assetsPath));
+            AddInputGlobs(project, options.EvaluationContext, inputGlobs);
+
+            if (project.GetPropertyValue("TargetFramework").Length == 0)
+            {
+                foreach (var targetFramework in project.GetPropertyValue("TargetFrameworks")
+                             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var innerProject = Project.FromFile(path, new ProjectOptions
+                    {
+                        ProjectCollection = options.ProjectCollection,
+                        GlobalProperties = new Dictionary<string, string>(options.GlobalProperties)
+                        {
+                            ["TargetFramework"] = targetFramework
+                        },
+                        EvaluationContext = options.EvaluationContext,
+                        LoadSettings = options.LoadSettings
+                    });
+                    AddInputGlobs(innerProject, options.EvaluationContext, inputGlobs);
+                }
+            }
+
+            return (missing, inputGlobs, null);
         }
         catch (InvalidProjectFileException ex)
         {
-            return (false, ex.Message);
+            return (false, inputGlobs, ex.Message);
+        }
+    }
+
+    private static void AddInputGlobs(Project project, EvaluationContext context, List<BuildInputGlob> inputGlobs)
+    {
+        foreach (var itemType in InputItemTypes)
+        {
+            foreach (var result in project.GetAllGlobs(itemType, context))
+            {
+                var excludes = result.Excludes.Concat(result.Removes).ToList();
+                inputGlobs.AddRange(result.IncludeGlobs.Select(include =>
+                    BuildInputGlob.Create(project.DirectoryPath, include, excludes)));
+            }
+
+            inputGlobs.AddRange(project.GetItems(itemType)
+                .Select(item => item.EvaluatedInclude)
+                .Where(include => !File.Exists(Path.Combine(project.DirectoryPath, include)))
+                .Select(include => BuildInputGlob.Create(project.DirectoryPath, include, [])));
         }
     }
 

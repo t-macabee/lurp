@@ -562,7 +562,8 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
                 if (projectsSeen++ == 0) metadata++;
                 else freshness++;
             }
-            else if (sql.Contains("FROM snapshot_documents sd JOIN document_versions dv", StringComparison.Ordinal))
+            else if (sql.Contains("FROM snapshot_documents sd JOIN document_versions dv", StringComparison.Ordinal) ||
+                     sql.Contains("FROM snapshot_build_inputs WHERE snapshot_id =", StringComparison.Ordinal))
                 freshness++;
             else if (sql.Contains("FROM semantic_changes", StringComparison.Ordinal))
                 semantic++;
@@ -646,14 +647,14 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             Assert.Equal(1, counts.Resolutions);
             Assert.Equal(2 + implementerReads, counts.SymbolBatches);
             Assert.Equal(3, counts.Metadata);
-            Assert.Equal(1, counts.Freshness);
+            Assert.Equal(2, counts.Freshness);
             Assert.Equal(1, counts.SemanticCauses);
             Assert.True(counts.IncomingPages == expectedIncoming + implementerReads,
                 $"Incoming pages {counts.IncomingPages}, expected {expectedIncoming + implementerReads}: {string.Join(" | ", statements)}");
             Assert.Equal(1, counts.SiteLoads);
             Assert.Equal(0, counts.OtherEdges);
             Assert.Equal(0, counts.Unknown);
-            Assert.Equal(2 + 1 + 1 + 2 + 3 + 1 + 1 + expectedIncoming + 1 + (2 * implementerReads), counts.Total);
+            Assert.Equal(2 + 1 + 1 + 2 + 3 + 2 + 1 + expectedIncoming + 1 + (2 * implementerReads), counts.Total);
             if (pageIndex == 0)
                 firstPageCounts = counts;
             else
