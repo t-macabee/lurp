@@ -21,13 +21,13 @@ internal sealed class DiagnosticsTool
         OutputSchemaType = typeof(DiagnosticsResponse))]
     [Description("Compiler and analyzer diagnostics captured at index time; analyzers_skipped marks --skip-analyzers runs. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated.")]
     public CallToolResult LurpDiagnostics(
-        string? document = null,
-        string? project = null,
-        string? severity = null,
-        string? id = null,
-        int? limit = null,
-        string? cursor = null,
-        bool? include_generated = null,
+        [Description("Document path relative to the directory containing the solution, with forward slashes.")] string? document = null,
+        [Description("Filter to one project name.")] string? project = null,
+        [Description("Severity filter: Hidden, Info, Warning, Error or all (default excludes Hidden).")] string? severity = null,
+        [Description("Filter by diagnostic ID, for example CS8933.")] string? id = null,
+        [Description("Most diagnostics per page (default 100, max 500).")] int? limit = null,
+        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
+        [Description("Include diagnostics in generated documents (default false).")] bool? include_generated = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

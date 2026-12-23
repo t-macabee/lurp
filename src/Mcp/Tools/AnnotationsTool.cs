@@ -21,11 +21,11 @@ internal sealed class AnnotationsTool
         OutputSchemaType = typeof(AnnotationsResponse))]
     [Description("Get annotations in the pinned snapshot. Supports three modes: by symbol (" + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error.), by document (solution-relative forward-slashed path; returns annotations whose document_path is that document and annotations of every symbol declared in it, user annotations included), or whole-snapshot when neither is given. Optional kind filter and keyset pagination via limit/cursor (default 100, ordered by annotation_id). page carries the pagination envelope, with page.total as the total match count.")]
     public CallToolResult LurpGetAnnotations(
-        string? symbol = null,
-        string? document = null,
-        string? kind = null,
-        int? limit = null,
-        string? cursor = null,
+        [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error.")] string? symbol = null,
+        [Description("Document path relative to the directory containing the solution, with forward slashes.")] string? document = null,
+        [Description("Filter by annotation kind.")] string? kind = null,
+        [Description("Most annotations per page (default 100, max 500).")] int? limit = null,
+        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

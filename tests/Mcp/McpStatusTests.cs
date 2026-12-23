@@ -639,13 +639,10 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var l = Encoding.UTF8.GetByteCount(unbounded);
 
         // The response echoes detail.filters.max_bytes, so the cap's own width is part of the
-        // payload: a cap one byte under L reproduces exactly L - 1 bytes. checked_at_utc is
-        // DateTime.UtcNow at each call, and its fraction is trimmed of trailing zeros, so the
-        // width of the second call can differ from L by up to ClockMargin bytes. The cap sits
-        // ClockMargin + 2 bytes under L, so the un-fitted payload is strictly over the cap
-        // whatever the clock does.
-        const int ClockMargin = 8; // checked_at_utc: up to 7 fraction digits plus the dot
-        var cap = l - 2 - ClockMargin;
+        // payload: a cap one byte under L reproduces exactly L - 1 bytes. checked_at_utc has a
+        // fixed width, so the second call's length matches L. The cap sits two bytes under L,
+        // so the un-fitted payload is strictly over the cap.
+        var cap = l - 2;
         var json = McpToolText.Of(await tool.LurpStatus(sections: "all", max_bytes: cap));
         Assert.True(Encoding.UTF8.GetByteCount(json) <= cap);
 

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Lurp.Storage;
+using Lurp.Workspace;
 using System.Text.RegularExpressions;
 
 namespace Lurp.Tests;
@@ -43,6 +45,20 @@ public sealed class ModelViewStampTests
         AssertStamp(file, "source commit", line, @" at `(?<value>[0-9a-f]+)`", footer, @"at commit <code>(?<value>[0-9a-f]+)</code>");
         AssertStamp(file, "project count", line, @"\b(?<value>\d+) projects\)", page, @"<b>projects</b> (?<value>\d+)</span>");
         Assert.DoesNotContain("with uncommitted source changes", footer, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(PageFiles))]
+    public void PageMeta_HasCurrentSchemaAndExtractorVersions(string file)
+    {
+        var page = ReadPage(file);
+        Assert.Contains($"<span><b>schema</b> v{MigrationRunner.LatestVersion}</span>", page, StringComparison.Ordinal);
+        foreach (var extractor in ExtractorRegistry.All)
+        {
+            var name = System.Net.WebUtility.HtmlEncode(extractor.Name);
+            var version = System.Net.WebUtility.HtmlEncode(extractor.Version);
+            Assert.Contains($"<span><b>{name}</b> {version}</span>", page, StringComparison.Ordinal);
+        }
     }
 
     [Theory]

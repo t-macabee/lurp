@@ -19,11 +19,11 @@ internal sealed class OutlineTool
 
     [McpServerTool(Name = "lurp_outline", Title = "Lurp Outline", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(OutlineResponse))]
-    [Description("List declarations in a document with 1-based line spans. Ordered by full_start. Linked-file copies of the same span collapse to one row per span, preferring the owning project. Supports pagination via limit/cursor and filtering generated declarations. page carries the pagination envelope, with page.total as the total match count. Compiler-generated members (record Equals, ToString and similar) are not listed.")]
+    [Description("List declarations in a document with 1-based line spans. Linked-file copies of the same span collapse to one row per span, preferring the owning project. Supports pagination via limit/cursor and filtering generated declarations. page carries the pagination envelope, with page.total as the total match count. Compiler-generated members (record Equals, ToString and similar) are not listed.")]
     public CallToolResult LurpOutline(
-        [McpRequired] string? document = null,
-        bool? include_generated = null,
-        int? limit = null,
+        [McpRequired, Description("Document path relative to the directory containing the solution, with forward slashes.")] string? document = null,
+        [Description("Include source-generated declarations.")] bool? include_generated = null,
+        [Description("Max declarations per page (default 100, max 500).")] int? limit = null,
         string? cursor = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,

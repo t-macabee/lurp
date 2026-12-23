@@ -15,7 +15,7 @@ using DocumentId = Lurp.Workspace.DocumentId;
 namespace Lurp.Parity.Gate;
 
 /// <summary>
-///     Audit B1 parity gate. Two commands, <c>integrity</c> and <c>recall</c>,
+///     Parity gate. Two commands, <c>integrity</c> and <c>recall</c>,
 ///     parse and validate their arguments. <c>integrity</c> runs the full CLI
 ///     and MCP surface against a solution and fails on any tree change;
 ///     <c>recall</c> compares a seeded sample of methods against Roslyn's own
@@ -33,7 +33,7 @@ internal static class Program
     private const int ServeShutdownTimeoutMs = 2 * 60 * 1000;
     private const int IndexPollTimeoutMs = 3 * 60 * 1000;
 
-    // The surface audited against the analyzed tree. The gate derives both
+    // The CLI and MCP surface checked against the analyzed tree. The gate derives both
     // lists from the tool at run time (--help and MCP tools/list) and fails if
     // either count drifts, so a stale list cannot hide a missing member.
     private const int ExpectedCliModes = 20;
@@ -571,7 +571,7 @@ internal static class Program
     }
 
     /// <summary>
-    ///     Audit B1 Fixture 3 recall on a real solution. Index with the packed
+    ///     Oracle B recall on a real solution. Index with the packed
     ///     tool, open the same solution with MSBuildWorkspace, draw a seeded
     ///     sample of the source methods Roslyn declares in the snapshot scope, and
     ///     check each sampled declaration and its callers against the index.

@@ -310,8 +310,9 @@ rest. An outline that is cut sets `outline_page.page_end` to `size`; pass `outli
 reply that cannot fit its mandatory metadata returns the existing size error
 naming the actual and allowed bytes. Previously an omitted or null `max_bytes`
 meant no ceiling. To migrate, pass a larger `max_bytes` for larger replies and
-continue cut source with `lurp_get_source` `start_line`; CLI output has no byte
-cap. `context_lines` (MCP) and `--context-lines=` (CLI) are now at most 475;
+continue cut source with `lurp_get_source` `start_line`; only `impact`, `query`
+and `dead-candidates` pages have a CLI byte cap. `context_lines` (MCP) and
+`--context-lines=` (CLI) are now at most 475;
 larger values are rejected with the cap in the message. A resumed
 `lurp_query` evidence row whose next source line is larger than the budget
 drops that row's evidence rather than returning an oversized payload, in both
@@ -319,7 +320,12 @@ ungrouped and grouped pages; if the dropped page still exceeds the budget, it
 is returned so the size error reports the mandatory metadata bytes. A first row
 that is not resumed keeps its evidence: when its smallest form is over the
 budget, `lurp_query` returns the size error with the bytes that the page needs.
-Replies under 40000 bytes stay byte-identical.
+Replies under 40000 bytes stay byte-identical. A rejected `lurp_refresh` ack
+does not move the session pin: the acknowledged reply is sized before the pin
+advances. `lurp_status` keeps its existing `max_bytes` meaning (a
+manifest-trimming target with a 40,000 default), and the write tools take no
+`max_bytes`. Existing page caps and trimming run first, so a byte-trimmed page
+is charged at its final size.
 
 `lurp_get_source` `truncated` now means only that the reply was cut at
 `max_bytes`. Before, a line window reported `truncated: true` even when it fit
@@ -392,15 +398,6 @@ members of the containing type and 3 tests. The counts in each section and its `
 request cover the rest. To see more rows in one reply, raise `content_budget`
 and `max_bytes`, or send `lurp_query` with `evidence=none`.
 
-### Query and capsule rows omit the repeated relationship ID (CLI/MCP contract version 12)
-
-A row of `query`, `lurp_query` or a capsule section used to carry both
-`relationship_source_id` and `relationship_target_id`, and on a direct row one of
-them repeated `symbol.symbol_id`. The one that equals `symbol.symbol_id` is now
-omitted. A row through a bridge keeps both when neither is its symbol. Row order,
-counts and paging are unchanged. To migrate, read a missing
-`relationship_source_id` or `relationship_target_id` as `symbol.symbol_id`.
-
 ### Symbol search results carry the first declaration
 
 A symbol result of `search` and `lurp_search` has the new fields `document_path`
@@ -451,13 +448,19 @@ contract version does not move.
   `new ActionResult<object>(x)`, this is the type of `x`. For a variable of type
   `object`, these are the types of the values written to it, and for a solution
   method that returns `object`, the types of the expressions that it returns. A
+  value typed `object` is not traced through an interface or abstract call, a
+  field, a property, an out argument, a tuple, a foreach variable,
+  `Results.Ok(x)` or `JsonSerializer.Serialize(x)` with an `object` variable, or
+  a helper in another project that returns its own argument; a getter with no
+  other use can then be `proved_dead`. A
   `RequestDelegate` handler does not count, because ASP.NET Core discards its
   return value.
 - The setter and the constructor of a type that an ASP.NET Core request fills,
   with the reason `serialization_convention`. This covers the body, form and
   `[AsParameters]` parameters of a routed Minimal API handler, and the parameters
-  of a routed controller action. Injected services, and types that
-  ASP.NET Core creates with their own `TryParse` or `BindAsync`, do not count.
+  of a routed controller action. Services marked `[FromServices]` and types that
+  ASP.NET Core creates with their own `TryParse` or `BindAsync` do not count;
+  an unattributed injected class with a parameterless constructor still does.
 
 More uses inside attributes now count as uses, so their targets are no longer
 `proved_dead`:
@@ -503,56 +506,50 @@ attribute `typeof` or another convention reaches in one project is no longer
 - `binding_incompleteness`, when an unmodeled dependency injection scan names the
   assembly of one of the projects. The description names the scanned assembly.
 
-### A capped scan keeps the rows it read and is never reported as `empty`
+### New CLI mode `--mode=query` and MCP tool `lurp_query`
 
-A `query` or `lurp_query` scan used to skip a whole level when that level had
-more than 20,000 edges. A member with 22,000 callers returned no rows, while
-one with 12,000 callers returned 9,999. A capsule then recorded
-`direct_callers` as `empty`, which means proved absence, next to a topology
-that counted 22,000 incoming symbols.
+`--mode=query` and the MCP read tool `lurp_query` are both new in 5.0.0. They
+answer the same anchor-only, selection, grouped and evidence pages. There is no
+old query mode or query tool to migrate from.
 
-The scan now reads that level up to the edge cap in a fixed order and keeps the
-rows. After `edge_cap`, `examined_edges` includes the edges read from that
-level, and `pending_edges` counts the edges of that level that were not read.
-Counts stay lower bounds with `exact` `false`.
+`lurp_query` joins the read tool set. Its description states the mode split
+(omit `direction` for the anchor-only answer; any selection flag requires it),
+the four dispatch routes (`direct`, `via_contract`, `via_override`,
+`via_framework`), the per-direction caps (20,000 examined edges and 10,000
+nodes), the 40,000-byte page and the source cap, and that `max_bytes` counts the
+compact payload once. The default for `relations` leaves out the
+`StaticallyCalls` dispatch marker, so the default lists the impact traversal
+kinds except `Declares`, `Contains`, `TestedBy` and `StaticallyCalls`; name
+`StaticallyCalls` in `relations` to list it. The CLI `--mode=query` has the
+same default. Parameter descriptions state the direction rule, relation and
+dispatch defaults and values, project, test and name filters, group keys,
+evidence levels, paging, generated handling and the `max_bytes` ceiling. The
+CLI mode and the tool are additive: this change does not move the CLI/MCP
+contract or the output schema, and no index run is needed.
 
-A capsule section whose scan stopped early is never `empty`. It is
-`budget_exhausted` when rows were cut, and otherwise it has the new
-`omitted_tiers` reason `scan_capped`. `affected_public_surfaces` follows the
-sections that feed it. The `continue_with` list of such a section also holds a
-`lurp_impact` request, which has no scan cap, and
-`inclusion_reasons["omitted_tiers_scan_capped"]` explains it.
+A row of `query`, `lurp_query` or a capsule section carries
+`relationship_source_id` and `relationship_target_id`; the one that equals
+`symbol.symbol_id` is omitted. A row through a bridge keeps both when neither is
+its symbol. Row order, counts and paging follow the query paging rules.
 
-### `query` reports the generated relationships it leaves out
+A scan stops at the edge cap without dropping the rows already read. After
+`edge_cap`, `examined_edges` includes the edges read from that level,
+`pending_edges` counts the edges of that level that were not read, and counts
+stay lower bounds with `exact` `false`. A capsule section whose scan stopped
+early is never `empty`: it is `budget_exhausted` when rows were cut, and
+otherwise it has the `omitted_tiers` reason `scan_capped`.
+`affected_public_surfaces` follows the sections that feed it. The `continue_with`
+list of such a section also holds a `lurp_impact` request, which has no scan
+cap, and `inclusion_reasons["omitted_tiers_scan_capped"]` explains it.
 
-`query` and `lurp_query` leave out generated code by default, and Razor files
-compile to generated C#. A member called only from Razor files returned zero
-callers with `exact` `true` and an empty `unmodeled` list, so it looked unused.
-
-`unmodeled` now has an entry with `source` `generated_excluded`, the number of
-`sites` left out and the reason `include_generated_false`. `scope` is `seed` for
-the anchor and its members and `dispatch` for symbols that the scan reached from
-there, such as the interface member that an implementation serves. Use
-`include_generated` or `--include-generated` to list these relationships. The
-default and the counts do not change.
-
-### New read tool `lurp_query`
-
-`--mode=query` now has an MCP tool, `lurp_query`, in the read tool set. It
-answers the same anchor-only, selection, grouped and evidence pages as the CLI.
-Its description states the mode split (omit `direction` for the anchor-only
-answer; any selection flag requires it), the four dispatch routes (`direct`,
-`via_contract`, `via_override`, `via_framework`), the per-direction caps
-(20,000 examined edges and 10,000 nodes), the 40,000-byte page and the source
-cap, and that `max_bytes` counts the compact payload once. The default for
-`relations` leaves out the `StaticallyCalls` dispatch marker, so the default lists the impact
-traversal kinds except `Declares`, `Contains`, `TestedBy` and `StaticallyCalls`;
-name `StaticallyCalls` in `relations` to list it. The CLI `--mode=query` has
-the same default. New parameter
-descriptions state the direction rule, relation and dispatch defaults, project,
-test and name filters, group keys, evidence levels, paging, generated handling
-and the `max_bytes` ceiling. The tool is additive: this change does not move
-the CLI/MCP contract or the output schema, and no index run is needed.
+`query` and `lurp_query` exclude generated code by default, and Razor files
+compile to generated C#. `unmodeled` has an entry with `source`
+`generated_excluded`, the number of `sites` left out and the reason
+`include_generated_false`. `scope` is `seed` for the anchor and its members and
+`dispatch` for symbols that the scan reached from there, such as the interface
+member that an implementation serves. Use `include_generated` or
+`--include_generated` to list these relationships; the default and the counts
+do not change.
 
 ### Upstream impact from a type starts from its members, and caller sections continue through framework entry points
 
@@ -670,8 +667,17 @@ machine.
 
 The reflection extractor now takes its candidates from the shared operation walk
 and from attribute lists, and no longer scans each syntax tree a second time. A
-`nameof` in a member body is bound once. The extracted facts do not change. The
-loop took 13,077 ms before this change, so the gain on eNoteV2 is not measurable.
+`nameof` in a member body is bound once. The extracted facts do not change.
+
+### Some query latency increases against 4.4.1
+
+Median latencies on eNoteV2 increased by 13 to 30 ms for three query classes.
+`lurp_impact` upstream is 164 ms against 137 ms on the large eNoteV2 solution
+and 51 ms against 26 ms on the small eNoteV2 solution. `lurp_search` is 59 ms
+against 46 ms on the large eNoteV2 solution and 32 ms against 30 ms on the
+small eNoteV2 solution. The `RecommendationService` capsule is slower on the
+small eNoteV2 solution at 79 ms against 49 ms, and faster on the large eNoteV2
+solution at 114 ms against 163 ms.
 
 ### `surrounding_source` shows the nested siblings of a nested type
 
@@ -1015,30 +1021,34 @@ changes.
 
 ### `tools/list` is larger than in 4.4.0
 
-The tool count does not change, but the `tools/list` reply grows by about 30
+The tool count does not change, but the `tools/list` reply grows by about 53
 percent. A client that loads the whole catalog pays this cost in each session.
 
 | Server | Version | Tools | Parameters | Bytes | `o200k_base` tokens |
 |---|---|---|---|---|---|
 | Read tools only (default) | 4.4.0 | 16 | 98 | 33,946 | 7,891 |
-| Read tools only (default) | 5.0.0 | 16 | 129 | 44,175 | 10,301 |
+| Read tools only (default) | 5.0.0 | 16 | 129 | 51,838 | 11,903 |
 | With `--enable-write-tools` | 4.4.0 | 18 | 105 | 36,921 | 8,580 |
-| With `--enable-write-tools` | 5.0.0 | 18 | 137 | 47,518 | 11,067 |
+| With `--enable-write-tools` | 5.0.0 | 18 | 137 | 55,924 | 12,796 |
 
 Bytes and tokens count the whole JSON-RPC reply line of `lurp --mode=serve`,
 measured the same way for both versions. Other tokenizers give other token
 counts.
 
-Two changes cause almost all of the growth:
+Most of the growth comes from:
 
 - `lurp_query` (18 parameters) replaces `lurp_find_symbol` (3 parameters). This
   adds 15 parameters and 8,043 bytes. The output schema of `lurp_query` is 6,081
   of its 9,631 bytes.
 - `max_bytes` is new on 14 other read tools. This adds 14 parameters and 2,044
   bytes.
+- New parameter descriptions state the accepted symbol id forms, value lists,
+  defaults, limits, path base and the capsule, anchor and bridge terms. This adds
+  7,663 bytes to the read catalog.
 
 Other edits to the read tools add 2 parameters. With `--enable-write-tools`,
-`lurp_index` also gains `progress_offset`. Every tool declares an `outputSchema`
+`lurp_index` also gains `progress_offset` and the tool and parameter description
+changes add 743 more bytes to that catalog. Every tool declares an `outputSchema`
 in both versions. The schemas and parameters stay because they are part of the
 tool contract.
 
@@ -1049,18 +1059,22 @@ description. `lurp_diagnostics` and `lurp_dead_candidates` are covered in
 "The two longest tool descriptions are shorter" above. The other changes from
 4.4.0 are:
 
-- `lurp_context`: shortened to state default `inspect` and `continue_with`; `content_budget` now states the UTF-8 byte unit, defaults (`24000` / `40000`) and cap (`400000` and `max_bytes`).
+- `lurp_context`: describes the capsule, anchor, incoming, outgoing and bridge terms; states default `inspect` and `continue_with`; `content_budget` states the UTF-8 byte unit, defaults (`24000` / `40000`) and cap (`400000` and `max_bytes`); `symbol`, `file`, `line`, `max_hops`, `scope`, `affected_project`, `include_generated` and `completeness_detail` gained parameter descriptions.
+- `lurp_dead_candidates`: the ladder pointer names the Lurp CLI reference under `--mode=dead-candidates` instead of the repository docs path; `document` states the directory containing the solution; `limit`, `cursor`, `include_public`, `include_generated` and `include_tests` gained parameter descriptions.
 - `lurp_diff`: changed pagination reference from `next_cursor` to `page.next_cursor`.
-- `lurp_get_annotations`: replaced `annotation_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_get_source`: added the `context_lines` cap (`475`), the `max_bytes` line-boundary cut (`truncated=true`, `end_line`) and the outline cut (`outline_page.page_end=size`), which `lurp_outline` continues from `outline_page.next_cursor`.
-- `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), the CLI-only `metadata` and `containing-type` views (every reply carries the `metadata` object), `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`.
-- `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines `downstream` (outgoing edges, what the symbol uses) and `upstream` (incoming edges: callers, registrations and routes that reach it), and states when `implementers` and `implementers_total` are present.
-- `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`.
-- `lurp_outline`: replaced `declaration_count` / `next_cursor` text with `page` and `page.total`.
-- `lurp_query`: new tool; its description states that a type outside the solution is a valid anchor. Its `scope` parameter description now states it keeps rows whose sites or far-symbol declarations are under the prefix. Its `relations` parameter description now states that the default leaves out `StaticallyCalls`.
-- `lurp_search`: states that external types match last, with kind `ExternalType`.
-- `max_bytes` on the 15 read tools (`lurp_context`, `lurp_dead_candidates`, `lurp_diagnostics`, `lurp_diff`, `lurp_get_annotations`, `lurp_get_source`, `lurp_get_symbol`, `lurp_grep`, `lurp_impact`, `lurp_navigate`, `lurp_outline`, `lurp_query`, `lurp_refresh`, `lurp_search`, `lurp_timings`): shortened to `UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.`
+- `lurp_diagnostics`: `document`, `project`, `severity`, `id`, `limit`, `cursor` and `include_generated` gained parameter descriptions.
+- `lurp_get_annotations`: replaced `annotation_count` / `next_cursor` text with `page` and `page.total`; `symbol`, `document`, `kind`, `limit` and `cursor` gained parameter descriptions.
+- `lurp_get_source`: added the `context_lines` cap (`475`), the `max_bytes` line-boundary cut (`truncated=true`, `end_line`) and the outline cut (`outline_page.page_end=size`), which `lurp_outline` continues from `outline_page.next_cursor`; `document`, `start_line`, `end_line` and `context_lines` gained parameter descriptions.
+- `lurp_get_symbol`: updated for single or batch `symbols` (up to 50), explicit views (`signature`, `body`, `declaration`, `surrounding`), the CLI-only `metadata` and `containing-type` views (every reply carries the `metadata` object), `context_lines` cap (`475`) and `max_bytes` cut with `continue_with`; all parameters gained descriptions.
+- `lurp_grep`: replaced `match_count` / `next_cursor` text with `page` and `page.total`; `query`, `limit`, `cursor`, `ignore_case` and `include_generated` gained parameter descriptions.
+- `lurp_impact`: updated for opt-in `include_groups`, opt-out `exclude_generated`, compact UTF-8 `max_bytes`, and `page` with `page_end`. Its description now defines downstream (outgoing edges, what the symbol uses), upstream (incoming edges: callers, registrations and routes that reach it) and a bridge, and states when `implementers` and `implementers_total` are present; its parameters gained descriptions with id forms, edge kinds, provenance grades, defaults and limits.
+- `lurp_index`: added the 500-line progress buffer, `progress_offset`, `next_progress_offset` and `progress_omitted`; the description now states the strategy default and that `force` re-extracts under `strategy=full`; all parameters gained descriptions.
+- `lurp_navigate`: `file`, `line` and `include_generated` gained parameter descriptions.
+- `lurp_outline`: replaced `declaration_count` / `next_cursor` text with `page` and `page.total`; removed the unused `full_start` ordering claim; `document`, `include_generated` and `limit` gained parameter descriptions.
+- `lurp_query`: new tool; its description defines the anchor and bridge terms and states that a type outside the solution is a valid anchor. Its `scope` parameter keeps rows whose sites or far-symbol declarations are under the prefix. Its `relations` parameter states the values and that the default leaves out `StaticallyCalls`. All parameters gained descriptions.
+- `lurp_search`: states that external types match last, with kind `ExternalType`; `query`, `type`, `kind`, `limit` and `snippet_tokens` gained parameter descriptions.
+- `lurp_status`: `documents` states the directory containing the solution as the path base; `max_documents`, `max_mismatches` and `full` gained parameter descriptions.
+- `max_bytes` is a new parameter on all 15 read tools (`lurp_context`, `lurp_dead_candidates`, `lurp_diagnostics`, `lurp_diff`, `lurp_get_annotations`, `lurp_get_source`, `lurp_get_symbol`, `lurp_grep`, `lurp_impact`, `lurp_navigate`, `lurp_outline`, `lurp_query`, `lurp_refresh`, `lurp_search`, `lurp_timings`), with the description `UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.`
 
 ### Every MCP read checks the schema version on its own connection
 
@@ -1099,7 +1113,10 @@ The CLI adds the `ERROR:` prefix and exits 1. The message also covers
 corruption found after the schema check or during an index run. Such a run
 prints no other error line and does not try to mark its snapshot as failed.
 Other SQLite errors, such as a locked database, do not change. `LURP_DEBUG=1`
-still prints the stack trace.
+still prints the stack trace. When `index.db` is deleted while an MCP session is
+running, the read tools and `lurp_retract_annotation` return `Index database not
+found at <path>. Run 'lurp --mode=index' to rebuild it.` and do not create the
+file.
 
 ### A tool call with malformed `params` or `arguments` returns error -32602
 
@@ -1261,25 +1278,6 @@ output schemas and all tool parameters do not change. This change does not move
 the CLI/MCP contract or the output schema; the database schema moves to v62 in
 this release's storage upgrade below. No re-extraction is needed.
 
-### Read tools accept an optional whole-payload byte ceiling
-
-Every read tool except `lurp_status` now accepts an optional `max_bytes`: a
-positive integer ceiling (at most 400,000) on the UTF-8 bytes of the final
-compact JSON payload, counted once. Omitting it or passing `null` applies the
-40,000-byte default; a payload at or under the ceiling returns unchanged. Over
-the ceiling the call returns an `InvalidParams` tool error naming the actual
-and allowed byte counts and suggesting a narrower scope or a larger
-`max_bytes`, instead of a payload the client then has to cut. A rejected
-`lurp_refresh` ack does not move the session pin: the acknowledged reply is
-sized before the pin advances.
-
-`lurp_status` keeps its existing `max_bytes` meaning (a manifest-trimming
-target with a 40,000 default), and the write tools take no `max_bytes`.
-Existing page caps and trimming run first, so a byte-trimmed page is charged
-at its final size. The CLI is unchanged. No re-extraction is needed, and this
-change does not move the CLI/MCP contract or the output schema; the database
-schema moves to v62 in this release's storage upgrade below.
-
 ### Incremental invalidation follows every evidence file of an edge
 
 When a document changed, incremental indexing re-extracted the documents that
@@ -1389,29 +1387,6 @@ rolls the whole pending list back, and the upgrade can be retried. Read
 commands do not migrate, and older Lurp builds refuse a schema 62 database.
 The next index run rebuilds once for snapshots below fact generation 62; the
 storage upgrade itself requires no re-extraction.
-
-The eNoteV2 eleven-cycle verification script separates correctness from timing.
-Correctness mode keeps its checkout checks, fails closed when a cleanliness
-check fails, rejects a missing or ambiguous first edit target without creating
-a file, and validates every edit against the pre-edit file inventory and bytes.
-Timing mode takes the downloaded pinned archive, checks its PAX commit comment,
-sole root name and content digest bound to the pin before restore, and rejects
-`R1_ALLOW_UNPINNED=1` and directory inputs. It builds one initial full index,
-freezes the closed seed, records ten pre-edit hashes for eight pair copies and
-one reserved observer copy per history, and runs four matched incremental/full
-pairs in alternating order on separate pre-edit copies. It measures only the
-index process with one monotonic clock, rejects unrestored projects, reuse,
-skipped work, unexpected strategies, missing timing rows and incomplete output,
-reads the actual strategy from the completed snapshot, and records closed
-database bytes and free pages. Each cycle checks the live pair 1 incremental
-result against a fresh empty full build; other timed results are validated
-separately and the live result alone is carried to the next cycle. Later
-optimized and final phases replay each cycle from the frozen baseline seeds
-without feeding replay results into the live chain, and run one observer on the
-reserved copy with `R1_SCOPE_FILE` set only for that child. The extractor
-version stays at 1.17.0 and this change does not move the CLI/MCP contract or
-output schema; the database schema moves to v62 in this release's storage
-upgrade below.
 
 ### `nameof` records the complete overload group
 
@@ -1661,11 +1636,7 @@ The next index run rebuilds once; old snapshots
 remain readable and pins stay until advanced or cleared. A completed snapshot
 whose aggregate extractor version or producer edge labels are stale is rebuilt
 in place even when its deterministic snapshot id matches, including a
-historical snapshot selected for reuse, while a pin blocks that rebuild. A scratch replay from a genuine 1.16.0 build to 1.17.0 produced a
-new snapshot id, reused it unchanged, served timings for the old id, retained
-its pin, advanced the MCP session pin only with acknowledgment, exited zero with
-PASS against a clean 1.17.0 build, and kept corrected facts on the new snapshot
-alone.
+historical snapshot selected for reuse, while a pin blocks that rebuild.
 
 ### `lurp serve` ends when its input closes and answers the requests it read
 
@@ -1703,11 +1674,11 @@ category. A later `budget_exhausted` record still replaces an earlier one, and
 the set of reason values does not change.
 
 Example: a capsule of eNoteV2 at `0c47454` for
-`RecommendationService.GetRecommendedInstrumentsAsync` kept 6 of the 39 direct
-callers. 4.4.0 recorded `direct_callers` as `summarized`. This release records
-`budget_exhausted`. The truncation marker of a cut source counts inside the cut,
-as described in "One byte budget, intact source cuts and a surface-neutral
-recovery reason" above.
+`RecommendationService.GetRecommendedInstrumentsAsync` recorded `direct_callers`
+as `budget_exhausted`: it kept 1 of the 39 direct callers at the default budget,
+3 at a 45,000-byte budget, 5 at 60,000 and 7 at 70,000. The truncation marker of
+a cut source counts inside the cut, as described in "One byte budget, intact
+source cuts and a surface-neutral recovery reason" above.
 
 ## Versions
 

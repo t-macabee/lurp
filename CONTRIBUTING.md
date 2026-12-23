@@ -129,7 +129,7 @@ A baseline refresh is described in [perf/baselines/README.md](perf/baselines/REA
 gh workflow run release.yml -f ref=<sha or tag> -f dry_run=true
 ```
 
-5. Tag `vX.Y.Z` on that SHA and push the tag. A pushed tag of another form fails the release before any check. The `nuget` environment asks for approval before the push.
+5. Tag `vX.Y.Z` on that SHA and push the tag. A tag that does not match `v*.*.*` starts no release; another form of `v*.*.*`, such as `v5.0.0-rc1`, fails the release before any check. The `nuget` environment asks for approval before the push.
    After approval, the publish job pushes the package and waits up to 60 minutes for the nuget.org catalog entry. The publish job has a 90-minute limit.
 6. Override. Use this only when the parity gate cannot pass. It skips only the parity status and the attestation, and the reason goes into the release body:
 

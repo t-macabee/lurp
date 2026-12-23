@@ -24,6 +24,11 @@ internal static class OperationNames
     public const string FreshnessHashTouched = "symbol_metadata.freshness_hash_touched";
     public const string FreshnessAutoNewFile = "symbol_metadata.freshness_auto_new_file";
 
+    public static readonly string[] RequiredOperations =
+    [
+        FullIndex, NoopIncremental, Search, Grep, SymbolMetadata, DeadCandidates
+    ];
+
     public static readonly string[] Directions = ["upstream", "downstream"];
     public static readonly int[] Depths = [3, 6];
     public static readonly string[] MiddleReads =

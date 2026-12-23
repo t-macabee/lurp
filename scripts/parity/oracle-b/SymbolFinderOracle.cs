@@ -242,9 +242,9 @@ public static class SymbolFinderOracle
             }
         }
 
-        // Fix (5): precision is the share of extracted Calls/MethodGroupRef edges
-        // to checked targets that SymbolFinder did report as callers; the rest are
-        // reported so an oracle/extractor divergence is visible. Not asserted here.
+        // Precision is the share of extracted Calls/MethodGroupRef edges to checked
+        // targets that SymbolFinder did report as callers; the rest are reported so an
+        // oracle/extractor divergence is visible. Not asserted here.
         var checkedTargetIds = targetResults.Select(static target => target.TargetId).ToHashSet(StringComparer.Ordinal);
         var extras = edgeSet
             .Where(edge => (edge.Kind == nameof(EdgeKind.Calls) || edge.Kind == nameof(EdgeKind.MethodGroupRef)) &&
@@ -575,7 +575,7 @@ public static class SymbolFinderOracle
                 if (property.SetMethod != null && resolveNodeId(property.SetMethod) is { Length: > 0 } setterId)
                     yield return setterId;
                 break;
-            // D8: an event accessor body is owned by the accessor (S01-F12).
+            // An event accessor body is owned by the accessor.
             case IEventSymbol eventSymbol:
                 if (eventSymbol.AddMethod != null && resolveNodeId(eventSymbol.AddMethod) is { Length: > 0 } adderId)
                     yield return adderId;

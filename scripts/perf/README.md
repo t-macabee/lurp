@@ -176,7 +176,7 @@ A value equal to its limit passes.
   `runner_os`. Both require `protocol: gate`, five runs and three warmups.
 - Each measured operation must have five run records with exit code 0. A missing,
   nonpositive or incorrect stored median fails the gate.
-- The gate requires measured `impact.*` and `context.*` operations. It accepts a skip
+- The gate requires measured `full_index`, `noop_incremental`, `search`, `grep`, `symbol_metadata`, `dead_candidates`, `impact.*` and `context.*` operations. It accepts a skip
   only when both results skip the operation and each gives one of these reasons:
   `--solution runs never edit files` or `--solution runs never touch files`.
   A solution run records `diff` as skipped with the first reason.

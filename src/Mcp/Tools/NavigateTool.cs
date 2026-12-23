@@ -20,9 +20,9 @@ internal sealed class NavigateTool
         OutputSchemaType = typeof(NavigateResponse))]
     [Description("Navigate to the declaration containing a file+line in the pinned snapshot. A null target is success when no declaration contains the line; an unknown document is an error.")]
     public CallToolResult LurpNavigate(
-        [McpRequired] string? file = null,
-        [McpRequired] int? line = null,
-        bool? include_generated = null,
+        [McpRequired, Description("Source file path relative to the directory containing the solution, with forward slashes.")] string? file = null,
+        [McpRequired, Description("1-based line number in the file.")] int? line = null,
+        [Description("Include source-generated declarations.")] bool? include_generated = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

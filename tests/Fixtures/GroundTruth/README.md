@@ -14,7 +14,9 @@ of the resource. The recall gate samples the source methods Roslyn declares
 in scope. A sampled method with no declaration in the index is a miss.
 `CrossProjectBoundaryTests` runs the VB boundary test against `NonCSharp`.
 `ExtractorVersionGateTests` extracts `CallShapes`,
-`CrossProject` and `ExtractorGate`. The doc examples run against them.
+`CrossProject` and `ExtractorGate`. `OutputContractSnapshotTests` compares the
+output shape on `CallShapes`; `FrameworkFactTests` and `AdapterGateOutputTests`
+run against these corpora.
 
 Restore a solution before an MSBuildWorkspace consumer loads it; no `obj/` assets
 are committed. Index output belongs outside the fixture tree.
@@ -67,7 +69,7 @@ are committed. Index output belongs outside the fixture tree.
   `ExtractorGate.Tests` is an xUnit project for the test adapter with a
   `[MemberData]` theory. It references MediatR, EF Core, Scrutor and
   xUnit, so a restore needs those packages.
-- `SourceGenerators/` contains the D37 inputs. The Web project uses regex,
+- `SourceGenerators/` contains the source-generator inputs. The Web project uses regex,
   logging, JSON, options validation, configuration binding, and public Program
   generators. It references Lib, which has a regex generator input for
   net9.0 and net10.0. Web also has partial accessors, two file-local helpers,

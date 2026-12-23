@@ -20,11 +20,11 @@ internal sealed class GrepTool
         OutputSchemaType = typeof(GrepResponse))]
     [Description("Literal/exact-text search over source content in the pinned snapshot. Returns per-occurrence results with 1-based start_line/end_line and 0-based start_column/end_column plus the full line_text. Use this instead of lurp_search when you need the exact line where a string appears. Supports pagination via cursor and case-insensitive search via ignore_case. page carries the pagination envelope, with page.total as the total match count.")]
     public CallToolResult LurpGrep(
-        [McpRequired] string? query = null,
-        int? limit = null,
-        string? cursor = null,
-        bool? ignore_case = null,
-        bool? include_generated = null,
+        [McpRequired, Description("Literal text to find.")] string? query = null,
+        [Description("Most matches per page (default 50, max 500).")] int? limit = null,
+        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
+        [Description("Make the search case-insensitive (default false).")] bool? ignore_case = null,
+        [Description("Include source-generated documents.")] bool? include_generated = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

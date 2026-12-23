@@ -395,18 +395,18 @@ footer.chart-footer .credit {
   <nav class="view-switch" aria-label="Indexed solutions"><span class="view-switch-label">Charts</span><a href="MODEL_VIEW.html">eNoteV2</a><a href="MODEL_VIEW_CLEAN_ARCHITECTURE.html">CleanArchitecture</a><a href="MODEL_VIEW_LURP.html" aria-current="page">Lurp</a></nav>
 
   <header class="cartouche">
-    <p class="eyebrow">A Lurp survey &middot; snapshot 86a41ee7ff01&hellip;</p>
+    <p class="eyebrow">A Lurp survey &middot; snapshot 04636593651f&hellip;</p>
     <h1 class="hero">Chart of Lurp</h1>
     <p class="hero-sub">What a Roslyn semantic index sees when it looks at <strong>t-macabee/lurp/Lurp.slnx</strong>: not a UML diagram, a graded record of proof. Every line below carries the evidence level Lurp assigned it, from &ldquo;the compiler checked this&rdquo; down to &ldquo;only known at run time.&rdquo; This page is a point-in-time demo of one snapshot, not living documentation. Run <code style="font-family:var(--mono);color:var(--brass)">lurp --version</code> to see which schema/extractor/contract versions <em>your</em> build reports.</p>
     <div class="meta-strip">
-      <span><b>built</b> 2026-12-21T15:42:25.9482095Z</span>
+      <span><b>built</b> 2026-12-23T12:42:41.0577235Z</span>
       <span><b>sdk</b> 10.0.404</span>
       <span><b>roslyn</b> 5.12.0.0</span>
-      <span><b>schema</b> v61</span>
+      <span><b>schema</b> v62</span>
       <span><b>output schema</b> v10</span>
       <span><b>extractor</b> 1.17.0</span>
       <span><b>contract</b> v12</span>
-      <span><b>ASP.NET Core</b> aspnetcore-v5</span>
+      <span><b>ASP.NET Core</b> aspnetcore-v6</span>
       <span><b>Declares</b> declares-v3</span>
       <span><b>Dependency Injection</b> di-v4</span>
       <span><b>EF Core</b> efcore-v4</span>
@@ -414,11 +414,11 @@ footer.chart-footer .credit {
       <span><b>MediatR</b> mediatr-v3</span>
       <span><b>OperationShapes</b> operation-shapes-v4</span>
       <span><b>Overrides</b> overrides-v3</span>
-      <span><b>ParameterDependencies</b> parameter-deps-v3</span>
+      <span><b>ParameterDependencies</b> parameter-deps-v4</span>
       <span><b>Polymorphism</b> polymorphism-v4</span>
       <span><b>Reflection</b> reflection-v6</span>
-      <span><b>Returns</b> returns-v3</span>
-      <span><b>Serialization</b> serialization-v5</span>
+      <span><b>Returns</b> returns-v4</span>
+      <span><b>Serialization</b> serialization-v6</span>
       <span><b>Structural</b> 1.17.0</span>
       <span><b>Test</b> test-v7</span>
       <span><b>tool</b> 5.0.0</span>
@@ -428,17 +428,17 @@ footer.chart-footer .credit {
 
   <section>
     <h2 class="section-title">The evidence ladder</h2>
-    <p class="section-lede">Lurp never states a relationship without saying how sure it is. The ladder has 6 edge levels. This snapshot uses 4 across all 95,887 typed edges. Dimmed levels have no edges here.</p>
+    <p class="section-lede">Lurp never states a relationship without saying how sure it is. The ladder has 6 edge levels. This snapshot uses 4 across all 95,802 typed edges. Dimmed levels have no edges here.</p>
     <div class="ladder-grid">
       <div class="ladder-tier tier-compiler_proved">
         <span class="tier-name"><span class="tier-line"></span><span>compiler_<wbr>proved</span></span>
-        <span class="tier-count">82,620</span>
+        <span class="tier-count">82,535</span>
         <span class="tier-desc">The compiler resolves the relationship. Examples include calls, inheritance and field reads in source and generated documents. If the compiler resolves an interceptor for an invocation, Lurp records a <code>Calls</code> edge to the interceptor and keeps the edge to the bound method.</span>
       </div>
       <div class="ladder-tier tier-framework_derived">
         <span class="tier-name"><span class="tier-line"></span><span>framework_<wbr>derived</span></span>
         <span class="tier-count">11,846</span>
-        <span class="tier-desc">A framework adapter records a relationship. The adapters record DI <code>Registers</code>, ASP.NET Core <code>RoutesTo</code> and middleware and endpoint filter <code>Calls</code>/<code>Constructs</code>, MediatR <code>Handles</code>, EF Core <code>MapsTo</code> and <code>References</code> to navigation targets and applied configurations, test <code>TestedBy</code> from execution paths and reflected setup <code>References</code>, and serialization context <code>References</code>.</span>
+        <span class="tier-desc">A framework adapter records a relationship. The adapters record DI <code>Registers</code>, ASP.NET Core <code>RoutesTo</code>, middleware and endpoint filter <code>Calls</code>/<code>Constructs</code> and <code>Calls</code> to request parameter parsers, MediatR <code>Handles</code>, EF Core <code>MapsTo</code> and <code>References</code> to navigation targets and applied configurations, test <code>TestedBy</code> from execution paths and reflected setup <code>References</code>, and serialization context <code>References</code>.</span>
       </div>
       <div class="ladder-tier tier-possible tier-empty">
         <span class="tier-name"><span class="tier-line"></span><span>possible</span></span>
@@ -494,7 +494,7 @@ footer.chart-footer .credit {
     </div>
     <div class="panel">
       <h3>Evidence, by tier</h3>
-      <table class="data-table"><thead><tr><th>Evidence tier</th><th class="num">Edges</th><th class="num">Share</th></tr></thead><tbody><tr><td><span class="tier-swatch tier-compiler_proved"></span>compiler_<wbr>proved</td><td class="num">82,620</td><td class="num">86.2%</td></tr><tr><td><span class="tier-swatch tier-framework_derived"></span>framework_<wbr>derived</td><td class="num">11,846</td><td class="num">12.4%</td></tr><tr><td><span class="tier-swatch tier-possible"></span>possible</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-convention"></span>convention</td><td class="num">1,386</td><td class="num">1.4%</td></tr><tr><td><span class="tier-swatch tier-name_candidate"></span>name_<wbr>candidate</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-runtime_unknown"></span>runtime_<wbr>unknown</td><td class="num">35</td><td class="num">0.0%</td></tr><tr class="total-row"><td>Total typed edges</td><td class="num">95,887</td><td class="num">100%</td></tr></tbody></table>
+      <table class="data-table"><thead><tr><th>Evidence tier</th><th class="num">Edges</th><th class="num">Share</th></tr></thead><tbody><tr><td><span class="tier-swatch tier-compiler_proved"></span>compiler_<wbr>proved</td><td class="num">82,535</td><td class="num">86.2%</td></tr><tr><td><span class="tier-swatch tier-framework_derived"></span>framework_<wbr>derived</td><td class="num">11,846</td><td class="num">12.4%</td></tr><tr><td><span class="tier-swatch tier-possible"></span>possible</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-convention"></span>convention</td><td class="num">1,386</td><td class="num">1.4%</td></tr><tr><td><span class="tier-swatch tier-name_candidate"></span>name_<wbr>candidate</td><td class="num">0</td><td class="num">0.0%</td></tr><tr><td><span class="tier-swatch tier-runtime_unknown"></span>runtime_<wbr>unknown</td><td class="num">35</td><td class="num">0.0%</td></tr><tr class="total-row"><td>Total typed edges</td><td class="num">95,802</td><td class="num">100%</td></tr></tbody></table>
     </div>
     <div class="panel">
       <h3>Diagnostics</h3>
@@ -504,14 +504,14 @@ footer.chart-footer .credit {
 
   <section>
     <h2 class="section-title">Per-project extraction</h2>
-    <p class="section-lede">Raw figures from the index run, one row per project, before cross-project dedup collapses them into the snapshot's 95,887 kept edges.</p>
-    <div class="panel"><table class="data-table"><thead><tr><th>Project</th><th class="num">Symbols</th><th class="num">Edges extracted</th><th class="num">Diagnostics</th></tr></thead><tbody><tr><td>Lurp</td><td class="num">7,938</td><td class="num">85,489</td><td class="num">20</td></tr><tr><td>Lurp.Storage</td><td class="num">3,306</td><td class="num">28,781</td><td class="num">2</td></tr><tr><td>Lurp.Tests</td><td class="num">7,094</td><td class="num">257,413</td><td class="num">82</td></tr><tr><td>Lurp.Parity.Shared</td><td class="num">549</td><td class="num">3,486</td><td class="num">3</td></tr><tr><td>Lurp.Parity.OracleB</td><td class="num">211</td><td class="num">1,878</td><td class="num">2</td></tr><tr><td>gate</td><td class="num">305</td><td class="num">2,986</td><td class="num">7</td></tr><tr><td>r1-compare</td><td class="num">2</td><td class="num">70</td><td class="num">2</td></tr><tr><td>harness</td><td class="num">473</td><td class="num">4,874</td><td class="num">4</td></tr><tr><td>gen</td><td class="num">10</td><td class="num">584</td><td class="num">2</td></tr><tr><td>eval</td><td class="num">660</td><td class="num">8,965</td><td class="num">5</td></tr><tr class="total-row"><td>10 projects (raw, pre-dedup)</td><td class="num">20,548</td><td class="num">394,526</td><td class="num">129</td></tr><tr class="muted-row"><td colspan="4">After cross-project dedup: 227,946 edges. Scope filtering then drops 132,059 (131,406 to external symbols, 653 compiler-synthesized, 0 other), so 95,887 edges are kept in the snapshot.</td></tr></tbody></table></div>
+    <p class="section-lede">Raw figures from the index run, one row per project, before cross-project dedup collapses them into the snapshot's 95,802 kept edges.</p>
+    <div class="panel"><table class="data-table"><thead><tr><th>Project</th><th class="num">Symbols</th><th class="num">Edges extracted</th><th class="num">Diagnostics</th></tr></thead><tbody><tr><td>Lurp</td><td class="num">7,938</td><td class="num">85,620</td><td class="num">20</td></tr><tr><td>Lurp.Storage</td><td class="num">3,306</td><td class="num">28,741</td><td class="num">2</td></tr><tr><td>Lurp.Tests</td><td class="num">7,094</td><td class="num">257,418</td><td class="num">82</td></tr><tr><td>Lurp.Parity.Shared</td><td class="num">549</td><td class="num">3,503</td><td class="num">3</td></tr><tr><td>Lurp.Parity.OracleB</td><td class="num">211</td><td class="num">1,895</td><td class="num">2</td></tr><tr><td>gate</td><td class="num">305</td><td class="num">3,011</td><td class="num">7</td></tr><tr><td>r1-compare</td><td class="num">2</td><td class="num">87</td><td class="num">2</td></tr><tr><td>harness</td><td class="num">473</td><td class="num">4,893</td><td class="num">4</td></tr><tr><td>gen</td><td class="num">10</td><td class="num">601</td><td class="num">2</td></tr><tr><td>eval</td><td class="num">660</td><td class="num">8,986</td><td class="num">5</td></tr><tr class="total-row"><td>10 projects (raw, pre-dedup)</td><td class="num">20,548</td><td class="num">394,755</td><td class="num">129</td></tr><tr class="muted-row"><td colspan="4">After cross-project dedup: 228,155 edges. Scope filtering then drops 132,353 (131,700 to external symbols, 653 compiler-synthesized, 0 other), so 95,802 edges are kept in the snapshot.</td></tr></tbody></table></div>
   </section>
 
   <section>
     <h2 class="section-title">Edge kinds, complete</h2>
     <p class="section-lede">All 22 relationship kinds Lurp extracted from this solution, with the evidence tier attached to each.</p>
-    <div class="panel"><table class="data-table"><thead><tr><th>Edge kind</th><th>Provenance</th><th class="num">Count</th></tr></thead><tbody><tr><td>Calls</td><td class="muted">compiler_proved</td><td class="num">20,982</td></tr><tr><td>Declares</td><td class="muted">compiler_proved</td><td class="num">19,181</td></tr><tr><td>Reads</td><td class="muted">compiler_proved</td><td class="num">16,679</td></tr><tr><td>References</td><td class="muted">compiler_proved</td><td class="num">15,638</td></tr><tr><td>TestedBy</td><td class="muted">framework_derived</td><td class="num">11,800</td></tr><tr><td>Constructs</td><td class="muted">compiler_proved</td><td class="num">2,757</td></tr><tr><td>Writes</td><td class="muted">compiler_proved</td><td class="num">2,663</td></tr><tr><td>TestedBy</td><td class="muted">convention</td><td class="num">1,379</td></tr><tr><td>Returns</td><td class="muted">compiler_proved</td><td class="num">1,045</td></tr><tr><td>ReflectionMemberRef</td><td class="muted">compiler_proved</td><td class="num">651</td></tr><tr><td>MayDispatchTo</td><td class="muted">compiler_proved</td><td class="num">563</td></tr><tr><td>Implements</td><td class="muted">compiler_proved</td><td class="num">499</td></tr><tr><td>Throws</td><td class="muted">compiler_proved</td><td class="num">384</td></tr><tr><td>Inherits</td><td class="muted">compiler_proved</td><td class="num">335</td></tr><tr><td>StaticallyCalls</td><td class="muted">compiler_proved</td><td class="num">318</td></tr><tr><td>Contains</td><td class="muted">compiler_proved</td><td class="num">302</td></tr><tr><td>Catches</td><td class="muted">compiler_proved</td><td class="num">245</td></tr><tr><td>MethodGroupRef</td><td class="muted">compiler_proved</td><td class="num">203</td></tr><tr><td>ReflectionTypeRef</td><td class="muted">compiler_proved</td><td class="num">153</td></tr><tr><td>References</td><td class="muted">framework_derived</td><td class="num">42</td></tr><tr><td>ReflectionTargetUnknown</td><td class="muted">runtime_unknown</td><td class="num">34</td></tr><tr><td>Overrides</td><td class="muted">compiler_proved</td><td class="num">21</td></tr><tr><td>Constructs</td><td class="muted">convention</td><td class="num">7</td></tr><tr><td>Registers</td><td class="muted">framework_derived</td><td class="num">4</td></tr><tr><td>ExtensionReceiver</td><td class="muted">compiler_proved</td><td class="num">1</td></tr><tr><td>Registers</td><td class="muted">runtime_unknown</td><td class="num">1</td></tr><tr class="total-row"><td>Total</td><td></td><td class="num">95,887</td></tr></tbody></table></div>
+    <div class="panel"><table class="data-table"><thead><tr><th>Edge kind</th><th>Provenance</th><th class="num">Count</th></tr></thead><tbody><tr><td>Calls</td><td class="muted">compiler_proved</td><td class="num">20,982</td></tr><tr><td>Declares</td><td class="muted">compiler_proved</td><td class="num">19,181</td></tr><tr><td>Reads</td><td class="muted">compiler_proved</td><td class="num">16,679</td></tr><tr><td>References</td><td class="muted">compiler_proved</td><td class="num">15,638</td></tr><tr><td>TestedBy</td><td class="muted">framework_derived</td><td class="num">11,800</td></tr><tr><td>Constructs</td><td class="muted">compiler_proved</td><td class="num">2,757</td></tr><tr><td>Writes</td><td class="muted">compiler_proved</td><td class="num">2,663</td></tr><tr><td>TestedBy</td><td class="muted">convention</td><td class="num">1,379</td></tr><tr><td>Returns</td><td class="muted">compiler_proved</td><td class="num">1,045</td></tr><tr><td>ReflectionMemberRef</td><td class="muted">compiler_proved</td><td class="num">651</td></tr><tr><td>Implements</td><td class="muted">compiler_proved</td><td class="num">499</td></tr><tr><td>MayDispatchTo</td><td class="muted">compiler_proved</td><td class="num">478</td></tr><tr><td>Throws</td><td class="muted">compiler_proved</td><td class="num">384</td></tr><tr><td>Inherits</td><td class="muted">compiler_proved</td><td class="num">335</td></tr><tr><td>StaticallyCalls</td><td class="muted">compiler_proved</td><td class="num">318</td></tr><tr><td>Contains</td><td class="muted">compiler_proved</td><td class="num">302</td></tr><tr><td>Catches</td><td class="muted">compiler_proved</td><td class="num">245</td></tr><tr><td>MethodGroupRef</td><td class="muted">compiler_proved</td><td class="num">203</td></tr><tr><td>ReflectionTypeRef</td><td class="muted">compiler_proved</td><td class="num">153</td></tr><tr><td>References</td><td class="muted">framework_derived</td><td class="num">42</td></tr><tr><td>ReflectionTargetUnknown</td><td class="muted">runtime_unknown</td><td class="num">34</td></tr><tr><td>Overrides</td><td class="muted">compiler_proved</td><td class="num">21</td></tr><tr><td>Constructs</td><td class="muted">convention</td><td class="num">7</td></tr><tr><td>Registers</td><td class="muted">framework_derived</td><td class="num">4</td></tr><tr><td>ExtensionReceiver</td><td class="muted">compiler_proved</td><td class="num">1</td></tr><tr><td>Registers</td><td class="muted">runtime_unknown</td><td class="num">1</td></tr><tr class="total-row"><td>Total</td><td></td><td class="num">95,802</td></tr></tbody></table></div>
   </section>
 
   <section style="display:flex; flex-direction:column; gap:0.9rem;">
@@ -552,7 +552,7 @@ footer.chart-footer .credit {
     <p>Built by running Lurp 5.0.0 from source against <code>t-macabee/lurp/Lurp.slnx</code> at commit <code>1f8f19e</code>:</p>
     <p><code>dotnet build src/Lurp.csproj -c Release</code><br>
     <code>python scripts/model-view/generate.py --lurp src/bin/Release/net10.0/Lurp --solution &lt;path&gt;/Lurp.slnx --work-dir &lt;empty folder&gt; --out docs/MODEL_VIEW_LURP.html</code></p>
-    <p>Full index took 62.5s into an empty output folder. Snapshot <code>86a41ee7ff0115d4904f88ab33836433</code>, schema v61. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
+    <p>Full index took 62.7s into an empty output folder. Snapshot <code>04636593651fe499b04a0cf47fc828ea</code>, schema v62. The graph and counts come from that <code>index.db</code> and its index log. The evidence ladder comes from <code>docs/ARCHITECTURE.md</code>. <code>scripts/model-view/</code> regenerates it.</p>
     <p class="credit">Lurp &middot; MIT &middot; github.com/t-macabee/lurp</p>
   </footer>
 

@@ -6,6 +6,20 @@ namespace Lurp.Tests;
 public sealed class PerfBaselineOperationNamesTests
 {
     [Fact]
+    public void EvaluatorRequiredOperationsUseOperationNames()
+    {
+        var namesField = typeof(OperationNames).GetField("RequiredOperations",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(namesField);
+        var evaluatorField = typeof(BaselineEvaluator).GetField("RequiredOperations",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(evaluatorField);
+        var namesRequired = Assert.IsType<string[]>(namesField.GetValue(null));
+        Assert.Same(namesRequired, evaluatorField.GetValue(null));
+        Assert.All(namesRequired, name => Assert.Contains(name, OperationNames.All()));
+    }
+
+    [Fact]
     public void BaselineOperationNamesMatchHarness()
     {
         var root = TestRepoRoot.Find();

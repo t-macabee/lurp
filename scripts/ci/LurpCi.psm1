@@ -1,7 +1,7 @@
 # scripts/ci/LurpCi.psm1
 #
 # Shared workflow logic for the Repository CI jobs. It exists because the same
-# steps were copied between ci.yml and real-parity.yml (audit B90): the
+# steps were copied between ci.yml and real-parity.yml: the
 # vulnerable-package check, the nupkg SHA-256 check, the ci.yml run lookup and
 # the nupkg download. Workflows import it with
 #   Import-Module ./scripts/ci/LurpCi.psm1 -Force

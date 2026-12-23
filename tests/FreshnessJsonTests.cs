@@ -41,6 +41,18 @@ public sealed class FreshnessJsonTests
         Assert.Equal(JsonValueKind.Null, element.GetProperty("mismatches_total").ValueKind);
     }
 
+    [Theory]
+    [InlineData(0L, "2026-01-01T00:00:00.0000000Z")]
+    [InlineData(1_234_000L, "2026-01-01T00:00:00.1234000Z")]
+    [InlineData(5_000_000L, "2026-01-01T00:00:00.5000000Z")]
+    public void CheckedAtUtc_HasFixedWidthSevenFractionDigits(long ticks, string expected)
+    {
+        var stamp = new FreshnessStamp("fresh", "stat", 0, [], new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddTicks(ticks), "snap", "documents_only");
+
+        Assert.Equal(expected, ToElement(FreshnessJson.Cheap(stamp)).GetProperty("checked_at_utc").GetString());
+        Assert.Equal(expected, ToElement(FreshnessJson.ForStatus(stamp, 10)).GetProperty("checked_at_utc").GetString());
+    }
+
     [Fact]
     public void ForStatus_StampAndFull_HaveTheSameKeySequence()
     {

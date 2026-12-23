@@ -42,3 +42,19 @@ public sealed class McpDefaultDescriptionTests : IntegrationTestBase
         Assert.Equal(0, server.Close(5000));
     }
 }
+
+public sealed class StatusToolDescriptionTests
+{
+    [Fact]
+    public void DocumentsParameter_StatesThePathBase()
+    {
+        var type = Lurp.Mcp.McpServeHandler.ReadToolTypes.Single(candidate => candidate.Name == "StatusTool");
+        var method = Lurp.Tests.Docs.DocRenderers.ToolMethods(type).Single();
+        var documents = method.GetParameters().Single(parameter => parameter.Name == "documents");
+        var description = documents.GetCustomAttributes(inherit: false)
+            .OfType<System.ComponentModel.DescriptionAttribute>()
+            .SingleOrDefault()?.Description;
+        Assert.NotNull(description);
+        Assert.Contains("relative to the directory containing the solution", description, StringComparison.Ordinal);
+    }
+}

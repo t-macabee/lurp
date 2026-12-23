@@ -97,7 +97,8 @@ public sealed class DeadCandidateToolDescriptionTests
 
         // The full ladder is in the CLI reference, not in the description.
         Assert.Contains("--mode=dead-candidates", text, StringComparison.Ordinal);
-        Assert.Contains("docs/CLI_REFERENCE.md", text, StringComparison.Ordinal);
+        Assert.Contains("CLI reference", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("docs/CLI_REFERENCE.md", text, StringComparison.Ordinal);
     }
 
     [Fact]

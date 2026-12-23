@@ -1,4 +1,4 @@
-# Runtime-only smoke test (audit Phase 4 / A3): the packed tool must run reads
+# Runtime-only smoke test: the packed tool must run reads
 # with only the .NET runtime installed, and must fail index with exit 2 and a
 # diagnosed "requires a .NET SDK" message when no SDK is reachable.
 #

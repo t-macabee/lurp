@@ -1,6 +1,6 @@
-# Packed-tool smoke test (audit Phase 4 / B4): runs every CLI mode and every MCP
+# Packed-tool smoke test: runs every CLI mode and every MCP
 # tool against the packed global tool, then kills stdin mid-`lurp_index` and
-# checks the next index recovers (B5 test 4).
+# checks the next index recovers.
 #
 # Usage:
 #   pwsh -File scripts/smoke/packed-tool-smoke.ps1 -Lurp <path-to>/lurp (`lurp.exe` on Windows) -ExpectedVersion <version> -DbDir <fresh-dir>
@@ -12,7 +12,7 @@ param(
     [string]$RepoRoot = '',
     [switch]$SkipKillTest,
     [int]$KillTestTimeoutSeconds = 420,
-    # Bounded waits for the WR3/WR4 reproductions: a blocked pipe or a locked
+    # Bounded waits for the Windows serve restart and MCP Unicode/stderr checks: a blocked pipe or a locked
     # output directory must fail its check, not hold the CI job until its timeout.
     [int]$WindowsRestartTimeoutSeconds = 150,
     [int]$StepTimeoutSeconds = 30,
@@ -224,17 +224,17 @@ function Get-LiveProcessSnapshot {
     return $live
 }
 
-# WR3 reproduction. Runs only on Windows: a stopped serve must be restartable
+# Windows serve restart check. Runs only on Windows: a stopped serve must be restartable
 # at once and must not leave a process holding the output directory. Stop only
 # serve (Kill($false)), not its process tree: a surviving BuildHost or MSBuild
-# node is the condition decision 4 names. Every step is bounded, so a locked
+# node is the condition this check looks for. Every step is bounded, so a locked
 # file or a hung child fails the check instead of the job.
 function Test-WindowsServeRestart {
     if (-not $IsWindows) {
-        Write-Host '== WR3 (Windows only): skipped on this runner =='
+        Write-Host '== Windows serve restart (Windows only): skipped on this runner =='
         return
     }
-    Write-Host '== WR3 (Windows only): stop serve mid-index, restart, delete output dir =='
+    Write-Host '== Windows serve restart (Windows only): stop serve mid-index, restart, delete output dir =='
     $wr3Db = Join-Path $WorkDir 'wr3-db'
     New-Item -ItemType Directory -Path $wr3Db | Out-Null
     $wr3Src = Join-Path $WorkDir 'wr3-src'
@@ -242,9 +242,9 @@ function Test-WindowsServeRestart {
     $wr3Solution = Join-Path $wr3Src $SolutionName
 
     & dotnet restore $wr3Solution 2>&1 | Out-String | Out-Null
-    Assert-True ($LASTEXITCODE -eq 0) "WR3: dotnet restore failed with exit code $LASTEXITCODE"
+    Assert-True ($LASTEXITCODE -eq 0) "Windows serve restart: dotnet restore failed with exit code $LASTEXITCODE"
     $baseline = Invoke-Lurp @('--mode=index', "--solution=$wr3Solution", "--output-dir=$wr3Db", '--strategy=full')
-    Assert-True ($baseline.Text -match '(?m)^Index complete\. Snapshot: ') 'WR3: baseline index did not complete'
+    Assert-True ($baseline.Text -match '(?m)^Index complete\. Snapshot: ') 'Windows serve restart: baseline index did not complete'
 
     $first = Start-Serve -Solution $wr3Solution -OutDir $wr3Db -WriteTools
     $firstChildren = @()
@@ -252,11 +252,11 @@ function Test-WindowsServeRestart {
     try {
         Initialize-Mcp $first 401
         $start = Get-McpToolJson $first 402 'lurp_index' @{ strategy = 'full'; force = $true }
-        Assert-True (-not [string]::IsNullOrEmpty($start.operation_id)) 'WR3: lurp_index did not return an operation id'
+        Assert-True (-not [string]::IsNullOrEmpty($start.operation_id)) 'Windows serve restart: lurp_index did not return an operation id'
 
         $nextPollId = Wait-ExtractionProgress -Proc $first -OperationId $start.operation_id -FirstPollId 403 `
             -TimeoutSeconds $WindowsRestartTimeoutSeconds -PollTimeoutMs ($StepTimeoutSeconds * 1000) `
-            -Prefix 'WR3: ' -StopName 'the serve stop' -RunKind 'stop'
+            -Prefix 'Windows serve restart: ' -StopName 'the serve stop' -RunKind 'stop'
 
         try {
             $firstChildren = @(Get-DescendantProcess -RootId $first.Id)
@@ -265,12 +265,12 @@ function Test-WindowsServeRestart {
             Write-Host "  could not snapshot child processes: $($_.Exception.Message)"
         }
         $stopPoll = Get-McpToolJson $first $nextPollId 'lurp_index' @{ operation_id = $start.operation_id } ($StepTimeoutSeconds * 1000)
-        Assert-True ($stopPoll.status -eq 'running') "WR3: index finished before the serve stop (status=$($stopPoll.status))"
-        Assert-True (-not $first.HasExited) 'WR3: serve exited before the stop'
+        Assert-True ($stopPoll.status -eq 'running') "Windows serve restart: index finished before the serve stop (status=$($stopPoll.status))"
+        Assert-True (-not $first.HasExited) 'Windows serve restart: serve exited before the stop'
 
         $stopWatch = [Diagnostics.Stopwatch]::StartNew()
         try { $first.Kill($false) } catch { }
-        Assert-True $first.WaitForExit($StepTimeoutSeconds * 1000) "WR3: serve did not stop within $StepTimeoutSeconds s after Kill"
+        Assert-True $first.WaitForExit($StepTimeoutSeconds * 1000) "Windows serve restart: serve did not stop within $StepTimeoutSeconds s after Kill"
         Write-Host "  stop: $($stopWatch.ElapsedMilliseconds) ms"
     } finally {
         try { if (-not $first.HasExited) { $first.Kill($true) } } catch { }
@@ -283,7 +283,7 @@ function Test-WindowsServeRestart {
         $restartWatch = [Diagnostics.Stopwatch]::StartNew()
         Initialize-Mcp $restart 411
         $restartStatus = Get-McpToolJson $restart 412 'lurp_status' @{} ($StepTimeoutSeconds * 1000)
-        Assert-True (-not [string]::IsNullOrEmpty($restartStatus.snapshot_id)) 'WR3: restarted serve did not report a snapshot'
+        Assert-True (-not [string]::IsNullOrEmpty($restartStatus.snapshot_id)) 'Windows serve restart: restarted serve did not report a snapshot'
         Write-Host "  restart: $($restartWatch.ElapsedMilliseconds) ms"
     } finally {
         $null = Stop-Serve $restart -TimeoutMs ($StepTimeoutSeconds * 1000)
@@ -316,7 +316,7 @@ function Test-WindowsServeRestart {
     } catch {
         $detail = $_.Exception.Message
         if ($survivorText) { $detail = "$detail (surviving children: $survivorText)" }
-        throw "WR3: the output directory could not be deleted: $detail"
+        throw "Windows serve restart: the output directory could not be deleted: $detail"
     } finally {
         Remove-Job $deleteJob -Force -ErrorAction SilentlyContinue
         foreach ($survivor in @(Get-LiveProcessSnapshot -Snapshot $firstChildren)) {
@@ -326,7 +326,7 @@ function Test-WindowsServeRestart {
             }
         }
     }
-    Assert-True (-not (Test-Path $wr3Db)) 'WR3: the output directory still exists after delete'
+    Assert-True (-not (Test-Path $wr3Db)) 'Windows serve restart: the output directory still exists after delete'
     Write-Host "  delete: $($deleteWatch.ElapsedMilliseconds) ms"
 }
 
@@ -557,11 +557,11 @@ try {
     $null = Stop-Serve $serve
 }
 
-# Run both reproductions even when one fails: WR3 and WR4 report together, so
+# Run both checks even when one fails: Windows serve restart and the MCP Unicode/stderr pipe report together, so
 # one failure does not hide the other.
 $reproFailures = @()
 try {
-    Write-Host '== WR4: Unicode and a full stderr pipe over MCP =='
+    Write-Host '== MCP Unicode and stderr pipe: Unicode and a full stderr pipe over MCP =='
     $pipeServe = Start-Serve -Solution $solutionPath -OutDir $DbDir
     $pipeStderr = ''
     try {
@@ -598,12 +598,12 @@ try {
     Write-Host "  stderr from serve: $stderrBytes byte(s)"
     Assert-True ($stderrBytes -gt 16384) "serve wrote $stderrBytes byte(s) of stderr, expected more than 16384"
 } catch {
-    $reproFailures += "WR4: $($_.Exception.Message)"
+    $reproFailures += "MCP Unicode and stderr pipe: $($_.Exception.Message)"
 }
 try {
     Test-WindowsServeRestart
 } catch {
-    $reproFailures += "WR3: $($_.Exception.Message)"
+    $reproFailures += "Windows serve restart: $($_.Exception.Message)"
 }
 if ($reproFailures.Count -gt 0) {
     throw "Windows reproduction(s) failed:`n$($reproFailures -join "`n")"
@@ -618,7 +618,7 @@ Assert-True ($missingModes.Count -eq 0 -and $extraModes.Count -eq 0) "CLI modes 
 if ($SkipKillTest) {
     Write-Host '== kill-stdin-mid-lurp_index: skipped =='
 } else {
-    Write-Host '== kill-stdin-mid-lurp_index (B5 test 4) =='
+    Write-Host '== kill-stdin-mid-lurp_index =='
     $killDbDir = Join-Path $WorkDir 'kill-db'
     New-Item -ItemType Directory -Path $killDbDir | Out-Null
     $killSolution = Join-Path $RepoRoot 'Lurp.slnx'

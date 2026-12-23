@@ -11,7 +11,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
     private const string ToolMessage = "lurp_find_symbol was removed in contract 12; call lurp_get_symbol with view=\"summary\".";
     private const string ModeMessage = "find-symbol was removed in contract 12; run get-symbol --view=metadata.";
     private const string ViewAllMessage = "view=\"all\" was removed in contract 12; use view=\"source\".";
-    private const int BeforeToolsListBytes = 44434;
+    private const int ToolsListBytesLimit = 51839;
 
     private static readonly string[] McpSymbolFields =
     [
@@ -348,7 +348,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         }
 
         var bytes = Encoding.UTF8.GetByteCount(raw);
-        Assert.True(bytes < BeforeToolsListBytes, $"tools/list is {bytes} bytes, not below {BeforeToolsListBytes}.");
+        Assert.True(bytes < ToolsListBytesLimit, $"tools/list is {bytes} bytes, not below {ToolsListBytesLimit}.");
         Assert.Equal(0, server.Close(5000));
     }
 

@@ -21,15 +21,15 @@ internal sealed class ImpactTool
 
     [McpServerTool(Name = "lurp_impact", Title = "Lurp Impact", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ImpactResponse))]
-    [Description("Trace impact downstream or upstream for a symbol: downstream follows outgoing edges (what the symbol uses), upstream follows incoming edges (callers, registrations and routes that reach it). Upstream from an interface, virtual, abstract or override member, the first page also lists every implementation and override in implementers, with the full count in implementers_total. Reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or max_bytes of compact UTF-8 bytes; page carries the pagination envelope with page_end limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default; pass kinds for a different set. Generated evidence is included by default; exclude_generated=true excludes it.")]
+    [Description("Trace impact downstream or upstream for a symbol: downstream follows outgoing edges (what the symbol uses), upstream follows incoming edges (callers, registrations and routes that reach it). A bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Upstream from an interface, virtual, abstract or override member, the first page also lists every implementation and override in implementers, with the full count in implementers_total. Reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or max_bytes of compact UTF-8 bytes; page carries the pagination envelope with page_end limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default; pass kinds for a different set. Generated evidence is included by default; exclude_generated=true excludes it.")]
     public CallToolResult LurpImpact(
-        [McpRequired] string? symbol = null,
-        string? direction = null,
-        string[]? kinds = null,
-        string[]? provenance = null,
-        int? max_depth = null,
-        int? limit = null,
-        string? cursor = null,
+        [McpRequired, Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error.")] string? symbol = null,
+        [Description("Traversal direction: downstream (default) follows outgoing edges (what the symbol uses); upstream follows incoming edges (callers, registrations and routes that reach it).")] string? direction = null,
+        [Description("Edge kinds to follow, matched case-insensitively: Inherits, Implements, References, Contains, Overrides, Hides, ExtensionReceiver, Calls, MethodGroupRef, Constructs, Reads, Writes, Returns, Throws, Catches, Declares, MayDispatchTo, StaticallyCalls, RoutesTo, Registers, Handles, MapsTo, TestedBy, ReflectionTypeRef, ReflectionMemberRef, ReflectionNameCandidate, ReflectionTargetUnknown. Default excludes Declares, Contains and TestedBy.")] string[]? kinds = null,
+        [Description("Provenance grades to follow, matched case-insensitively: compiler_proved (compiler verified), framework_derived (framework adapter), possible (dispatch candidate), convention (naming or runtime convention), name_candidate (reflection name match), runtime_unknown (unresolved reflection). Default all.")] string[]? provenance = null,
+        [Description("Maximum traversal depth (default 3, max 20).")] int? max_depth = null,
+        [Description("Most symbols per page (default 50, max 500).")] int? limit = null,
+        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         [Description("Exclude source-generated symbols and evidence from impact traversal. Omitted, null, or false includes generated evidence (the default); true excludes it.")] bool? exclude_generated = null,

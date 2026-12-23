@@ -21,18 +21,18 @@ internal sealed class QueryTool
 
     [McpServerTool(Name = "lurp_query", Title = "Lurp Query", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(QueryResponse))]
-    [Description("List an anchor's neighborhood: omit direction for the anchor-only answer, or give direction for a selection page; selection flags require direction. A type outside the solution that the code refers to is a valid anchor (anchor.external is true) with direction incoming or none. dispatch_route is direct, via_contract, via_override or via_framework. Caps per direction: 20,000 examined edges and 10,000 nodes; a page ends at limit units, max_bytes compact UTF-8 bytes or the source cap. max_bytes counts the compact payload.")]
+    [Description("List an anchor's neighborhood: the anchor is the symbol or file+line the query starts from. Omit direction for the anchor-only answer, or give direction for a selection page; selection flags require direction. A bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. A type outside the solution that the code refers to is a valid anchor (anchor.external is true) with direction incoming or none. dispatch_route is direct, via_contract, via_override or via_framework. Caps per direction: 20,000 examined edges and 10,000 nodes; a page ends at limit units, max_bytes compact UTF-8 bytes or the source cap. max_bytes counts the compact payload.")]
     public CallToolResult LurpQuery(
-        string? symbol = null,
-        string? file = null,
-        int? line = null,
-        [Description("Selection direction: incoming, outgoing or both. Omit for the anchor-only response; any other selection flag requires it.")] string? direction = null,
-        [Description("Edge kinds to list and count, matched case-insensitively. Defaults to the impact traversal kinds except the StaticallyCalls dispatch marker (all except Declares, Contains, TestedBy and StaticallyCalls).")] string[]? relations = null,
+        [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Pass symbol or file with line, not both.")] string? symbol = null,
+        [Description("Source file path relative to the directory containing the solution, with forward slashes (use with line).")] string? file = null,
+        [Description("1-based line number in the file.")] int? line = null,
+        [Description("Selection direction: incoming (callers and incoming relations), outgoing (what the anchor uses) or both. Omit for the anchor-only response; any other selection flag requires it.")] string? direction = null,
+        [Description("Edge kinds: Inherits, Implements, References, Contains, Overrides, Hides, ExtensionReceiver, Calls, MethodGroupRef, Constructs, Reads, Writes, Returns, Throws, Catches, Declares, MayDispatchTo, StaticallyCalls, RoutesTo, Registers, Handles, MapsTo, TestedBy, ReflectionTypeRef, ReflectionMemberRef, ReflectionNameCandidate, ReflectionTargetUnknown. Default excludes Declares, Contains, TestedBy and StaticallyCalls.")] string[]? relations = null,
         [Description("Dispatch routes to keep: direct (no bridge) or polymorphic (at least one bridge), matched case-insensitively. Default both.")] string[]? dispatch = null,
         [Description("Project or assembly names to keep, matched case-insensitively. An unknown name is an error listing the snapshot's projects.")] string[]? projects = null,
         [Description("Exclude rows whose far symbol belongs to a test project (a project that references a test framework).")] bool? exclude_tests = null,
         [Description("Keep rows whose far symbol simple name contains this text (case-insensitive ordinal).")] string? name_contains = null,
-        [Description("Document-path prefix filter; keeps rows whose sites or far-symbol declarations are under the prefix.")] string? scope = null,
+        [Description("Document-path prefix filter relative to the directory containing the solution; keeps rows whose sites or far-symbol declarations are under the prefix.")] string? scope = null,
         [Description("Group keys: project, relation or dispatch_route. Groups sort by direction then the keys in the given order; limit counts groups.")] string[]? group_by = null,
         [Description("Evidence for listed rows: none, signature, site_line or member_body (default none).")] string? evidence = null,
         [Description("List only rows whose far symbol simple name contains this text and attach their evidence. Requires evidence other than none; never changes a count.")] string? evidence_name_contains = null,

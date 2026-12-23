@@ -26,12 +26,12 @@ internal sealed class GetSymbolTool
         OutputSchemaType = typeof(McpGetSymbolResponse))]
     [Description("Get symbol metadata and optional source for one symbol or up to 50 symbols. Pass exactly one of symbol or symbols. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. View summary|source|signature|body|declaration|surrounding controls payload; the `metadata` and `containing-type` views are CLI-only; every reply carries the `metadata` object. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_source and the next line.")]
     public CallToolResult LurpGetSymbol(
-        string? symbol = null,
-        string[]? symbols = null,
-        string? view = null,
-        int? context_lines = null,
-        bool? include_generated = null,
-        string? cursor = null,
+        [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Pass exactly one of symbol or symbols.")] string? symbol = null,
+        [Description("1 to 50 symbol identifiers to resolve in first-request order.")] string[]? symbols = null,
+        [Description("Payload view: summary (default), source, signature, body, declaration or surrounding. The metadata and containing-type views are CLI-only.")] string? view = null,
+        [Description("Lines of context for source or surrounding views (default 3, max 475).")] int? context_lines = null,
+        [Description("Include source-generated symbols.")] bool? include_generated = null,
+        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

@@ -20,11 +20,11 @@ internal sealed class SearchTool
         OutputSchemaType = typeof(SearchResponse))]
     [Description("Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. External types referenced by the code match last, by exact simple or fully qualified name, with kind ExternalType. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
     public CallToolResult LurpSearch(
-        [McpRequired] string? query = null,
-        string? type = null,
-        string? kind = null,
-        int? limit = null,
-        int? snippet_tokens = null,
+        [McpRequired, Description("Search text.")] string? query = null,
+        [Description("Search scope: all (default), source or symbol.")] string? type = null,
+        [Description("Filter symbol results by kind (case-insensitive); ExternalType matches types outside the solution.")] string? kind = null,
+        [Description("Most results per scope (default 20, max 500); type=all can return up to twice the limit, once per scope.")] int? limit = null,
+        [Description("Tokens in the source snippet window around the first match (default 64, max 2000).")] int? snippet_tokens = null,
         string? cursor = null,
         bool? include_generated = null,
         string? snapshot_id = null,

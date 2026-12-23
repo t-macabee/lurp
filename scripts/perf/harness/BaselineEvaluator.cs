@@ -16,7 +16,6 @@ internal static class BaselineEvaluator
     private const double TimeFactor = 1.25;
     private const double TimeNoiseFloorMs = 25;
 
-    // Peak working set above this fails for an interactive read (impact, context, search, grep, symbol_metadata only).
     private const double InteractiveReadPeakCapMiB = 300;
     private const double InteractiveReadPeakCapBytes = InteractiveReadPeakCapMiB * ResultFile.BytesPerMiB;
 
@@ -30,15 +29,7 @@ internal static class BaselineEvaluator
     private const double SearchCapMs = 500;
 
     // Operations that must be present and measured in both files.
-    private static readonly string[] RequiredOperations =
-    [
-        "full_index",
-        "noop_incremental",
-        "search",
-        "grep",
-        "symbol_metadata",
-        "dead_candidates"
-    ];
+    private static readonly string[] RequiredOperations = OperationNames.RequiredOperations;
 
     // --solution runs skip edit and touch operations for these reasons; they carry no measurement.
     private static readonly string[] AllowedSkipReasons =

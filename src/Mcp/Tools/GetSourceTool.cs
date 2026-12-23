@@ -21,10 +21,10 @@ internal sealed class GetSourceTool
         OutputSchemaType = typeof(GetSourceResponse))]
     [Description("Fetch source text for a document in the pinned snapshot. Supports line windowing: start_line/end_line are 1-based inclusive; context_lines expands symmetrically and is at most 475. When no window is given the whole file is returned; a reply over max_bytes is cut at the last whole line within the budget with truncated=true and end_line naming the last line returned. The text is the stored document text: a byte order mark in the file is not part of it. Pass outline=true to include the declaration outline in the same response; an outline that does not fit beside the source is cut with outline_page.page_end=size, and lurp_outline continues it from outline_page.next_cursor; compiler-generated members (record Equals, ToString and similar) are not listed.")]
     public CallToolResult LurpGetSource(
-        [McpRequired] string? document = null,
-        int? start_line = null,
-        int? end_line = null,
-        int? context_lines = null,
+        [McpRequired, Description("Document path relative to the directory containing the solution, with forward slashes.")] string? document = null,
+        [Description("1-based start line (inclusive).")] int? start_line = null,
+        [Description("1-based end line (inclusive).")] int? end_line = null,
+        [Description("Lines of context around the window (default 3, max 475).")] int? context_lines = null,
         string? snapshot_id = null,
         bool? outline = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,

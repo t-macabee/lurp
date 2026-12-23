@@ -51,7 +51,7 @@ request for the rest.
 | `search` | Full-text search over source and symbols. |
 | `grep` | Literal/exact-text search over source content with line numbers. |
 | `navigate` | Resolve an indexed declaration by file and line. |
-| `get-symbol` | Look up symbol metadata (signature, provenance, declaration spans). |
+| `get-symbol` | Look up symbol metadata (signature, declaration spans). |
 | `get-source` | Retrieve source text for a document by relative path. |
 | `index` | Build or update the snapshot-bound map in `index.db`. |
 | `pin-snapshot` | Pin which snapshot reads default to when `--snapshot=` is omitted, without deleting or rewriting any snapshot. |
@@ -64,7 +64,7 @@ request for the rest.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.0.0 at `354ae54`, run from the root of the eNoteV2 copy:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.0.0 at `5dc22d2`, run from the root of the eNoteV2 copy:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
@@ -76,11 +76,11 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
   snapshot: fc7df24f715f0adc04e9cb411100b1f9  intent: inspect  maxHops: 3
-  content bytes:  23847/24000
+  content bytes:  23163/24000
   truncated: True
   contracts                    1
   direct_callees               1
-  direct_callers               0
+  direct_callers               1
   registered_implementations   0
   relevant_tests               1
   surrounding_source           0
@@ -194,9 +194,8 @@ Measured on 2026-12-21 with a Release build of 5.0.0 at `14c2f94` and eNoteV2 at
 ## Status & roadmap
 
 Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v12, output schema v10<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
-[Documentation & license](#documentation--license). The 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest`
-and `ubuntu-latest` CI plus a manual real-parity gate on eNoteV2 that runs on Windows and Linux
-GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
+[Documentation & license](#documentation--license). The 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest` and `ubuntu-latest` run CI, and a manual real-parity gate on eNoteV2 runs on
+Windows and Linux GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
 that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
 Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
 

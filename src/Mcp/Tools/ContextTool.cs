@@ -22,20 +22,20 @@ internal sealed class ContextTool
 
     [McpServerTool(Name = "lurp_context", Title = "Lurp Context Capsule", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(ContextToolResponse))]
-    [Description("Assemble a capsule for a symbol or file+line. Intent defaults to inspect; cut sections carry continue_with.")]
+    [Description("Assemble a capsule: a bounded context bundle around an anchor symbol or file+line. The anchor is the symbol or location the traversal starts from; incoming means callers and outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Intent defaults to inspect; cut sections carry continue_with.")]
     public CallToolResult LurpContext(
-        string? symbol = null,
-        string? file = null,
-        int? line = null,
+        [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Pass symbol or file with line, not both.")] string? symbol = null,
+        [Description("Source file path relative to the directory containing the solution, with forward slashes (use with line).")] string? file = null,
+        [Description("1-based line number in the file.")] int? line = null,
         [Description("Intent hint: inspect | modify | diagnose (default: inspect).")]
         string? intent = null,
         [Description("Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: 24000, or 40000 when the anchor resolves to a type (from symbol or file+line) and content_budget is omitted; at most 400000 and at most max_bytes).")]
         int? content_budget = null,
-        int? max_hops = null,
-        string? scope = null,
-        string[]? affected_project = null,
-        bool? include_generated = null,
-        bool? completeness_detail = null,
+        [Description("Maximum graph hops to expand (default 3, max 20).")] int? max_hops = null,
+        [Description("Document-path prefix filter for mapped context rows and query rows, relative to the directory containing the solution.")] string? scope = null,
+        [Description("Project affected by the change; may be repeated.")] string[]? affected_project = null,
+        [Description("Include source-generated symbols.")] bool? include_generated = null,
+        [Description("Emit per-document binding_incompleteness rows instead of the summary rollup.")] bool? completeness_detail = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

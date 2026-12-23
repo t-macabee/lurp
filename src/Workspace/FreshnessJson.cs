@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Lurp.Workspace;
 
 /// <summary>
@@ -19,7 +21,7 @@ internal static class FreshnessJson
             changed_document_count = stamp.ChangedDocumentCount,
             changed_documents_sample = sample,
             changed_documents_sample_truncated = truncated,
-            checked_at_utc = stamp.CheckedAtUtc,
+            checked_at_utc = FormatCheckedAt(stamp.CheckedAtUtc),
             snapshot_id = stamp.SnapshotId,
             scope = stamp.Scope
         };
@@ -116,6 +118,8 @@ internal static class FreshnessJson
             result.Mismatches.Count);
     }
 
+    private static string FormatCheckedAt(DateTime value) => value.ToString("O", CultureInfo.InvariantCulture);
+
     private static List<string> CapSample(IReadOnlyList<string> full, int max, out bool truncated)
     {
         var capped = full.Take(max).ToList();
@@ -154,7 +158,7 @@ internal static class FreshnessJson
             ["method"] = method,
             ["scope"] = scope,
             ["snapshot_id"] = snapshotId,
-            ["checked_at_utc"] = checkedAtUtc,
+            ["checked_at_utc"] = FormatCheckedAt(checkedAtUtc),
             ["changed_document_count"] = changedDocumentCount,
             ["changed_documents_sample"] = sample,
             ["changed_documents_sample_truncated"] = sample == null ? null : sampleTruncated,

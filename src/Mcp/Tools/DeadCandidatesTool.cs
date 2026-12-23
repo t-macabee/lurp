@@ -21,15 +21,15 @@ internal sealed class DeadCandidatesTool
         OutputSchemaType = typeof(DeadCandidatePayload.McpResponse))]
     [Description(DeadCandidateLadder.ToolDescription)]
     public CallToolResult LurpDeadCandidates(
-        int? limit = null,
-        string? cursor = null,
+        [Description("Most candidates per page (default 50, max 200).")] int? limit = null,
+        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
         string? snapshot_id = null,
         [Description("Filter to this project (assembly simple name).")] string? project = null,
-        [Description("Filter to symbols declared in this document (forward-slash relative path, relative to the solution root).")] string? document = null,
+        [Description("Filter to symbols declared in this document (forward-slash relative path, relative to the directory containing the solution).")] string? document = null,
         [Description("Filter by symbol kind: Type, Method, Property, Field, Event (case-insensitive).")] string? kind = null,
-        bool? include_public = null,
-        bool? include_generated = null,
-        bool? include_tests = null,
+        [Description("Include public and protected candidates (default false).")] bool? include_public = null,
+        [Description("Include generated symbols (default false).")] bool? include_generated = null,
+        [Description("Include test-project symbols (default false).")] bool? include_tests = null,
         [Description("Filter by status: proved_dead, uncertain_dead, unresolved, uncertain (case-insensitive). dead_count, uncertain_count, unresolved_count and page.total then count only that status.")] string? status = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)

@@ -35,7 +35,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-# The Release build of Lurp on the OS that renders the page (D114).
+# The Release build of Lurp on the OS that renders the page.
 LURP_BUILD = "src/bin/Release/net10.0/" + ("Lurp.exe" if os.name == "nt" else "Lurp")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

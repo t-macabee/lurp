@@ -140,7 +140,7 @@ jobs:
           retention-days: 90
 
   # Consumes the nupkg the build job produced and exercises the packed tool end
-  # to end (audit Phase 4: B4 packed-tool smoke, A3 runtime-only install check).
+  # to end (packed-tool smoke and runtime-only install check).
   install-smoke:
     needs: build
     runs-on: ${{ matrix.os }}
@@ -175,7 +175,7 @@ jobs:
 
       # The tool itself is installed with the SDK; the runtime-only step below
       # then runs the installed tool with DOTNET_ROOT/PATH pointed at a runtime
-      # that has no SDK, which is what the audit's A3 check must prove.
+      # that has no SDK, which is what the runtime-only check proves.
       - name: Install packed tool
         shell: pwsh
         run: |
@@ -193,7 +193,7 @@ jobs:
           $lurp = if ($IsWindows) { './t/lurp.exe' } else { './t/lurp' }
           ./scripts/smoke/packed-tool-smoke.ps1 -Lurp $lurp -ExpectedVersion $version -DbDir "$env:RUNNER_TEMP/lurp-smoke-db" -WorkDir "$env:RUNNER_TEMP/lurp-smoke-work"
 
-      # Audit Phase 6 / B2: the packed tool must leave the analyzed tree
+      # The packed tool must leave the analyzed tree
       # byte-identical after every CLI mode and MCP tool runs against it.
       - name: Target-tree integrity (packed tool)
         shell: pwsh
