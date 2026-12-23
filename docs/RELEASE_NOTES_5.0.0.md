@@ -444,8 +444,12 @@ contract version does not move.
   reason `serialization_convention`. This covers the return type of a routed
   Minimal API handler or controller action, and the value of a result such as
   `Results.Ok(x)`, `TypedResults.Created(uri, x)`, `Ok(x)` in a controller or
-  `new ObjectResult(x)`. A `RequestDelegate` handler does not count, because
-  ASP.NET Core discards its return value.
+  `new ObjectResult(x)`. When the return type is `object`, also inside `Task<T>`,
+  `ValueTask<T>` or `ActionResult<T>`, the types of the expressions that the
+  handler or action returns count instead. For `Task.FromResult<object>(x)`,
+  `ValueTask.FromResult<object>(x)`, `new ValueTask<object>(x)` and
+  `new ActionResult<object>(x)`, this is the type of `x`. A `RequestDelegate`
+  handler does not count, because ASP.NET Core discards its return value.
 - The setter and the constructor of a type that an ASP.NET Core request fills,
   with the reason `serialization_convention`. This covers the body, form and
   `[AsParameters]` parameters of a routed Minimal API handler, and the parameters

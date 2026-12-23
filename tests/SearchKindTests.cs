@@ -182,7 +182,7 @@ public sealed class SearchKindTests : IntegrationTestBase
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
             Assert.False(root.TryGetProperty("truncated", out _));
             Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
+            Assert.Equal("limit", root.GetProperty("page").GetProperty("page_end").GetString());
         }
 
         string cursor;

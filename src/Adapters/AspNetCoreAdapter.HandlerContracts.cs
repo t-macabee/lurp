@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Lurp.Workspace;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 using EdgeKind = Lurp.Storage.EdgeKind;
 
 namespace Lurp.Adapters;
@@ -19,6 +20,12 @@ public sealed partial class AspNetCoreAdapter
             "Microsoft.AspNetCore.Mvc.ActionResult`1"
         ];
 
+        private static readonly string[] TaskFactories =
+        [
+            "System.Threading.Tasks.Task",
+            "System.Threading.Tasks.ValueTask"
+        ];
+
         private static readonly string[] SelfWritingResults =
         [
             "Microsoft.AspNetCore.Http.IResult",
@@ -35,7 +42,7 @@ public sealed partial class AspNetCoreAdapter
 
         public void AddAction(IMethodSymbol action, HandlerSite site)
         {
-            AddResponse(action.ReturnType, site);
+            AddResponse(action, site);
             foreach (var parameter in action.Parameters)
             {
                 var source = SourceOf(parameter);
@@ -66,7 +73,7 @@ public sealed partial class AspNetCoreAdapter
 
         public void AddMinimalHandler(IMethodSymbol handler, IReadOnlyCollection<string> verbs, HandlerSite site)
         {
-            AddResponse(handler.ReturnType, site);
+            AddResponse(handler, site);
             var infersBody = !verbs.Any(verb => VerbsWithoutInferredBody.Contains(verb, StringComparer.Ordinal)) &&
                 !handler.Parameters.Any(parameter => SourceOf(parameter) is ParameterSource.Body or ParameterSource.Form);
             var expanded = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -229,10 +236,71 @@ public sealed partial class AspNetCoreAdapter
             return false;
         }
 
-        private void AddResponse(ITypeSymbol returnType, HandlerSite site)
+        private void AddResponse(IMethodSymbol handler, HandlerSite site)
         {
-            foreach (var bodyType in BodyTypes(returnType))
+            var bodyTypes = WritesObject(handler.ReturnType)
+                ? ReturnedTypes(handler).Append(handler.ReturnType).SelectMany(BodyTypes)
+                : BodyTypes(handler.ReturnType);
+            foreach (var bodyType in bodyTypes)
                 AddMembers(bodyType, SerializationAdapter.BindDirection.Write, site);
+        }
+
+        private bool WritesObject(ITypeSymbol type) =>
+            BodyTypes(type).Any(static bodyType => bodyType.SpecialType == SpecialType.System_Object);
+
+        private IEnumerable<ITypeSymbol> ReturnedTypes(IMethodSymbol handler)
+        {
+            var pending = new Stack<IOperation>(ReturnedValues(handler));
+            while (pending.TryPop(out var value))
+            {
+                if (value.Type is not { } type)
+                    continue;
+
+                if (!WritesObject(type))
+                {
+                    yield return type;
+                    continue;
+                }
+
+                IEnumerable<IOperation> sources = value switch
+                {
+                    IConversionOperation conversion => [conversion.Operand],
+                    IConditionalOperation { WhenFalse: { } whenFalse } conditional => [conditional.WhenTrue, whenFalse],
+                    ICoalesceOperation coalesce => [coalesce.Value, coalesce.WhenNull],
+                    ISwitchExpressionOperation choice => choice.Arms.Select(static arm => arm.Value),
+                    IInvocationOperation { TargetMethod: { Name: "FromResult" } factory, Arguments: [var argument] }
+                        when TaskFactories.Any(name => FrameworkTypes.Is(factory.ContainingType, name)) => [argument.Value],
+                    IObjectCreationOperation { Type: { } created, Arguments: [var argument] }
+                        when ValueWrappers.Any(name => FrameworkTypes.Is(created, name)) => [argument.Value],
+                    _ => []
+                };
+                foreach (var source in sources)
+                    pending.Push(source);
+            }
+        }
+
+        private IEnumerable<IOperation> ReturnedValues(IMethodSymbol handler)
+        {
+            var implementation = (handler.PartialImplementationPart ?? handler).OriginalDefinition;
+            foreach (var reference in implementation.DeclaringSyntaxReferences)
+            {
+                var syntax = reference.GetSyntax();
+                IOperation? body = context.GetDeclaringSemanticModel(syntax.SyntaxTree)?.GetOperation(syntax) switch
+                {
+                    IMethodBodyOperation method => method.BlockBody ?? method.ExpressionBody,
+                    ILocalFunctionOperation local => local.Body,
+                    IAnonymousFunctionOperation lambda => lambda.Body,
+                    _ => null
+                };
+                if (body == null)
+                    continue;
+
+                foreach (var operation in MinimalRoutes.Walk(body, includeLambdas: false))
+                {
+                    if (operation is IReturnOperation { ReturnedValue: { } value })
+                        yield return value;
+                }
+            }
         }
 
         private void AddMembers(ITypeSymbol type, SerializationAdapter.BindDirection direction, HandlerSite site)

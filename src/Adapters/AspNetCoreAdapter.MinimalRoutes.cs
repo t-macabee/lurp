@@ -493,7 +493,7 @@ public sealed partial class AspNetCoreAdapter
             }
         }
 
-        private static IEnumerable<IOperation> Walk(IOperation root, bool includeLambdas, bool includeLocalFunctions = false)
+        internal static IEnumerable<IOperation> Walk(IOperation root, bool includeLambdas, bool includeLocalFunctions = false)
         {
             var pending = new Stack<IOperation>();
             pending.Push(root);

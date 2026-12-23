@@ -551,6 +551,157 @@ public sealed class SerializationConventionTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task ObjectReturnTypes_BindTheTypesOfTheReturnedExpressions()
+    {
+        CreateProject("Web", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          namespace Web;
+
+                          internal class ObjDto { public string Q { get; set; } }
+                          internal class CtlDto { public string Field { get; set; } }
+                          internal class AsyncDto { public int Id { get; set; } }
+                          internal class EarlyDto { public int Id { get; set; } }
+                          internal class ValueTaskDto { public int Id { get; set; } }
+                          internal class GroupDto { public int Id { get; set; } }
+                          internal class LocalDto { public int Id { get; set; } }
+                          internal class CastDto { public int Id { get; set; } }
+                          internal class LeftDto { public int Id { get; set; } }
+                          internal class RightDto { public int Id { get; set; } }
+                          internal class ArmDto { public int Id { get; set; } }
+                          internal class FallbackDto { public int Id { get; set; } }
+                          internal class ActionResultDto { public int Id { get; set; } }
+                          internal class CtlTaskDto { public int Id { get; set; } }
+                          internal class FromResultDto { public int Id { get; set; } }
+                          internal class ValueFromResultDto { public int Id { get; set; } }
+                          internal class NewValueTaskDto { public int Id { get; set; } }
+                          internal class NestedTaskDto { public int Id { get; set; } }
+                          internal class NewActionResultDto { public int Id { get; set; } }
+                          internal class ConvertedDto { public int Id { get; set; } }
+                          internal class SourceDto
+                          {
+                              public int Id { get; set; }
+                              public static explicit operator ConvertedDto(SourceDto source) => new();
+                          }
+                          internal class InLambdaDto { public int Id { get; set; } }
+                          internal class InLocalFunctionDto { public int Id { get; set; } }
+                          internal class DiscardedDto { public int Id { get; set; } }
+                          internal class UnroutedDto { public int Id { get; set; } }
+                          internal class NonActionDto { public int Id { get; set; } }
+                          internal class UnusedDto { public int Id { get; set; } }
+                          """,
+            ["Endpoints.cs"] = """
+                               using System;
+                               using System.Threading.Tasks;
+                               using Microsoft.AspNetCore.Builder;
+                               using Microsoft.AspNetCore.Http;
+                               using Microsoft.AspNetCore.Mvc;
+
+                               namespace Web;
+
+                               internal static class Endpoints
+                               {
+                                   internal static void Map(WebApplication app)
+                                   {
+                                       app.MapGet("/obj", object () => new ObjDto { Q = "q" });
+                                       app.MapGet("/async", async Task<object> (int id) =>
+                                       {
+                                           if (id == 0)
+                                               return new EarlyDto();
+                                           await Task.Yield();
+                                           return new AsyncDto();
+                                       });
+                                       app.MapGet("/valuetask", async ValueTask<object> () => { await Task.Yield(); return new ValueTaskDto(); });
+                                       app.MapGet("/group", Handlers.Group);
+                                       app.MapGet("/local", Local);
+                                       app.MapGet("/cast", () => (object)new CastDto());
+                                       app.MapGet("/conditional", object (bool left) => left ? new LeftDto() : new RightDto());
+                                       app.MapGet("/switch", object (int id) => id switch { 1 => new ArmDto(), _ => Results.NotFound() });
+                                       app.MapGet("/coalesce", object (string text) => (object)text ?? new FallbackDto());
+                                       app.MapGet("/converted", object () => (ConvertedDto)new SourceDto());
+                                       app.MapGet("/fromresult", Task<object> () => Task.FromResult<object>(new FromResultDto()));
+                                       app.MapGet("/valuefromresult", () => ValueTask.FromResult((object)new ValueFromResultDto()));
+                                       app.MapGet("/newvaluetask", () => new ValueTask<object>(new NewValueTaskDto()));
+                                       app.MapGet("/nestedtask", () => new ValueTask<object>(Task.FromResult<object>(new NestedTaskDto())));
+                                       app.MapGet("/custom", object () => new CustomResult());
+                                       app.MapGet("/nested", object () =>
+                                       {
+                                           Func<object> lambda = () => new InLambdaDto();
+                                           object Inner() => new InLocalFunctionDto();
+                                           _ = lambda;
+                                           _ = Inner();
+                                           return 1;
+                                       });
+                                       app.MapGet("/discard", (RequestDelegate)Handlers.Discard);
+
+                                       static object Local() { return new LocalDto(); }
+                                   }
+                               }
+
+                               internal static class Handlers
+                               {
+                                   internal static object Group() => new GroupDto();
+                                   internal static async Task<object> Discard(HttpContext context) { await Task.Yield(); return new DiscardedDto(); }
+                                   internal static object Unrouted() => new UnroutedDto();
+                               }
+
+                               internal sealed class CustomResult : IResult
+                               {
+                                   public int Id { get; set; }
+                                   public Task ExecuteAsync(HttpContext context) => Task.CompletedTask;
+                               }
+
+                               [Route("items")]
+                               public class ItemsController : ControllerBase
+                               {
+                                   [HttpGet("a")] public object A() => new CtlDto { Field = "x" };
+                                   [HttpGet("result")] public ActionResult<object> Result() => new ActionResultDto();
+                                   [HttpGet("newresult")] public ActionResult<object> NewResult() => new ActionResult<object>(new NewActionResultDto());
+                                   [HttpGet("task")] public async Task<object> Later() { await Task.Yield(); return new CtlTaskDto(); }
+                                   [NonAction] public object Helper() => new NonActionDto();
+                               }
+                               """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+
+        var snapshot = await RunFullIndexAsync(DbPath);
+        using var store = OpenStore(DbPath);
+        var page = store.GetDeadCandidatesPage(snapshot, null, null, null, false, false, false, 200, null);
+
+        AssertBound(page,
+        [
+            ("M:Web.ObjDto.get_Q", true),
+            ("M:Web.CtlDto.get_Field", true),
+            ("M:Web.AsyncDto.get_Id", true),
+            ("M:Web.EarlyDto.get_Id", true),
+            ("M:Web.ValueTaskDto.get_Id", true),
+            ("M:Web.GroupDto.get_Id", true),
+            ("M:Web.LocalDto.get_Id", true),
+            ("M:Web.CastDto.get_Id", true),
+            ("M:Web.LeftDto.get_Id", true),
+            ("M:Web.RightDto.get_Id", true),
+            ("M:Web.ArmDto.get_Id", true),
+            ("M:Web.FallbackDto.get_Id", true),
+            ("M:Web.ActionResultDto.get_Id", true),
+            ("M:Web.CtlTaskDto.get_Id", true),
+            ("M:Web.ConvertedDto.get_Id", true),
+            ("M:Web.FromResultDto.get_Id", true),
+            ("M:Web.ValueFromResultDto.get_Id", true),
+            ("M:Web.NewValueTaskDto.get_Id", true),
+            ("M:Web.NestedTaskDto.get_Id", true),
+            ("M:Web.NewActionResultDto.get_Id", true),
+            ("M:Web.SourceDto.get_Id", false),
+            ("M:Web.CustomResult.get_Id", false),
+            ("M:Web.InLambdaDto.get_Id", false),
+            ("M:Web.InLocalFunctionDto.get_Id", false),
+            ("M:Web.DiscardedDto.get_Id", false),
+            ("M:Web.UnroutedDto.get_Id", false),
+            ("M:Web.NonActionDto.get_Id", false),
+            ("M:Web.UnusedDto.get_Id", false),
+            ("M:Web.AsyncDto.set_Id(System.Int32)", false)
+        ]);
+    }
+
+    [Fact]
     public async Task ControllerActionReturnTypes_AreSerializationConvention()
     {
         CreateProject("Web", new Dictionary<string, string>

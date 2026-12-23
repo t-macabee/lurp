@@ -294,6 +294,67 @@ public sealed class IncrementalParityTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Scenario_ObjectRouteHandlerBodyChanges_WriteFactsFollow()
+    {
+        static string Handlers(string type) => $$"""
+                                                 namespace TestProject;
+                                                 internal static class Handlers { internal static object Run() => new {{type}}(); }
+                                                 """;
+        static string Actions(string type) => $$"""
+                                                using Microsoft.AspNetCore.Mvc;
+                                                namespace TestProject;
+                                                public abstract class Actions : ControllerBase
+                                                {
+                                                    [HttpGet("get")] public object Get() => new {{type}}();
+                                                }
+                                                """;
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Dtos.cs"] = """
+                          namespace TestProject;
+                          internal class First { public int Id { get; set; } }
+                          internal class Second { public int Id { get; set; } }
+                          internal class Third { public int Id { get; set; } }
+                          internal class Fourth { public int Id { get; set; } }
+                          """,
+            ["Handlers.cs"] = Handlers("First"),
+            ["Actions.cs"] = Actions("Third"),
+            ["ItemsController.cs"] = """
+                                     using Microsoft.AspNetCore.Mvc;
+                                     namespace TestProject;
+                                     [Route("items")]
+                                     public class ItemsController : Actions { }
+                                     """,
+            ["Map.cs"] = """
+                         using Microsoft.AspNetCore.Builder;
+                         namespace TestProject;
+                         internal static class Map
+                         {
+                             internal static void Run(WebApplication app) => app.MapGet("/run", Handlers.Run);
+                         }
+                         """
+        }, frameworkReferences: ["Microsoft.AspNetCore.App"]);
+        var snapshotA = await RunFullIndexAsync(DbPath);
+        AssertWritten(snapshotA, "P:TestProject.First.Id", "P:TestProject.Third.Id");
+
+        WriteFile("TestProject", "Handlers.cs", Handlers("Second"));
+        WriteFile("TestProject", "Actions.cs", Actions("Fourth"));
+        var snapshotB = await RunIncrementalIndexAsync();
+        var clean = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, clean);
+        AssertWritten(snapshotB, "P:TestProject.Fourth.Id", "P:TestProject.Second.Id");
+
+        void AssertWritten(string snapshotId, params string[] members)
+        {
+            using var store = OpenStore(DbPath);
+            Assert.Equal(members, ImplicitSerializationFacts(store, snapshotId)
+                .Select(static a => a.SymbolId.Split('|')[0])
+                .Order(StringComparer.Ordinal));
+        }
+    }
+
+    [Fact]
     public async Task Scenario_RouteHandlerParameterChanges_ReadFactsFollow()
     {
         static string Handlers(string type) => $$"""
