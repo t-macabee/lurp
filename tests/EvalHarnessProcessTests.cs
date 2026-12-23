@@ -328,9 +328,10 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ProxyKillsHungChildAfterStdinEof()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var pidFile = Path.Combine(TestDir, "proxy-eof-child.pid");
         using var proxy = StartProxyWithSleepingChild(pidFile);
         await WaitForFileAsync(pidFile, TimeSpan.FromSeconds(10));
@@ -351,9 +352,10 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ProxySigtermKillsChildTree()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash and SIGTERM.");
         var pidFile = Path.Combine(TestDir, "proxy-term-child.pid");
         using var proxy = StartProxyWithSleepingChild(pidFile);
         await WaitForFileAsync(pidFile, TimeSpan.FromSeconds(10));
@@ -376,9 +378,10 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AgentRunnerReapsDescendantsOnNormalExit()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var script = Path.Combine(TestDir, "spawn-sleep.sh");
         File.WriteAllText(script, "sleep 300 &\necho $! > \"$1\"\nexit 0\n");
         var pidFile = Path.Combine(TestDir, "agent-child.pid");
@@ -415,11 +418,12 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         }
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("TERM")]
     [InlineData("INT")]
     public async Task AgentRunnerSignalReapsDescendants(string signal)
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh and POSIX signals.");
         var bin = Path.Combine(TestDir, "bin");
         Directory.CreateDirectory(bin);
         var pidFile = Path.Combine(TestDir, "agent-signal-child.pid");

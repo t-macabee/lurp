@@ -233,9 +233,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             Assert.Contains($"PASS task-{index}: anchors present (1)", result.Stdout, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task BudgetStops()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var taskPath = FixturePath("task.json");
         var turnsScript = FixturePath("fake-agent-turns.sh");
         var tokensScript = FixturePath("fake-agent-tokens.sh");
@@ -300,9 +301,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal("budget_tokens", tokenScore.NoAnswerReason);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task BudgetTrackerDeduplicatesClaudeStreamedMessages()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var script = Path.Combine(TestDir, "fake-agent-duplicate-claude.sh");
         File.WriteAllText(script,
             "#!/usr/bin/env bash\n" +
@@ -391,9 +393,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal(expected.GetProperty("output").GetInt64(), summary.Usage.Output);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task NoKeyInLogs()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var marker = "EvalMarker_" + Guid.NewGuid().ToString("N");
         var deepSeekMarker = "EvalDeepSeek_" + Guid.NewGuid().ToString("N");
         var registeredMarker = "EvalRegistered_" + Guid.NewGuid().ToString("N");
@@ -447,9 +450,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ClaudeIsolationCheck()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var leakScript = FixturePath("fake-agent-leak.sh");
         var cleanScript = FixturePath("fake-agent-clean-init.sh");
         Assert.Contains("\"other\"", File.ReadAllText(leakScript));
@@ -478,9 +482,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal("completed", clean.StopReason);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task UsageLimitIsLeftOutOfTheReport()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var script = FixturePath("fake-agent-usage-limit.sh");
         Assert.Contains("usage limit", File.ReadAllText(script));
         var outDirectory = Path.Combine(TestDir, "limit");
@@ -504,17 +509,19 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Contains($"- {Path.GetFileName(metadata.RunDirectory)}: usage_limit", report);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RealLaunch_ClaudeConfigIsAccepted()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("claude", "fake", "connect");
         Assert.True(run.Metadata.StopReason == "completed", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}\n{run.Stderr}");
         Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], ListedTools(run.RunDirectory));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RealLaunch_PiConfigIsAccepted()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("pi", "deepseek/fake", "connect");
         Assert.True(run.Metadata.StopReason == "completed", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}\n{run.Stderr}");
         Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], ListedTools(run.RunDirectory));
@@ -523,9 +530,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
             Assert.DoesNotContain(run.Marker, File.ReadAllText(file), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RealLaunch_NoLurpConnectionIsIsolationError()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("claude", "fake", "noconnect");
         Assert.Contains("\"type\": \"result\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
         Assert.Empty(ListedTools(run.RunDirectory));
@@ -533,18 +541,20 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal("agent never listed Lurp tools", run.Metadata.Error);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RealLaunch_PiCodemodeToolIsIsolationError()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("pi", "deepseek/fake", "codemode");
         Assert.Contains("\"toolName\": \"codemode\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
         Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
         Assert.Equal("unexpected tools: [codemode]", run.Metadata.Error);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RealLaunch_ClaudeWithoutLurpToolsIsIsolationError()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         Assert.Contains("\"type\": \"assistant\"", File.ReadAllText(FixturePath("fake-agent-real.py")));
         var run = await RunRealLaunchAsync("claude", "fake", "notools");
         Assert.Contains("\"subtype\": \"init\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
@@ -553,9 +563,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal(0, run.Metadata.Turns);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RealLaunch_PiWithoutLurpToolsIsIsolationError()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("pi", "deepseek/fake", "notools");
         Assert.Contains("\"toolsAdded\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
         Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
@@ -585,9 +596,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal(60, measurements.ToolLatencyP95Ms);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RunRebindsCopiedIndexWorkspaceToTree()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var input = Path.Combine(TestDir, "input");
         IntegrationTestBase.WriteSolution(input, "InputFixture", new Dictionary<string, string>
         {
@@ -872,9 +884,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         return result.GetProperty("content")[0].GetProperty("text").GetString()!;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task UsageLimitStopsBeforeLaterEvents()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/bash.");
         var script = Path.Combine(TestDir, "usage-limit-then-budget.sh");
         var lines = new StringBuilder();
         lines.AppendLine("#!/usr/bin/env bash");
@@ -951,9 +964,10 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.Equal("1", cells[passingIndex]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RunRebindsMultipleWorkspacesWithoutCollision()
     {
+        Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var input = Path.Combine(TestDir, "multi-input");
         IntegrationTestBase.WriteSolution(input, "InputFixture", new Dictionary<string, string>
         {
