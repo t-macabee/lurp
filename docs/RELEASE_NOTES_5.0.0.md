@@ -198,8 +198,8 @@ dead-candidates `candidate_count`/`next_cursor`/`page_end`, search
 `total_items`/`offset`/`next_cursor`/`page_end`. Dead-candidate `page.total` is
 the sum of `dead_count`, `uncertain_count` and `unresolved_count`; search and
 query in a capped scan leave `total` and `remaining` null. A search
-`type=all` overflow reports `page.page_end = limit` with a null
-`next_cursor`. Cursors from an earlier build are rejected; see "Cursors are
+`type=source` or `type=all` overflow reports `page.page_end = limit` with a
+null `next_cursor`. Cursors from an earlier build are rejected; see "Cursors are
 short".
 
 ### Cursors are short

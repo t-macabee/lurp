@@ -102,23 +102,12 @@ internal static class SearchHandler
         var sourceOverflow = false;
         if (typeArg is "source" or "all")
         {
-            if (typeArg == "all")
+            var fetchLimit = limit == int.MaxValue ? limit : limit + 1;
+            sources = store.SearchSource(query, snapshotId, fetchLimit, includeGenerated, snippetTokens);
+            if (sources.Count > limit)
             {
-                var fetchLimit = limit == int.MaxValue ? limit : limit + 1;
-                var fetched = store.SearchSource(query, snapshotId, fetchLimit, includeGenerated, snippetTokens);
-                if (fetched.Count > limit)
-                {
-                    sourceOverflow = true;
-                    sources = fetched.Take(limit).ToList();
-                }
-                else
-                {
-                    sources = fetched;
-                }
-            }
-            else
-            {
-                sources = store.SearchSource(query, snapshotId, limit, includeGenerated, snippetTokens);
+                sourceOverflow = true;
+                sources = sources.Take(limit).ToList();
             }
         }
 
@@ -145,7 +134,7 @@ internal static class SearchHandler
                 nextCursor = page.NextCursor;
         }
 
-        bool? truncated = typeArg == "all" ? sourceOverflow || symbolOverflow : null;
+        bool? truncated = typeArg is "source" or "all" ? sourceOverflow || symbolOverflow : null;
         return new CombinedResult(sources, symbols, nextCursor, truncated, symbolCursors);
     }
 

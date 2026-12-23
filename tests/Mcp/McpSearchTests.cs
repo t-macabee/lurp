@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using ModelContextProtocol;
@@ -116,9 +117,14 @@ public sealed class McpSearchTests : IntegrationTestBase
         {
             var root = doc.RootElement;
             Assert.Equal(5, root.GetProperty("results").GetArrayLength());
-            Assert.False(root.TryGetProperty("truncated", out _));
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("next_cursor").ValueKind);
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("page").GetProperty("page_end").ValueKind);
+            AssertTruncated(root, true);
+        }
+
+        using (var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Srconly", type: "source", limit: 6))))
+        {
+            var root = doc.RootElement;
+            Assert.Equal(6, root.GetProperty("results").GetArrayLength());
+            AssertTruncated(root, false);
         }
 
         string cursor;
@@ -146,6 +152,22 @@ public sealed class McpSearchTests : IntegrationTestBase
                 .Select(r => r.GetProperty("fully_qualified_name").GetString()!));
         }
         Assert.Equal(7, fqns.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Theory]
+    [InlineData(5, "-- 5 result(s); truncated (more results exist)")]
+    [InlineData(6, "-- 6 result(s)")]
+    public async Task Search_CliSourceSummary_ReportsTruncation(int limit, string expected)
+    {
+        var fixture = await IndexTruncationFixtureAsync();
+        await using var session = fixture.Session;
+
+        var output = CapturingOutputSink.Capture(sink => SearchHandler.Run(
+            ["--query=Srconly", "--type=source", $"--limit={limit}", "--output=summary", $"--output-dir={Path.GetDirectoryName(DbPath)!}"],
+            sink));
+
+        Assert.Null(output.Failure);
+        Assert.Equal(expected, output.Stdout.TrimEnd().Split(Environment.NewLine)[^1]);
     }
 
     [Fact]
