@@ -139,6 +139,7 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
                             AddTypeUses(ownerId, nestedType, operation.Syntax, edges);
                     }
 
+                    AddLazyActivation(ownerId, creation, edges);
                     break;
 
                 case IThrowOperation { Exception: { } thrown }:
@@ -386,6 +387,17 @@ internal sealed class OperationShapeExtractor(MemberEdgeExtractionContext contex
 
             AddActivationEdges(ownerId, invocation.Syntax, type, ActivatedConstructors(parameter.OriginalDefinition), edges);
         }
+    }
+
+    private void AddLazyActivation(string ownerId, IObjectCreationOperation creation, List<EdgeRecord> edges)
+    {
+        if (creation.Constructor is not { ContainingType: { TypeArguments: [INamedTypeSymbol type] } lazy } constructor ||
+            !ExtractionUtils.HasFullMetadataName(lazy.OriginalDefinition, "System.Lazy`1") ||
+            !constructor.OriginalDefinition.Parameters.All(static parameter =>
+                parameter.Type is { SpecialType: SpecialType.System_Boolean } or { TypeKind: TypeKind.Enum }))
+            return;
+
+        AddActivationEdges(ownerId, creation.Syntax, type, Activation.PublicParameterless, edges);
     }
 
     private void AddActivationEdges(

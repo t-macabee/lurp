@@ -172,6 +172,54 @@ public sealed class IncrementalParityTests : IntegrationTestBase
             Assert.Empty(ImplicitSerializationFacts(store, snapshotB));
     }
 
+    [Fact]
+    public async Task Scenario_DeserializedTypesGainConstructors_ConstructorFactsFollow()
+    {
+        CreateProject("TestProject", new Dictionary<string, string>
+        {
+            ["Entry.cs"] = """
+                           namespace TestProject;
+                           internal class Entry { public Inner Child { get; set; } public Items All { get; set; } }
+                           """,
+            ["Inner.cs"] = """
+                           namespace TestProject;
+                           internal class Inner { public int Id { get; set; } }
+                           """,
+            ["Items.cs"] = """
+                           namespace TestProject;
+                           internal class Items : System.Collections.Generic.List<Inner> { }
+                           """,
+            ["Reader.cs"] = """
+                            namespace TestProject;
+                            internal static class Reader
+                            {
+                                internal static Entry Read(string json) => System.Text.Json.JsonSerializer.Deserialize<Entry>(json);
+                            }
+                            """
+        });
+        await RunFullIndexAsync(DbPath);
+
+        WriteFile("TestProject", "Inner.cs", """
+                                             namespace TestProject;
+                                             internal class Inner { public Inner(int id) { Id = id; } public int Id { get; set; } }
+                                             """);
+        WriteFile("TestProject", "Items.cs", """
+                                             namespace TestProject;
+                                             internal class Items : System.Collections.Generic.List<Inner> { public Items() { } }
+                                             """);
+        var snapshotB = await RunIncrementalIndexAsync();
+        var snapshotC = await RunFullIndexAsync(_cleanRebuildDbPath);
+
+        SnapshotAssertions.CompareSnapshotsAreEquivalent(DbPath, snapshotB, _cleanRebuildDbPath, snapshotC);
+        using var store = OpenStore(DbPath);
+        Assert.Equal(
+            ["M:TestProject.Inner.#ctor(System.Int32)", "M:TestProject.Items.#ctor"],
+            store.GetAnnotations(snapshotB)
+                .Where(static a => a is { Kind: "serialization_contract", Value: "implicit_ctor" })
+                .Select(static a => a.SymbolId.Split('|')[0])
+                .Order(StringComparer.Ordinal));
+    }
+
     // Both overloads declare PublicParameterlessConstructor. The caller gains an edge to the new constructor.
     [Theory]
     [InlineData("System.Activator.CreateInstance<Thing>()")]

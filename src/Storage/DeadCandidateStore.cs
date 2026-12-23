@@ -504,6 +504,7 @@ internal sealed class DeadCandidateStore
         public HashSet<string> SerializationTargets { get; } = [];
         public HashSet<string> SerializationReadTargets { get; } = [];
         public HashSet<string> SerializationWriteTargets { get; } = [];
+        public HashSet<string> SerializationConstructorTargets { get; } = [];
 
         public bool HasSerializationTarget(string symbolId, string? accessorKind) =>
             SerializationTargets.Contains(symbolId) ||
@@ -549,11 +550,11 @@ internal sealed class DeadCandidateStore
         SELECT 'ef_member_type', symbol_id FROM member_types
         UNION ALL
         SELECT CASE
-            WHEN kind = 'serialization_contract' AND value IN ('implicit_read', 'implicit_write') THEN value
+            WHEN kind = 'serialization_contract' AND value IN ('implicit_read', 'implicit_write', 'implicit_ctor') THEN value
             ELSE kind
         END, symbol_id FROM annotations
         WHERE snapshot_id = @snapshotId AND (
-            (kind = 'serialization_contract' AND (value IN ('included', 'implicit', 'implicit_read', 'implicit_write') OR value LIKE 'name=%'))
+            (kind = 'serialization_contract' AND (value IN ('included', 'implicit', 'implicit_read', 'implicit_write', 'implicit_ctor') OR value LIKE 'name=%'))
             OR (kind = 'options_binding' AND value = 'configured')
             OR kind = 'unmodeled_mediatr_pattern'
             OR (kind = 'framework_activation' AND value = 'mvc_controller')
@@ -591,6 +592,7 @@ internal sealed class DeadCandidateStore
                 case "serialization_contract": facts.SerializationTargets.Add(symbolId); break;
                 case "implicit_read": facts.SerializationReadTargets.Add(symbolId); break;
                 case "implicit_write": facts.SerializationWriteTargets.Add(symbolId); break;
+                case "implicit_ctor": facts.SerializationConstructorTargets.Add(symbolId); break;
                 case "options_binding": facts.OptionsTypes.Add(symbolId); break;
                 case "unmodeled_mediatr_pattern": facts.UnmodeledMediatRTypes.Add(symbolId); break;
                 case "framework_activation":
@@ -1348,6 +1350,9 @@ internal sealed class DeadCandidateStore
 
         if (IsDeserializationConstructor(cand, factsById))
             return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention, [MakeDeserializationConstructorUncertainty(cand.SymbolId)]);
+
+        if (conventions.SerializationConstructorTargets.Contains(cand.SymbolId))
+            return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.SerializationConvention, [MakeSerializationConventionUncertainty(cand.SymbolId)]);
 
         if (IsAttributeTypeofConstructor(cand, conventions))
             return new CandidateVerdict(DeadCandidateStatus.UncertainDead, DeadCandidateReason.FrameworkConvention, [MakeAttributeTypeofConstructorUncertainty(cand.SymbolId)]);

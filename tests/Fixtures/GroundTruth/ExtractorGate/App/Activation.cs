@@ -14,4 +14,5 @@ public static class Activation
     public static object Parameterless() => Activator.CreateInstance(typeof(ActivationTarget));
     public static object AllPublic() => Activator.CreateInstance(typeof(ActivationTarget), 1);
     public static object Variable(Type type) => Activator.CreateInstance(type);
+    public static Lazy<ActivationTarget> Deferred() => new();
 }

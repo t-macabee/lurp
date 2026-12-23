@@ -10,10 +10,12 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     private const string StjJsonPropertyName = "System.Text.Json.Serialization.JsonPropertyNameAttribute";
     private const string StjJsonIgnore = "System.Text.Json.Serialization.JsonIgnoreAttribute";
     private const string StjJsonInclude = "System.Text.Json.Serialization.JsonIncludeAttribute";
+    private const string StjJsonConstructor = "System.Text.Json.Serialization.JsonConstructorAttribute";
     private const string StjJsonSerializable = "System.Text.Json.Serialization.JsonSerializableAttribute";
 
     private const string NewtonsoftJsonProperty = "Newtonsoft.Json.JsonPropertyAttribute";
     private const string NewtonsoftJsonIgnore = "Newtonsoft.Json.JsonIgnoreAttribute";
+    private const string NewtonsoftJsonConstructor = "Newtonsoft.Json.JsonConstructorAttribute";
     private const string NewtonsoftOnError = "Newtonsoft.Json.Serialization.OnErrorAttribute";
 
     private static readonly string[] StjCallbackInterfaces =
@@ -34,6 +36,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
 
     private const string ImplicitReadContract = "implicit_read";
     private const string ImplicitWriteContract = "implicit_write";
+    private const string ImplicitConstructorContract = "implicit_ctor";
     private const string StjSerializer = "System.Text.Json.JsonSerializer";
     private const string NewtonsoftJsonConvert = "Newtonsoft.Json.JsonConvert";
     private const string HttpClientJsonExtensions = "System.Net.Http.Json.HttpClientJsonExtensions";
@@ -60,7 +63,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     ];
 
     public string Name => "Serialization";
-    public string Version => "serialization-v5";
+    public string Version => "serialization-v6";
     public string Description => "Serialization contracts (System.Text.Json, Newtonsoft.Json, DataContract)";
 
     public AdapterExtractionResult Extract(AdapterExtractionContext context)
@@ -86,7 +89,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         private readonly AdapterExtractionContext _context;
         private readonly List<EdgeRecord> _edges = [];
         private readonly List<AnnotationRecord> _annotations = [];
-        private readonly Dictionary<(INamedTypeSymbol Type, BindDirection Direction), IReadOnlyCollection<string>> _boundMembers =
+        private readonly Dictionary<(ITypeSymbol Type, BindDirection Direction), IReadOnlyCollection<(string SymbolId, string Contract)>> _boundMembers =
             new(BoundTypeComparer.Instance);
         private readonly bool _enabled;
         private AdapterExtractionResult _result = new([], []);
@@ -144,22 +147,18 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                 if (ClassifyEntryPoint(invocation.TargetMethod) is not { } direction)
                     continue;
 
-                var memberIds = new HashSet<string>(StringComparer.Ordinal);
+                var members = new HashSet<(string SymbolId, string Contract)>();
                 foreach (var boundType in BoundTypes(invocation))
-                {
-                    if (ElementType(boundType) is INamedTypeSymbol named && _context.IsSolutionSymbol(named))
-                        memberIds.UnionWith(BoundMembers(named, direction, _context, _boundMembers));
-                }
+                    members.UnionWith(BoundMembers(boundType, direction, _context, _boundMembers));
 
-                if (memberIds.Count == 0)
+                if (members.Count == 0)
                     continue;
 
                 var documentPath = _context.LocationResolver.Resolve(invocation.Syntax.GetLocation()).path;
                 if (documentPath == null)
                     continue;
 
-                var contract = direction == BindDirection.Read ? ImplicitReadContract : ImplicitWriteContract;
-                foreach (var memberId in memberIds)
+                foreach (var (memberId, contract) in members)
                     _annotations.Add(new AnnotationRecord(memberId, SerializationContract, contract, documentPath));
             }
         }
@@ -182,9 +181,10 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         var name = method.Name;
         return ExtractionUtils.FullMetadataName(declaringType) switch
         {
-            StjSerializer or NewtonsoftJsonConvert when name.StartsWith("Deserialize", StringComparison.Ordinal) => BindDirection.Read,
+            StjSerializer when name.StartsWith("Deserialize", StringComparison.Ordinal) => BindDirection.Read,
+            NewtonsoftJsonConvert when name.StartsWith("Deserialize", StringComparison.Ordinal) => BindDirection.NewtonsoftRead,
             StjSerializer or NewtonsoftJsonConvert when name.StartsWith("Serialize", StringComparison.Ordinal) => BindDirection.Write,
-            NewtonsoftJsonConvert when name == "PopulateObject" => BindDirection.Read,
+            NewtonsoftJsonConvert when name == "PopulateObject" => BindDirection.NewtonsoftRead,
             HttpClientJsonExtensions or HttpContentJsonExtensions or HttpRequestJsonExtensions
                 when name.Contains("FromJson", StringComparison.Ordinal) => BindDirection.Read,
             HttpClientJsonExtensions or HttpResponseJsonExtensions
@@ -218,43 +218,15 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         }
     }
 
-    /// <summary>
-    ///     The type whose members a serializer binds: <c>Nullable&lt;T&gt;</c>, arrays, dictionaries
-    ///     (the value type) and generic collections (the element type) unwrap to the inner type.
-    /// </summary>
-    private static ITypeSymbol ElementType(ITypeSymbol type)
+    private static ITypeSymbol? InnerType(ITypeSymbol type) => type switch
     {
-        while (true)
-        {
-            switch (type)
-            {
-                case IArrayTypeSymbol array:
-                    type = array.ElementType;
-                    continue;
-                case INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable:
-                    type = nullable.TypeArguments[0];
-                    continue;
-                case INamedTypeSymbol { SpecialType: SpecialType.System_String }:
-                    return type;
-                case INamedTypeSymbol named:
-                    if (FindInterface(named, DictionaryInterfaces) is { } dictionary)
-                    {
-                        type = dictionary.TypeArguments[1];
-                        continue;
-                    }
-
-                    if (FindInterface(named, EnumerableInterfaces) is { } enumerable)
-                    {
-                        type = enumerable.TypeArguments[0];
-                        continue;
-                    }
-
-                    return type;
-                default:
-                    return type;
-            }
-        }
-    }
+        IArrayTypeSymbol array => array.ElementType,
+        INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => nullable.TypeArguments[0],
+        INamedTypeSymbol { SpecialType: not SpecialType.System_String } named =>
+            FindInterface(named, DictionaryInterfaces)?.TypeArguments[1] ??
+            FindInterface(named, EnumerableInterfaces)?.TypeArguments[0],
+        _ => null
+    };
 
     private static INamedTypeSymbol? FindInterface(INamedTypeSymbol type, string[] metadataNames)
     {
@@ -269,22 +241,42 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     ///     base types and the solution types of its bound members, closed over once per type and
     ///     direction.
     /// </summary>
-    private static IReadOnlyCollection<string> BoundMembers(
-        INamedTypeSymbol type,
+    private static IReadOnlyCollection<(string SymbolId, string Contract)> BoundMembers(
+        ITypeSymbol type,
         BindDirection direction,
         AdapterExtractionContext context,
-        Dictionary<(INamedTypeSymbol Type, BindDirection Direction), IReadOnlyCollection<string>> cache)
+        Dictionary<(ITypeSymbol Type, BindDirection Direction), IReadOnlyCollection<(string SymbolId, string Contract)>> cache)
     {
         if (cache.TryGetValue((type, direction), out var cached))
             return cached;
 
-        var memberIds = new HashSet<string>(StringComparer.Ordinal);
+        var contract = direction == BindDirection.Write ? ImplicitWriteContract : ImplicitReadContract;
+        var members = new HashSet<(string SymbolId, string Contract)>();
         var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        var pending = new Stack<INamedTypeSymbol>();
+        var pending = new Stack<ITypeSymbol>();
         pending.Push(type);
-        while (pending.TryPop(out var current))
+        while (pending.TryPop(out var bound))
         {
-            if (!visited.Add(current))
+            if (!visited.Add(bound))
+                continue;
+
+            var inner = InnerType(bound);
+            if (inner != null)
+                pending.Push(inner);
+
+            if (bound is not INamedTypeSymbol current || !context.IsSolutionSymbol(current))
+                continue;
+
+            if (CalledConstructor(current, direction, isCollection: inner != null) is { IsImplicitlyDeclared: false } constructor)
+            {
+                if (context.MakeSymbolId(constructor.OriginalDefinition) is { } constructorId)
+                    members.Add((constructorId, ImplicitConstructorContract));
+
+                foreach (var parameter in constructor.Parameters)
+                    pending.Push(parameter.Type);
+            }
+
+            if (inner != null)
                 continue;
 
             for (var declaring = current; declaring != null && context.IsSolutionSymbol(declaring); declaring = declaring.BaseType)
@@ -295,16 +287,58 @@ public sealed class SerializationAdapter : IFrameworkAdapter
                         continue;
 
                     if (context.MakeSymbolId(member.OriginalDefinition) is { } id)
-                        memberIds.Add(id);
+                        members.Add((id, contract));
 
-                    if (ElementType(memberType) is INamedTypeSymbol nested && context.IsSolutionSymbol(nested))
-                        pending.Push(nested);
+                    pending.Push(memberType);
                 }
             }
         }
 
-        cache[(type, direction)] = memberIds;
-        return memberIds;
+        cache[(type, direction)] = members;
+        return members;
+    }
+
+    private static IMethodSymbol? CalledConstructor(INamedTypeSymbol type, BindDirection direction, bool isCollection)
+    {
+        if (direction == BindDirection.Write || type.IsAbstract)
+            return null;
+
+        var isNewtonsoft = direction == BindDirection.NewtonsoftRead;
+        var constructors = type.InstanceConstructors;
+        var publicParameterless = constructors.FirstOrDefault(static c =>
+            c is { DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: true });
+
+        if (isCollection)
+        {
+            return publicParameterless ?? (isNewtonsoft
+                ? constructors.FirstOrDefault(static c =>
+                    c is { DeclaredAccessibility: Accessibility.Public, Parameters: [var items] } && InnerType(items.Type) != null)
+                : null);
+        }
+
+        var attribute = isNewtonsoft ? NewtonsoftJsonConstructor : StjJsonConstructor;
+        if (constructors.FirstOrDefault(c => HasAttribute(c, attribute)) is { } attributed)
+            return attributed;
+
+        var explicitPublic = constructors
+            .Where(static c => c is { DeclaredAccessibility: Accessibility.Public, IsImplicitlyDeclared: false })
+            .ToList();
+        var only = explicitPublic.Count == 1 ? explicitPublic[0] : null;
+        if (type.IsValueType)
+            return isNewtonsoft && only != null && SetsOnlyReadOnlyProperties(only) ? only : publicParameterless;
+
+        return publicParameterless ?? only ?? (isNewtonsoft
+            ? constructors.FirstOrDefault(static c => c is { IsImplicitlyDeclared: false, Parameters.IsEmpty: true })
+            : null);
+    }
+
+    private static bool SetsOnlyReadOnlyProperties(IMethodSymbol constructor)
+    {
+        var properties = constructor.ContainingType.GetMembers().OfType<IPropertySymbol>().ToList();
+        return constructor.Parameters.All(parameter => properties.Any(property =>
+            property.IsReadOnly &&
+            string.Equals(property.Name, parameter.Name, StringComparison.OrdinalIgnoreCase) &&
+            SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type)));
     }
 
     /// <summary>
@@ -322,7 +356,7 @@ public sealed class SerializationAdapter : IFrameworkAdapter
         return member switch
         {
             IPropertySymbol { IsIndexer: false } property
-                when (direction == BindDirection.Read ? property.SetMethod : property.GetMethod) is
+                when (direction == BindDirection.Write ? property.GetMethod : property.SetMethod) is
                     { DeclaredAccessibility: Accessibility.Public } => property.Type,
             IFieldSymbol { IsConst: false } field => field.Type,
             _ => null
@@ -347,18 +381,19 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     private enum BindDirection
     {
         Read,
+        NewtonsoftRead,
         Write
     }
 
     /// <summary>Keys the bound-member cache by the constructed type, so <c>Page&lt;A&gt;</c> and <c>Page&lt;B&gt;</c> differ.</summary>
-    private sealed class BoundTypeComparer : IEqualityComparer<(INamedTypeSymbol Type, BindDirection Direction)>
+    private sealed class BoundTypeComparer : IEqualityComparer<(ITypeSymbol Type, BindDirection Direction)>
     {
         public static readonly BoundTypeComparer Instance = new();
 
-        public bool Equals((INamedTypeSymbol Type, BindDirection Direction) x, (INamedTypeSymbol Type, BindDirection Direction) y) =>
+        public bool Equals((ITypeSymbol Type, BindDirection Direction) x, (ITypeSymbol Type, BindDirection Direction) y) =>
             x.Direction == y.Direction && SymbolEqualityComparer.Default.Equals(x.Type, y.Type);
 
-        public int GetHashCode((INamedTypeSymbol Type, BindDirection Direction) obj) =>
+        public int GetHashCode((ITypeSymbol Type, BindDirection Direction) obj) =>
             HashCode.Combine(SymbolEqualityComparer.Default.GetHashCode(obj.Type), obj.Direction);
     }
 
@@ -482,8 +517,8 @@ public sealed class SerializationAdapter : IFrameworkAdapter
     {
         var included = method.MethodKind switch
         {
-            MethodKind.Constructor => HasAttribute(method, "System.Text.Json.Serialization.JsonConstructorAttribute") ||
-                                      HasAttribute(method, "Newtonsoft.Json.JsonConstructorAttribute"),
+            MethodKind.Constructor => HasAttribute(method, StjJsonConstructor) ||
+                                      HasAttribute(method, NewtonsoftJsonConstructor),
             MethodKind.Ordinary => !method.IsStatic && !method.IsGenericMethod &&
                                    (HasAttribute(method, "System.Runtime.Serialization.OnSerializingAttribute") ||
                                     HasAttribute(method, "System.Runtime.Serialization.OnSerializedAttribute") ||

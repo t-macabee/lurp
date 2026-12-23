@@ -31,15 +31,20 @@ public sealed class AdapterGateOutputTests(ExtractorGateFixture gate)
     {
         var bound = gate.Results
             .SelectMany(result => result.Annotations)
-            .Where(a => a is { Kind: "serialization_contract", Value: "implicit_read" or "implicit_write" or "implicit" })
+            .Where(a => a is { Kind: "serialization_contract", Value: "implicit_read" or "implicit_write" or "implicit_ctor" or "implicit" })
             .Select(a => (Symbol: a.SymbolId.Split('|')[0], Document: Path.GetFileName(a.DocumentPath), a.Value))
             .OrderBy(a => a.Symbol, StringComparer.Ordinal)
             .ToList();
 
         Assert.Equal(
             [
+                ("M:ExtractorGate.App.SeedOptions.#ctor", "Product.cs", "implicit_ctor"),
+                ("M:ExtractorGate.App.SeedRow.#ctor(System.Int32)", "Product.cs", "implicit_ctor"),
+                ("M:ExtractorGate.App.SeedRows.#ctor", "Product.cs", "implicit_ctor"),
                 ("P:ExtractorGate.App.Product.Name", "Product.cs", "implicit_write"),
-                ("P:ExtractorGate.App.SeedEntry.Id", "Product.cs", "implicit_read")
+                ("P:ExtractorGate.App.SeedEntry.Id", "Product.cs", "implicit_read"),
+                ("P:ExtractorGate.App.SeedOptions.Limit", "Product.cs", "implicit_read"),
+                ("P:ExtractorGate.App.SeedRow.Id", "Product.cs", "implicit_read")
             ],
             bound);
     }

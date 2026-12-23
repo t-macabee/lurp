@@ -412,7 +412,7 @@ contract version does not move.
 
 ### Members that the runtime calls are `uncertain_dead`
 
-`dead-candidates` and `lurp_dead_candidates` reported three kinds of members as
+`dead-candidates` and `lurp_dead_candidates` reported five kinds of members as
 `proved_dead`, although the runtime or a framework calls them. They are now
 `uncertain_dead`, each with its own text:
 
@@ -422,6 +422,14 @@ contract version does not move.
 - The parameterless constructor of a type that an attribute argument names with
   `typeof`, with the reason `framework_convention`. A `typeof` anywhere else does
   not count.
+- The constructor that a deserialization call in the solution uses to create a
+  type, such as `JsonSerializer.Deserialize<T>`, with the reason
+  `serialization_convention`. This covers constructors with parameters, positional
+  records, custom collections and the types of bound members and parameters. The
+  choice follows the serializer: System.Text.Json and Newtonsoft.Json differ.
+- The public parameterless constructor of `T` when `new Lazy<T>()` creates it,
+  with the reason `framework_convention`. A `Lazy<T>` that gets a value or a
+  value factory does not count.
 
 More uses inside attributes now count as uses, so their targets are no longer
 `proved_dead`:
@@ -433,6 +441,9 @@ More uses inside attributes now count as uses, so their targets are no longer
 - A named argument, such as `[Use(Named = 1)]`, writes the property or field.
 - A type argument of a generic attribute, such as `[Use<Config>]`, is a reference
   to that type.
+
+Indexing no longer hangs on a serializer call for a type that is a collection of
+itself, such as `JsonConvert.DeserializeObject<JToken>`.
 
 The SDK writes assembly attributes into every project, so the `filtered_external`
 count of a project grows, by 9 for a plain .NET 10 library.
@@ -1566,12 +1577,12 @@ no stored fact or version changes.
 
 `ExtractorVersion` advances from 1.16.0 to 1.17.0 with `di-v3` to `di-v4`,
 reflection-v5 to v6, operation-shapes-v3 to v4, polymorphism-v3 to v4,
-test-v6 to v7, `returns-v3` to `returns-v4` and `parameter-deps-v3` to
-`parameter-deps-v4`. Structural shares the aggregate label. The database schema move
+test-v6 to v7, `returns-v3` to `returns-v4`, `parameter-deps-v3` to
+`parameter-deps-v4` and `serialization-v5` to `serialization-v6`. Structural shares the aggregate label. The database schema move
 to 62 is separate from this extractor change; this change does not move the
 CLI/MCP contract or output schema.
 OperationShapes stays at operation-shapes-v4 while its rows gain
-`Catches`, the external exception boundary and the attribute uses above; the
+`Catches`, the external exception boundary, the attribute uses above and `Lazy<T>` activation; the
 extractor gate records the changed rows without a version bump. Reflection stays
 at reflection-v6 while its rows gain `typeof` and `nameof` in assembly and module
 attributes.
