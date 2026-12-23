@@ -44,7 +44,7 @@ tree_manifest() {
 }
 
 manifest_hash_for() {
-    awk -v p="$2" '$2 == p { print $1; found = 1 } END { if (!found) print "" }' "$1"
+    awk -v p="$2" '{ f = substr($0, 67); sub(/\r$/, "", f); if (f == p) { print $1; found = 1 } } END { if (!found) print "" }' "$1"
 }
 
 check_cycle1_signature() {
