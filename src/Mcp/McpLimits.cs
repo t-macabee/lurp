@@ -47,7 +47,7 @@ internal static class McpLimits
     [Description("Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes)")]
     public const int DefaultPayloadBytes = PageByteCap.MaxBytes;
 
-    [Description("`context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=`")]
+    [Description("`context_lines` on `lurp_get_symbol` and CLI `--context-lines=`")]
     public const int MaxContextLines = 475;
 
     internal const string MaxBytesDescription = "UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.";

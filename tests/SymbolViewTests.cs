@@ -294,8 +294,8 @@ public sealed class SymbolViewTests : IntegrationTestBase
                 var cutItem = cutDoc.RootElement.GetProperty("items")[0];
                 Assert.True(cutItem.GetProperty("source_truncated").GetBoolean());
                 var continuation = cutItem.GetProperty("continue_with");
-                Assert.Equal("lurp_get_source", continuation.GetProperty("tool").GetString());
-                Assert.Equal("src/Views/Views.cs", continuation.GetProperty("document").GetString());
+                Assert.Equal("lurp_get_symbol", continuation.GetProperty("tool").GetString());
+                Assert.Equal("src/Views/Views.cs", continuation.GetProperty("file").GetString());
                 Assert.True(continuation.GetProperty("start_line").GetInt32() >= 18);
             }
             catch (McpProtocolException over)

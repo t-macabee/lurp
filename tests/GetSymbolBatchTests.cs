@@ -178,8 +178,8 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Equal(largeId, items[3].GetProperty("symbol_id").GetString());
         Assert.True(items[3].GetProperty("source_truncated").GetBoolean());
         var continuation = items[3].GetProperty("continue_with");
-        Assert.Equal("lurp_get_source", continuation.GetProperty("tool").GetString());
-        Assert.Equal("src/BatchProj/Foo.cs", continuation.GetProperty("document").GetString());
+        Assert.Equal("lurp_get_symbol", continuation.GetProperty("tool").GetString());
+        Assert.Equal("src/BatchProj/Foo.cs", continuation.GetProperty("file").GetString());
         Assert.Equal(11, continuation.GetProperty("start_line").GetInt32());
         var cutSource = items[3].GetProperty("source").GetString()!;
         Assert.Contains(cutSource, LargeBody, StringComparison.Ordinal);
@@ -193,6 +193,13 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Equal(JsonValueKind.Null, page.GetProperty("next_cursor").ValueKind);
         Assert.Equal(JsonValueKind.Null, page.GetProperty("page_end").ValueKind);
         Assert.True(Encoding.UTF8.GetByteCount(root.GetRawText()) <= cap);
+
+        var resumed = await CallAsync(TestDir, new
+        {
+            file = continuation.GetProperty("file").GetString()!,
+            start_line = continuation.GetProperty("start_line").GetInt32()
+        });
+        Assert.Contains("return a + b + c + d + e + f + g + h;", resumed.GetProperty("source").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -339,11 +346,11 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Contains("symbol", both.Message, StringComparison.Ordinal);
         Assert.Contains("symbols", both.Message, StringComparison.Ordinal);
 
-        Assert.Equal("Provide exactly one of symbol or symbols.", both.Message);
+        Assert.Equal("Provide exactly one of symbol, symbols, or file.", both.Message);
 
         var neither = Assert.Throws<McpProtocolException>(() => McpToolText.Of(CallDirect(session, new())));
         Assert.Equal(McpErrorCode.InvalidParams, neither.ErrorCode);
-        Assert.Equal("Provide exactly one of symbol or symbols.", neither.Message);
+        Assert.Equal("Provide exactly one of symbol, symbols, or file.", neither.Message);
 
         var empty = Assert.Throws<McpProtocolException>(() => McpToolText.Of(CallDirect(session, new() { ["symbols"] = Array.Empty<string>() })));
         Assert.Equal(McpErrorCode.InvalidParams, empty.ErrorCode);
@@ -485,7 +492,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
     }
 
     private static StatementTerms.Terms GetSymbolTerms(int count) =>
-        new(0, 2, 0, count, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 11 + count, 1, 1, 0);
+        new(0, 2, 0, count, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 10 + count, 1, 1, 0);
 
     [Fact]
     public async Task Statements()
@@ -520,7 +527,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
             Assert.Equal(0, terms.Unknown);
             Assert.Contains(traced.Statements,
                 sql => sql.Contains("SELECT status FROM snapshots WHERE snapshot_id =", StringComparison.Ordinal));
-            Assert.Single(traced.Statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
+            Assert.DoesNotContain(traced.Statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
             Assert.Single(traced.Statements, sql => sql.Contains(partsSql, StringComparison.Ordinal) && sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
             Assert.Single(traced.Statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal) && sql.Contains("symbol_id IN (SELECT value FROM json_each(", StringComparison.Ordinal));
             using var document = JsonDocument.Parse(traced.Payload);

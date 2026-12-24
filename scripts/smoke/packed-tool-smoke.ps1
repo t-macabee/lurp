@@ -511,13 +511,11 @@ try {
     $toolsResp = Read-McpResponse $serve 2
     $toolNames = @($toolsResp.result.tools | ForEach-Object { $_.name })
     $expectedRead = @(
-        'lurp_context', 'lurp_get_source', 'lurp_outline', 'lurp_navigate',
-        'lurp_search', 'lurp_grep', 'lurp_impact', 'lurp_diff', 'lurp_get_symbol',
-        'lurp_get_annotations', 'lurp_diagnostics', 'lurp_status', 'lurp_timings',
-        'lurp_refresh', 'lurp_dead_candidates', 'lurp_query'
+        'lurp_context', 'lurp_search', 'lurp_impact', 'lurp_diff', 'lurp_get_symbol',
+        'lurp_diagnostics', 'lurp_status', 'lurp_refresh', 'lurp_dead_candidates', 'lurp_query'
     )
-    Assert-True ($toolNames.Count -eq 18) "tools/list returned $($toolNames.Count) tools, expected 18"
-    foreach ($name in ($expectedRead + 'lurp_index', 'lurp_retract_annotation')) {
+    Assert-True ($toolNames.Count -eq 11) "tools/list returned $($toolNames.Count) tools, expected 11"
+    foreach ($name in ($expectedRead + 'lurp_index')) {
         Assert-True ($toolNames -contains $name) "tools/list is missing $name"
     }
 
@@ -527,17 +525,11 @@ try {
     $mcpSearch = Get-McpToolJson $serve 4 'lurp_search' @{ query = 'Greet' }
     Assert-True (@($mcpSearch.results).Count -ge 1) 'lurp_search returned no results'
 
-    $mcpGrep = Get-McpToolJson $serve 5 'lurp_grep' @{ query = 'Greet' }
-    Assert-True (@($mcpGrep.results).Count -ge 1) 'lurp_grep returned no results'
+    $mcpOutline = Get-McpToolJson $serve 5 'lurp_get_symbol' @{ file = 'App/Lib.cs' }
+    Assert-True (@($mcpOutline.declarations).Count -ge 2) 'lurp_get_symbol outline returned too few declarations'
 
-    $mcpSource = Get-McpToolJson $serve 6 'lurp_get_source' @{ document = 'App/Lib.cs' }
-    Assert-True ($mcpSource -match 'Greet' -or ($mcpSource | ConvertTo-Json -Depth 6) -match 'Greet') 'lurp_get_source did not return the source'
-
-    $mcpOutline = Get-McpToolJson $serve 7 'lurp_outline' @{ document = 'App/Lib.cs' }
-    Assert-True (@($mcpOutline.declarations).Count -ge 2) 'lurp_outline returned too few declarations'
-
-    $mcpNavigate = Get-McpToolJson $serve 8 'lurp_navigate' @{ file = 'App/Lib.cs'; line = 5 }
-    Assert-True ($mcpNavigate.target.symbol_id -eq $symbolId) 'lurp_navigate resolved the wrong symbol'
+    $mcpNavigate = Get-McpToolJson $serve 6 'lurp_get_symbol' @{ file = 'App/Lib.cs'; line = 5 }
+    Assert-True ($mcpNavigate.target.symbol_id -eq $symbolId) 'lurp_get_symbol navigation resolved the wrong symbol'
 
     $null = Get-McpToolJson $serve 9 'lurp_get_symbol' @{ symbol = 'Smoke.App.Lib.Greet'; view = 'summary' }
     $null = Get-McpToolJson $serve 10 'lurp_get_symbol' @{ symbol = $symbolId }
@@ -547,18 +539,10 @@ try {
 
     $null = Get-McpToolJson $serve 12 'lurp_context' @{ symbol = $symbolId }
     $null = Get-McpToolJson $serve 13 'lurp_diff' @{ from_snapshot = $snapshot1; to_snapshot = $snapshot2 }
-    $null = Get-McpToolJson $serve 14 'lurp_timings' @{}
     $null = Get-McpToolJson $serve 15 'lurp_diagnostics' @{ limit = 5 }
     $null = Get-McpToolJson $serve 16 'lurp_dead_candidates' @{ limit = 5 }
     $null = Get-McpToolJson $serve 17 'lurp_refresh' @{}
 
-    $mcpAnnotation = ConvertFrom-LurpJson (Invoke-Lurp @('--mode=annotate', "--symbol=$symbolId", '--annotation-kind=note', '--value=mcp retract smoke', "--output-dir=$DbDir")).Text
-    $mcpAnnotationId = $mcpAnnotation.annotation_id
-    $mcpAnnotations = Get-McpToolJson $serve 18 'lurp_get_annotations' @{ symbol = $symbolId }
-    Assert-True (@($mcpAnnotations.annotations | Where-Object { $_.annotation_id -eq $mcpAnnotationId }).Count -eq 1) 'lurp_get_annotations did not return the created annotation'
-    $null = Get-McpToolJson $serve 19 'lurp_retract_annotation' @{ annotation_id = $mcpAnnotationId }
-    $afterRetract = Get-McpToolJson $serve 20 'lurp_get_annotations' @{ symbol = $symbolId }
-    Assert-True (@($afterRetract.annotations | Where-Object { $_.annotation_id -eq $mcpAnnotationId }).Count -eq 0) 'lurp_retract_annotation did not remove the annotation'
     $mcpQuery = Get-McpToolJson $serve 21 'lurp_query' @{ symbol = $symbolId }
     Assert-True ($mcpQuery.anchor.symbol_id -eq $symbolId) 'lurp_query did not echo the anchor symbol'
 } finally {
@@ -580,7 +564,7 @@ try {
         # UTF-8 contract of the MCP stdio transport.
         $mcpMarker = Get-McpToolJson $pipeServe 202 'lurp_get_symbol' @{ symbol = 'Smoke.App.Café.Marker'; view = 'summary' }
         Assert-True ($mcpMarker.items[0].symbol_id -clike 'F:Smoke.App.Café.Marker*') "get-symbol over MCP lost the Unicode symbol: $($mcpMarker.items[0].symbol_id)"
-        $mcpMarkerSource = Get-McpToolJson $pipeServe 203 'lurp_get_source' @{ document = 'App/Unicode.cs' }
+        $mcpMarkerSource = Get-McpToolJson $pipeServe 203 'lurp_get_symbol' @{ file = 'App/Unicode.cs'; start_line = 1 }
         $markerLine = @($mcpMarkerSource.source -split "`r?`n" | Where-Object { $_.Contains('public const string Marker') })
         Assert-True ($markerLine.Count -eq 1 -and $markerLine[0] -ceq '    public const string Marker = "Café — Δ";') "get-source over MCP did not return the exact text Café — Δ: $($mcpMarkerSource.source)"
 

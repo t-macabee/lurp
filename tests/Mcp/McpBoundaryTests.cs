@@ -99,20 +99,16 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     private static string CallReadTool(McpSessionContext session, string tool, string symbolId, string documentPath, string snapshotId, int? maxBytes) =>
         tool switch
         {
-            "annotations" => McpToolText.Of(new AnnotationsTool(session).LurpGetAnnotations(max_bytes: maxBytes)),
             "context" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, max_bytes: maxBytes)),
             "dead_candidates" => McpToolText.Of(new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: maxBytes)),
             "diagnostics" => McpToolText.Of(new DiagnosticsTool(session).LurpDiagnostics(max_bytes: maxBytes)),
             "diff" => McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snapshotId, to_snapshot: snapshotId, max_bytes: maxBytes)),
-            "get_source" => McpToolText.Of(new GetSourceTool(session).LurpGetSource(document: documentPath, max_bytes: maxBytes)),
             "get_symbol" => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: symbolId, max_bytes: maxBytes)),
-            "grep" => McpToolText.Of(new GrepTool(session).LurpGrep(query: "Bar", max_bytes: maxBytes)),
+            "get_symbol_outline" => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, max_bytes: maxBytes)),
+            "get_symbol_navigate" => McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, line: 3, max_bytes: maxBytes)),
             "impact" => McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: symbolId, max_bytes: maxBytes)),
             "query" => McpToolText.Of(new QueryTool(session).LurpQuery(symbol: symbolId, max_bytes: maxBytes)),
-            "navigate" => McpToolText.Of(new NavigateTool(session).LurpNavigate(file: documentPath, line: 3, max_bytes: maxBytes)),
-            "outline" => McpToolText.Of(new OutlineTool(session).LurpOutline(document: documentPath, max_bytes: maxBytes)),
             "search" => McpToolText.Of(new SearchTool(session).LurpSearch(query: "Foo", max_bytes: maxBytes)),
-            "timings" => McpToolText.Of(new TimingsTool(session).LurpTimings(max_bytes: maxBytes)),
             _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null)
         };
 
@@ -128,8 +124,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var root = document.RootElement;
         return tool switch
         {
-            "navigate" or "timings" => 0,
-            "get_source" => SourceLines(root.GetProperty("source").GetString()),
+            "get_symbol_navigate" => 0,
             "get_symbol" => SourceLines(root.GetProperty("items")[0].TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null),
             "context" => ContextSections.Sum(section => root.GetProperty("capsule").GetProperty(section).GetProperty("returned").GetInt32()),
             _ => root.GetProperty("page").GetProperty("returned").GetInt32()
@@ -142,9 +137,6 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var root = document.RootElement;
         switch (tool)
         {
-            case "get_source":
-                Assert.True(root.GetProperty("truncated").GetBoolean(), $"{tool}: the cut reply is not marked truncated.");
-                break;
             case "get_symbol":
                 Assert.True(root.GetProperty("items")[0].GetProperty("source_truncated").GetBoolean(), $"{tool}: the cut source is not marked.");
                 break;
@@ -160,7 +152,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     }
 
     private static readonly string[] CeilingTools =
-        ["annotations", "context", "dead_candidates", "diagnostics", "diff", "get_source", "get_symbol", "grep", "impact", "query", "navigate", "outline", "search", "timings"];
+        ["context", "dead_candidates", "diagnostics", "diff", "get_symbol", "get_symbol_outline", "get_symbol_navigate", "impact", "query", "search"];
 
     [Fact]
     public async Task MaxBytes_ExactBytesSucceedIdentically_OneBelowFails_OnEveryReadTool()
@@ -232,10 +224,9 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             tested.Add((tool, units, trimmed is not null));
         }
 
-        Assert.Contains(("navigate", 0, false), tested);
-        Assert.Contains(("timings", 0, false), tested);
+        Assert.Contains(("get_symbol_navigate", 0, false), tested);
         Assert.Contains(tested, static entry => entry.Trimmed);
-        Assert.Contains(tested, static entry => entry.Units < 2 && entry.Tool is not ("navigate" or "timings"));
+        Assert.Contains(tested, static entry => entry.Units < 2 && entry.Tool != "get_symbol_navigate");
 
         var refresh = McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 400_000));
         Assert.Contains(snapshotId, refresh, StringComparison.Ordinal);
@@ -251,23 +242,17 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         var invalidCalls = new (string Tool, Func<int?, CallToolResult> Call)[]
         {
-            ("annotations", mb => new AnnotationsTool(session).LurpGetAnnotations(max_bytes: mb)),
             ("context", mb => new ContextTool(session).LurpContext(max_bytes: mb)),
             ("dead_candidates", mb => new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: mb)),
             ("diagnostics", mb => new DiagnosticsTool(session).LurpDiagnostics(max_bytes: mb)),
             ("diff", mb => new DiffTool(session).LurpDiff(max_bytes: mb)),
-            ("get_source", mb => new GetSourceTool(session).LurpGetSource(max_bytes: mb)),
             ("get_symbol", mb => new GetSymbolTool(session).LurpGetSymbol(max_bytes: mb)),
-            ("grep", mb => new GrepTool(session).LurpGrep(max_bytes: mb)),
             ("impact", mb => new ImpactTool(session).LurpImpact(max_bytes: mb)),
             ("query", mb => new QueryTool(session).LurpQuery(max_bytes: mb)),
-            ("navigate", mb => new NavigateTool(session).LurpNavigate(max_bytes: mb)),
-            ("outline", mb => new OutlineTool(session).LurpOutline(max_bytes: mb)),
             ("refresh", mb => new RefreshTool(session).LurpRefresh(max_bytes: mb)),
             ("search", mb => new SearchTool(session).LurpSearch(max_bytes: mb)),
-            ("timings", mb => new TimingsTool(session).LurpTimings(max_bytes: mb)),
         };
-        Assert.Equal(15, invalidCalls.Length);
+        Assert.Equal(9, invalidCalls.Length);
 
         foreach (var (tool, call) in invalidCalls)
         {
@@ -291,16 +276,8 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     [Fact]
     public void WriteTools_CarryExpectedAnnotations()
     {
-        // ReadOnly=false so a client can see the surface is not read-only, and
-        // Destructive=true on retract so hosts can gate a hard delete behind
-        // confirmation.
         var index = typeof(IndexTool).GetMethod(nameof(IndexTool.LurpIndex))!.GetCustomAttribute<McpServerToolAttribute>()!;
         Assert.False(index.ReadOnly);
-
-        var retract = typeof(RetractAnnotationTool).GetMethod(nameof(RetractAnnotationTool.LurpRetractAnnotation))!
-            .GetCustomAttribute<McpServerToolAttribute>()!;
-        Assert.False(retract.ReadOnly);
-        Assert.True(retract.Destructive);
     }
 
     [Fact]
@@ -382,9 +359,9 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     {
         var (_, _, documentPath) = await IndexAsync();
         await using var session = CreateSession();
-        var tool = new OutlineTool(session);
+        var tool = new GetSymbolTool(session);
 
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpOutline(document: documentPath, limit: 501)));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpGetSymbol(file: documentPath, limit: 501)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
 
@@ -395,9 +372,8 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         await using var session = CreateSession();
 
         var search = new SearchTool(session);
-        var grep = new GrepTool(session);
-        var getSource = new GetSourceTool(session);
-        var outline = new OutlineTool(session);
+        var getSymbol = new GetSymbolTool(session);
+        var diagnostics = new DiagnosticsTool(session);
         var impact = new ImpactTool(session);
         var dead = new DeadCandidatesTool(session);
 
@@ -421,9 +397,9 @@ public sealed class McpBoundaryTests : IntegrationTestBase
                     string json = kind switch
                     {
                         0 => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")),
-                        1 => McpToolText.Of(grep.LurpGrep(query: "Bar")),
-                        2 => McpToolText.Of(getSource.LurpGetSource(document: documentPath)),
-                        3 => McpToolText.Of(outline.LurpOutline(document: documentPath)),
+                        1 => McpToolText.Of(diagnostics.LurpDiagnostics()),
+                        2 => McpToolText.Of(getSymbol.LurpGetSymbol(file: documentPath, start_line: 1, end_line: 3)),
+                        3 => McpToolText.Of(getSymbol.LurpGetSymbol(file: documentPath)),
                         4 => McpToolText.Of(impact.LurpImpact(symbol: symbolId, direction: "downstream")),
                         _ => McpToolText.Of(dead.LurpDeadCandidates())
                     };
@@ -503,7 +479,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var indexState = new McpIndexSessionState();
         var indexTool = new IndexTool(session, indexState);
         var search = new SearchTool(session);
-        var grep = new GrepTool(session);
+        var diagnostics = new DiagnosticsTool(session);
 
         var jsonStart = McpToolText.Of(indexTool.LurpIndex(strategy: "full"));
         using var startDoc = JsonDocument.Parse(jsonStart);
@@ -518,7 +494,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             {
                 try
                 {
-                    _ = kind == 0 ? McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")) : McpToolText.Of(grep.LurpGrep(query: "Foo"));
+                    _ = kind == 0 ? McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")) : McpToolText.Of(diagnostics.LurpDiagnostics());
                 }
                 catch (Exception ex)
                 {

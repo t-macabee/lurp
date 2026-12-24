@@ -351,7 +351,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var statusTool = new StatusTool(session);
-        var getSourceTool = new GetSourceTool(session);
+        var getSymbolTool = new GetSymbolTool(session);
 
         // Make a file stale by touching it
         var projFile = Path.Combine(Path.GetDirectoryName(SolutionPath)!, "src", "StatusProj", "Models.cs");
@@ -372,7 +372,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         {
             docPath = store.GetDocumentVersionIdsByPath(snapshotId).Keys.First();
         }
-        var sourceJson = McpToolText.Of(getSourceTool.LurpGetSource(document: docPath));
+        var sourceJson = McpToolText.Of(getSymbolTool.LurpGetSymbol(file: docPath, start_line: 1));
         using var sourceDoc = JsonDocument.Parse(sourceJson);
         Assert.True(sourceDoc.RootElement.TryGetProperty("source", out var srcEl));
         Assert.False(string.IsNullOrEmpty(srcEl.GetString()));

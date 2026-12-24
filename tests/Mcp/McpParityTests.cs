@@ -52,11 +52,29 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var (mcpSnapshotId, source) = McpReplyReader.ReadSource(new GetSourceTool(session).LurpGetSource(document: Document));
+        var (mcpSnapshotId, source) = McpReplyReader.ReadSource(new GetSymbolTool(session).LurpGetSymbol(file: Document, start_line: 1));
 
         Assert.Equal(Source, source);
         Assert.Equal(RunCli(GetSourceHandler.Run, [$"--document={Document}", $"--snapshot={snapshotId}"]), source);
         Assert.Equal(snapshotId, mcpSnapshotId);
+    }
+
+    [Fact]
+    public async Task Outline_Parity()
+    {
+        var snapshotId = await IndexFixtureAndGetSnapshot();
+        await using var session = CreateSession();
+        var mcpJson = McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document, snapshot_id: snapshotId));
+        using var mcp = JsonDocument.Parse(mcpJson);
+        using var cli = RunCliJson(OutlineHandler.Run, [$"--document={Document}", "--output=json", $"--snapshot={snapshotId}"]);
+
+        var cliDeclarations = cli.RootElement.GetProperty("declarations").EnumerateArray().ToList();
+        var mcpDeclarations = mcp.RootElement.GetProperty("declarations").EnumerateArray().ToList();
+        Assert.Equal(cliDeclarations.Count, mcpDeclarations.Count);
+        for (var i = 0; i < cliDeclarations.Count; i++)
+            Assert.True(JsonElement.DeepEquals(cliDeclarations[i], mcpDeclarations[i]));
+        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("total").GetInt32(), mcp.RootElement.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(snapshotId, mcp.RootElement.GetProperty("snapshot_id").GetString());
     }
 
     [Theory]
@@ -66,7 +84,7 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var (mcpSnapshotId, target) = McpReplyReader.ReadNavigate(new NavigateTool(session).LurpNavigate(file: Document, line: line));
+        var (mcpSnapshotId, target) = McpReplyReader.ReadNavigate(new GetSymbolTool(session).LurpGetSymbol(file: Document, line: line));
         using var cli = RunCliJson(NavigateHandler.Run, [$"--file={Document}", $"--line={line}", $"--snapshot={snapshotId}"]);
 
         Assert.NotNull(target);
@@ -87,7 +105,7 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var (mcpSnapshotId, target) = McpReplyReader.ReadNavigate(new NavigateTool(session).LurpNavigate(file: Document, line: 1));
+        var (mcpSnapshotId, target) = McpReplyReader.ReadNavigate(new GetSymbolTool(session).LurpGetSymbol(file: Document, line: 1));
         Assert.Null(target);
 
         using var cli = RunCliJson(NavigateHandler.Run, [$"--file={Document}", "--line=1", $"--snapshot={snapshotId}"]);
@@ -208,78 +226,4 @@ public sealed class McpParityTests : IntegrationTestBase
                 .OrderBy(row => row.Symbol, StringComparer.Ordinal));
     }
 
-    [Fact]
-    public async Task GetAnnotations_Parity()
-    {
-        var snapshotId = await IndexFixtureAndGetSnapshot();
-        var annotation = RunCli(AnnotationHandler.RunAnnotate, [$"--symbol={BarFqn}", "--annotation-kind=note", "--value=parity"]);
-        using var created = JsonDocument.Parse(annotation);
-        var annotationId = created.RootElement.GetProperty("annotation_id").GetInt64();
-
-        await using var session = CreateSession();
-        var (mcpSnapshotId, returned, total, annotations) =
-            McpReplyReader.ReadAnnotations(new AnnotationsTool(session).LurpGetAnnotations(symbol: BarFqn, kind: "note"));
-        using var cli = RunCliJson(AnnotationHandler.RunGetAnnotations, [$"--symbol={BarFqn}", "--kind=note", "--output=json", $"--snapshot={snapshotId}"]);
-
-        var row = Assert.Single(annotations);
-        Assert.Equal(BarId, SymbolId.DocCommentIdOf(row.SymbolId));
-        Assert.Equal("note", row.Kind);
-        Assert.Equal("parity", row.Value);
-        Assert.Equal(annotationId, row.AnnotationId);
-        Assert.Null(row.DocumentPath);
-        var cliRow = Assert.Single(cli.RootElement.GetProperty("annotations").EnumerateArray());
-        Assert.Equal(new AnnotationFact(
-            cliRow.GetProperty("annotation_id").GetInt64(),
-            cliRow.GetProperty("symbol_id").GetString()!,
-            cliRow.GetProperty("kind").GetString()!,
-            cliRow.GetProperty("value").GetString()!,
-            cliRow.GetProperty("document_path").ValueKind == JsonValueKind.String
-                ? cliRow.GetProperty("document_path").GetString()
-                : null), row);
-        Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), mcpSnapshotId);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("returned").GetInt32(), returned);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("total").GetInt32(), total);
-    }
-
-    [Fact]
-    public async Task Timings_Parity_WithCliJson()
-    {
-        var snapshotId = await IndexFixtureAndGetSnapshot();
-        await using var session = CreateSession();
-        var (mcpSnapshotId, mcpTotal, mcpSteps, mcpMetrics) =
-            McpReplyReader.ReadTimings(new TimingsTool(session).LurpTimings(snapshot_id: snapshotId));
-
-        Assert.Equal(snapshotId, mcpSnapshotId);
-
-        using var store = OpenStore(DbPath);
-        var direct = store.GetTimings(snapshotId);
-        var expectedTotal = direct.Sum(t => t.ElapsedMs);
-
-        Assert.Equal(expectedTotal, mcpTotal);
-        Assert.Equal(direct.Count, mcpSteps.Length);
-
-        for (var idx = 0; idx < direct.Count; idx++)
-        {
-            Assert.Equal(direct[idx].StepName, mcpSteps[idx].Step);
-            Assert.Equal(direct[idx].ElapsedMs, mcpSteps[idx].ElapsedMs);
-            var expectedPct = expectedTotal > 0 ? Math.Round((double)direct[idx].ElapsedMs / expectedTotal * 100, 1) : 0;
-            Assert.Equal(expectedPct, mcpSteps[idx].Percent);
-        }
-
-        using var cli = RunCliJson(TimingsHandler.Run, ["--json", $"--snapshot={snapshotId}"]);
-        Assert.NotEmpty(mcpMetrics);
-        Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), mcpSnapshotId);
-        Assert.Equal(cli.RootElement.GetProperty("total_ms").GetInt64(), mcpTotal);
-        var cliSteps = cli.RootElement.GetProperty("steps").EnumerateArray()
-            .Select(step => (step.GetProperty("step").GetString()!,
-                step.GetProperty("elapsed_ms").GetInt64(),
-                step.GetProperty("percent").GetDouble()))
-            .ToArray();
-        Assert.Equal(cliSteps, mcpSteps);
-        var cliMetrics = cli.RootElement.GetProperty("metrics").EnumerateObject()
-            .ToDictionary(property => property.Name, property => property.Value.GetRawText(), StringComparer.Ordinal);
-        Assert.Equal(cliMetrics.Keys.Order(StringComparer.Ordinal), mcpMetrics.Keys.Order(StringComparer.Ordinal));
-        foreach (var (key, value) in cliMetrics)
-            Assert.Equal(value, mcpMetrics[key]);
-    }
 }

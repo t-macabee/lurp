@@ -322,7 +322,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         var timeout = TimeSpan.FromSeconds(30);
         await server.Client.InitializeAsync("bytes", timeout);
         var list = await server.Client.SendAsync("tools/list", null, timeout);
-        Assert.Equal(16, list.GetProperty("result").GetProperty("tools").GetArrayLength());
+        Assert.Equal(10, list.GetProperty("result").GetProperty("tools").GetArrayLength());
 
         string raw;
         lock (sync)
@@ -337,6 +337,47 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
 
         var bytes = Encoding.UTF8.GetByteCount(raw);
         Assert.True(bytes < ToolsListBytesLimit, $"tools/list is {bytes} bytes, not below {ToolsListBytesLimit}.");
+        Assert.Equal(0, server.Close(5000));
+    }
+
+    [Fact]
+    public async Task Step3RetiredTools_AreAbsentFromToolsListAndReturnGuidance()
+    {
+        await SeedAsync();
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools", $"--output-dir={TestDir}"));
+        var timeout = TimeSpan.FromSeconds(30);
+        await server.Client.InitializeAsync("retired-step3", timeout);
+
+        var list = await server.Client.SendAsync("tools/list", null, timeout);
+        var names = list.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+        Assert.Equal(11, names.Length);
+        var retired = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["lurp_grep"] = "lurp_grep was removed in contract 13; use native grep/rg or run 'lurp --mode=grep'.",
+            ["lurp_get_source"] = "lurp_get_source was removed in contract 13; use native file reading for workspace files, lurp_get_symbol (with file + start_line/end_line or symbol + view=\"source\") for stored or generated code, or run 'lurp --mode=get-source'.",
+            ["lurp_outline"] = "lurp_outline was removed in contract 13; call lurp_get_symbol with file (without line) or run 'lurp --mode=outline'.",
+            ["lurp_navigate"] = "lurp_navigate was removed in contract 13; call lurp_get_symbol with file and line or run 'lurp --mode=navigate'.",
+            ["lurp_timings"] = "lurp_timings was removed in contract 13; run 'lurp --mode=timings'.",
+            ["lurp_get_annotations"] = "lurp_get_annotations was removed in contract 13; run 'lurp --mode=get-annotations'.",
+            ["lurp_retract_annotation"] = "lurp_retract_annotation was removed in contract 13; run 'lurp --mode=retract-annotation'."
+        };
+        foreach (var (name, message) in retired)
+        {
+            Assert.DoesNotContain(name, names);
+            var legacy = await server.Client.SendAsync("tools/call",
+                new { name, arguments = new { document = "src/RetiredProj/Models.cs", file = "src/RetiredProj/Models.cs", line = 2, symbol = "RetiredProj.Caller.TargetMethod" } }, timeout);
+            Assert.Equal(message, ToolErrorText(legacy));
+            var bogus = await server.Client.SendAsync("tools/call",
+                new { name, arguments = new { bogus = 1 } }, timeout);
+            Assert.Equal(message, ToolErrorText(bogus));
+        }
+
+        var unknown = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_does_not_exist", arguments = new { } }, timeout);
+        Assert.True(unknown.TryGetProperty("error", out _));
+        Assert.False(unknown.TryGetProperty("result", out _));
+
         Assert.Equal(0, server.Close(5000));
     }
 

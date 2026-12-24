@@ -21,25 +21,19 @@ internal static class McpServeHandler
     internal static readonly Type[] ReadToolTypes =
     [
         typeof(ContextTool),
-        typeof(GetSourceTool),
-        typeof(OutlineTool),
-        typeof(NavigateTool),
         typeof(SearchTool),
         typeof(ImpactTool),
         typeof(DiffTool),
         typeof(GetSymbolTool),
-        typeof(AnnotationsTool),
         typeof(DiagnosticsTool),
-        typeof(GrepTool),
         typeof(StatusTool),
-        typeof(TimingsTool),
         typeof(RefreshTool),
         typeof(DeadCandidatesTool),
         typeof(QueryTool),
     ];
 
     /// <summary>Write tools registered only behind <c>--enable-write-tools</c>.</summary>
-    internal static readonly Type[] WriteToolTypes = [typeof(IndexTool), typeof(RetractAnnotationTool)];
+    internal static readonly Type[] WriteToolTypes = [typeof(IndexTool)];
 
     public static async Task Run(string[] args, Stream input, Stream output)
     {

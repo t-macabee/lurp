@@ -10,9 +10,8 @@ public sealed class McpDefaultDescriptionTests : IntegrationTestBase
 
     private static readonly string[] NonStatusReadTools =
     [
-        "lurp_context", "lurp_dead_candidates", "lurp_diagnostics", "lurp_diff", "lurp_get_annotations",
-        "lurp_get_source", "lurp_get_symbol", "lurp_grep", "lurp_impact", "lurp_navigate",
-        "lurp_outline", "lurp_query", "lurp_refresh", "lurp_search", "lurp_timings"
+        "lurp_context", "lurp_dead_candidates", "lurp_diagnostics", "lurp_diff", "lurp_get_symbol",
+        "lurp_impact", "lurp_query", "lurp_refresh", "lurp_search"
     ];
 
     [Fact]
@@ -32,7 +31,7 @@ public sealed class McpDefaultDescriptionTests : IntegrationTestBase
                     : null,
                 StringComparer.Ordinal);
 
-        Assert.Equal(15, NonStatusReadTools.Length);
+        Assert.Equal(9, NonStatusReadTools.Length);
         var sharing = descriptions.Where(static pair => pair.Value == MaxBytesText).Select(static pair => pair.Key)
             .Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(NonStatusReadTools, sharing);

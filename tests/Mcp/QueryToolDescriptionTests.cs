@@ -25,7 +25,7 @@ public sealed class QueryToolDescriptionTests
         Assert.False(string.IsNullOrWhiteSpace(description));
 
         var otherReadTools = McpServeHandler.ReadToolTypes.Where(type => type != queryType).ToList();
-        Assert.Equal(15, otherReadTools.Count);
+        Assert.Equal(9, otherReadTools.Count);
         var longestTool = otherReadTools
             .SelectMany(DocRenderers.ToolMethods)
             .Select(candidate => candidate.GetCustomAttribute<DescriptionAttribute>()!.Description)

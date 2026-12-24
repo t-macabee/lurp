@@ -82,19 +82,17 @@ public sealed class McpToolResultTests : IntegrationTestBase
 
         AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(symbol: "ResultProj.Foo.Bar", view: "summary"));
         AssertBothFields(new SearchTool(session).LurpSearch(query: "Foo", type: "symbol"));
-        AssertBothFields(new OutlineTool(session).LurpOutline(document: documentPath));
-        AssertBothFields(new GetSourceTool(session).LurpGetSource(document: documentPath));
-        AssertBothFields(new NavigateTool(session).LurpNavigate(file: documentPath, line: 3));
+        AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(file: documentPath));
+        AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, line: 3));
+        AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, start_line: 3, end_line: 3));
         AssertBothFields(new DiagnosticsTool(session).LurpDiagnostics());
-        AssertBothFields(new AnnotationsTool(session).LurpGetAnnotations());
         AssertBothFields(new DeadCandidatesTool(session).LurpDeadCandidates());
         AssertBothFields(new QueryTool(session).LurpQuery(symbol: "ResultProj.Foo.Bar", direction: "incoming"));
-        AssertBothFields(new TimingsTool(session).LurpTimings());
         AssertBothFields(new RefreshTool(session).LurpRefresh());
 
-        var grep = AssertBothFields(new GrepTool(session).LurpGrep(query: "café"));
-        Assert.Contains("café", grep.GetProperty("results")[0].GetProperty("line_text").GetString());
-        Assert.Contains("\\u00E9", McpToolText.Of(new GrepTool(session).LurpGrep(query: "café")));
+        var cafe = AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, start_line: 3, end_line: 3));
+        Assert.Contains("café", cafe.GetProperty("source").GetString());
+        Assert.Contains("\\u00E9", McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, start_line: 3, end_line: 3)));
 
         var context = AssertBothFields(new ContextTool(session).LurpContext(symbol: "ResultProj.Foo.Bar"));
         Assert.Equal(JsonValueKind.Object, context.GetProperty("capsule").ValueKind);

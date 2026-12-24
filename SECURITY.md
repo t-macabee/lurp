@@ -58,7 +58,7 @@ A database that someone else made can hold any rows.
 
 ## MCP tools
 
-`serve` has <!-- generated:mcp-tools:total -->18<!-- /generated:mcp-tools:total --> tools.
+`serve` has <!-- generated:mcp-tools:total -->11<!-- /generated:mcp-tools:total --> tools.
 This table is generated from the tool attributes in the code. The parameters of
 each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server".
 
@@ -66,28 +66,20 @@ each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server"
 | Tool | Registered | Effect (MCP annotations) |
 |---|---|---|
 | `lurp_context` | always | read-only |
-| `lurp_get_source` | always | read-only |
-| `lurp_outline` | always | read-only |
-| `lurp_navigate` | always | read-only |
 | `lurp_search` | always | read-only |
 | `lurp_impact` | always | read-only |
 | `lurp_diff` | always | read-only |
 | `lurp_get_symbol` | always | read-only |
-| `lurp_get_annotations` | always | read-only |
 | `lurp_diagnostics` | always | read-only |
-| `lurp_grep` | always | read-only |
 | `lurp_status` | always | read-only |
-| `lurp_timings` | always | read-only |
 | `lurp_refresh` | always | read-only |
 | `lurp_dead_candidates` | always | read-only |
 | `lurp_query` | always | read-only |
 | `lurp_index` | only with `--enable-write-tools` | writes, destructive |
-| `lurp_retract_annotation` | only with `--enable-write-tools` | writes, destructive |
 <!-- /generated:mcp-tools:access -->
 
 `lurp_index` starts a background index run of the session's solution. It runs
 MSBuild, writes a new snapshot and prunes old snapshots as `--mode=index` does.
-`lurp_retract_annotation` deletes an annotation from the database.
 
 ## Input limits
 
@@ -111,7 +103,7 @@ rejected this way does not move the pin. `context_lines` is at most 475.
 | `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |
 | `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |
 | Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 40000 |
-| `context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=` | 475 |
+| `context_lines` on `lurp_get_symbol` and CLI `--context-lines=` | 475 |
 <!-- /generated:mcp-limits -->
 
 ## What Lurp writes

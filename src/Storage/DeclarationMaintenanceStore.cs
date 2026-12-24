@@ -78,9 +78,9 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
         return results;
     }
 
-    internal NavigationTarget? NavigateToLocation(string relativePath, int line, string snapshotId, bool includeGenerated = false)
+    internal NavigationTarget? NavigateToLocation(string relativePath, int line, string snapshotId, bool includeGenerated = false, int? column = null)
     {
-        var (docVersionId, lineStarts, byteCount) = GetDocumentLineStarts(relativePath, snapshotId);
+        var (docVersionId, lineStarts, byteCount, content) = GetDocumentLineStarts(relativePath, snapshotId, includeContent: column.HasValue);
         if (docVersionId == null || lineStarts == null || lineStarts.Length == 0)
             return null;
 
@@ -89,9 +89,19 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
             return null;
 
         var lineStart = lineStarts[lineIndex];
-        var lineEnd = lineIndex + 1 < lineStarts.Length
+        var hasNextLine = lineIndex + 1 < lineStarts.Length;
+        var lineEnd = hasNextLine
             ? lineStarts[lineIndex + 1]
             : byteCount ?? int.MaxValue;
+        int? byteOffset = null;
+        if (column.HasValue)
+        {
+            if (content is null)
+                return null;
+            byteOffset = SourceLineMap.Utf8OffsetForColumn(content, lineStart, lineEnd, hasNextLine, column.Value);
+            if (byteOffset is null)
+                return null;
+        }
 
         using var command = _connection.CreateCommand();
         command.CommandText = $"""
@@ -107,15 +117,20 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
             WHERE sd.snapshot_id = @snapshotId
               AND d.document_version_id = @docVersionId
               AND d.full_start IS NOT NULL AND d.full_end IS NOT NULL
-              AND d.full_start < @lineEnd AND d.full_end > @lineStart
+              AND {(byteOffset.HasValue ? "d.full_start <= @byteOffset AND d.full_end > @byteOffset" : "d.full_start < @lineEnd AND d.full_end > @lineStart")}
             """;
         if (!includeGenerated)
             command.CommandText += " AND (d.is_generated = 0 OR d.is_generated IS NULL)";
         command.CommandText += ";";
         command.Parameters.AddWithValue("@snapshotId", snapshotId);
         command.Parameters.AddWithValue("@docVersionId", docVersionId);
-        command.Parameters.AddWithValue("@lineStart", lineStart);
-        command.Parameters.AddWithValue("@lineEnd", lineEnd);
+        if (byteOffset.HasValue)
+            command.Parameters.AddWithValue("@byteOffset", byteOffset.Value);
+        else
+        {
+            command.Parameters.AddWithValue("@lineStart", lineStart);
+            command.Parameters.AddWithValue("@lineEnd", lineEnd);
+        }
 
         var projects = ProjectFacts.Load(_connection, snapshotId);
         var candidates = new List<NavigateCandidate>();
@@ -203,11 +218,11 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
         return memberName.Equals("#ctor", StringComparison.Ordinal) || memberName.Equals("#cctor", StringComparison.Ordinal);
     }
 
-    private (string? DocVersionId, int[]? LineStarts, int? ByteCount) GetDocumentLineStarts(string relativePath, string snapshotId)
+    private (string? DocVersionId, int[]? LineStarts, int? ByteCount, byte[]? Content) GetDocumentLineStarts(string relativePath, string snapshotId, bool includeContent = false)
     {
         using var getDocCmd = _connection.CreateCommand();
-        getDocCmd.CommandText = """
-            SELECT dv.document_version_id, dv.line_starts, COALESCE(dv.byte_count, LENGTH(dv.content))
+        getDocCmd.CommandText = $"""
+            SELECT dv.document_version_id, dv.line_starts, COALESCE(dv.byte_count, LENGTH(dv.content)){(includeContent ? ", dv.content" : string.Empty)}
             FROM snapshot_documents sd
             JOIN document_versions dv ON dv.document_version_id = sd.document_version_id
             JOIN documents doc ON doc.document_id = dv.document_id
@@ -220,19 +235,22 @@ internal sealed class DeclarationMaintenanceStore(SqliteConnection connection)
         string? docVersionId;
         string? lineStartsJson;
         int? byteCount;
+        byte[]? content = null;
         using (var reader = getDocCmd.ExecuteReader())
         {
             if (!reader.Read())
-                return (null, null, null);
+                return (null, null, null, null);
             docVersionId = reader.GetString(0);
             lineStartsJson = reader.IsDBNull(1) ? null : reader.GetString(1);
             byteCount = reader.IsDBNull(2) ? null : reader.GetInt32(2);
+            if (includeContent)
+                content = reader.IsDBNull(3) ? null : (byte[])reader[3];
         }
 
         if (lineStartsJson == null)
-            return (docVersionId, null, byteCount);
+            return (docVersionId, null, byteCount, content);
 
-        return (docVersionId, SourceLineMap.ParseLineStarts(lineStartsJson, docVersionId), byteCount);
+        return (docVersionId, SourceLineMap.ParseLineStarts(lineStartsJson, docVersionId), byteCount, content);
     }
 
     private sealed record NavigateCandidate(

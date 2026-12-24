@@ -116,21 +116,4 @@ public sealed class AnnotationDocumentFilterTests : IntegrationTestBase
 
         Assert.Equal(["a", "both", "path-a"], collected.Order());
     }
-
-    [Fact]
-    public async Task McpGetAnnotations_Document_IncludesUserAnnotations()
-    {
-        await SeedAndIndexAsync();
-
-        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
-        var tool = new AnnotationsTool(session);
-        var json = McpToolText.Of(tool.LurpGetAnnotations(document: DocA));
-
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal(3, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
-        var values = doc.RootElement.GetProperty("annotations").EnumerateArray()
-            .Select(e => e.GetProperty("value").GetString())
-            .ToList();
-        Assert.Equal(["a", "both", "path-a"], values.Order());
-    }
 }

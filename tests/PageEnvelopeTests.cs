@@ -199,16 +199,13 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
 
         var cases = new (string Name, string Tool, object Arguments, string? OutlinePage, string[] OldFields)[]
         {
-            ("grep", "lurp_grep", new { query = "Hit", limit = 1 }, null, ["match_count", "next_cursor"]),
             ("diagnostics", "lurp_diagnostics", new { limit = 1 }, null, ["diagnostic_count", "next_cursor"]),
-            ("annotations", "lurp_get_annotations", new { limit = 1 }, null, ["annotation_count", "next_cursor"]),
-            ("outline", "lurp_outline", new { document = documentPath, limit = 1 }, null, ["declaration_count", "next_cursor"]),
+            ("outline", "lurp_get_symbol", new { file = documentPath, limit = 1 }, null, ["declaration_count", "next_cursor"]),
             ("diff", "lurp_diff", new { from_snapshot = fixture.SnapshotOne, to_snapshot = fixture.SnapshotTwo, limit = 1 }, null, ["change_count", "next_cursor"]),
             ("dead_candidates", "lurp_dead_candidates", new { limit = 1 }, null, ["candidate_count", "next_cursor", "page_end"]),
             ("search", "lurp_search", new { query = "CallerA", type = "symbol", limit = 1 }, null, ["next_cursor", "truncated"]),
             ("impact", "lurp_impact", new { symbol = fixture.TargetId, direction = "upstream", limit = 1 }, null, ["offset", "symbol_count_total", "truncated"]),
-            ("query", "lurp_query", new { symbol = fixture.TargetId, direction = "incoming", limit = 1 }, null, ["next_cursor", "page_end"]),
-            ("get_source", "lurp_get_source", new { document = documentPath, outline = true }, "outline_page", ["outline_next_cursor", "outline_declaration_count"])
+            ("query", "lurp_query", new { symbol = fixture.TargetId, direction = "incoming", limit = 1 }, null, ["next_cursor", "page_end"])
         };
 
         var missing = new List<string>();
@@ -265,35 +262,19 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
         Assert.True(diffOracle.Count >= 2, $"Fixture diff has {diffOracle.Count} changes.");
         var queryOracle = new[] { fixture.CallerAId, fixture.CallerBId }
             .Select(source => $"incoming:Calls:{source}:{fixture.TargetId}").ToList();
-        var grepOracle = Occurrences("src/EnvProj/Models.cs", ModelsSource, "Hit")
-            .Concat(Occurrences("src/EnvProj/More.cs", MoreSource, "Hit")).ToList();
-        Assert.Equal(3, grepOracle.Count);
         var searchIds = SearchOracle.Select(fqn => ResolveSymbolId(fixture.SnapshotTwo, fqn)).ToList();
         var impactIds = new[] { fixture.CallerAId, fixture.CallerBId };
-        var annotationValues = AnnotationOracle;
         var deadOracle = DeadOracle.Select(fqn => ResolveSymbolId(fixture.SnapshotTwo, fqn)).ToList();
 
         var walkCases = new[]
         {
-            new WalkCase("grep", "lurp_grep", new() { ["query"] = "Hit", ["limit"] = 1 },
-                static root => root.GetProperty("page"),
-                static root => root.GetProperty("results").GetArrayLength(),
-                static root => root.GetProperty("results").EnumerateArray().Select(static row =>
-                    $"{row.GetProperty("document_path").GetString()}:{row.GetProperty("start_line").GetInt32()}:{row.GetProperty("start_column").GetInt32()}"),
-                grepOracle.Count, grepOracle),
             new WalkCase("diagnostics", "lurp_diagnostics", new() { ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("diagnostics").GetArrayLength(),
                 static root => root.GetProperty("diagnostics").EnumerateArray().Select(static row =>
                     $"{row.GetProperty("document_path").GetString()}|{row.GetProperty("id").GetString()}|{row.GetProperty("message").GetString()}"),
                 diagnosticsOracle.Count, diagnosticsOracle),
-            new WalkCase("annotations", "lurp_get_annotations", new() { ["limit"] = 1 },
-                static root => root.GetProperty("page"),
-                static root => root.GetProperty("annotations").GetArrayLength(),
-                static root => root.GetProperty("annotations").EnumerateArray().Select(static row =>
-                    row.GetProperty("value").GetString()!),
-                3, annotationValues),
-            new WalkCase("outline", "lurp_outline", new() { ["document"] = documentPath, ["limit"] = 1 },
+            new WalkCase("outline", "lurp_get_symbol", new() { ["file"] = documentPath, ["limit"] = 1 },
                 static root => root.GetProperty("page"),
                 static root => root.GetProperty("declarations").GetArrayLength(),
                 static root => root.GetProperty("declarations").EnumerateArray().Select(static row =>
@@ -346,15 +327,6 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
             }
         }
 
-        var outlinePage = await CallToolAsync(server, "lurp_get_source", new { document = documentPath, outline = true });
-        var outlineEnvelope = outlinePage.GetProperty("outline_page");
-        AssertPageShape(outlineEnvelope);
-        Assert.Equal(outlinePage.GetProperty("outline").GetArrayLength(), outlineEnvelope.GetProperty("returned").GetInt32());
-        Assert.Equal(outlineOracle.Count, outlineEnvelope.GetProperty("total").GetInt32());
-        Assert.Equal(0, outlineEnvelope.GetProperty("remaining").GetInt32());
-        Assert.Equal(JsonValueKind.Null, outlineEnvelope.GetProperty("next_cursor").ValueKind);
-        Assert.Equal(JsonValueKind.Null, outlineEnvelope.GetProperty("page_end").ValueKind);
-
         var overflow = await CallToolAsync(server, "lurp_search", new { query = "Caller", type = "all", limit = 1 });
         Assert.Equal("limit", overflow.GetProperty("page").GetProperty("page_end").GetString());
         Assert.Equal(JsonValueKind.Null, overflow.GetProperty("page").GetProperty("next_cursor").ValueKind);
@@ -383,10 +355,8 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
 
         var cases = new (string Name, string Tool, Dictionary<string, object?> Arguments, Func<JsonElement, JsonElement> Page, Func<JsonElement, JsonElement> Items)[]
         {
-            ("grep", "lurp_grep", new() { ["query"] = "Hit", ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("results")),
             ("diagnostics", "lurp_diagnostics", new() { ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("diagnostics")),
-            ("annotations", "lurp_get_annotations", new() { ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("annotations")),
-            ("outline", "lurp_outline", new() { ["document"] = documentPath, ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("declarations")),
+            ("outline", "lurp_get_symbol", new() { ["file"] = documentPath, ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("declarations")),
             ("dead_candidates", "lurp_dead_candidates", new() { ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("candidates")),
             ("search", "lurp_search", new() { ["query"] = "CallerA", ["type"] = "symbol", ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("results")),
             ("impact", "lurp_impact", new() { ["symbol"] = fixture.TargetId, ["direction"] = "upstream", ["limit"] = 1 }, static root => root.GetProperty("page"), static root => root.GetProperty("symbols")),
@@ -473,14 +443,10 @@ public sealed class PageEnvelopeTests : IntegrationTestBase
 
         var cases = new (string Name, string Tool, Dictionary<string, object?> Base, Dictionary<string, object?> Wrong, Func<JsonElement, JsonElement> Page)[]
         {
-            ("grep", "lurp_grep", new() { ["query"] = "Hit", ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
-                new() { ["query"] = "Miss", ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
             ("diagnostics", "lurp_diagnostics", new() { ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
                 new() { ["limit"] = 1, ["id"] = "CS0001", ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
-            ("annotations", "lurp_get_annotations", new() { ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
-                new() { ["limit"] = 1, ["kind"] = "todo", ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
-            ("outline", "lurp_outline", new() { ["document"] = documentPath, ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
-                new() { ["document"] = documentPath, ["limit"] = 1, ["include_generated"] = true, ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
+            ("outline", "lurp_get_symbol", new() { ["file"] = documentPath, ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
+                new() { ["file"] = documentPath, ["limit"] = 1, ["include_generated"] = true, ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
             ("dead_candidates", "lurp_dead_candidates", new() { ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },
                 new() { ["limit"] = 1, ["kind"] = "Type", ["snapshot_id"] = fixture.SnapshotTwo }, static root => root.GetProperty("page")),
             ("search", "lurp_search", new() { ["query"] = "CallerA", ["type"] = "symbol", ["limit"] = 1, ["snapshot_id"] = fixture.SnapshotTwo },

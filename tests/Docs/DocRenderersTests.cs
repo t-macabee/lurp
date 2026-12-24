@@ -100,7 +100,7 @@ public sealed class DocRenderersTests
             table);
 
         var rows = table.Split('\n').Where(line => line.StartsWith("| `", StringComparison.Ordinal)).ToList();
-        Assert.Equal(18, rows.Count);
+        Assert.Equal(11, rows.Count);
     }
 
     [Fact]
@@ -119,7 +119,7 @@ public sealed class DocRenderersTests
     [Fact]
     public void RenderMcpWriteTools_PutsEachNameInBackticks()
     {
-        Assert.Equal("`lurp_index` and `lurp_retract_annotation`", DocRenderers.RenderMcpWriteTools());
+        Assert.Equal("`lurp_index`", DocRenderers.RenderMcpWriteTools());
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class DocRenderersTests
             "| `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |\n" +
             "| `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |\n" +
             "| Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 40000 |\n" +
-            "| `context_lines` on `lurp_get_source`, `lurp_get_symbol` and CLI `--context-lines=` | 475 |\n";
+            "| `context_lines` on `lurp_get_symbol` and CLI `--context-lines=` | 475 |\n";
 
         Assert.Equal(expected, DocRenderers.RenderMcpLimits());
     }
@@ -164,6 +164,5 @@ public sealed class DocRenderersTests
         Assert.Equal(McpServeHandler.ReadToolTypes.Length + McpServeHandler.WriteToolTypes.Length, rows.Count);
         Assert.Contains("| `lurp_context` | always | read-only |", rows);
         Assert.Contains("| `lurp_index` | only with `--enable-write-tools` | writes, destructive |", rows);
-        Assert.Contains("| `lurp_retract_annotation` | only with `--enable-write-tools` | writes, destructive |", rows);
     }
 }

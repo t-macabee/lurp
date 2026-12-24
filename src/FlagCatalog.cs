@@ -109,5 +109,5 @@ internal static class FlagCatalog
     public static readonly FlagSpec Severity = new("--severity=", "Filter by severity: Roslyn `DiagnosticSeverity` names, matched case-insensitively, or `all` for every severity including `Hidden`. When omitted, `Hidden` diagnostics are excluded. Unknown severity values are rejected with an error instead of returning an empty result.", "level", AllowedValues: DiagnosticSeverityFilters.Values);
     public static readonly FlagSpec Id = new("--id=", "Filter by diagnostic ID (e.g. `CS8933`).", "code");
 
-    public static readonly FlagSpec EnableWriteTools = new("--enable-write-tools", "Also register the write tools `lurp_index` and `lurp_retract_annotation`. Off by default, so an agent that follows prompt-injected text cannot start an index run or delete annotations.");
+    public static readonly FlagSpec EnableWriteTools = new("--enable-write-tools", "Also register the write tool `lurp_index`. Off by default, so an agent that follows prompt-injected text cannot start an index run.");
 }

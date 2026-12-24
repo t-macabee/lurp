@@ -147,25 +147,12 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
             }
 
-            // 4. lurp_get_annotations
+            // 4. lurp_get_symbol file outline and navigation
             {
-                var res = await CallTool("lurp_get_annotations", new { symbol = symbolId });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("annotations", out _));
-            }
-
-            // 5. lurp_get_source
-            {
-                var res = await CallTool("lurp_get_source", new { document = docPath });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("source", out _));
-            }
-
-            // 6. lurp_navigate
-            {
-                var res = await CallTool("lurp_navigate", new { file = docPath, line = 3 });
+                var outline = await CallTool("lurp_get_symbol", new { file = docPath });
+                using var outlineInner = JsonDocument.Parse(ExtractInnerText(outline)!);
+                Assert.True(outlineInner.RootElement.TryGetProperty("declarations", out _));
+                var res = await CallTool("lurp_get_symbol", new { file = docPath, line = 3 });
                 var innerText = ExtractInnerText(res);
                 using var inner = JsonDocument.Parse(innerText!);
                 Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
@@ -208,14 +195,6 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 using var inner = JsonDocument.Parse(innerText!);
                 Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
                 Assert.True(inner.RootElement.TryGetProperty("freshness", out _));
-            }
-
-            // 11. lurp_timings
-            {
-                var res = await CallTool("lurp_timings", new { snapshot_id = snap2 });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
             }
 
             // 12. lurp_refresh (no ack)

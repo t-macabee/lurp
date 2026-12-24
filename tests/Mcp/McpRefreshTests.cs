@@ -236,11 +236,11 @@ public sealed class McpRefreshTests : IntegrationTestBase
         Assert.Equal(snapshot1, session.PinnedSnapshotId);
 
         // Session must still serve old pin via any tool
-        var tool = new GetSourceTool(session);
+        var tool = new GetSymbolTool(session);
         string docPath;
         using (var store = OpenStore(DbPath))
             docPath = store.GetDocumentVersionIdsByPath(snapshot1).Keys.First();
-        var json = McpToolText.Of(tool.LurpGetSource(document: docPath));
+        var json = McpToolText.Of(tool.LurpGetSymbol(file: docPath));
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(snapshot1, doc.RootElement.GetProperty("snapshot_id").GetString());
         // Freshness may be fresh or stale depending on file mtimes, but pin is old

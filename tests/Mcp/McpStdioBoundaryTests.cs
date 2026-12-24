@@ -60,13 +60,13 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains("lurp_search", names);
-        Assert.Equal(16, names.Count);
+        Assert.Equal(10, names.Count);
         Assert.DoesNotContain("lurp_index", names);
         Assert.DoesNotContain("lurp_retract_annotation", names);
     }
 
     [Fact]
-    public async Task Serve_WithWriteTools_ExposesIndexAndRetract()
+    public async Task Serve_WithWriteTools_ExposesIndexOnly()
     {
         SeedSnapshot();
 
@@ -77,17 +77,9 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
         var names = list.GetProperty("result").GetProperty("tools")
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
 
-        Assert.Equal(18, names.Count);
+        Assert.Equal(11, names.Count);
         Assert.Contains("lurp_index", names);
-        Assert.Contains("lurp_retract_annotation", names);
-
-        var retract = list.GetProperty("result").GetProperty("tools").EnumerateArray()
-            .Single(t => t.GetProperty("name").GetString() == "lurp_retract_annotation");
-        var required = Assert.Single(retract.GetProperty("inputSchema").GetProperty("required").EnumerateArray());
-        Assert.Equal("annotation_id", required.GetString());
-        var omitted = await server.Client.SendAsync("tools/call",
-            new { name = "lurp_retract_annotation", arguments = new { } }, TimeSpan.FromSeconds(30));
-        Assert.Equal("annotation_id is required.", McpArgumentGuardTests.AssertToolError(omitted));
+        Assert.DoesNotContain("lurp_retract_annotation", names);
     }
 
     [Fact]
@@ -100,19 +92,14 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
 
         var expected = new Dictionary<string, string[]>
         {
-            ["lurp_get_source"] = ["document"],
-            ["lurp_outline"] = ["document"],
-            ["lurp_navigate"] = ["file", "line"],
             ["lurp_impact"] = ["symbol"],
             ["lurp_search"] = ["query"],
-            ["lurp_grep"] = ["query"],
-            ["lurp_diff"] = ["from_snapshot", "to_snapshot"],
-            ["lurp_retract_annotation"] = ["annotation_id"]
+            ["lurp_diff"] = ["from_snapshot", "to_snapshot"]
         };
 
         var list = await server.Client.SendAsync("tools/list", null, timeout);
         var tools = list.GetProperty("result").GetProperty("tools");
-        Assert.Equal(18, tools.GetArrayLength());
+        Assert.Equal(11, tools.GetArrayLength());
         foreach (var tool in tools.EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString()!;
@@ -124,18 +111,17 @@ public sealed class McpStdioBoundaryTests : IntegrationTestBase
             foreach (var parameter in actual)
             {
                 var property = schema.GetProperty("properties").GetProperty(parameter!);
-                Assert.Equal(parameter is "line" or "annotation_id" ? "integer" : "string",
-                    property.GetProperty("type").GetString());
+                Assert.Equal("string", property.GetProperty("type").GetString());
                 Assert.False(property.TryGetProperty("default", out _));
             }
         }
         Assert.Empty(expected);
 
-        var grep = await server.Client.SendAsync("tools/call", new { name = "lurp_grep", arguments = new { } }, timeout);
-        Assert.Equal("query is required.", McpArgumentGuardTests.AssertToolError(grep));
-        var source = await server.Client.SendAsync("tools/call",
-            new { name = "lurp_get_source", arguments = new { document = (string?)null } }, timeout);
-        Assert.Equal("document is required.", McpArgumentGuardTests.AssertToolError(source));
+        var search = await server.Client.SendAsync("tools/call", new { name = "lurp_search", arguments = new { } }, timeout);
+        Assert.Equal("query is required.", McpArgumentGuardTests.AssertToolError(search));
+        var impact = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_impact", arguments = new { symbol = (string?)null } }, timeout);
+        Assert.Equal("symbol is required.", McpArgumentGuardTests.AssertToolError(impact));
     }
 
     [Fact]

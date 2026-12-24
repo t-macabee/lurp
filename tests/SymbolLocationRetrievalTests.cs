@@ -433,12 +433,13 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
         await RunFullIndexAsync(DbPath);
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
-        var tool = new NavigateTool(session);
-        var json = McpToolText.Of(tool.LurpNavigate(file: "src/Core/Shapes.cs", line: 8));
+        var tool = new GetSymbolTool(session);
+        var json = McpToolText.Of(tool.LurpGetSymbol(file: "src/Core/Shapes.cs", line: 8));
         using var doc = JsonDocument.Parse(json);
         var symbolId = doc.RootElement.GetProperty("target").GetProperty("symbol_id").GetString();
         Assert.NotNull(symbolId);
         Assert.Equal("F:Core.Foo.A", SymbolId.DocCommentIdOf(symbolId!));
+        Assert.Equal(symbolId, doc.RootElement.GetProperty("items")[0].GetProperty("symbol_id").GetString());
     }
 
     [Fact]

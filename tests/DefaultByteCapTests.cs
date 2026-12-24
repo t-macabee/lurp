@@ -66,20 +66,23 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         var totalLines = lines.Length + 1;
         int Fits(int count)
         {
-            var payload = new
+            var payload = new JsonObject
             {
-                snapshot_id = snapshotId,
-                freshness,
-                pinned = true,
-                source = candidates[count - 1],
-                document,
-                start_line = 1,
-                end_line = count,
-                total_lines = totalLines,
-                truncated = count < totalLines,
-                outline = (object?)null,
-                outline_page = (object?)null
+                ["snapshot_id"] = snapshotId,
+                ["freshness"] = JsonSerializer.SerializeToNode(freshness, LurpJsonOptions.Compact),
+                ["pinned"] = true,
+                ["document"] = document,
+                ["source"] = candidates[count - 1],
+                ["start_line"] = 1,
+                ["end_line"] = count,
+                ["total_lines"] = totalLines,
+                ["truncated"] = count < totalLines
             };
+            if (count < totalLines)
+            {
+                payload["continue_with"] = JsonSerializer.SerializeToNode(
+                    new { tool = "lurp_get_symbol", file = document, start_line = count + 1 }, LurpJsonOptions.Compact);
+            }
             return Utf8(JsonSerializer.Serialize(payload, LurpJsonOptions.Compact));
         }
         var best = 0;
@@ -102,13 +105,13 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         const string document = "src/CapCut/Huge.cs";
         using var server = await StartServerAsync();
 
-        var firstLine = await CallOkAsync(server, "lurp_get_source", new { document, start_line = 1, end_line = 1 });
+        var firstLine = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = 1, end_line = 1 });
         var freshness = firstLine.Structured.GetProperty("freshness").Clone();
         var expectedEnd = ExpectedCutLines(freshness, snapshotId, document, lines);
         Assert.InRange(expectedEnd, 1, 599);
         Assert.True(Utf8(firstLine.Text) <= DefaultCap);
 
-        var (text, structured) = await CallOkAsync(server, "lurp_get_source", new { document });
+        var (text, structured) = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = 1 });
         Assert.True(Utf8(text) <= DefaultCap, $"whole document reply is {Utf8(text)} bytes");
         Assert.True(structured.GetProperty("truncated").GetBoolean());
         Assert.Equal(1, structured.GetProperty("start_line").GetInt32());
@@ -116,7 +119,7 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.Equal(lines.Length + 1, structured.GetProperty("total_lines").GetInt32());
         Assert.Equal(string.Concat(lines.Take(expectedEnd)), structured.GetProperty("source").GetString());
 
-        var second = await CallOkAsync(server, "lurp_get_source", new { document, start_line = expectedEnd + 1 });
+        var second = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = expectedEnd + 1 });
         Assert.Equal(string.Concat(lines.Skip(expectedEnd)), second.Structured.GetProperty("source").GetString());
         Assert.Equal(expectedEnd + 1, second.Structured.GetProperty("start_line").GetInt32());
         Assert.Equal(lines.Length + 1, second.Structured.GetProperty("end_line").GetInt32());
@@ -135,14 +138,14 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         var symbol = ResolveSymbolId(snapshotId, "global::CapLines.Target.Hit");
         using var server = await StartServerAsync();
 
-        var getSourceTooBig = await CallErrorAsync(server, "lurp_get_source", new { document, start_line = 1, context_lines = MaxContextLines + 1 });
+        var getSourceTooBig = await CallErrorAsync(server, "lurp_get_symbol", new { file = document, start_line = 1, context_lines = MaxContextLines + 1 });
         Assert.Contains("context_lines", getSourceTooBig, StringComparison.Ordinal);
         Assert.Contains(MaxContextLines.ToString(System.Globalization.CultureInfo.InvariantCulture), getSourceTooBig, StringComparison.Ordinal);
         var getSymbolTooBig = await CallErrorAsync(server, "lurp_get_symbol", new { symbol, view = "source", context_lines = MaxContextLines + 1 });
         Assert.Contains("context_lines", getSymbolTooBig, StringComparison.Ordinal);
         Assert.Contains(MaxContextLines.ToString(System.Globalization.CultureInfo.InvariantCulture), getSymbolTooBig, StringComparison.Ordinal);
 
-        var sourceAtCap = await CallOkAsync(server, "lurp_get_source", new { document, start_line = 1, context_lines = MaxContextLines });
+        var sourceAtCap = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = 1, context_lines = MaxContextLines });
         Assert.NotEmpty(sourceAtCap.Structured.GetProperty("source").GetString()!);
         var symbolAtCap = await CallOkAsync(server, "lurp_get_symbol", new { symbol, view = "source", context_lines = MaxContextLines });
         Assert.NotEmpty(symbolAtCap.Structured.GetProperty("items")[0].GetProperty("source").GetString()!);
@@ -240,20 +243,15 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             Assert.Equal(ceiling, int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
         }
 
-        var (getSourceText, getSource) = await CallOkAsync(server, "lurp_get_source", new { document });
+        var (getSourceText, getSource) = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = 1 });
         Assert.True(Utf8(getSourceText) <= DefaultCap);
         Assert.True(getSource.GetProperty("truncated").GetBoolean());
         Assert.True(getSource.GetProperty("end_line").GetInt32() < getSource.GetProperty("total_lines").GetInt32());
 
-        var (outlineText, outline) = await CallOkAsync(server, "lurp_outline", new { document, limit = 500 });
+        var (outlineText, outline) = await CallOkAsync(server, "lurp_get_symbol", new { file = document, limit = 500 });
         Assert.True(Utf8(outlineText) <= DefaultCap);
         AssertPageFields(outline, "outline");
         Assert.True(outline.GetProperty("page").GetProperty("total").GetInt32() > outline.GetProperty("declarations").GetArrayLength());
-
-        var (grepText, grep) = await CallOkAsync(server, "lurp_grep", new { query = "xxxx", limit = 500 });
-        Assert.True(Utf8(grepText) <= DefaultCap);
-        AssertPageFields(grep, "grep");
-        Assert.True(grep.GetProperty("page").GetProperty("total").GetInt32() > grep.GetProperty("results").GetArrayLength());
 
         var (searchText, search) = await CallOkAsync(server, "lurp_search", new { query = "Caller", type = "symbol", limit = 500 });
         Assert.True(Utf8(searchText) <= DefaultCap);
@@ -275,11 +273,6 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.True(Utf8(diagnosticsText) <= DefaultCap);
         AssertPageFields(diagnostics, "diagnostics");
         Assert.True(diagnostics.GetProperty("page").GetProperty("total").GetInt32() > diagnostics.GetProperty("diagnostics").GetArrayLength());
-
-        var (annotationsText, annotations) = await CallOkAsync(server, "lurp_get_annotations", new { limit = 500 });
-        Assert.True(Utf8(annotationsText) <= DefaultCap);
-        AssertPageFields(annotations, "annotations");
-        Assert.True(annotations.GetProperty("page").GetProperty("total").GetInt32() > annotations.GetProperty("annotations").GetArrayLength());
 
         var (deadText, dead) = await CallOkAsync(server, "lurp_dead_candidates", new { limit = 200 });
         Assert.True(Utf8(deadText) <= DefaultCap);
@@ -307,7 +300,7 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.True(Utf8(symbolText) <= DefaultCap);
         var item = Assert.Single(symbol.GetProperty("items").EnumerateArray());
         Assert.True(item.GetProperty("source_truncated").GetBoolean());
-        Assert.Contains("\"tool\":\"lurp_get_source\"", item.GetProperty("continue_with").GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("\"tool\":\"lurp_get_symbol\"", item.GetProperty("continue_with").GetRawText(), StringComparison.Ordinal);
         Assert.True(item.GetProperty("continue_with").GetProperty("start_line").GetInt32() > 1);
 
         var (contextText, context) = await CallOkAsync(server, "lurp_context", new { symbol = bigMethod });
@@ -320,17 +313,14 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.Contains("50000", contextTooBig, StringComparison.Ordinal);
         Assert.Contains("40000", contextTooBig, StringComparison.Ordinal);
 
-        var oneLine = await CallErrorAsync(server, "lurp_get_source", new { document = "src/CapProj/OneLine.cs" });
+        var oneLine = await CallErrorAsync(server, "lurp_get_symbol", new { file = "src/CapProj/OneLine.cs", start_line = 1 });
         AssertSizeError(oneLine, DefaultCap);
 
-        var (navigateText, _) = await CallOkAsync(server, "lurp_navigate", new { file = document, line = 3 });
+        var (navigateText, _) = await CallOkAsync(server, "lurp_get_symbol", new { file = document, line = 3 });
         Assert.True(Utf8(navigateText) <= DefaultCap);
-        var (timingsText, _) = await CallOkAsync(server, "lurp_timings", new { });
-        Assert.True(Utf8(timingsText) <= DefaultCap);
         var (refreshText, _) = await CallOkAsync(server, "lurp_refresh", new { });
         Assert.True(Utf8(refreshText) <= DefaultCap);
-        AssertSizeError(await CallErrorAsync(server, "lurp_navigate", new { file = document, line = 3, max_bytes = 10 }), 10);
-        AssertSizeError(await CallErrorAsync(server, "lurp_timings", new { max_bytes = 10 }), 10);
+        AssertSizeError(await CallErrorAsync(server, "lurp_get_symbol", new { file = document, line = 3, max_bytes = 10 }), 10);
         AssertSizeError(await CallErrorAsync(server, "lurp_refresh", new { max_bytes = 10 }), 10);
 
         Assert.Equal(0, server.Close(5000));
@@ -372,26 +362,19 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             ["Small.cs"] = "namespace CapSmall {\n    public class Foo {\n        public void Bar() { }\n        public void Caller() { Bar(); }\n    }\n}\n"
         });
         var snapshot = await RunFullIndexAsync(DbPath);
-        const string document = "src/CapSmall/Small.cs";
         var symbol = ResolveSymbolId(snapshot, "global::CapSmall.Foo.Bar");
         using var server = await StartServerAsync();
 
         var calls = new (string Name, object Arguments)[]
         {
-            ("lurp_get_source", new { document }),
             ("lurp_get_symbol", new { symbol, view = "source" }),
-            ("lurp_outline", new { document }),
-            ("lurp_grep", new { query = "Bar" }),
             ("lurp_search", new { query = "Foo" }),
             ("lurp_diagnostics", new { }),
-            ("lurp_get_annotations", new { }),
             ("lurp_dead_candidates", new { }),
             ("lurp_impact", new { symbol, direction = "upstream" }),
             ("lurp_query", new { symbol, direction = "incoming" }),
             ("lurp_diff", new { from_snapshot = snapshot, to_snapshot = snapshot }),
             ("lurp_context", new { symbol }),
-            ("lurp_navigate", new { file = document, line = 3 }),
-            ("lurp_timings", new { }),
             ("lurp_refresh", new { })
         };
 
@@ -402,11 +385,6 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             var reply = await CallOkAsync(server, name, arguments);
             var actual = JsonNode.Parse(WithoutFreshness(reply.Text).Replace(snapshot, "<snapshot>", StringComparison.Ordinal).Replace(TestDir, "<root>", StringComparison.Ordinal))!;
             var expected = before[name]!.DeepClone();
-            if (name == "lurp_timings")
-            {
-                actual = MaskNumbers(actual);
-                expected = MaskNumbers(expected);
-            }
             if (name == "lurp_context")
             {
                 actual = CapsuleOnly(actual);
@@ -426,25 +404,6 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         foreach (var part in ContextPresetTests.CapsuleOnlyParts)
             kept[part] = capsule[part]?.DeepClone();
         return kept;
-    }
-
-    private static JsonNode MaskNumbers(JsonNode node)
-    {
-        switch (node)
-        {
-            case JsonObject obj:
-                foreach (var key in obj.Select(static pair => pair.Key).ToList())
-                    obj[key] = obj[key] is { } child ? MaskNumbers(child.DeepClone()) : null;
-                return obj;
-            case JsonArray array:
-                for (var index = 0; index < array.Count; index++)
-                    array[index] = array[index] is { } child ? MaskNumbers(child.DeepClone()) : null;
-                return array;
-            case JsonValue value when value.GetValueKind() == JsonValueKind.Number:
-                return JsonValue.Create(0);
-            default:
-                return node;
-        }
     }
 
     private static StatementTerms.Terms QueryStatementTerms(int callers)
@@ -619,18 +578,15 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             ("lurp_dead_candidates", new { }),
             ("lurp_diagnostics", new { }),
             ("lurp_diff", new { from_snapshot = snapshot, to_snapshot = snapshot }),
-            ("lurp_get_annotations", new { }),
-            ("lurp_get_source", new { document }),
             ("lurp_get_symbol", new { symbol }),
-            ("lurp_grep", new { query = "Bar" }),
+            ("lurp_get_symbol", new { file = document }),
             ("lurp_impact", new { symbol, direction = "upstream" }),
-            ("lurp_navigate", new { file = document, line = 3 }),
-            ("lurp_outline", new { document }),
+            ("lurp_get_symbol", new { file = document, line = 3 }),
             ("lurp_query", new { symbol, direction = "incoming" }),
             ("lurp_refresh", new { }),
             ("lurp_search", new { query = "Foo" }),
             ("lurp_status", new { sections = "freshness" }),
-            ("lurp_timings", new { })
+            ("lurp_get_symbol", new { file = document, start_line = 1, end_line = 2 })
         };
 
         foreach (var (name, arguments) in calls)

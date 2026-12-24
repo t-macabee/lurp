@@ -153,20 +153,13 @@ public sealed class CliMcpContractSnapshotTests
             "lurp_dead_candidates[ro=true,open=false](limit:int,cursor:string,snapshot_id:string,project:string,document:string,kind:string,include_public:bool,include_generated:bool,include_tests:bool,status:string,max_bytes:int)",
             "lurp_diagnostics[ro=true,open=false](document:string,project:string,severity:string,id:string,limit:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_diff[ro=true,open=false](from_snapshot:string!,to_snapshot:string!,limit:int,cursor:string,max_bytes:int)",
-            "lurp_get_annotations[ro=true,open=false](symbol:string,document:string,kind:string,limit:int,cursor:string,snapshot_id:string,max_bytes:int)",
-            "lurp_get_source[ro=true,open=false](document:string!,start_line:int,end_line:int,context_lines:int,snapshot_id:string,outline:bool,max_bytes:int)",
-            "lurp_get_symbol[ro=true,open=false](symbol:string,symbols:string[],view:string,context_lines:int,include_generated:bool,cursor:string,snapshot_id:string,max_bytes:int)",
-            "lurp_grep[ro=true,open=false](query:string!,limit:int,cursor:string,ignore_case:bool,include_generated:bool,snapshot_id:string,max_bytes:int)",
+            "lurp_get_symbol[ro=true,open=false](symbol:string,symbols:string[],file:string,line:int,column:int,start_line:int,end_line:int,view:string,context_lines:int,include_generated:bool,limit:int,cursor:string,snapshot_id:string,max_bytes:int)",
             "lurp_impact[ro=true,open=false](symbol:string!,direction:string,kinds:string[],provenance:string[],max_depth:int,limit:int,cursor:string,snapshot_id:string,max_bytes:int,exclude_generated:bool,include_groups:bool)",
             "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,with_analyzers:bool,skip_analyzers:bool,progress_offset:long)",
-            "lurp_navigate[ro=true,open=false](file:string!,line:int!,include_generated:bool,snapshot_id:string,max_bytes:int)",
-            "lurp_outline[ro=true,open=false](document:string!,include_generated:bool,limit:int,cursor:string,snapshot_id:string,max_bytes:int)",
             "lurp_query[ro=true,open=false](symbol:string,file:string,line:int,direction:string,relations:string[],dispatch:string[],projects:string[],exclude_tests:bool,name_contains:string,scope:string,group_by:string[],evidence:string,evidence_name_contains:string,limit:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_refresh[ro=true,open=false](ack:string,snapshot_id:string,max_bytes:int)",
-            "lurp_retract_annotation[ro=false,dest=true,open=false](annotation_id:long!,snapshot_id:string)",
             "lurp_search[ro=true,open=false](query:string!,type:string,kind:string,limit:int,snippet_tokens:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_status[ro=true,open=false](snapshot_id:string,detail:object,sections:string,max_documents:int,max_mismatches:int,documents:string[],full:bool,projects:string[],max_bytes:int)",
-            "lurp_timings[ro=true,open=false](snapshot_id:string,max_bytes:int)",
         };
 
         Assert.Equal(expected, actual);

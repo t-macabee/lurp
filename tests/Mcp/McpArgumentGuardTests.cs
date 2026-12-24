@@ -47,8 +47,8 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var badLimit = await Call("lurp_search", new { query = "Foo", limit = 0 });
         Assert.Equal("limit must be a positive integer.", AssertToolError(badLimit));
 
-        var badAnnotation = await Call("lurp_retract_annotation", new { annotation_id = long.MinValue });
-        Assert.Equal("annotation_id must be a positive integer.", AssertToolError(badAnnotation));
+        var badProgress = await Call("lurp_index", new { operation_id = "op", progress_offset = long.MinValue });
+        Assert.Equal("unknown operation_id 'op'.", AssertToolError(badProgress));
 
         var missing = await Call("lurp_get_symbol", new { symbol = "Nope.Nope", view = "summary" });
         Assert.Equal($"Symbol 'Nope.Nope' not found in snapshot '{snapshotId}'. {HandlerBootstrap.AcceptedSymbolFormsText}",
@@ -64,14 +64,14 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
 
     [Theory]
     [InlineData("lurp_refresh", """{"ack":false}""", "ack", "a string")]
-    [InlineData("lurp_grep", """{"limit":"abc"}""", "limit", "an integer")]
+    [InlineData("lurp_search", """{"query":"Foo","limit":"abc"}""", "limit", "an integer")]
     [InlineData("lurp_impact", """{"max_depth":true}""", "max_depth", "an integer")]
-    [InlineData("lurp_grep", """{"limit":1.5}""", "limit", "an integer")]
-    [InlineData("lurp_grep", """{"limit":1.0}""", "limit", "an integer")]
-    [InlineData("lurp_grep", """{"limit":2147483648}""", "limit", "an integer")]
-    [InlineData("lurp_retract_annotation", """{"annotation_id":9223372036854775808}""", "annotation_id", "an integer")]
+    [InlineData("lurp_search", """{"query":"Foo","limit":1.5}""", "limit", "an integer")]
+    [InlineData("lurp_search", """{"query":"Foo","limit":1.0}""", "limit", "an integer")]
+    [InlineData("lurp_search", """{"query":"Foo","limit":2147483648}""", "limit", "an integer")]
+    [InlineData("lurp_index", """{"operation_id":"op","progress_offset":9223372036854775808}""", "progress_offset", "an integer")]
     [InlineData("lurp_index", """{"operation_id":"op","progress_offset":"5"}""", "progress_offset", "an integer")]
-    [InlineData("lurp_grep", """{"ignore_case":1}""", "ignore_case", "a boolean")]
+    [InlineData("lurp_get_symbol", """{"file":"src/Demo/Foo.cs","include_generated":1}""", "include_generated", "a boolean")]
     [InlineData("lurp_diagnostics", """{"include_generated":"false"}""", "include_generated", "a boolean")]
     [InlineData("lurp_status", """{"documents":"a.cs"}""", "documents", "an array")]
     [InlineData("lurp_status", """{"documents":["a.cs",1]}""", "documents[1]", "a string")]
@@ -83,7 +83,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     [InlineData("lurp_context", """{"symbol":"Demo.Foo.Bar","max_bytes":1.5}""", "max_bytes", "an integer")]
     [InlineData("lurp_refresh", """{"max_bytes":2147483648}""", "max_bytes", "an integer")]
     [InlineData("lurp_diagnostics", """{"max_bytes":true}""", "max_bytes", "an integer")]
-    [InlineData("lurp_timings", """{"max_bytes":1.0}""", "max_bytes", "an integer")]
+    [InlineData("lurp_dead_candidates", """{"max_bytes":1.0}""", "max_bytes", "an integer")]
     public async Task Serve_WrongArgumentType_ReturnsNamedError(string tool, string json, string parameter, string expectedType)
     {
         IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
@@ -251,22 +251,16 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var calls = new (string Name, object Arguments)[]
         {
             ("lurp_context", new { symbol = symbolId, max_bytes = 1 }),
-            ("lurp_get_source", new { document = documentPath, max_bytes = 1 }),
-            ("lurp_outline", new { document = documentPath, max_bytes = 1 }),
-            ("lurp_navigate", new { file = documentPath, line = 3, max_bytes = 1 }),
             ("lurp_search", new { query = "Foo", max_bytes = 1 }),
             ("lurp_impact", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_query", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId, max_bytes = 1 }),
             ("lurp_get_symbol", new { symbol = symbolId, max_bytes = 1 }),
-            ("lurp_get_annotations", new { max_bytes = 1 }),
             ("lurp_diagnostics", new { max_bytes = 1 }),
-            ("lurp_grep", new { query = "Bar", max_bytes = 1 }),
-            ("lurp_timings", new { max_bytes = 1 }),
             ("lurp_refresh", new { max_bytes = 1 }),
             ("lurp_dead_candidates", new { max_bytes = 1 }),
         };
-        Assert.Equal(15, calls.Length);
+        Assert.Equal(9, calls.Length);
 
         foreach (var (name, arguments) in calls)
         {

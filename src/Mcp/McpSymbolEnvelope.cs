@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Lurp.Handlers;
 
 namespace Lurp.Mcp;
 
@@ -14,6 +16,24 @@ internal record McpSymbolData(
     string symbol_id, string doc_comment_id, string assembly_identity, string kind, string? fully_qualified_name,
     JsonElement? metadata, int declaration_count, bool is_partial, IReadOnlyList<DeclarationLocation> locations);
 
+internal sealed record SymbolSourceContinuation(
+    string tool,
+    string file,
+    int start_line,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? end_line = null);
+
 internal sealed record McpGetSymbolResponse(
-    string snapshot_id, object freshness, bool pinned,
-    IReadOnlyList<JsonElement> items, PageEnvelope page);
+    string snapshot_id,
+    object freshness,
+    bool pinned,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<JsonElement>? items = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PageEnvelope? page = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? document = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NavigationTarget? target = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SurfacePayloads.OutlineDeclarationPayload>? declarations = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? source = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? start_line = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? end_line = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? total_lines = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? truncated = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SymbolSourceContinuation? continue_with = null);

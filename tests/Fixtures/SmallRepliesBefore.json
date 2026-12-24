@@ -1,16 +1,4 @@
 {
-  "lurp_get_source": {
-    "snapshot_id": "<snapshot>",
-    "pinned": true,
-    "source": "namespace CapSmall {\n    public class Foo {\n        public void Bar() { }\n        public void Caller() { Bar(); }\n    }\n}\n",
-    "document": "src/CapSmall/Small.cs",
-    "start_line": 1,
-    "end_line": 7,
-    "total_lines": 7,
-    "truncated": false,
-    "outline": null,
-    "outline_page": null
-  },
   "lurp_get_symbol": {
     "snapshot_id": "<snapshot>",
     "pinned": true,
@@ -56,84 +44,6 @@
     "page": {
       "returned": 1,
       "total": 1,
-      "remaining": 0,
-      "next_cursor": null,
-      "page_end": null
-    }
-  },
-  "lurp_outline": {
-    "snapshot_id": "<snapshot>",
-    "pinned": true,
-    "document": "src/CapSmall/Small.cs",
-    "declarations": [
-      {
-        "symbol_id": "T:CapSmall.Foo|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
-        "kind": "Type",
-        "fully_qualified_name": "global::CapSmall.Foo",
-        "start_line": 2,
-        "end_line": 5,
-        "signature_start_line": 2,
-        "name_start_line": 2,
-        "is_partial": false,
-        "is_generated": false
-      },
-      {
-        "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
-        "kind": "Method",
-        "fully_qualified_name": "global::CapSmall.Foo.Bar",
-        "start_line": 3,
-        "end_line": 3,
-        "signature_start_line": 3,
-        "name_start_line": 3,
-        "is_partial": false,
-        "is_generated": false
-      },
-      {
-        "symbol_id": "M:CapSmall.Foo.Caller|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
-        "kind": "Method",
-        "fully_qualified_name": "global::CapSmall.Foo.Caller",
-        "start_line": 4,
-        "end_line": 4,
-        "signature_start_line": 4,
-        "name_start_line": 4,
-        "is_partial": false,
-        "is_generated": false
-      }
-    ],
-    "page": {
-      "returned": 3,
-      "total": 3,
-      "remaining": 0,
-      "next_cursor": null,
-      "page_end": null
-    }
-  },
-  "lurp_grep": {
-    "snapshot_id": "<snapshot>",
-    "pinned": true,
-    "query": "Bar",
-    "ignore_case": false,
-    "results": [
-      {
-        "document_path": "src/CapSmall/Small.cs",
-        "start_line": 3,
-        "start_column": 20,
-        "end_line": 3,
-        "end_column": 23,
-        "line_text": "        public void Bar() { }"
-      },
-      {
-        "document_path": "src/CapSmall/Small.cs",
-        "start_line": 4,
-        "start_column": 31,
-        "end_line": 4,
-        "end_column": 34,
-        "line_text": "        public void Caller() { Bar(); }"
-      }
-    ],
-    "page": {
-      "returned": 2,
-      "total": 2,
       "remaining": 0,
       "next_cursor": null,
       "page_end": null
@@ -212,21 +122,6 @@
     "page": {
       "returned": 1,
       "total": 1,
-      "remaining": 0,
-      "next_cursor": null,
-      "page_end": null
-    }
-  },
-  "lurp_get_annotations": {
-    "snapshot_id": "<snapshot>",
-    "pinned": true,
-    "symbol_id": null,
-    "document": null,
-    "kind": null,
-    "annotations": [],
-    "page": {
-      "returned": 0,
-      "total": 0,
       "remaining": 0,
       "next_cursor": null,
       "page_end": null
@@ -666,77 +561,6 @@
       "suggested_verification": []
     },
     "tier_page": null
-  },
-  "lurp_navigate": {
-    "snapshot_id": "<snapshot>",
-    "pinned": true,
-    "target": {
-      "symbol_id": "M:CapSmall.Foo.Bar|CapSmall, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
-      "document_path": "src/CapSmall/Small.cs",
-      "document_version_id": "src/CapSmall/Small.cs:e50b3a4e3e008ecfcb0e0c9c138e639b22e5032fa459bf409cbbd1083ac83077",
-      "full_start": 52,
-      "full_end": 73,
-      "name_start": 64,
-      "name_end": 67,
-      "start_line": 3,
-      "end_line": 3
-    }
-  },
-  "lurp_timings": {
-    "snapshot_id": "<snapshot>",
-    "pinned": true,
-    "total_ms": 2764,
-    "steps": [
-      {
-        "step": "solution_load",
-        "elapsed_ms": 1235,
-        "percent": 44.7
-      },
-      {
-        "step": "workspace_info",
-        "elapsed_ms": 53,
-        "percent": 1.9
-      },
-      {
-        "step": "restore_gate",
-        "elapsed_ms": 180,
-        "percent": 6.5
-      },
-      {
-        "step": "manifest_save",
-        "elapsed_ms": 9,
-        "percent": 0.3
-      },
-      {
-        "step": "extraction_loop",
-        "elapsed_ms": 1273,
-        "percent": 46.1
-      },
-      {
-        "step": "orphan_edge_cleanup",
-        "elapsed_ms": 10,
-        "percent": 0.4
-      },
-      {
-        "step": "fts_build",
-        "elapsed_ms": 3,
-        "percent": 0.1
-      },
-      {
-        "step": "planner_statistics",
-        "elapsed_ms": 0,
-        "percent": 0
-      },
-      {
-        "step": "prune_snapshots",
-        "elapsed_ms": 1,
-        "percent": 0
-      }
-    ],
-    "metrics": {
-      "peak_working_set_bytes": 279642112,
-      "peak_working_set_mb": 267
-    }
   },
   "lurp_refresh": {
     "old_snapshot_id": "<snapshot>",

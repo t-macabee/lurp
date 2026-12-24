@@ -654,7 +654,13 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
     public NavigationTarget? NavigateToLocation(string relativePath, int line, string snapshotId, bool includeGenerated = false)
     {
         EnsureOpen();
-        return _declMaintenance!.NavigateToLocation(relativePath, line, snapshotId, includeGenerated);
+        return _declMaintenance!.NavigateToLocation(relativePath, line, snapshotId, includeGenerated, null);
+    }
+
+    public NavigationTarget? NavigateToLocation(string relativePath, int line, string snapshotId, bool includeGenerated, int? column)
+    {
+        EnsureOpen();
+        return _declMaintenance!.NavigateToLocation(relativePath, line, snapshotId, includeGenerated, column);
     }
 
     public DeclarationOutlinePage? GetDeclarationsOutline(string relativePath, string snapshotId, bool includeGenerated, int limit, OutlineCursor? cursor)

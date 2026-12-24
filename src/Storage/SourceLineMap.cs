@@ -58,6 +58,29 @@ public static class SourceLineMap
         return Encoding.UTF8.GetCharCount(content, lineStart, safeOffset - lineStart);
     }
 
+    public static int? Utf8OffsetForColumn(byte[] content, int lineStart, int lineEnd, bool hasNextLine, int column)
+    {
+        if (column < 0)
+            return null;
+
+        var contentEnd = Math.Min(lineEnd, content.Length);
+        if (hasNextLine && contentEnd > lineStart)
+            contentEnd -= LineBreaks.TrailingLineBreakByteLength(content.AsSpan(lineStart, contentEnd - lineStart));
+
+        var lineText = contentEnd <= lineStart
+            ? string.Empty
+            : Encoding.UTF8.GetString(content, lineStart, contentEnd - lineStart);
+        if (lineText.Length == 0)
+            return column == 0 && lineStart < content.Length ? lineStart : null;
+        if (column >= lineText.Length)
+            return null;
+
+        if (column > 0 && char.IsLowSurrogate(lineText[column]) && char.IsHighSurrogate(lineText[column - 1]))
+            column--;
+
+        return lineStart + Encoding.UTF8.GetByteCount(lineText.AsSpan(0, column));
+    }
+
     public static string SliceUtf8(byte[] content, int start, int end, string documentVersionId)
     {
         ValidateSpan(content.Length, start, end, documentVersionId);

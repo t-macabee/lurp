@@ -139,21 +139,6 @@ public sealed class UnreadableIndexTests(UnreadableIndexFixture fixture) : Integ
     }
 
     [Fact]
-    public async Task RetractAnnotation_DeletedIndexDb_NamesPathAndDoesNotCreateDatabase()
-    {
-        CopyGood();
-        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], new CapturingOutputSink());
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-            TestFiles.DeleteFile(DbPath + suffix);
-
-        var exception = Assert.Throws<McpProtocolException>(() =>
-            new RetractAnnotationTool(session).LurpRetractAnnotation(annotation_id: 1));
-
-        Assert.Equal($"Index database not found at {DbPath}. Run 'lurp --mode=index' to rebuild it.", exception.Message);
-        Assert.False(File.Exists(DbPath));
-    }
-
-    [Fact]
     public async Task Serve_CannotOpenExistingIndexDb_KeepsSqliteMessage()
     {
         CopyGood();

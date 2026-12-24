@@ -2,6 +2,7 @@ using Lurp.Storage;
 using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Handlers;
 
 namespace Lurp.Tests;
 
@@ -44,13 +45,15 @@ public sealed class CrlfParityTests
         Assert.NotEmpty(edges);
 
         await using var session = McpSessionContext.Create([$"--solution={fixture.SolutionPath}", $"--output-dir={fixture.TestDir}"]);
-        using var outline = JsonDocument.Parse(McpToolText.Of(new OutlineTool(session).LurpOutline(document: Document)));
-        using var navigate = JsonDocument.Parse(McpToolText.Of(new NavigateTool(session).LurpNavigate(file: Document, line: 4)));
-        using var source = JsonDocument.Parse(McpToolText.Of(new GetSourceTool(session).LurpGetSource(document: Document, start_line: 4, end_line: 4)));
+        using var outline = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document)));
+        using var navigate = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document, line: 4)));
+        using var source = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document, start_line: 4, end_line: 4)));
         using var symbol = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "global::Lines.Example.Target", view: "summary")));
         using var symbolSource = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "global::Lines.Example.Target", view: "source")));
         using var search = JsonDocument.Parse(McpToolText.Of(new SearchTool(session).LurpSearch(query: "Example", type: "symbol")));
-        using var grep = JsonDocument.Parse(McpToolText.Of(new GrepTool(session).LurpGrep(query: "Target")));
+        var grepSink = new CapturingOutputSink();
+        GrepHandler.Run([$"--query=Target", $"--output-dir={fixture.TestDir}", "--output=json"], grepSink);
+        using var grep = JsonDocument.Parse(grepSink.Stdout);
         using var status = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus(full: true)));
         Assert.True(status.RootElement.GetProperty("freshness").GetProperty("is_fresh").GetBoolean());
         // Grep strips line terminators; get-source preserves the stored line ending.

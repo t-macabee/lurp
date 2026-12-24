@@ -303,54 +303,6 @@ public sealed class SchemaVersionGuardTests : IDisposable
         Assert.Equal(snapshotId, session.PinnedSnapshotId);
     }
 
-    [Fact]
-    public async Task McpRetract_OnStaleSchema_FailsWithMessage_KeepsAnnotationAndSchema()
-    {
-        UseCurrentSchemaDatabase();
-        var snapshotId = "snap-retract-guard";
-        long annotationId;
-        using (var store = new SqliteIndexStore(_dbPath))
-        {
-            store.Open();
-            store.SaveWorkspace("ws-guard", "gitroot", "solution.sln");
-            store.SaveSnapshot(new SnapshotRow
-            {
-                SnapshotId = snapshotId,
-                WorkspaceId = "ws-guard",
-                GitRoot = "gitroot",
-                SolutionPath = "solution.sln",
-                CreatedAtUtc = DateTime.UtcNow
-            });
-            store.MarkSnapshotComplete(snapshotId);
-            store.SaveAnnotations(snapshotId, new[] { new AnnotationRecord("sym-guard", "note", "guard-v1") });
-            annotationId = store.GetAnnotations(snapshotId).Single().AnnotationId;
-            store.Close();
-        }
-
-        await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal(snapshotId, session.PinnedSnapshotId);
-
-        using (var connection = TestDatabase.Open(_dbPath))
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = $"DELETE FROM schema_metadata WHERE version > {StaleVersion};";
-            command.ExecuteNonQuery();
-        }
-
-        var tool = new RetractAnnotationTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRetractAnnotation(annotation_id: annotationId)));
-
-        Assert.Equal(Message(StaleVersion)["ERROR: ".Length..], ex.Message);
-        Assert.Equal(StaleVersion, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
-
-        using (var store = new SqliteIndexStore(_dbPath))
-        {
-            store.Open();
-            Assert.Contains(store.GetAnnotations(snapshotId), a => a.AnnotationId == annotationId);
-            store.Close();
-        }
-    }
-
     private void SeedCompleteSnapshot(string snapshotId)
     {
         using var store = new SqliteIndexStore(_dbPath);

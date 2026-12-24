@@ -86,12 +86,6 @@ public sealed class TargetTreeIntegrityTests
                 "--value=tree integrity", $"--solution={solutionPath}");
             using var annotateDoc = JsonDocument.Parse(annotate.Stdout);
             var annotationId = annotateDoc.RootElement.GetProperty("annotation_id").GetInt64();
-            // CLI annotate creates the row that MCP lurp_retract_annotation retracts.
-            var secondAnnotate = Cli(CliTimeout, "--mode=annotate", $"--symbol={symbolId}", "--annotation-kind=note",
-                "--value=tree integrity mcp", $"--solution={solutionPath}");
-            using var secondAnnotateDoc = JsonDocument.Parse(secondAnnotate.Stdout);
-            var mcpAnnotationId = secondAnnotateDoc.RootElement.GetProperty("annotation_id").GetInt64();
-
             Cli(CliTimeout, "--mode=get-annotations", $"--symbol={symbolId}", $"--solution={solutionPath}", "--output=json", "--quiet");
             Cli(CliTimeout, "--mode=retract-annotation", $"--annotation-id={annotationId}", $"--solution={solutionPath}");
             Cli(CliTimeout, "--mode=diff", $"--from-snapshot={snapshotId}", $"--to-snapshot={snapshotId}", $"--solution={solutionPath}");
@@ -105,7 +99,7 @@ public sealed class TargetTreeIntegrityTests
             Assert.True(Directory.EnumerateFiles(Path.Combine(cacheDir, "obj"), "*.cs", SearchOption.AllDirectories).Any(),
                 $"no redirected generated sources under {Path.Combine(cacheDir, "obj")}");
 
-            // ── MCP: --mode=serve, all 18 tools (read plus gated write tools) ──
+            // ── MCP: --mode=serve, all 11 tools (read plus gated write tools) ──
             server = McpServeProcess.Start(
                 LurpTool.Argv(["--mode=serve", "--enable-write-tools", $"--solution={solutionPath}"]),
                 removeEnvironment: RemoveLurpOutputDir);
@@ -116,32 +110,28 @@ public sealed class TargetTreeIntegrityTests
             var tools = await client.SendAsync("tools/list", new { });
             var toolNames = tools.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
-            Assert.Equal(18, toolNames.Count);
+            Assert.Equal(11, toolNames.Count);
             foreach (var expected in new[]
                      {
-                         "lurp_context", "lurp_get_source", "lurp_outline", "lurp_navigate",
-                         "lurp_search", "lurp_grep", "lurp_impact", "lurp_diff", "lurp_get_symbol",
-                         "lurp_get_annotations", "lurp_diagnostics", "lurp_status", "lurp_timings",
-                         "lurp_refresh", "lurp_dead_candidates", "lurp_query", "lurp_index", "lurp_retract_annotation"
+                         "lurp_context", "lurp_search", "lurp_impact", "lurp_diff", "lurp_get_symbol",
+                         "lurp_diagnostics", "lurp_status", "lurp_refresh", "lurp_dead_candidates",
+                         "lurp_query", "lurp_index"
                      })
                 Assert.Contains(expected, toolNames);
 
             await client.CallToolAsync("lurp_status", new { });
             await client.CallToolAsync("lurp_search", new { query = "FromQueryLambda" });
-            await client.CallToolAsync("lurp_grep", new { query = "FromQueryLambda" });
-            await client.CallToolAsync("lurp_get_source", new { document = "App/ShapeCallers.cs" });
-            await client.CallToolAsync("lurp_outline", new { document = "App/ShapeCallers.cs" });
-            await client.CallToolAsync("lurp_navigate", new { file = "App/ShapeCallers.cs", line = 21 });
+            await client.CallToolAsync("lurp_get_symbol", new { file = "App/ShapeCallers.cs" });
+            await client.CallToolAsync("lurp_get_symbol", new { file = "App/ShapeCallers.cs", line = 21 });
+            await client.CallToolAsync("lurp_get_symbol", new { file = "App/ShapeCallers.cs", start_line = 1, end_line = 5 });
             await client.CallToolAsync("lurp_get_symbol", new { symbol = symbolId, view = "summary" });
             await client.CallToolAsync("lurp_impact", new { symbol = symbolId, direction = "upstream" });
             await client.CallToolAsync("lurp_query", new { symbol = symbolId });
             await client.CallToolAsync("lurp_context", new { symbol = symbolId });
-            await client.CallToolAsync("lurp_timings", new { });
             await client.CallToolAsync("lurp_diagnostics", new { limit = 5 });
             await client.CallToolAsync("lurp_dead_candidates", new { limit = 5 });
             await client.CallToolAsync("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId });
             await client.CallToolAsync("lurp_refresh", new { });
-            await client.CallToolAsync("lurp_retract_annotation", new { annotation_id = mcpAnnotationId });
 
             var started = await client.CallToolAsync("lurp_index", new { strategy = "incremental" });
             using var startedDoc = JsonDocument.Parse(started.GetProperty("content")[0].GetProperty("text").GetString()!);

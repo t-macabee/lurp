@@ -38,18 +38,18 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
         return await RunFullIndexAsync(DbPath);
     }
 
-    private (McpSessionContext session, GetSourceTool getSource, NavigateTool navigate, SearchTool search) CreateTools()
+    private (McpSessionContext session, GetSymbolTool getSymbol, SearchTool search) CreateTools()
     {
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         var session = McpSessionContext.Create(args);
-        return (session, new GetSourceTool(session), new NavigateTool(session), new SearchTool(session));
+        return (session, new GetSymbolTool(session), new SearchTool(session));
     }
 
     [Fact]
     public async Task GetSource_ReturnsSource_AndEnvelope()
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
             // Discover a document path
@@ -59,7 +59,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
                 docPath = store.GetDocumentVersionIdsByPath(snapshotId).Keys.First();
             }
 
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
             Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
@@ -69,7 +69,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
 
             // Normalized Windows path still resolves
             var winPath = docPath.Replace("/", "\\");
-            var jsonWin = McpToolText.Of(getSource.LurpGetSource(document: winPath));
+            var jsonWin = McpToolText.Of(getSymbol.LurpGetSymbol(file: winPath, start_line: 1));
             using var docWin = JsonDocument.Parse(jsonWin);
             Assert.Equal(snapshotId, docWin.RootElement.GetProperty("snapshot_id").GetString());
         }
@@ -79,10 +79,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_UnknownSnapshot_ReturnsInvalidParams()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: "ReadProj/Models.cs", snapshot_id: "mismatch")));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: "ReadProj/Models.cs", start_line: 1, snapshot_id: "mismatch")));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("snapshot 'mismatch' not found.", ex.Message);
         }
@@ -92,10 +92,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_NotFound_ReturnsInvalidParams()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: "nonexistent.cs")));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: "nonexistent.cs", start_line: 1)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         }
     }
@@ -104,7 +104,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Navigate_ReturnsTarget_AndNullIsSuccess()
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
-        var (session, _, navigate, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
             // Find a file+line that exists
@@ -114,18 +114,16 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
                 docPath = store.GetDocumentVersionIdsByPath(snapshotId).Keys.First();
             }
 
-            var json = McpToolText.Of(navigate.LurpNavigate(file: docPath, line: 2));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, line: 2));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
             Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
-            // target may be object or null — both are success
             Assert.True(doc.RootElement.TryGetProperty("target", out _));
 
-            // Line far beyond file should be null target, not error
-            var jsonNull = McpToolText.Of(navigate.LurpNavigate(file: docPath, line: 9999));
+            var jsonNull = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, line: 9999));
             using var docNull = JsonDocument.Parse(jsonNull);
-            Assert.True(docNull.RootElement.TryGetProperty("target", out var targetNull));
-            Assert.Equal(JsonValueKind.Null, targetNull.ValueKind);
+            Assert.False(docNull.RootElement.TryGetProperty("target", out _));
+            Assert.Equal(0, docNull.RootElement.GetProperty("items").GetArrayLength());
         }
     }
 
@@ -133,10 +131,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Navigate_UnknownDocument_IsDistinctFromMissingDeclaration()
     {
         var snapshot = await IndexFixtureAndGetSnapshot();
-        var (session, _, navigate, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(navigate.LurpNavigate(file: "missing.cs", line: 1)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: "missing.cs", line: 1)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal(DocumentMessages.NotFound("missing.cs", snapshot), ex.Message);
             var args = new[] { "--file=missing.cs", "--line=1", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
@@ -156,10 +154,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Navigate_UnknownSnapshot_ReturnsInvalidParams()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, _, navigate, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(navigate.LurpNavigate(file: "ReadProj/Models.cs", line: 1, snapshot_id: "bad")));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: "ReadProj/Models.cs", line: 1, snapshot_id: "bad")));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("snapshot 'bad' not found.", ex.Message);
         }
@@ -192,7 +190,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
             docCommentId = symbolId.Split('|')[0];
         }
 
-        var (session, _, _, _) = CreateTools();
+        var (session, _, _) = CreateTools();
         await using (session)
         {
             var tool = new GetSymbolTool(session);
@@ -225,7 +223,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSymbol_NotFound_ReturnsMessageWithoutErrorPrefix()
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
-        var (session, _, _, _) = CreateTools();
+        var (session, _, _) = CreateTools();
         await using (session)
         {
             const string symbol = "NonExistent.Symbol";
@@ -240,7 +238,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Search_FtsPhraseRegression_DoesNotThrow()
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
-        var (session, _, _, search) = CreateTools();
+        var (session, _, search) = CreateTools();
         await using (session)
         {
             // Known trigger that previously threw SqliteException before quoting fix
@@ -260,7 +258,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Search_IncludeGenerated_Toggle_DoesNotThrow()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, _, _, search) = CreateTools();
+        var (session, _, search) = CreateTools();
         await using (session)
         {
             var jsonWithout = McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol", include_generated: false));
@@ -277,7 +275,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Search_CursorPagination_Works()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, _, _, search) = CreateTools();
+        var (session, _, search) = CreateTools();
         await using (session)
         {
             var jsonFirst = McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol", limit: 1));
@@ -304,7 +302,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Search_EnvelopeConsistency()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, _, _, search) = CreateTools();
+        var (session, _, search) = CreateTools();
         await using (session)
         {
             var json = McpToolText.Of(search.LurpSearch(query: "Foo", type: "all"));
@@ -325,7 +323,7 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task Search_UnknownSnapshot_ReturnsInvalidParams()
     {
         await IndexFixtureAndGetSnapshot();
-        var (session, _, _, search) = CreateTools();
+        var (session, _, search) = CreateTools();
         await using (session)
         {
             var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(search.LurpSearch(query: "Foo", snapshot_id: "mismatch")));
@@ -365,10 +363,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_LineWindow_ReturnsExactLinesAndEchoesRange()
     {
         var (snapshotId, docPath, fullContent) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 5, end_line: 8));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 5, end_line: 8));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
             Assert.Equal(5, doc.RootElement.GetProperty("start_line").GetInt32());
@@ -385,11 +383,11 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_ContextLines_WithOnlyStartLine_ExpandsAndClampsAtOne()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
             // start_line=2, context=5 => expandedStart should clamp to 1
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 2, context_lines: 5));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 2, context_lines: 5));
             using var doc = JsonDocument.Parse(json);
             var start = doc.RootElement.GetProperty("start_line").GetInt32();
             Assert.Equal(1, start);
@@ -403,15 +401,15 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_ContextLines_WithOnlyEndLine_ExpandsAndClampsAtTotal()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
             // Get total lines first
-            var wholeJson = McpToolText.Of(getSource.LurpGetSource(document: docPath));
+            var wholeJson = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1));
             using var wholeDoc = JsonDocument.Parse(wholeJson);
             var total = wholeDoc.RootElement.GetProperty("total_lines").GetInt32();
 
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath, end_line: total - 1, context_lines: 5));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, end_line: total - 1, context_lines: 5));
             using var doc = JsonDocument.Parse(json);
             var end = doc.RootElement.GetProperty("end_line").GetInt32();
             Assert.Equal(total, end);
@@ -424,12 +422,12 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_ContextLines_WithoutBounds_ThrowsInvalidParams()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: docPath, context_lines: 2)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, context_lines: 2)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
-            Assert.Equal("context_lines requires start_line or end_line.", ex.Message);
+            Assert.Equal("context_lines cannot be used in file outline mode.", ex.Message);
         }
     }
 
@@ -437,10 +435,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_NegativeContextLines_ThrowsInvalidParams()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 1, context_lines: -1)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1, context_lines: -1)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("context_lines must be a non-negative integer.", ex.Message);
         }
@@ -450,10 +448,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_StartLineBelowOne_ThrowsInvalidParams()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 0)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 0)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("start_line must be a positive integer (>=1).", ex.Message);
         }
@@ -463,10 +461,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_EndLineBelowOne_ThrowsInvalidParams()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 1, end_line: 0)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1, end_line: 0)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("end_line must be a positive integer (>=1).", ex.Message);
         }
@@ -476,10 +474,10 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_StartGreaterThanEnd_ThrowsInvalidParams()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 8, end_line: 5)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 8, end_line: 5)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Equal("start_line must be <= end_line.", ex.Message);
         }
@@ -489,15 +487,15 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_StartBeyondTotal_ThrowsOutOfRange()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
             // Get total lines
-            var wholeJson = McpToolText.Of(getSource.LurpGetSource(document: docPath));
+            var wholeJson = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1));
             using var wholeDoc = JsonDocument.Parse(wholeJson);
             var total = wholeDoc.RootElement.GetProperty("total_lines").GetInt32();
 
-            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: total + 100)));
+            var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: total + 100)));
             Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
             Assert.Contains("beyond", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
@@ -507,15 +505,15 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     public async Task GetSource_EndBeyondTotal_ClampsToTotal()
     {
         var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var wholeJson = McpToolText.Of(getSource.LurpGetSource(document: docPath));
+            var wholeJson = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1));
             using var wholeDoc = JsonDocument.Parse(wholeJson);
             var total = wholeDoc.RootElement.GetProperty("total_lines").GetInt32();
             var wholeSource = wholeDoc.RootElement.GetProperty("source").GetString();
 
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: 1, end_line: total + 100));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1, end_line: total + 100));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(total, doc.RootElement.GetProperty("end_line").GetInt32());
             var source = doc.RootElement.GetProperty("source").GetString();
@@ -524,60 +522,13 @@ public sealed class McpReadSurfaceTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task GetSource_WholeFile_WhenNoWindow_ReturnsAllWithTruncatedFalse()
-    {
-        var (_, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
-        await using (session)
-        {
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath));
-            using var doc = JsonDocument.Parse(json);
-            Assert.False(doc.RootElement.GetProperty("truncated").GetBoolean());
-            Assert.True(doc.RootElement.TryGetProperty("source", out var src));
-            Assert.False(string.IsNullOrEmpty(src.GetString()));
-            Assert.True(doc.RootElement.TryGetProperty("total_lines", out var totalEl));
-            Assert.True(totalEl.GetInt32() > 0);
-
-            // Compare with explicit whole-file call — should be same
-            var json2 = McpToolText.Of(getSource.LurpGetSource(document: docPath, start_line: null, end_line: null, context_lines: null));
-            using var doc2 = JsonDocument.Parse(json2);
-            Assert.Equal(src.GetString(), doc2.RootElement.GetProperty("source").GetString());
-            Assert.Equal(doc.RootElement.GetProperty("total_lines").GetInt32(), doc2.RootElement.GetProperty("total_lines").GetInt32());
-        }
-    }
-
-    [Fact]
-    public async Task GetSource_OutlineTrue_ReturnsOutlineAlongsideSource()
-    {
-        var (snapshotId, docPath, _) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
-        await using (session)
-        {
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath, outline: true));
-            using var doc = JsonDocument.Parse(json);
-            Assert.True(doc.RootElement.TryGetProperty("outline", out var outline));
-            Assert.Equal(JsonValueKind.Array, outline.ValueKind);
-            Assert.True(outline.GetArrayLength() > 0);
-            Assert.True(doc.RootElement.TryGetProperty("outline_page", out var outlinePage));
-            var count = outlinePage.GetProperty("total").GetInt32();
-            Assert.Equal(outline.GetArrayLength(), count);
-
-            // Cross-check via direct store
-            using var store = OpenStore(DbPath);
-            var page = store.GetDeclarationsOutline(docPath, snapshotId, false, 100, null);
-            Assert.NotNull(page);
-            Assert.Equal(page!.TotalCount, count);
-        }
-    }
-
-    [Fact]
     public async Task GetSource_TotalLines_EqualsActualLineCount()
     {
         var (_, docPath, fullContent) = await IndexLineFixtureAsync();
-        var (session, getSource, _, _) = CreateTools();
+        var (session, getSymbol, _) = CreateTools();
         await using (session)
         {
-            var json = McpToolText.Of(getSource.LurpGetSource(document: docPath));
+            var json = McpToolText.Of(getSymbol.LurpGetSymbol(file: docPath, start_line: 1));
             using var doc = JsonDocument.Parse(json);
             var total = doc.RootElement.GetProperty("total_lines").GetInt32();
             var expected = fullContent.Split('\n').Length;

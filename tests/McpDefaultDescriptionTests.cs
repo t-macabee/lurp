@@ -18,7 +18,6 @@ public sealed class McpDefaultDescriptionTests
 {
     public static IEnumerable<object[]> NumericDefaults()
     {
-        yield return [typeof(AnnotationsTool), "limit", AnnotationHandler.DefaultLimit];
         yield return [typeof(ContextTool), "content_budget", ContextRequest.DefaultBudget];
         yield return [typeof(ContextTool), "content_budget", ContextRequest.DefaultTypeAnchorBudget];
         yield return [typeof(DeadCandidatesTool), "limit", DeadCandidateLiveness.DefaultPageSize];
@@ -27,10 +26,10 @@ public sealed class McpDefaultDescriptionTests
         yield return [typeof(QueryTool), "limit", McpLimits.MaxLimit];
         yield return [typeof(StatusTool), "max_bytes", StatusTool.DefaultMaxBytes];
         yield return [typeof(StatusTool), "max_bytes", McpLimits.MaxStatusBytes];
-        yield return [typeof(GetSourceTool), "max_bytes", McpLimits.DefaultPayloadBytes];
         yield return [typeof(GetSymbolTool), "max_bytes", McpLimits.DefaultPayloadBytes];
-        yield return [typeof(GetSourceTool), "context_lines", McpLimits.MaxContextLines];
         yield return [typeof(GetSymbolTool), "context_lines", McpLimits.MaxContextLines];
+        yield return [typeof(GetSymbolTool), "limit", OutlineHandler.DefaultLimit];
+        yield return [typeof(GetSymbolTool), "limit", McpLimits.MaxLimit];
     }
 
     [Theory]

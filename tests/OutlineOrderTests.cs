@@ -414,12 +414,12 @@ public sealed class OutlineOrderTests : IntegrationTestBase
         using (var store = OpenStore(DbPath))
             store.SetPinnedSnapshot(snapshot);
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={outputDir}"]);
-        var outlineTool = new OutlineTool(session);
+        var outlineTool = new GetSymbolTool(session);
         var mcpRows = new List<(string Fqn, string Kind, int StartLine, int EndLine)>();
         string? mcpCursor = null;
         for (var pageIndex = 0; pageIndex < 3; pageIndex++)
         {
-            var json = McpToolText.Of(outlineTool.LurpOutline(document: ModelsPath, limit: 2, cursor: mcpCursor, snapshot_id: snapshot));
+            var json = McpToolText.Of(outlineTool.LurpGetSymbol(file: ModelsPath, limit: 2, cursor: mcpCursor, snapshot_id: snapshot));
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(expected.Length, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
             foreach (var item in doc.RootElement.GetProperty("declarations").EnumerateArray())
@@ -436,25 +436,13 @@ public sealed class OutlineOrderTests : IntegrationTestBase
         }
         Assert.Equal(expected, mcpRows.ToArray());
 
-        var getSource = new GetSourceTool(session);
-        var sourceJson = McpToolText.Of(getSource.LurpGetSource(document: ModelsPath, outline: true, snapshot_id: snapshot));
-        using var sourceDoc = JsonDocument.Parse(sourceJson);
-        Assert.Equal(expected.Length, sourceDoc.RootElement.GetProperty("outline_page").GetProperty("total").GetInt32());
-        Assert.Equal(JsonValueKind.Null, sourceDoc.RootElement.GetProperty("outline_page").GetProperty("next_cursor").ValueKind);
-        var fallbackRows = sourceDoc.RootElement.GetProperty("outline").EnumerateArray()
-            .Select(item => (
-                item.GetProperty("fully_qualified_name").GetString()!,
-                item.GetProperty("kind").GetString()!,
-                item.GetProperty("start_line").GetInt32(),
-                item.GetProperty("end_line").GetInt32()))
-            .ToArray();
-        Assert.Equal(expected, fallbackRows);
-
         using (var store = OpenStore(DbPath))
         {
             var fallback = store.GetDeclarationsOutline(ModelsPath, snapshot, false, OutlineHandler.DefaultLimit, null)!;
-            Assert.Equal(fallbackRows, fallback.Items.Select(item =>
-                (item.FullyQualifiedName!, item.Kind, item.StartLine, item.EndLine)).ToArray());
+            var fallbackRows = fallback.Items.Select(item =>
+                (item.FullyQualifiedName!, item.Kind, item.StartLine, item.EndLine)).ToArray();
+            Assert.Equal(expected, fallbackRows);
+            Assert.Equal(mcpRows.ToArray(), fallbackRows);
         }
     }
 }

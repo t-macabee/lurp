@@ -728,7 +728,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         // While running, other tools must still answer from old pin.
         var searchTool = new SearchTool(session);
         var contextTool = new ContextTool(session);
-        var getSourceTool = new GetSourceTool(session);
+        var getSymbolTool = new GetSymbolTool(session);
 
         var searchJson = McpToolText.Of(searchTool.LurpSearch(query: "A"));
         using var searchDoc = Parse(searchJson);
@@ -738,7 +738,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         using var ctxDoc = Parse(ctxJson);
         Assert.Equal(snapshot1, GetString(ctxDoc.RootElement, "snapshot_id"));
 
-        var srcJson = McpToolText.Of(getSourceTool.LurpGetSource(document: docPath));
+        var srcJson = McpToolText.Of(getSymbolTool.LurpGetSymbol(file: docPath));
         using var srcDoc = Parse(srcJson);
         Assert.Equal(snapshot1, GetString(srcDoc.RootElement, "snapshot_id"));
 

@@ -82,7 +82,7 @@ public sealed class PageEnvelopeStructureTests
                 {
                     if (property.Name is "next_cursor" or "page_end")
                         Assert.Fail($"{path}: {symbol.Name}.{property.Name} is a paging field outside PageEnvelope.");
-                    if (property.Name is "page" or "outline_page" && property.Type.Name != "PageEnvelope")
+                    if (property.Name == "page" && property.Type.Name != "PageEnvelope")
                         Assert.Fail($"{path}: {symbol.Name}.{property.Name} has type {property.Type.Name}, not PageEnvelope.");
                     if (property.Type.Name == "PageEnvelope")
                         pagePropertyOwners.Add($"{symbol.Name}.{property.Name}");
@@ -92,13 +92,10 @@ public sealed class PageEnvelopeStructureTests
 
         Assert.Contains("ImpactResponse.page", pagePropertyOwners);
         Assert.Contains("QueryResponse.page", pagePropertyOwners);
-        Assert.Contains("GrepResponse.page", pagePropertyOwners);
         Assert.Contains("DiagnosticsResponse.page", pagePropertyOwners);
-        Assert.Contains("AnnotationsResponse.page", pagePropertyOwners);
-        Assert.Contains("OutlineResponse.page", pagePropertyOwners);
         Assert.Contains("DiffResponse.page", pagePropertyOwners);
         Assert.Contains("PageResponse.page", pagePropertyOwners);
         Assert.Contains("SearchResponse.page", pagePropertyOwners);
-        Assert.Contains("GetSourceResponse.outline_page", pagePropertyOwners);
+        Assert.Contains("McpGetSymbolResponse.page", pagePropertyOwners);
     }
 }

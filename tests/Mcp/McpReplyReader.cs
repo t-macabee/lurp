@@ -74,8 +74,6 @@ internal static class McpReplyReader
         string SnapshotId, string SymbolId, string Direction, int FrontierCount, int Returned,
         ImpactSymbolFact[] Symbols, ImpactGroupFact[] Groups, ImpactImplementerFact[] Implementers, int ImplementersTotal);
 
-    internal sealed record AnnotationFact(long AnnotationId, string SymbolId, string Kind, string Value, string? DocumentPath);
-
     internal sealed record ContextFacts(
         string SnapshotId, int EnvelopeBytes, int CapsuleBytes, int Budget,
         string AnchorSymbolId, string AnchorFqn, string AnchorKind, string Intent,
@@ -211,40 +209,6 @@ internal static class McpReplyReader
             root.GetProperty("skipped_comparisons").GetInt32(),
             root.GetProperty("page").GetProperty("returned").GetInt32(),
             changes);
-    }
-
-    internal static (string SnapshotId, int Returned, int Total, AnnotationFact[] Annotations) ReadAnnotations(CallToolResult result)
-    {
-        var root = Parse(McpToolText.Of(result));
-        var annotations = root.GetProperty("annotations").EnumerateArray()
-            .Select(annotation => new AnnotationFact(
-                annotation.GetProperty("annotation_id").GetInt64(),
-                annotation.GetProperty("symbol_id").GetString()!,
-                annotation.GetProperty("kind").GetString()!,
-                annotation.GetProperty("value").GetString()!,
-                TryGetString(annotation, "document_path")))
-            .ToArray();
-        var page = root.GetProperty("page");
-        return (root.GetProperty("snapshot_id").GetString()!,
-            page.GetProperty("returned").GetInt32(),
-            page.GetProperty("total").GetInt32(),
-            annotations);
-    }
-
-    internal static (string SnapshotId, long TotalMs, (string Step, long ElapsedMs, double Percent)[] Steps, Dictionary<string, string> Metrics) ReadTimings(CallToolResult result)
-    {
-        var root = Parse(McpToolText.Of(result));
-        var steps = root.GetProperty("steps").EnumerateArray()
-            .Select(step => (step.GetProperty("step").GetString()!,
-                step.GetProperty("elapsed_ms").GetInt64(),
-                step.GetProperty("percent").GetDouble()))
-            .ToArray();
-        var metrics = root.GetProperty("metrics").EnumerateObject()
-            .ToDictionary(property => property.Name, property => property.Value.GetRawText(), StringComparer.Ordinal);
-        return (root.GetProperty("snapshot_id").GetString()!,
-            root.GetProperty("total_ms").GetInt64(),
-            steps,
-            metrics);
     }
 
     internal static ContextFacts ReadContext(CallToolResult result)

@@ -37,7 +37,7 @@ internal static class Program
     // lists from the tool at run time (--help and MCP tools/list) and fails if
     // either count drifts, so a stale list cannot hide a missing member.
     private const int ExpectedCliModes = 20;
-    private const int ExpectedMcpTools = 18;
+    private const int ExpectedMcpTools = 11;
 
     private static readonly string[] IntegrityOptions = ["--solution", "--lurp-cmd"];
 
@@ -123,14 +123,9 @@ internal static class Program
                     break;
                 case "annotate":
                     var first = CreateAnnotation(lurpCmd, context, "tree integrity cli", out var cliId);
-                    var second = CreateAnnotation(lurpCmd, context, "tree integrity mcp", out var mcpId);
-                    if (first.Succeeded && second.Succeeded)
-                    {
+                    if (first.Succeeded)
                         context.CliAnnotationId = cliId;
-                        context.McpAnnotationId = mcpId;
-                    }
                     RecordCli(first);
-                    RecordCli(second);
                     break;
                 case "retract-annotation":
                     RecordCli(context.CliAnnotationId is { } id
@@ -381,12 +376,6 @@ internal static class Program
 
                 foreach (var tool in toolNames)
                 {
-                    if (tool == "lurp_retract_annotation" && context.McpAnnotationId is null)
-                    {
-                        outcomes.Add(SurfaceOutcome.Failed(tool, "annotate failed"));
-                        continue;
-                    }
-
                     try
                     {
                         if (tool == "lurp_index")
@@ -457,15 +446,9 @@ internal static class Program
         "lurp_dead_candidates" => new { limit = 5 },
         "lurp_diagnostics" => new { limit = 5 },
         "lurp_diff" => new { from_snapshot = context.Snapshot, to_snapshot = context.Snapshot },
-        "lurp_get_annotations" => new { symbol = context.SymbolId },
-        "lurp_get_source" => new { document = context.Document },
         "lurp_get_symbol" => new { symbol = context.SymbolId, view = "summary" },
-        "lurp_grep" => new { query = context.Query },
         "lurp_impact" => new { symbol = context.SymbolId, direction = "upstream" },
         "lurp_query" => new { symbol = context.SymbolId },
-        "lurp_navigate" => new { file = context.Document, line = context.Line },
-        "lurp_outline" => new { document = context.Document },
-        "lurp_retract_annotation" => new { annotation_id = context.McpAnnotationId },
         "lurp_search" => new { query = context.Query },
         _ => new { }
     };
@@ -541,7 +524,6 @@ internal static class Program
 
         public long? CliAnnotationId { get; set; }
 
-        public long? McpAnnotationId { get; set; }
     }
 
     private static int RunRecall(string[] args)

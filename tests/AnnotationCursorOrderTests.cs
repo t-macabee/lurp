@@ -291,19 +291,15 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task CliAndMcp_ReturnTheSameInterleavedPages()
+    public async Task Cli_ReturnsInterleavedPages()
     {
         var seeded = await SeedCustomAsync();
         using (var store = OpenStore(DbPath))
             store.SetPinnedSnapshot(seeded.SnapshotId);
-        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
-        var tool = new AnnotationsTool(session);
 
         var expected = AllRows.Select(row => row.Id).ToArray();
         var cliCollected = new List<long>();
-        var mcpCollected = new List<long>();
         string? cliCursor = null;
-        string? mcpCursor = null;
         for (var pageIndex = 0; pageIndex < 4; pageIndex++)
         {
             var args = new List<string>
@@ -324,30 +320,12 @@ public sealed class AnnotationCursorOrderTests : IntegrationTestBase
             cliCursor = cliDoc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
                 ? null
                 : cliDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
-
-            var mcpJson = McpToolText.Of(tool.LurpGetAnnotations(limit: 3, cursor: mcpCursor, snapshot_id: seeded.SnapshotId));
-            using var mcpDoc = JsonDocument.Parse(mcpJson);
-            foreach (var item in mcpDoc.RootElement.GetProperty("annotations").EnumerateArray())
-                mcpCollected.Add(item.GetProperty("annotation_id").GetInt64());
-            Assert.Equal(AllRows.Length, mcpDoc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
-            mcpCursor = mcpDoc.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.Null
-                ? null
-                : mcpDoc.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
-
-            Assert.Equal(cliCursor == null, mcpCursor == null);
             if (pageIndex == 3)
-            {
                 Assert.Null(cliCursor);
-                Assert.Null(mcpCursor);
-            }
             else
-            {
                 Assert.NotNull(cliCursor);
-                Assert.NotNull(mcpCursor);
-            }
         }
         Assert.Equal(expected, cliCollected.ToArray());
-        Assert.Equal(expected, mcpCollected.ToArray());
     }
 
     [Fact]

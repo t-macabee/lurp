@@ -27,8 +27,6 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
         });
     }
 
-    private McpSessionContext CreateSession() => McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
-
     [Fact]
     public async Task Retract_Store_ScopedToOneRow_DoesNotTouchOtherSnapshot()
     {
@@ -125,67 +123,6 @@ public sealed class AnnotationRetractionTests : IntegrationTestBase
             Assert.Equal(2, pageAfter.TotalCount);
             Assert.Equal(2, pageAfter.Items.Count);
         }
-    }
-
-    [Fact]
-    public async Task Retract_Mcp_ScopedToPinnedSnapshot()
-    {
-        var snap = await IndexInitialAsync();
-        string stableId;
-        using (var store = OpenStore(DbPath))
-        {
-            stableId = store.GetSymbolIdsInSnapshot(snap).First(id =>
-            {
-                var info = store.GetSymbolInfo(id, snap);
-                return info != null && info.FullyQualifiedName != null && info.FullyQualifiedName.Contains("AnnoProj.Foo");
-            });
-            store.SaveAnnotations(snap, new[] { new AnnotationRecord(stableId, "note", "mcp-v1"), new AnnotationRecord(stableId, "note", "mcp-v2") });
-        }
-
-        await using var session = CreateSession();
-        var tool = new AnnotationsTool(session);
-        var retractTool = new RetractAnnotationTool(session);
-
-        // id via get
-        var json = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
-        using var doc = JsonDocument.Parse(json);
-        var anns = doc.RootElement.GetProperty("annotations");
-        Assert.Equal(2, anns.GetArrayLength());
-        Assert.True(anns[0].TryGetProperty("annotation_id", out var idProp0) && idProp0.GetInt64() > 0);
-        var idToRetract = anns[0].GetProperty("annotation_id").GetInt64();
-        var otherId = anns[1].GetProperty("annotation_id").GetInt64();
-
-        var retractJson = McpToolText.Of(retractTool.LurpRetractAnnotation(annotation_id: idToRetract));
-        using var rdoc = JsonDocument.Parse(retractJson);
-        Assert.Equal("ok", rdoc.RootElement.GetProperty("status").GetString());
-
-        var jsonAfter = McpToolText.Of(tool.LurpGetAnnotations(symbol: stableId));
-        using var docAfter = JsonDocument.Parse(jsonAfter);
-        Assert.Equal(1, docAfter.RootElement.GetProperty("annotations").GetArrayLength());
-        Assert.Equal(1, docAfter.RootElement.GetProperty("page").GetProperty("total").GetInt32());
-        Assert.DoesNotContain(docAfter.RootElement.GetProperty("annotations").EnumerateArray(), e => e.GetProperty("annotation_id").GetInt64() == idToRetract);
-        Assert.Contains(docAfter.RootElement.GetProperty("annotations").EnumerateArray(), e => e.GetProperty("annotation_id").GetInt64() == otherId);
-
-        // second retract of same id must be InvalidParams
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(retractTool.LurpRetractAnnotation(annotation_id: idToRetract)));
-        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
-
-        // cross-snapshot mismatch
-        var ex2 = Assert.Throws<McpProtocolException>(() => McpToolText.Of(retractTool.LurpRetractAnnotation(annotation_id: otherId, snapshot_id: "mismatch")));
-        Assert.Equal(McpErrorCode.InvalidParams, ex2.ErrorCode);
-        Assert.Equal("snapshot 'mismatch' not found.", ex2.Message);
-    }
-
-    [Fact]
-    public async Task Retract_Mcp_MissingAnnotationId_ThrowsRequired()
-    {
-        await IndexInitialAsync();
-        await using var session = CreateSession();
-        var retractTool = new RetractAnnotationTool(session);
-
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(retractTool.LurpRetractAnnotation()));
-        Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
-        Assert.Equal("annotation_id is required.", ex.Message);
     }
 
     [Fact]
