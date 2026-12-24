@@ -22,7 +22,7 @@ internal sealed class McpIndexSessionState
     ///     Try to start a new operation. Returns the operation on success, or null when
     ///     another run is already active — the caller must then reject the request.
     /// </summary>
-    public IndexOperation? TryStart(string operationId, CancellationTokenSource cts, string previousSnapshotId)
+    public IndexOperation? TryStart(string operationId, CancellationTokenSource cts, string? previousSnapshotId)
     {
         lock (_lock)
         {
@@ -101,11 +101,11 @@ internal sealed class IndexOperation
     public string? ErrorCode { get; private set; }
     public object? ErrorData { get; private set; }
     public string? ResultSnapshotId { get; private set; }
-    public string PreviousSnapshotId { get; }
+    public string? PreviousSnapshotId { get; }
     public bool CancelRequested { get; private set; }
     public Task? BackgroundTask { get; set; }
 
-    public IndexOperation(string operationId, CancellationTokenSource cts, string previousSnapshotId, object stateLock)
+    public IndexOperation(string operationId, CancellationTokenSource cts, string? previousSnapshotId, object stateLock)
     {
         OperationId = operationId;
         CancellationTokenSource = cts;
@@ -214,7 +214,7 @@ internal sealed record IndexOperationSnapshot(
     string? ErrorCode,
     object? ErrorData,
     string? ResultSnapshotId,
-    string PreviousSnapshotId,
+    string? PreviousSnapshotId,
     bool CancelRequested,
     long ProgressOffset,
     long NextProgressOffset,

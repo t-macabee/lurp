@@ -42,8 +42,8 @@ public sealed class McpStdioTransportTests : IntegrationTestBase
         }
 
         // Pin line must appear on stderr, not stdout
-        Assert.Contains("mcp: pinned snapshot", stderrCollected ?? "", StringComparison.Ordinal);
+        Assert.Contains("mcp: active snapshot", stderrCollected ?? "", StringComparison.Ordinal);
         var stdoutCombined = string.Join("\n", stdoutLines);
-        Assert.DoesNotContain("mcp: pinned snapshot", stdoutCombined);
+        Assert.DoesNotContain("mcp: active snapshot", stdoutCombined);
     }
 }

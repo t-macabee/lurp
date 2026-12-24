@@ -12,7 +12,8 @@ internal static class RetiredSurfaces
             ["lurp_navigate"] = "lurp_navigate was removed in contract 13; call lurp_get_symbol with file and line or run 'lurp --mode=navigate'.",
             ["lurp_timings"] = "lurp_timings was removed in contract 13; run 'lurp --mode=timings'.",
             ["lurp_get_annotations"] = "lurp_get_annotations was removed in contract 13; run 'lurp --mode=get-annotations'.",
-            ["lurp_retract_annotation"] = "lurp_retract_annotation was removed in contract 13; run 'lurp --mode=retract-annotation'."
+            ["lurp_retract_annotation"] = "lurp_retract_annotation was removed in contract 13; run 'lurp --mode=retract-annotation'.",
+            ["lurp_refresh"] = "lurp_refresh was removed in contract 13; MCP sessions now advance automatically to the latest complete snapshot (respecting any persistent --mode=pin-snapshot pin) and report snapshot_updated on transitions.",
         };
 
     internal static readonly IReadOnlyDictionary<string, string> ModeMessages =

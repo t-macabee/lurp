@@ -926,10 +926,10 @@ public sealed class ContextPresetTests : IntegrationTestBase
         const int incomingRequests = 4;
         const int outgoingRequests = 5;
         var perAssembly = 3 + spans + documentReads + incomingRequests + pages + later + 3 + outgoingRequests + 4 + siteReads + 1 + 1 + 1 + 1;
-        return new StatementTerms.Terms(0, 2, 0, 1, 3 * assemblies, spans * assemblies, documentReads * assemblies,
+        return new StatementTerms.Terms(0, 2, 2, 1, 3 * assemblies, spans * assemblies, documentReads * assemblies,
             incomingRequests * assemblies, pages * assemblies, later * assemblies, 3 * assemblies, outgoingRequests * assemblies, 4 * assemblies,
-            siteReads * assemblies, 5 + 3 * assemblies, assemblies, 0, 9 + assemblies * (3 + perAssembly),
-            1, assemblies, assemblies, assemblies, 0);
+            siteReads * assemblies, 5 + 3 * assemblies, assemblies, 0, 10 + assemblies * (3 + perAssembly),
+            0, assemblies, assemblies, assemblies, 0);
     }
 
     private static StatementTerms.Terms SectionTerms(string section, int callers)
@@ -939,14 +939,14 @@ public sealed class ContextPresetTests : IntegrationTestBase
             var pages = Math.Max(1, (callers + 255) / 256) + 2;
             var later = callers > 256 ? 1 : 0;
             var sites = Math.Max(1, (callers + 1999) / 2000);
-            return new StatementTerms.Terms(0, 2, 0, 1, 2, 2, 2, 1, pages, later, 2, 0, 2, sites, 8, 1, 0,
-                24 + pages + later + sites, 1, 0, 0);
+            return new StatementTerms.Terms(0, 2, 2, 1, 2, 2, 2, 1, pages, later, 2, 0, 2, sites, 8, 1, 0,
+                25 + pages + later + sites, 0, 0, 0);
         }
         if (section == "surrounding_source")
-            return new StatementTerms.Terms(0, 2, 0, 1, 2, 2, 2, 0, 2, 0, 2, 1, 3, 1, 8, 1, 0, 28, 1, 0, 0);
+            return new StatementTerms.Terms(0, 2, 2, 1, 2, 2, 2, 0, 2, 0, 2, 1, 3, 1, 8, 1, 0, 29, 0, 0, 0);
         if (section is "contracts-outgoing" or "direct_callees" or "registered_implementations-outgoing")
-            return new StatementTerms.Terms(0, 2, 0, 1, 1, 1, 1, 0, 2, 0, 1, 1, 3, 0, 8, 1, 0, 23, 1, 0, 0);
-        return new StatementTerms.Terms(0, 2, 0, 1, 1, 1, 1, 1, 3, 0, 1, 0, 2, 0, 8, 1, 0, 23, 1, 0, 0);
+            return new StatementTerms.Terms(0, 2, 2, 1, 1, 1, 1, 0, 2, 0, 1, 1, 3, 0, 8, 1, 0, 24, 0, 0, 0);
+        return new StatementTerms.Terms(0, 2, 2, 1, 1, 1, 1, 1, 3, 0, 1, 0, 2, 0, 8, 1, 0, 24, 0, 0, 0);
     }
 
     private static readonly (string Section, string Direction, string[] Relations, string[] Dispatch, string Evidence, string? QueryAnchor)[] SectionMappings =

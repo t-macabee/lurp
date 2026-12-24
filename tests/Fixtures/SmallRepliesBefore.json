@@ -561,12 +561,5 @@
       "suggested_verification": []
     },
     "tier_page": null
-  },
-  "lurp_refresh": {
-    "old_snapshot_id": "<snapshot>",
-    "new_snapshot_id": "<snapshot>",
-    "changed": false,
-    "requires_ack": false,
-    "pinned": false
   }
 }

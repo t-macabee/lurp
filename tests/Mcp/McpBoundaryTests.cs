@@ -228,10 +228,6 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         Assert.Contains(tested, static entry => entry.Trimmed);
         Assert.Contains(tested, static entry => entry.Units < 2 && entry.Tool != "get_symbol_navigate");
 
-        var refresh = McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 400_000));
-        Assert.Contains(snapshotId, refresh, StringComparison.Ordinal);
-        var refreshRejected = Assert.Throws<McpProtocolException>(() => McpToolText.Of(new RefreshTool(session).LurpRefresh(max_bytes: 1)));
-        Assert.Contains("1-byte ceiling", refreshRejected.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -249,10 +245,9 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             ("get_symbol", mb => new GetSymbolTool(session).LurpGetSymbol(max_bytes: mb)),
             ("impact", mb => new ImpactTool(session).LurpImpact(max_bytes: mb)),
             ("query", mb => new QueryTool(session).LurpQuery(max_bytes: mb)),
-            ("refresh", mb => new RefreshTool(session).LurpRefresh(max_bytes: mb)),
             ("search", mb => new SearchTool(session).LurpSearch(max_bytes: mb)),
         };
-        Assert.Equal(9, invalidCalls.Length);
+        Assert.Equal(8, invalidCalls.Length);
 
         foreach (var (tool, call) in invalidCalls)
         {
@@ -428,41 +423,48 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task ParallelReadCalls_DuringRefreshAck_AllSucceed_AndPinAdvances()
+    public async Task ParallelReadCalls_DuringSnapshotAutoAdvance_AllSucceed_AndEmitSingleTransition()
     {
         var (snapshot1, _, _) = await IndexAsync();
 
         await using var session = CreateSession();
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+        Assert.Equal(snapshot1, session.ActiveSnapshotId);
         var search = new SearchTool(session);
 
-        // Produce a second snapshot without moving the session pin.
         CreateProject("BurstProj2", new Dictionary<string, string>
         {
             ["B.cs"] = "namespace BurstProj2 { public class B { public void Bar() {} } }"
         });
         var snapshot2 = await RunFullIndexNoDeleteAsync(DbPath);
         Assert.NotEqual(snapshot1, snapshot2);
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+        Assert.Equal(snapshot1, session.ActiveSnapshotId);
 
         var failures = new ConcurrentBag<Exception>();
-        var refresh = new RefreshTool(session);
-        var readings = Enumerable.Range(0, 100).Select(_ => Task.Run(() =>
+        var readings = new ConcurrentBag<(string? SnapshotId, bool HasTransition, string? From, string? To)>();
+        var tasks = Enumerable.Range(0, 100).Select(_ => Task.Run(() =>
         {
-            try { search.LurpSearch(query: "Bar", type: "symbol"); }
+            try
+            {
+                using var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Bar", type: "symbol")));
+                var root = doc.RootElement;
+                var has = root.TryGetProperty("snapshot_updated", out var transition);
+                readings.Add((root.GetProperty("snapshot_id").GetString(), has,
+                    has ? transition.GetProperty("from").GetString() : null,
+                    has ? transition.GetProperty("to").GetString() : null));
+            }
             catch (Exception ex) { failures.Add(ex); }
         })).ToList();
 
-        // Advance the pin while the reads are in flight: per-call connections make
-        // this safe, and every call must still return a pinned snapshot id.
-        var refreshJson = McpToolText.Of(refresh.LurpRefresh(ack: snapshot2));
-        using var refreshDoc = JsonDocument.Parse(refreshJson);
-        Assert.True(refreshDoc.RootElement.GetProperty("pinned").GetBoolean());
-
-        await Task.WhenAll(readings);
+        await Task.WhenAll(tasks);
 
         Assert.Empty(failures);
-        Assert.Equal(snapshot2, session.PinnedSnapshotId);
+        Assert.Equal(100, readings.Count);
+        Assert.All(readings, reading => Assert.Equal(snapshot2, reading.SnapshotId));
+        Assert.Equal(snapshot2, session.ActiveSnapshotId);
+        var notices = readings.Where(reading => reading.HasTransition).ToList();
+        var notice = Assert.Single(notices);
+        Assert.Equal(snapshot1, notice.From);
+        Assert.Equal(snapshot2, notice.To);
     }
 
     [Fact]
@@ -774,8 +776,10 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         File.Copy(replacementPath, DbPath, overwrite: true);
         File.SetLastWriteTimeUtc(DbPath, DateTime.UtcNow.AddMinutes(5));
 
-        using var refreshDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh()));
-        Assert.Equal(replacementSnapshotId, refreshDoc.RootElement.GetProperty("new_snapshot_id").GetString());
+        using var statusDoc = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus()));
+        Assert.Equal(replacementSnapshotId, statusDoc.RootElement.GetProperty("snapshot_id").GetString());
+        Assert.Equal(snapshotId, statusDoc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+        Assert.Equal(replacementSnapshotId, statusDoc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
         Assert.NotSame(before, CaptureSync(session));
     }
 

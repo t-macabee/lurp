@@ -512,15 +512,15 @@ try {
     $toolNames = @($toolsResp.result.tools | ForEach-Object { $_.name })
     $expectedRead = @(
         'lurp_context', 'lurp_search', 'lurp_impact', 'lurp_diff', 'lurp_get_symbol',
-        'lurp_diagnostics', 'lurp_status', 'lurp_refresh', 'lurp_dead_candidates', 'lurp_query'
+        'lurp_diagnostics', 'lurp_status', 'lurp_dead_candidates', 'lurp_query'
     )
-    Assert-True ($toolNames.Count -eq 11) "tools/list returned $($toolNames.Count) tools, expected 11"
+    Assert-True ($toolNames.Count -eq 10) "tools/list returned $($toolNames.Count) tools, expected 10"
     foreach ($name in ($expectedRead + 'lurp_index')) {
         Assert-True ($toolNames -contains $name) "tools/list is missing $name"
     }
 
     $mcpStatus = Get-McpToolJson $serve 3 'lurp_status' @{}
-    Assert-True ($mcpStatus.snapshot_id -eq $snapshot2) 'lurp_status returned a different pinned snapshot'
+    Assert-True ($mcpStatus.snapshot_id -eq $snapshot2) 'lurp_status returned a different active snapshot'
 
     $mcpSearch = Get-McpToolJson $serve 4 'lurp_search' @{ query = 'Greet' }
     Assert-True (@($mcpSearch.results).Count -ge 1) 'lurp_search returned no results'
@@ -541,7 +541,6 @@ try {
     $null = Get-McpToolJson $serve 13 'lurp_diff' @{ from_snapshot = $snapshot1; to_snapshot = $snapshot2 }
     $null = Get-McpToolJson $serve 15 'lurp_diagnostics' @{ limit = 5 }
     $null = Get-McpToolJson $serve 16 'lurp_dead_candidates' @{ limit = 5 }
-    $null = Get-McpToolJson $serve 17 'lurp_refresh' @{}
 
     $mcpQuery = Get-McpToolJson $serve 21 'lurp_query' @{ symbol = $symbolId }
     Assert-True ($mcpQuery.anchor.symbol_id -eq $symbolId) 'lurp_query did not echo the anchor symbol'

@@ -44,7 +44,7 @@ internal sealed class QueryTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
             var (request, parseError) = QueryRequest.Parse(
                 symbol,
@@ -74,6 +74,7 @@ internal sealed class QueryTool
                 throw new McpProtocolException(bindError.FormatMcp(), McpErrorCode.InvalidParams);
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var isActive = _session.IsActiveSnapshot(snapshotId);
             QueryResponse response;
             try
             {
@@ -84,9 +85,9 @@ internal sealed class QueryTool
                     request,
                     binding!,
                     freshness,
-                    candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate with { pinned = true }, LurpJsonOptions.Compact)),
-                    budget,
-                    pinned: true,
+                    candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate with { pinned = isActive }, LurpJsonOptions.Compact)),
+                    contentBudget,
+                    pinned: isActive,
                     cancellationToken);
             }
             catch (QueryCursorMismatchException ex)
@@ -94,7 +95,8 @@ internal sealed class QueryTool
                 throw new McpProtocolException(QueryRequest.CursorError(ex).FormatMcp(), McpErrorCode.InvalidParams);
             }
 
-            return McpToolResult.Success(response, budget);
+            response = response with { pinned = isActive };
+            return McpToolResult.Success(response);
         }, cancellationToken);
     }
 

@@ -201,7 +201,7 @@ Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explic
 
 ## MCP server
 
-`--mode=serve` exposes <!-- generated:mcp-tools:read -->10 read tools (`lurp_context`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_diagnostics`, `lurp_status`, `lurp_refresh`, `lurp_dead_candidates`, `lurp_query`)<!-- /generated:mcp-tools:read --> over stdio; `--enable-write-tools` additionally registers <!-- generated:mcp-tools:write -->`lurp_index`<!-- /generated:mcp-tools:write --> (background re-index). Index first via CLI, then serve. See [CLI_REFERENCE.md#mcp-server---modeserve](docs/CLI_REFERENCE.md#mcp-server---modeserve).
+`--mode=serve` exposes <!-- generated:mcp-tools:read -->9 read tools (`lurp_context`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_diagnostics`, `lurp_status`, `lurp_dead_candidates`, `lurp_query`)<!-- /generated:mcp-tools:read --> over stdio; `--enable-write-tools` additionally registers <!-- generated:mcp-tools:write -->`lurp_index`<!-- /generated:mcp-tools:write --> (background re-index). Index first via CLI for read-only serve, or start with `--enable-write-tools` to bootstrap an unindexed workspace with `lurp_index`. See [CLI_REFERENCE.md#mcp-server---modeserve](docs/CLI_REFERENCE.md#mcp-server---modeserve).
 
 ## Documentation & license
 

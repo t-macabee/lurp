@@ -645,7 +645,7 @@ public sealed class McpQueryTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task PinnedSnapshot()
+    public async Task AutoAdvanceAndExplicitSnapshotId()
     {
         var (snapshot1, anchorId) = await IndexFixtureAsync();
         using var server = StartServer();
@@ -656,26 +656,28 @@ public sealed class McpQueryTests : IntegrationTestBase
         var snapshot2 = await RunFullIndexNoDeleteAsync(DbPath);
         Assert.NotEqual(snapshot1, snapshot2);
 
-        var pinned = await CallQueryAsync(server.Client, new { symbol = anchorId }, timeout);
-        Assert.Equal(snapshot1, pinned.Payload.GetProperty("snapshot_id").GetString());
-        Assert.True(pinned.Payload.GetProperty("pinned").GetBoolean());
-
-        var explicitPinned = await CallQueryAsync(server.Client, new { symbol = anchorId, snapshot_id = snapshot1 }, timeout);
-        Assert.Equal(snapshot1, explicitPinned.Payload.GetProperty("snapshot_id").GetString());
+        var advanced = await CallQueryAsync(server.Client, new { symbol = anchorId }, timeout);
+        Assert.Equal(snapshot2, advanced.Payload.GetProperty("snapshot_id").GetString());
+        Assert.True(advanced.Payload.GetProperty("pinned").GetBoolean());
+        Assert.Equal(snapshot1, advanced.Payload.GetProperty("snapshot_updated").GetProperty("from").GetString());
+        Assert.Equal(snapshot2, advanced.Payload.GetProperty("snapshot_updated").GetProperty("to").GetString());
 
         var latest = await CallQueryAsync(server.Client, new { symbol = anchorId, snapshot_id = "latest" }, timeout);
-        Assert.Equal(snapshot1, latest.Payload.GetProperty("snapshot_id").GetString());
+        Assert.Equal(snapshot2, latest.Payload.GetProperty("snapshot_id").GetString());
+        Assert.False(latest.Payload.TryGetProperty("snapshot_updated", out _));
 
-        var mismatch = await CallQueryErrorAsync(server.Client, new { symbol = anchorId, snapshot_id = snapshot2 }, timeout);
-        Assert.Contains($"session pinned to {snapshot1}", mismatch, StringComparison.Ordinal);
+        var historical = await CallQueryAsync(server.Client, new { symbol = anchorId, snapshot_id = snapshot1 }, timeout);
+        Assert.Equal(snapshot1, historical.Payload.GetProperty("snapshot_id").GetString());
+        Assert.False(historical.Payload.GetProperty("pinned").GetBoolean());
+        Assert.False(historical.Payload.TryGetProperty("snapshot_updated", out _));
+
+        var stillLatest = await CallQueryAsync(server.Client, new { symbol = anchorId }, timeout);
+        Assert.Equal(snapshot2, stillLatest.Payload.GetProperty("snapshot_id").GetString());
+
+        var unknown = await CallQueryErrorAsync(server.Client, new { symbol = anchorId, snapshot_id = "missing" }, timeout);
+        Assert.Equal("snapshot 'missing' not found.", unknown);
 
         Assert.Equal(0, server.Close(120_000));
-
-        using var freshServer = StartServer();
-        await freshServer.Client.InitializeAsync("mcp-query-non-latest", timeout);
-        var nonLatest = await CallQueryErrorAsync(freshServer.Client, new { symbol = anchorId, snapshot_id = snapshot1 }, timeout);
-        Assert.Contains($"session pinned to {snapshot2}", nonLatest, StringComparison.Ordinal);
-        Assert.Equal(0, freshServer.Close(120_000));
     }
 
     [Fact]

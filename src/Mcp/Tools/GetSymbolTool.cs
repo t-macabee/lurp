@@ -43,8 +43,9 @@ internal sealed class GetSymbolTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
+            var isActive = _session.IsActiveSnapshot(snapshotId);
             var hasSymbol = symbol is not null;
             var hasSymbols = symbols is not null;
             var hasFile = file is not null;
@@ -96,7 +97,7 @@ internal sealed class GetSymbolTool
                     var target = store.NavigateToLocation(normalized, line.Value, snapshotId, includeGenerated, column);
                     var locFreshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
                     if (target is null)
-                        return McpToolResult.Success(new McpGetSymbolResponse(snapshotId, locFreshness, pinned: true, items: [], page: PageEnvelope.Keyset(0, 0, null, null, 0), document: normalized), budget);
+                        return McpToolResult.Success(new McpGetSymbolResponse(snapshotId, locFreshness, pinned: isActive, items: [], page: PageEnvelope.Keyset(0, 0, null, null, 0), document: normalized));
 
                     var info = store.GetSymbolInfo(target.SymbolId, snapshotId)
                                ?? throw new McpProtocolException($"Symbol '{target.SymbolId}' not found in snapshot '{snapshotId}'.", McpErrorCode.InvalidParams);
@@ -112,25 +113,25 @@ internal sealed class GetSymbolTool
 
                     var fullItem = BuildFullItem(entry);
                     JsonElement ComposeLocation(JsonElement item) => JsonSerializer.SerializeToElement(
-                        new McpGetSymbolResponse(snapshotId, locFreshness, pinned: true, items: [item], page: PageEnvelope.Keyset(1, 1, null, null, 0), document: normalized, target: target), LurpJsonOptions.Compact);
+                        new McpGetSymbolResponse(snapshotId, locFreshness, pinned: isActive, items: [item], page: PageEnvelope.Keyset(1, 1, null, null, 0), document: normalized, target: target), LurpJsonOptions.Compact);
 
                     var fullResponse = ComposeLocation(fullItem);
-                    if (PageByteCap.Utf8Bytes(fullResponse.GetRawText()) <= budget)
-                        return McpToolResult.Success(fullResponse, budget);
+                    if (PageByteCap.Utf8Bytes(fullResponse.GetRawText()) <= contentBudget)
+                        return McpToolResult.Success(fullResponse);
                     if (entry.Source is not null)
                     {
                         var cuts = BuildCutCandidates(entry.Source);
                         if (cuts.Count > 0)
                         {
                             var best = PageByteCap.LargestFitting(0, cuts.Count - 1,
-                                candidateIndex => PageByteCap.Utf8Bytes(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex]))).GetRawText()) <= budget);
+                                candidateIndex => PageByteCap.Utf8Bytes(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex]))).GetRawText()) <= contentBudget);
                             if (best is not null)
-                                return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[best.Value]))), budget);
-                            return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[0]))), budget);
+                                return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[best.Value]))));
+                            return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[0]))));
                         }
                     }
 
-                    return McpToolResult.Success(fullResponse, budget);
+                    return McpToolResult.Success(fullResponse);
                 }
 
                 if (hasLineWindow)
@@ -184,14 +185,14 @@ internal sealed class GetSymbolTool
                         var continuation = full
                             ? null
                             : new SymbolSourceContinuation("lurp_get_symbol", normalized, actualEndLine + 1, end_line.HasValue ? slice.EndLine : null);
-                        return new McpGetSymbolResponse(snapshotId, windowFreshness, pinned: true,
+                        return new McpGetSymbolResponse(snapshotId, windowFreshness, pinned: isActive,
                             document: normalized, source: text, start_line: slice.StartLine, end_line: actualEndLine,
                             total_lines: slice.TotalLines, truncated: !full, continue_with: continuation);
                     }
 
                     var keptLines = PageByteCap.LargestFitting(1, lineEnds.Count,
-                        count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(ComposeLines(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
-                    return McpToolResult.Success(ComposeLines(keptLines), budget);
+                        count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(ComposeLines(count), LurpJsonOptions.Compact)) <= contentBudget) ?? 1;
+                    return McpToolResult.Success(ComposeLines(keptLines));
                 }
 
                 if (!string.IsNullOrEmpty(view))
@@ -222,12 +223,12 @@ internal sealed class GetSymbolTool
                 {
                     var next = page.CursorAfter(kept, snapshotId, normalized, outlineIncludeGenerated);
                     var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
-                    return new McpGetSymbolResponse(snapshotId, outlineFreshness, pinned: true,
+                    return new McpGetSymbolResponse(snapshotId, outlineFreshness, pinned: isActive,
                         page: PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore),
                         document: normalized, declarations: declarations.Take(kept).ToList());
                 }
 
-                return McpToolResult.Paged(page.Items.Count, ComposeOutline, budget);
+                return McpToolResult.Paged(page.Items.Count, ComposeOutline, contentBudget, enforceCeiling: false);
             }
 
             var singleMode = hasSymbol;
@@ -352,12 +353,12 @@ internal sealed class GetSymbolTool
             JsonElement ComposeItems(int returned, JsonElement? cutItem = null)
             {
                 if (returned == 0)
-                    return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, true, [], BuildPage(start, 0, total)), LurpJsonOptions.Compact);
+                    return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, isActive, [], BuildPage(start, 0, total)), LurpJsonOptions.Compact);
                 var items = new List<JsonElement>(returned);
                 for (var i = start; i < start + returned - 1; i++)
                     items.Add(fullItems[i]);
                 items.Add(cutItem ?? fullItems[start + returned - 1]);
-                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, true, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
+                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, isActive, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
             }
 
             PageEnvelope BuildPage(int startIndex, int returned, int count)
@@ -372,24 +373,24 @@ internal sealed class GetSymbolTool
             int Measure(JsonElement element) => PageByteCap.Utf8Bytes(element.GetRawText());
 
             if (start >= total)
-                return McpToolResult.Success(ComposeItems(0), budget);
+                return McpToolResult.Success(ComposeItems(0));
 
             var available = total - start;
-            bool FitsWhole(int n) => Measure(ComposeItems(n)) <= budget;
+            bool FitsWhole(int n) => Measure(ComposeItems(n)) <= contentBudget;
             var whole = PageByteCap.LargestFitting(0, available, FitsWhole);
             if (whole == available)
-                return McpToolResult.Success(ComposeItems(available), budget);
+                return McpToolResult.Success(ComposeItems(available));
             if (whole is { } wholeCount && wholeCount > 0)
             {
                 if (TryCutItem(start + wholeCount, wholeCount, out var cutElement))
-                    return McpToolResult.Success(cutElement, budget);
-                return McpToolResult.Success(ComposeItems(wholeCount), budget);
+                    return McpToolResult.Success(cutElement);
+                return McpToolResult.Success(ComposeItems(wholeCount));
             }
 
             if (TryCutItem(start, 0, out var firstCut))
-                return McpToolResult.Success(firstCut, budget);
+                return McpToolResult.Success(firstCut);
 
-            return McpToolResult.Success(SmallestCutItem(start) ?? ComposeItems(1), budget);
+            return McpToolResult.Success(SmallestCutItem(start) ?? ComposeItems(1));
 
             JsonElement? SmallestCutItem(int entryIndex)
             {
@@ -414,7 +415,7 @@ internal sealed class GetSymbolTool
                 if (cuts.Count == 0)
                     return false;
                 var best = PageByteCap.LargestFitting(0, cuts.Count - 1,
-                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex])))) <= budget);
+                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex])))) <= contentBudget);
                 if (best is null)
                     return false;
                 composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[best.Value])));
@@ -428,7 +429,7 @@ internal sealed class GetSymbolTool
                 for (var i = start; i < start + itemsBefore; i++)
                     items.Add(fullItems[i]);
                 items.Add(cutItem);
-                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, true, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
+                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, isActive, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
             }
         }, cancellationToken);
     }

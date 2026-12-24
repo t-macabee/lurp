@@ -27,7 +27,6 @@ internal static class McpServeHandler
         typeof(GetSymbolTool),
         typeof(DiagnosticsTool),
         typeof(StatusTool),
-        typeof(RefreshTool),
         typeof(DeadCandidatesTool),
         typeof(QueryTool),
     ];

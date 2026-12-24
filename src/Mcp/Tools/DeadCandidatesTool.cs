@@ -35,7 +35,7 @@ internal sealed class DeadCandidatesTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
             if (!string.IsNullOrEmpty(kind) && !DeadCandidateLiveness.IsCandidateKind(kind!))
                 throw new McpProtocolException($"kind must be one of: {DeadCandidateLiveness.CandidateKindsText}. Got '{kind}'.", McpErrorCode.InvalidParams);
@@ -74,11 +74,12 @@ internal sealed class DeadCandidatesTool
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
             var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests, statusFilter);
+            var isActive = _session.IsActiveSnapshot(snapshotId);
             page = DeadCandidatePayload.Fit(page, candidate => PageByteCap.Utf8Bytes(
-                JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness), LurpJsonOptions.Compact)), budget);
-            var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness);
+                JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness, isActive), LurpJsonOptions.Compact)), contentBudget);
+            var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness, isActive);
 
-            return McpToolResult.Success(envelope, budget);
+            return McpToolResult.Success(envelope);
         }, cancellationToken);
     }
 }

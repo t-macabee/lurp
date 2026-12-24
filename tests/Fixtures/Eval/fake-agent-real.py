@@ -7,7 +7,7 @@ agent = sys.argv[1]
 args = sys.argv[2:]
 mode = os.environ.get("FAKE_EVAL_MODE", "connect")
 final = "```json\n{\"answer\":[],\"evidence\":[],\"unknowns\":[],\"absent\":[]}\n```"
-arm_tools = ["lurp_status", "lurp_refresh", "lurp_query"]
+arm_tools = ["lurp_status", "lurp_query"]
 
 
 def fail(message):

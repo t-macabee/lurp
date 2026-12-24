@@ -57,7 +57,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         await IndexInitialAsync();
         var snap2 = await IndexSecondAsync();
         await using var session = CreateSession();
-        Assert.Equal(snap2, session.PinnedSnapshotId);
+        Assert.Equal(snap2, session.ActiveSnapshotId);
         var impact = new ImpactTool(session);
 
         var barId = ResolveSymbolId(snap2, "global::ImpactProj.Foo.Bar");
@@ -217,7 +217,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var impact = new ImpactTool(session);
         string anyId;
         using (var store = OpenStore(DbPath))
-            anyId = store.GetSymbolIdsInSnapshot(session.PinnedSnapshotId).First();
+            anyId = store.GetSymbolIdsInSnapshot(session.ActiveSnapshotId!).First();
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(impact.LurpImpact(symbol: anyId, snapshot_id: "mismatch")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("snapshot 'mismatch' not found.", ex.Message);
@@ -231,7 +231,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var impact = new ImpactTool(session);
         string anyId;
         using (var store = OpenStore(DbPath))
-            anyId = store.GetSymbolIdsInSnapshot(session.PinnedSnapshotId).First();
+            anyId = store.GetSymbolIdsInSnapshot(session.ActiveSnapshotId!).First();
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(impact.LurpImpact(symbol: anyId, max_depth: 0)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal("max_depth must be a positive integer.", ex.Message);

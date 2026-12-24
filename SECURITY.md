@@ -58,7 +58,7 @@ A database that someone else made can hold any rows.
 
 ## MCP tools
 
-`serve` has <!-- generated:mcp-tools:total -->11<!-- /generated:mcp-tools:total --> tools.
+`serve` has <!-- generated:mcp-tools:total -->10<!-- /generated:mcp-tools:total --> tools.
 This table is generated from the tool attributes in the code. The parameters of
 each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server".
 
@@ -72,7 +72,6 @@ each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server"
 | `lurp_get_symbol` | always | read-only |
 | `lurp_diagnostics` | always | read-only |
 | `lurp_status` | always | read-only |
-| `lurp_refresh` | always | read-only |
 | `lurp_dead_candidates` | always | read-only |
 | `lurp_query` | always | read-only |
 | `lurp_index` | only with `--enable-write-tools` | writes, destructive |
@@ -87,8 +86,7 @@ Each bound is a constant in `src/Mcp/McpLimits.cs`. A larger value returns a
 tool error (`isError: true`). Every read tool except `lurp_status` has a
 default `max_bytes` of 40000 and accepts at most 400000; paged and source
 tools fill to the budget, and a reply whose mandatory metadata exceeds it
-returns that error instead of an oversized payload. A `lurp_refresh` ack
-rejected this way does not move the pin. `context_lines` is at most 475.
+returns that error instead of an oversized payload. `context_lines` is at most 475.
 
 <!-- generated:mcp-limits -->
 | Parameter | Maximum |

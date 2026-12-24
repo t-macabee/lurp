@@ -2,6 +2,7 @@ using Lurp.Handlers;
 using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 
 namespace Lurp.Mcp;
 
@@ -10,8 +11,9 @@ internal sealed class McpSessionContext : IAsyncDisposable
     private const int MaxPooledReadStores = 2;
     private const int SqliteCannotOpen = 14;
 
-    private readonly object _pinLock = new();
-    private string _pinnedSnapshotId;
+    private readonly object _snapshotLock = new();
+    private string? _activeSnapshotId;
+    private SnapshotTransition? _pendingTransition;
     private readonly SessionFreshnessCache _freshnessCache;
     private readonly SessionDiffCache _diffCache = new();
 
@@ -26,39 +28,50 @@ internal sealed class McpSessionContext : IAsyncDisposable
     private bool _disposed;
     private TaskCompletionSource<object?>? _drained;
 
-    public string PinnedSnapshotId
+    public string? ActiveSnapshotId
     {
-        get { lock (_pinLock) return _pinnedSnapshotId; }
+        get { lock (_snapshotLock) return _activeSnapshotId; }
     }
 
+    internal bool IsActiveSnapshot(string snapshotId) =>
+        string.Equals(snapshotId, ActiveSnapshotId, StringComparison.Ordinal);
+
+    public bool AllowUnindexed { get; }
     public string DbPath { get; }
     public string? SolutionPath { get; }
 
-    private McpSessionContext(string pinnedSnapshotId, string dbPath, string? solutionPath, TimeProvider? timeProvider = null)
+    private McpSessionContext(string? activeSnapshotId, string dbPath, string? solutionPath, bool allowUnindexed, TimeProvider? timeProvider = null)
     {
-        _pinnedSnapshotId = pinnedSnapshotId;
+        _activeSnapshotId = activeSnapshotId;
         DbPath = dbPath;
         SolutionPath = solutionPath;
+        AllowUnindexed = allowUnindexed;
         _freshnessCache = new SessionFreshnessCache(timeProvider);
     }
 
     public static McpSessionContext Create(string[] args, IOutputSink? output = null, TimeProvider? timeProvider = null)
     {
         output ??= StderrOutputSink.Instance;
+        var enableWriteTools = args.Contains("--enable-write-tools");
         var outputDir = HandlerBootstrap.ResolveOutputDir(args, output, Environment.GetEnvironmentVariable);
-        var dbPath = HandlerBootstrap.ResolveDbPath(outputDir);
+        var dbPath = enableWriteTools ? HandlerBootstrap.IndexDbPath(outputDir) : HandlerBootstrap.ResolveDbPath(outputDir);
         var solutionPath = HandlerBootstrap.GetArgValue(args, "--solution=") ?? Environment.GetEnvironmentVariable("LURP_SOLUTION_PATH");
-        // Normalize solution path if present
         if (!string.IsNullOrEmpty(solutionPath))
         {
-            try { solutionPath = Path.GetFullPath(solutionPath); } catch { /* keep raw */ }
+            try { solutionPath = Path.GetFullPath(solutionPath); } catch { }
         }
         else
         {
             solutionPath = null;
         }
 
-        string snapshotId;
+        if (enableWriteTools && !File.Exists(dbPath))
+        {
+            output.WriteErrorLine($"mcp: unindexed workspace (no database at {dbPath}); call lurp_index to build the initial snapshot");
+            return new McpSessionContext(null, dbPath, solutionPath, allowUnindexed: true, timeProvider);
+        }
+
+        string? snapshotId;
         string? stalePin;
         FreshnessStamp stamp;
         using (var store = new SqliteIndexStore(dbPath))
@@ -69,7 +82,14 @@ internal sealed class McpSessionContext : IAsyncDisposable
             {
                 var latest = store.GetLatestSnapshotId();
                 if (latest == null)
-                    throw new CliExitException("ERROR: No snapshots found in the database.", 1);
+                {
+                    if (!enableWriteTools)
+                        throw new CliExitException("ERROR: No snapshots found in the database.", 1);
+
+                    store.Close();
+                    output.WriteErrorLine($"mcp: unindexed workspace (no complete snapshot in {dbPath}); call lurp_index to build the initial snapshot");
+                    return new McpSessionContext(null, dbPath, solutionPath, allowUnindexed: true, timeProvider);
+                }
 
                 snapshotId = latest;
                 stalePin = store.GetStalePinnedSnapshotId();
@@ -82,12 +102,12 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
 
         var shortId = snapshotId.Length > 12 ? snapshotId[..12] : snapshotId;
-        var startupNotice = $"mcp: pinned snapshot {shortId} at {stamp.CheckedAtUtc:O} freshness:{stamp.State}";
+        var startupNotice = $"mcp: active snapshot {shortId} at {stamp.CheckedAtUtc:O} freshness:{stamp.State}";
         if (stalePin != null)
             startupNotice += Environment.NewLine + HandlerBootstrap.StalePinWarning(stalePin, snapshotId);
         output.WriteErrorLine(startupNotice);
 
-        return new McpSessionContext(snapshotId, dbPath, solutionPath, timeProvider);
+        return new McpSessionContext(snapshotId, dbPath, solutionPath, allowUnindexed: enableWriteTools, timeProvider);
     }
 
     /// <summary>
@@ -114,7 +134,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
     }
 
-    private async Task<SqliteIndexStore> OpenReadStoreAsync(CancellationToken cancellationToken)
+    internal async Task<SqliteIndexStore> OpenReadStoreAsync(CancellationToken cancellationToken)
     {
         await AcquireReadSlotAsync(cancellationToken);
         try
@@ -403,16 +423,33 @@ internal sealed class McpSessionContext : IAsyncDisposable
         }
     }
 
+    public async Task<TResult> RunToolAsync<TResult>(Func<Task<TResult>> body, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            return await body();
+        }
+        catch (Exception ex) when (ex is not (McpProtocolException or OperationCanceledException))
+        {
+            throw MapError(ex);
+        }
+    }
+
     public TResult RunReadTool<TResult>(string? requestedSnapshotId, Func<SqliteIndexStore, string, TResult> body,
         CancellationToken cancellationToken) =>
         RunTool(() =>
         {
-            var snapshotId = PinnedSnapshotId;
+            var useDefault = IsDefaultSnapshot(requestedSnapshotId);
+            if (IsUnindexedWithoutDatabase())
+                throw new McpProtocolException(
+                    useDefault ? NoSnapshotMessage() : $"snapshot '{requestedSnapshotId}' not found.",
+                    McpErrorCode.InvalidParams);
+
             var store = OpenReadStore(cancellationToken);
             try
             {
-                RequirePinnedSnapshot(store, requestedSnapshotId, snapshotId);
-                RequireReadablePin(store, snapshotId);
+                var snapshotId = ResolveReadSnapshot(store, requestedSnapshotId, useDefault);
                 return body(store, snapshotId);
             }
             catch (SqliteException)
@@ -432,18 +469,35 @@ internal sealed class McpSessionContext : IAsyncDisposable
             }
         }, cancellationToken);
 
+    public CallToolResult RunReadTool(
+        string? requestedSnapshotId,
+        int budget,
+        Func<SqliteIndexStore, string, int, CallToolResult> body,
+        CancellationToken cancellationToken) =>
+        RunReadTool<CallToolResult>(requestedSnapshotId, (store, snapshotId) =>
+        {
+            var defaultSnapshotId = IsDefaultSnapshot(requestedSnapshotId) ? snapshotId : null;
+            var contentBudget = ContentBudgetFor(budget, defaultSnapshotId);
+            var result = body(store, snapshotId, contentBudget);
+            return FinalizeReadResult(result, defaultSnapshotId, budget);
+        }, cancellationToken);
+
     public async Task<TResult> RunReadToolAsync<TResult>(string? requestedSnapshotId, Func<SqliteIndexStore, string, Task<TResult>> body,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var snapshotId = PinnedSnapshotId;
+            var useDefault = IsDefaultSnapshot(requestedSnapshotId);
+            if (IsUnindexedWithoutDatabase())
+                throw new McpProtocolException(
+                    useDefault ? NoSnapshotMessage() : $"snapshot '{requestedSnapshotId}' not found.",
+                    McpErrorCode.InvalidParams);
+
             var store = await OpenReadStoreAsync(cancellationToken);
             try
             {
-                RequirePinnedSnapshot(store, requestedSnapshotId, snapshotId);
-                RequireReadablePin(store, snapshotId);
+                var snapshotId = ResolveReadSnapshot(store, requestedSnapshotId, useDefault);
                 return await body(store, snapshotId);
             }
             catch (SqliteException)
@@ -471,22 +525,114 @@ internal sealed class McpSessionContext : IAsyncDisposable
     internal static bool IsLatestAlias(string? snapshotId) =>
         string.Equals(snapshotId, "latest", StringComparison.OrdinalIgnoreCase);
 
-    internal static void RequirePinnedSnapshot(SqliteIndexStore store, string? requestedSnapshotId, string pinnedSnapshotId)
+    internal static bool IsDefaultSnapshot(string? snapshotId) =>
+        string.IsNullOrEmpty(snapshotId) || IsLatestAlias(snapshotId);
+
+    internal bool IsUnindexedWithoutDatabase() =>
+        AllowUnindexed && ActiveSnapshotId is null && !File.Exists(DbPath);
+
+    internal string NoSnapshotMessage() => AllowUnindexed
+        ? "No snapshots exist yet in this workspace. Call lurp_index first to build the initial snapshot."
+        : "No complete snapshots exist in the database. Run 'lurp --mode=index' to build one.";
+
+    internal static void RequireReadableSnapshot(SqliteIndexStore store, string snapshotId)
     {
-        if (string.IsNullOrEmpty(requestedSnapshotId) || IsLatestAlias(requestedSnapshotId) ||
-            string.Equals(requestedSnapshotId, pinnedSnapshotId, StringComparison.Ordinal))
+        if (store.IsSnapshotReadable(snapshotId, out var status))
             return;
-
-        if (store.LoadSnapshotMetadata(requestedSnapshotId) == null)
-            throw new McpProtocolException($"snapshot '{requestedSnapshotId}' not found.", McpErrorCode.InvalidParams);
-
-        throw new McpProtocolException($"snapshot mismatch: session pinned to {pinnedSnapshotId}; call lurp_refresh to advance, or pass --snapshot=<id> to the CLI to read an older snapshot.", McpErrorCode.InvalidParams);
+        if (status == null)
+            throw new McpProtocolException($"snapshot '{snapshotId}' not found.", McpErrorCode.InvalidParams);
+        throw new McpProtocolException($"snapshot '{snapshotId}' has status '{status}'; only complete snapshots can be read.", McpErrorCode.InvalidParams);
     }
 
-    public static void RequireReadablePin(SqliteIndexStore store, string snapshotId)
+    internal string ResolveDefaultSnapshot(SqliteIndexStore store)
     {
-        if (!store.IsSnapshotReadable(snapshotId, out _))
-            throw new McpProtocolException($"pinned snapshot '{snapshotId}' no longer exists or is not complete; call lurp_refresh to advance.", McpErrorCode.InvalidParams);
+        var latest = store.GetLatestSnapshotId()
+            ?? throw new McpProtocolException(NoSnapshotMessage(), McpErrorCode.InvalidParams);
+        ObserveDefaultSnapshot(latest);
+        return latest;
+    }
+
+    internal void ObserveDefaultSnapshot(string resolvedSnapshotId)
+    {
+        var changed = false;
+        lock (_snapshotLock)
+        {
+            if (!string.Equals(_activeSnapshotId, resolvedSnapshotId, StringComparison.Ordinal))
+            {
+                var previous = _activeSnapshotId;
+                _activeSnapshotId = resolvedSnapshotId;
+                if (_pendingTransition is { } existing)
+                {
+                    _pendingTransition = string.Equals(existing.from, resolvedSnapshotId, StringComparison.Ordinal)
+                        ? null
+                        : new SnapshotTransition(existing.from, resolvedSnapshotId);
+                }
+                else
+                {
+                    _pendingTransition = new SnapshotTransition(previous, resolvedSnapshotId);
+                }
+                changed = true;
+            }
+        }
+
+        if (changed)
+            InvalidateFreshnessCache();
+    }
+
+    internal SnapshotTransition? PeekPendingTransition(string servedSnapshotId)
+    {
+        lock (_snapshotLock)
+        {
+            return _pendingTransition is { } pending && string.Equals(pending.to, servedSnapshotId, StringComparison.Ordinal)
+                ? pending
+                : null;
+        }
+    }
+
+    internal bool TryConsumeTransition(SnapshotTransition expected)
+    {
+        lock (_snapshotLock)
+        {
+            if (_pendingTransition != expected)
+                return false;
+            _pendingTransition = null;
+            return true;
+        }
+    }
+
+    internal int ContentBudgetFor(int budget, string? defaultSnapshotId)
+    {
+        if (defaultSnapshotId is null)
+            return budget;
+        var overhead = McpToolResult.TransitionOverheadBytes(PeekPendingTransition(defaultSnapshotId));
+        return overhead > 0 ? Math.Max(1, budget - overhead) : budget;
+    }
+
+    internal CallToolResult FinalizeReadResult(CallToolResult result, string? defaultSnapshotId, int? maxBytes)
+    {
+        if (defaultSnapshotId is not null && PeekPendingTransition(defaultSnapshotId) is { } peeked)
+        {
+            var withNotice = McpToolResult.WithSnapshotTransition(result, peeked);
+            if (McpToolResult.ExceedsBudget(withNotice, maxBytes))
+            {
+                if (PeekPendingTransition(defaultSnapshotId) == peeked)
+                    return McpToolResult.EnsureWithinBudget(withNotice, maxBytes);
+                return McpToolResult.EnsureWithinBudget(result, maxBytes);
+            }
+            if (TryConsumeTransition(peeked))
+                return withNotice;
+        }
+
+        return McpToolResult.EnsureWithinBudget(result, maxBytes);
+    }
+
+    private string ResolveReadSnapshot(SqliteIndexStore store, string? requestedSnapshotId, bool useDefault)
+    {
+        if (useDefault)
+            return ResolveDefaultSnapshot(store);
+
+        RequireReadableSnapshot(store, requestedSnapshotId!);
+        return requestedSnapshotId!;
     }
 
     private long? CurrentRentalGeneration(SqliteIndexStore store)
@@ -544,7 +690,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         store.GetSnapshotBuildStamp(snapshotId)
         ?? throw new McpProtocolException($"snapshot '{snapshotId}' not found.", McpErrorCode.InvalidParams);
 
-    private void RequireCurrentSchemaVersionAndInvalidateFreshness(SqliteIndexStore store)
+    internal void RequireCurrentSchemaVersionAndInvalidateFreshness(SqliteIndexStore store)
     {
         try
         {
@@ -575,28 +721,6 @@ internal sealed class McpSessionContext : IAsyncDisposable
     public object GetFreshnessJsonBypassingCache(SqliteIndexStore store, string snapshotId, int maxDocuments = 10, CancellationToken cancellationToken = default)
     {
         return FreshnessJson.Cheap(GetFreshnessBypassingCache(store, snapshotId, cancellationToken), maxDocuments);
-    }
-
-    public void AdvancePin(string newSnapshotId)
-    {
-        if (string.Equals(newSnapshotId, PinnedSnapshotId, StringComparison.Ordinal))
-            return;
-
-        using var store = OpenReadStore();
-        AdvancePin(store, newSnapshotId);
-    }
-
-    public void AdvancePin(SqliteIndexStore store, string newSnapshotId)
-    {
-        if (string.Equals(newSnapshotId, PinnedSnapshotId, StringComparison.Ordinal))
-            return;
-
-        lock (_pinLock)
-        {
-            _pinnedSnapshotId = newSnapshotId;
-        }
-
-        InvalidateFreshnessCache();
     }
 
     public async ValueTask DisposeAsync()

@@ -106,7 +106,7 @@ public sealed class EvalHarnessProcessTests : IntegrationTestBase
         {
             var tools = listDocument.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(tool => tool.GetProperty("name").GetString()).OrderBy(name => name, StringComparer.Ordinal).ToList();
-            Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], tools);
+            Assert.Equal(["lurp_query", "lurp_status"], tools);
         }
         using (var contextDocument = JsonDocument.Parse(contextResponse))
         {

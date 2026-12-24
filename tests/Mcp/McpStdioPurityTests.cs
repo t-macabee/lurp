@@ -197,14 +197,6 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 Assert.True(inner.RootElement.TryGetProperty("freshness", out _));
             }
 
-            // 12. lurp_refresh (no ack)
-            {
-                var res = await CallTool("lurp_refresh", new { });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("new_snapshot_id", out _));
-            }
-
             // Prepare file change for lurp_index incremental
             WriteFile("PurityProj", "Extra.cs", """
                 namespace PurityProj {
@@ -260,22 +252,13 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
             Assert.False(string.IsNullOrEmpty(newSnapshotId), "lurp_index did not complete with new snapshot within timeout");
             Assert.NotEqual(snap2, newSnapshotId);
 
-            // Verify refresh now reports changed and ack advances pin
             {
-                var res = await CallTool("lurp_refresh", new { });
+                var res = await CallTool("lurp_status", new { });
                 var innerText = ExtractInnerText(res);
                 using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("changed", out var ch) && ch.GetBoolean() == true);
-                Assert.True(inner.RootElement.TryGetProperty("new_snapshot_id", out var nid) && nid.GetString() == newSnapshotId);
-            }
-            {
-                var res = await CallTool("lurp_refresh", new { ack = newSnapshotId });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                // The ack must resolve to the snapshot the index run just produced: a refresh
-                // that advanced the pin to any other snapshot would report a different id.
-                Assert.True(inner.RootElement.TryGetProperty("new_snapshot_id", out var ackedId) && ackedId.GetString() == newSnapshotId,
-                    $"lurp_refresh with ack must report the index run's result_snapshot_id ({newSnapshotId}); got {innerText}");
+                Assert.Equal(newSnapshotId, inner.RootElement.GetProperty("snapshot_id").GetString());
+                Assert.Equal(snap2, inner.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+                Assert.Equal(newSnapshotId, inner.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
             }
 
             server.Close(3000);
@@ -293,9 +276,9 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
                 Assert.True(ex == null, $"Stdout line is not valid JSON (stdout purity violated): {line}\nStderr: {stderrCombined}");
             }
 
-            Assert.Contains("mcp: pinned snapshot", stderrCombined);
+            Assert.Contains("mcp: active snapshot", stderrCombined);
             var stdoutCombined = string.Join("\n", stdoutCopy);
-            Assert.DoesNotContain("mcp: pinned snapshot", stdoutCombined);
+            Assert.DoesNotContain("mcp: active snapshot", stdoutCombined);
 
             // Stdout purity is already proven by the per-line JsonDocument.Parse above;
             // the following ensures the pinned line is on stderr only, not stdout.

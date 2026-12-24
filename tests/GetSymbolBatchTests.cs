@@ -492,7 +492,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
     }
 
     private static StatementTerms.Terms GetSymbolTerms(int count) =>
-        new(0, 2, 0, count, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 10 + count, 1, 1, 0);
+        new(0, 2, 2, count, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 11 + count, 0, 1, 0);
 
     [Fact]
     public async Task Statements()
@@ -526,7 +526,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
             Assert.True(expected == terms, $"Expected {expected} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
             Assert.Equal(0, terms.Unknown);
             Assert.Contains(traced.Statements,
-                sql => sql.Contains("SELECT status FROM snapshots WHERE snapshot_id =", StringComparison.Ordinal));
+                sql => sql.Contains("SELECT snapshot_id FROM snapshots WHERE status = 'complete'", StringComparison.Ordinal));
             Assert.DoesNotContain(traced.Statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
             Assert.Single(traced.Statements, sql => sql.Contains(partsSql, StringComparison.Ordinal) && sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
             Assert.Single(traced.Statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal) && sql.Contains("symbol_id IN (SELECT value FROM json_each(", StringComparison.Ordinal));

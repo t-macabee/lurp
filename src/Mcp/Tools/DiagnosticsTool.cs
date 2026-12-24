@@ -33,7 +33,7 @@ internal sealed class DiagnosticsTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
             string? normalizedDocument = null;
             if (!string.IsNullOrEmpty(document))
@@ -66,6 +66,7 @@ internal sealed class DiagnosticsTool
             }
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var isActive = _session.IsActiveSnapshot(snapshotId);
             var analyzersSkipped = store.LoadSnapshotMetadata(snapshotId)?.AnalyzersSkipped ?? false;
 
             var diagnostics = page.Items.Select(SurfacePayloads.DiagnosticRow).ToList();
@@ -82,13 +83,13 @@ internal sealed class DiagnosticsTool
             {
                 var next = CursorAfter(kept);
                 var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
-                return new DiagnosticsResponse(snapshotId, freshness, pinned: true,
+                return new DiagnosticsResponse(snapshotId, freshness, pinned: isActive,
                     normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
                     analyzersSkipped, diagnostics.Take(kept).ToList(),
                     PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
-            return McpToolResult.Paged(page.Items.Count, Compose, budget);
+            return McpToolResult.Paged(page.Items.Count, Compose, contentBudget, enforceCeiling: false);
         }, cancellationToken);
     }
 }

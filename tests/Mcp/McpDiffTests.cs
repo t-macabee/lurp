@@ -481,26 +481,27 @@ public sealed class McpDiffTests : IntegrationTestBase
         var b = await IndexSecondAsync();
         await using var session = CreateSession();
         var tool = new DiffTool(session);
-        Assert.Equal(b, session.PinnedSnapshotId);
+        Assert.Equal(b, session.ActiveSnapshotId);
 
         var pinnedAB = ReadAllPages(tool, a, "latest", limit: 100, out _, out _);
         Assert.NotEmpty(pinnedAB);
 
         var c = await IndexThirdAsync();
-        var stillPinnedAB = ReadAllPages(tool, a, "latest", limit: 100, out _, out _);
-        Assert.Equal(pinnedAB.Select(row => row.ChangeId), stillPinnedAB.Select(row => row.ChangeId));
-
-        var refresh = new RefreshTool(session);
-        using var noAck = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh()));
-        var latest = noAck.RootElement.GetProperty("new_snapshot_id").GetString()!;
-        Assert.Equal(c, latest);
-        using var ack = JsonDocument.Parse(McpToolText.Of(refresh.LurpRefresh(ack: latest)));
-        Assert.True(ack.RootElement.GetProperty("pinned").GetBoolean());
+        using (var advancedDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from_snapshot: a, to_snapshot: "latest", limit: 100))))
+        {
+            Assert.Equal(c, advancedDoc.RootElement.GetProperty("snapshot_id").GetString());
+            Assert.Equal(c, advancedDoc.RootElement.GetProperty("to_snapshot").GetString());
+            Assert.Equal(b, advancedDoc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+            Assert.Equal(c, advancedDoc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+        }
+        Assert.Equal(c, session.ActiveSnapshotId);
 
         var movedAC = ReadAllPages(tool, a, "latest", limit: 100, out _, out _);
         var explicitAC = ReadAllPages(tool, a, c, limit: 100, out _, out _);
         Assert.Equal(explicitAC.Select(row => row.ChangeId), movedAC.Select(row => row.ChangeId));
         Assert.NotEqual(pinnedAB.Select(row => row.ChangeId), movedAC.Select(row => row.ChangeId));
+        var explicitAgain = ReadAllPages(tool, a, c, limit: 100, out _, out _);
+        Assert.Equal(explicitAgain.Select(row => row.ChangeId), ReadAllPages(tool, a, "latest", limit: 100, out _, out _).Select(row => row.ChangeId));
 
         var equalRows = ReadAllPages(tool, a, a, limit: 100, out var equalCount, out var equalSkipped);
         Assert.Equal(0, equalCount);

@@ -88,7 +88,6 @@ public sealed class McpToolResultTests : IntegrationTestBase
         AssertBothFields(new DiagnosticsTool(session).LurpDiagnostics());
         AssertBothFields(new DeadCandidatesTool(session).LurpDeadCandidates());
         AssertBothFields(new QueryTool(session).LurpQuery(symbol: "ResultProj.Foo.Bar", direction: "incoming"));
-        AssertBothFields(new RefreshTool(session).LurpRefresh());
 
         var cafe = AssertBothFields(new GetSymbolTool(session).LurpGetSymbol(file: documentPath, start_line: 3, end_line: 3));
         Assert.Contains("café", cafe.GetProperty("source").GetString());

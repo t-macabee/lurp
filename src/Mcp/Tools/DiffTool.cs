@@ -33,25 +33,37 @@ internal sealed class DiffTool
         _session.RunTool(() =>
         {
             var budget = McpLimits.ResolvePayloadBudget(max_bytes);
+            if (string.IsNullOrEmpty(from_snapshot))
+                throw new McpProtocolException("from_snapshot is required.", McpErrorCode.InvalidParams);
+            if (string.IsNullOrEmpty(to_snapshot))
+                throw new McpProtocolException("to_snapshot is required.", McpErrorCode.InvalidParams);
+            var fromUsesLatest = McpSessionContext.IsLatestAlias(from_snapshot);
+            var toUsesLatest = McpSessionContext.IsLatestAlias(to_snapshot);
+            var usesLatest = fromUsesLatest || toUsesLatest;
+
+            if (_session.IsUnindexedWithoutDatabase())
+                throw new McpProtocolException(
+                    usesLatest ? _session.NoSnapshotMessage() : $"snapshot '{from_snapshot}' not found.",
+                    McpErrorCode.InvalidParams);
+
             using var store = _session.OpenReadStore(cancellationToken);
             try
             {
-                if (string.IsNullOrEmpty(from_snapshot))
-                    throw new McpProtocolException("from_snapshot is required.", McpErrorCode.InvalidParams);
-                if (string.IsNullOrEmpty(to_snapshot))
-                    throw new McpProtocolException("to_snapshot is required.", McpErrorCode.InvalidParams);
+                string? defaultSnapshotId = usesLatest ? _session.ResolveDefaultSnapshot(store) : null;
+                var fromSnapshotId = fromUsesLatest ? defaultSnapshotId! : from_snapshot!;
+                var toSnapshotId = toUsesLatest ? defaultSnapshotId! : to_snapshot!;
 
-                var pinnedSnapshotId = _session.PinnedSnapshotId;
-                var fromSnapshotId = McpSessionContext.IsLatestAlias(from_snapshot) ? pinnedSnapshotId : from_snapshot;
-                var toSnapshotId = McpSessionContext.IsLatestAlias(to_snapshot) ? pinnedSnapshotId : to_snapshot;
-
-                ValidateSnapshotExists(store, fromSnapshotId);
-                ValidateSnapshotExists(store, toSnapshotId);
+                if (!fromUsesLatest)
+                    McpSessionContext.RequireReadableSnapshot(store, fromSnapshotId);
+                if (!toUsesLatest)
+                    McpSessionContext.RequireReadableSnapshot(store, toSnapshotId);
 
                 var pageSize = McpLimits.RequirePositiveAtMost(limit, 100, McpLimits.MaxLimit, "limit");
                 var fingerprint = SequenceCursor.ComputeFingerprint(fromSnapshotId, toSnapshotId);
                 if (!RequestError.TryDecodeAndValidateCursor(cursor, toSnapshotId, fingerprint, "diff", out var offset, out var error))
                     throw new McpProtocolException(error!.FormatMcp(), McpErrorCode.InvalidParams);
+
+                var contentBudget = _session.ContentBudgetFor(budget, usesLatest ? defaultSnapshotId : null);
 
                 var completeDiff = _session.GetCompleteDiff(store, fromSnapshotId, toSnapshotId, cancellationToken);
                 var changes = completeDiff.Changes;
@@ -59,7 +71,7 @@ internal sealed class DiffTool
 
                 var freshnessStamp = _session.GetFreshness(store, toSnapshotId, cancellationToken);
                 var freshness = FreshnessJson.Cheap(freshnessStamp);
-                var isPinned = string.Equals(toSnapshotId, pinnedSnapshotId, StringComparison.Ordinal);
+                var isPinned = _session.IsActiveSnapshot(toSnapshotId);
 
                 var rows = changes.Skip(offset).Take(pageSize).Select(static c => new DiffChange(c.ChangeId, c.ChangeType, c.SymbolId,
                     c.DetailJson != null ? JsonSerializer.Deserialize<JsonElement>(c.DetailJson) : null,
@@ -82,7 +94,8 @@ internal sealed class DiffTool
                         PageEnvelope.Offset(kept, changes.Count, offset, next, pageEnd));
                 }
 
-                return McpToolResult.Paged(rows.Count, Compose, budget);
+                var result = McpToolResult.Paged(rows.Count, Compose, contentBudget, enforceCeiling: false);
+                return _session.FinalizeReadResult(result, usesLatest ? defaultSnapshotId : null, budget);
             }
             catch (SqliteException)
             {
@@ -98,14 +111,6 @@ internal sealed class DiffTool
             }
         }, cancellationToken);
 
-    private static void ValidateSnapshotExists(SqliteIndexStore store, string snapshotId)
-    {
-        if (store.IsSnapshotReadable(snapshotId, out var status))
-            return;
-        if (status == null)
-            throw new McpProtocolException($"snapshot '{snapshotId}' not found.", McpErrorCode.InvalidParams);
-        throw new McpProtocolException($"snapshot '{snapshotId}' has status '{status}'; only complete snapshots can be read.", McpErrorCode.InvalidParams);
-    }
 }
 
 internal sealed record DiffResponse(

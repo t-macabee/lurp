@@ -509,7 +509,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
         }
     }
 
-    private sealed record RequestCounts(int OpenPragmas, int SchemaProbes, int ReadableChecks,
+    private sealed record RequestCounts(int OpenPragmas, int SchemaProbes, int SnapshotBindings,
         int Resolutions, int SymbolBatches, int Metadata, int Freshness, int SemanticCauses,
         int IncomingPages, int SiteLoads, int OtherEdges, int Unknown, int Total);
 
@@ -517,7 +517,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
     {
         var open = 0;
         var schema = 0;
-        var readable = 0;
+        var snapshotBindings = 0;
         var resolution = 0;
         var symbolBatches = 0;
         var metadata = 0;
@@ -538,8 +538,9 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             else if (sql.Contains("FROM sqlite_master WHERE type='table' AND name='schema_metadata'", StringComparison.Ordinal) ||
                      sql.Contains("SELECT version FROM schema_metadata", StringComparison.Ordinal))
                 schema++;
-            else if (sql.Contains("SELECT status FROM snapshots WHERE snapshot_id =", StringComparison.Ordinal))
-                readable++;
+            else if (sql.Contains("FROM snapshot_pins sp", StringComparison.Ordinal) ||
+                     sql.Contains("SELECT snapshot_id FROM snapshots WHERE status = 'complete'", StringComparison.Ordinal))
+                snapshotBindings++;
             else if (sql.Contains("COUNT(sdecl.declaration_id) AS decl_count", StringComparison.Ordinal) &&
                      sql.Contains("FROM json_each(", StringComparison.Ordinal))
                 symbolBatches++;
@@ -578,7 +579,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             else
                 unknown++;
         }
-        return new RequestCounts(open, schema, readable, resolution, symbolBatches, metadata, freshness,
+        return new RequestCounts(open, schema, snapshotBindings, resolution, symbolBatches, metadata, freshness,
             semantic, incoming, sites, otherEdges, unknown, statements.Count);
     }
 
@@ -643,7 +644,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             var implementerReads = pageIndex == 0 ? 1 : 0;
             Assert.Equal(0, counts.OpenPragmas);
             Assert.Equal(2, counts.SchemaProbes);
-            Assert.Equal(1, counts.ReadableChecks);
+            Assert.Equal(2, counts.SnapshotBindings);
             Assert.Equal(1, counts.Resolutions);
             Assert.Equal(2 + implementerReads, counts.SymbolBatches);
             Assert.Equal(3, counts.Metadata);
@@ -654,7 +655,7 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
             Assert.Equal(1, counts.SiteLoads);
             Assert.Equal(0, counts.OtherEdges);
             Assert.Equal(0, counts.Unknown);
-            Assert.Equal(2 + 1 + 1 + 2 + 3 + 2 + 1 + expectedIncoming + 1 + (2 * implementerReads), counts.Total);
+            Assert.Equal(2 + 2 + 1 + 2 + 3 + 2 + 1 + expectedIncoming + 1 + (2 * implementerReads), counts.Total);
             if (pageIndex == 0)
                 firstPageCounts = counts;
             else

@@ -99,7 +99,7 @@ public sealed class TargetTreeIntegrityTests
             Assert.True(Directory.EnumerateFiles(Path.Combine(cacheDir, "obj"), "*.cs", SearchOption.AllDirectories).Any(),
                 $"no redirected generated sources under {Path.Combine(cacheDir, "obj")}");
 
-            // ── MCP: --mode=serve, all 11 tools (read plus gated write tools) ──
+            // ── MCP: --mode=serve, all 10 tools (read plus gated write tools) ──
             server = McpServeProcess.Start(
                 LurpTool.Argv(["--mode=serve", "--enable-write-tools", $"--solution={solutionPath}"]),
                 removeEnvironment: RemoveLurpOutputDir);
@@ -110,11 +110,11 @@ public sealed class TargetTreeIntegrityTests
             var tools = await client.SendAsync("tools/list", new { });
             var toolNames = tools.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(t => t.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
-            Assert.Equal(11, toolNames.Count);
+            Assert.Equal(10, toolNames.Count);
             foreach (var expected in new[]
                      {
                          "lurp_context", "lurp_search", "lurp_impact", "lurp_diff", "lurp_get_symbol",
-                         "lurp_diagnostics", "lurp_status", "lurp_refresh", "lurp_dead_candidates",
+                         "lurp_diagnostics", "lurp_status", "lurp_dead_candidates",
                          "lurp_query", "lurp_index"
                      })
                 Assert.Contains(expected, toolNames);
@@ -131,7 +131,6 @@ public sealed class TargetTreeIntegrityTests
             await client.CallToolAsync("lurp_diagnostics", new { limit = 5 });
             await client.CallToolAsync("lurp_dead_candidates", new { limit = 5 });
             await client.CallToolAsync("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId });
-            await client.CallToolAsync("lurp_refresh", new { });
 
             var started = await client.CallToolAsync("lurp_index", new { strategy = "incremental" });
             using var startedDoc = JsonDocument.Parse(started.GetProperty("content")[0].GetProperty("text").GetString()!);

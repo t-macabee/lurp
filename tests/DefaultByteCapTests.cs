@@ -318,10 +318,7 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
 
         var (navigateText, _) = await CallOkAsync(server, "lurp_get_symbol", new { file = document, line = 3 });
         Assert.True(Utf8(navigateText) <= DefaultCap);
-        var (refreshText, _) = await CallOkAsync(server, "lurp_refresh", new { });
-        Assert.True(Utf8(refreshText) <= DefaultCap);
         AssertSizeError(await CallErrorAsync(server, "lurp_get_symbol", new { file = document, line = 3, max_bytes = 10 }), 10);
-        AssertSizeError(await CallErrorAsync(server, "lurp_refresh", new { max_bytes = 10 }), 10);
 
         Assert.Equal(0, server.Close(5000));
     }
@@ -374,8 +371,7 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             ("lurp_impact", new { symbol, direction = "upstream" }),
             ("lurp_query", new { symbol, direction = "incoming" }),
             ("lurp_diff", new { from_snapshot = snapshot, to_snapshot = snapshot }),
-            ("lurp_context", new { symbol }),
-            ("lurp_refresh", new { })
+            ("lurp_context", new { symbol })
         };
 
         var before = JsonNode.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "SmallRepliesBefore.json")))!.AsObject();
@@ -411,8 +407,8 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         var pages = Math.Max(1, (callers + 255) / 256) + 2;
         var later = callers > 256 ? 1 : 0;
         var sites = Math.Max(1, (callers + 1999) / 2000);
-        return new StatementTerms.Terms(0, 2, 0, 1, 2, 1, 1, 1, pages, later, 2, 0, 2, sites, 8, 1, 0,
-            22 + pages + later + sites, 1, 0, 0);
+        return new StatementTerms.Terms(0, 2, 2, 1, 2, 1, 1, 1, pages, later, 2, 0, 2, sites, 8, 1, 0,
+            23 + pages + later + sites, 0, 0, 0);
     }
 
     private static async Task WalkAsync(McpServeProcess server, int callers, string tool, object baseArgs, string itemsProperty, bool nestedSymbol)
@@ -583,7 +579,6 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             ("lurp_impact", new { symbol, direction = "upstream" }),
             ("lurp_get_symbol", new { file = document, line = 3 }),
             ("lurp_query", new { symbol, direction = "incoming" }),
-            ("lurp_refresh", new { }),
             ("lurp_search", new { query = "Foo" }),
             ("lurp_status", new { sections = "freshness" }),
             ("lurp_get_symbol", new { file = document, start_line = 1, end_line = 2 })

@@ -157,7 +157,6 @@ public sealed class CliMcpContractSnapshotTests
             "lurp_impact[ro=true,open=false](symbol:string!,direction:string,kinds:string[],provenance:string[],max_depth:int,limit:int,cursor:string,snapshot_id:string,max_bytes:int,exclude_generated:bool,include_groups:bool)",
             "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,with_analyzers:bool,skip_analyzers:bool,progress_offset:long)",
             "lurp_query[ro=true,open=false](symbol:string,file:string,line:int,direction:string,relations:string[],dispatch:string[],projects:string[],exclude_tests:bool,name_contains:string,scope:string,group_by:string[],evidence:string,evidence_name_contains:string,limit:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
-            "lurp_refresh[ro=true,open=false](ack:string,snapshot_id:string,max_bytes:int)",
             "lurp_search[ro=true,open=false](query:string!,type:string,kind:string,limit:int,snippet_tokens:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_status[ro=true,open=false](snapshot_id:string,detail:object,sections:string,max_documents:int,max_mismatches:int,documents:string[],full:bool,projects:string[],max_bytes:int)",
         };

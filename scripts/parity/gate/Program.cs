@@ -37,7 +37,7 @@ internal static class Program
     // lists from the tool at run time (--help and MCP tools/list) and fails if
     // either count drifts, so a stale list cannot hide a missing member.
     private const int ExpectedCliModes = 20;
-    private const int ExpectedMcpTools = 11;
+    private const int ExpectedMcpTools = 10;
 
     private static readonly string[] IntegrityOptions = ["--solution", "--lurp-cmd"];
 

@@ -41,7 +41,7 @@ internal sealed class ContextTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
             var (request, parseError) = ContextRequest.Parse(
                 symbol,
@@ -57,8 +57,8 @@ internal sealed class ContextTool
             if (parseError != null)
                 throw new McpProtocolException(parseError.FormatMcp(), McpErrorCode.InvalidParams);
 
-            if (request!.ContentBudget is { } contentBudget && contentBudget > budget)
-                throw new McpProtocolException($"content_budget ({contentBudget}) must be <= max_bytes ({budget}).", McpErrorCode.InvalidParams);
+            if (request!.ContentBudget is { } requestedContentBudget && requestedContentBudget > budget)
+                throw new McpProtocolException($"content_budget ({requestedContentBudget}) must be <= max_bytes ({budget}).", McpErrorCode.InvalidParams);
             McpLimits.RequireAtMost(max_hops, McpLimits.MaxMaxHops, "max_hops");
 
             var (binding, bindError) = request.Bind(store, snapshotId);
@@ -77,19 +77,20 @@ internal sealed class ContextTool
             if (measuredBytes > capsule.Budget)
                 throw new McpProtocolException($"content_budget: the mandatory capsule metadata is {measuredBytes} UTF-8 bytes, over the {capsule.Budget}-byte ceiling. Raise content_budget.", McpErrorCode.InvalidParams);
 
-            ContextToolResponse BuildEnvelope(ContextCapsule value) => new(snapshotId, capsuleFreshness, true,
+            var isActive = _session.IsActiveSnapshot(snapshotId);
+            ContextToolResponse BuildEnvelope(ContextCapsule value) => new(snapshotId, capsuleFreshness, isActive,
                 ContextCapsuleJson.SerializeToElement(value, assemblyOptions.DeliveryFormat));
             var capsuleEnvelope = BuildEnvelope(capsule);
             var envelopeBytes = PageByteCap.Utf8Bytes(JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Compact));
             var envelopeOverhead = envelopeBytes - measuredBytes;
-            if (envelopeBytes > budget && budget > envelopeOverhead)
+            if (envelopeBytes > contentBudget && contentBudget > envelopeOverhead)
             {
                 capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup,
-                    assemblyOptions with { Budget = budget - envelopeOverhead }, store, store, store, cancellationToken);
+                    assemblyOptions with { Budget = contentBudget - envelopeOverhead }, store, store, store, cancellationToken);
                 capsuleEnvelope = BuildEnvelope(capsule);
             }
 
-            return McpToolResult.Success(capsuleEnvelope, budget);
+            return McpToolResult.Success(capsuleEnvelope);
         }, cancellationToken);
     }
 }

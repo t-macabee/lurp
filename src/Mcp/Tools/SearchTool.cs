@@ -18,7 +18,7 @@ internal sealed class SearchTool
 
     [McpServerTool(Name = "lurp_search", Title = "Lurp Search", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(SearchResponse))]
-    [Description("Search source or symbols in the pinned snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. External types referenced by the code match last, by exact simple or fully qualified name, with kind ExternalType. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
+    [Description("Search source or symbols in the active snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. External types referenced by the code match last, by exact simple or fully qualified name, with kind ExternalType. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
     public CallToolResult LurpSearch(
         [McpRequired, Description("Search text.")] string? query = null,
         [Description("Search scope: all (default), source or symbol.")] string? type = null,
@@ -32,7 +32,7 @@ internal sealed class SearchTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
             if (string.IsNullOrEmpty(query))
                 throw new McpProtocolException("query is required.", McpErrorCode.InvalidParams);
@@ -54,6 +54,7 @@ internal sealed class SearchTool
                 throw new McpProtocolException("cursor is only supported with type=symbol.", McpErrorCode.InvalidParams);
 
             var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var isActive = _session.IsActiveSnapshot(snapshotId);
 
             var cursorObj = McpSessionContext.DecodeCursor(cursor, SearchCursor.TryDecode);
 
@@ -95,11 +96,11 @@ internal sealed class SearchTool
                 var pageEnd = cut
                     ? next != null ? PageEnds.Size : PageEnds.Truncated
                     : next != null || combined.Truncated == true ? PageEnds.Limit : null;
-                return new SearchResponse(snapshotId, freshness, pinned: true, query, typeArg,
+                return new SearchResponse(snapshotId, freshness, pinned: isActive, query, typeArg,
                     results.Take(kept).ToList(), PageEnvelope.Keyset(kept, null, next, pageEnd));
             }
 
-            return McpToolResult.Paged(results.Count, Compose, budget);
+            return McpToolResult.Paged(results.Count, Compose, contentBudget, enforceCeiling: false);
         }, cancellationToken);
     }
 }

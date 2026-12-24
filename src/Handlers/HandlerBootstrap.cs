@@ -227,7 +227,7 @@ internal static class HandlerBootstrap
             ? IndexDbPath(outputDir)
             : null;
 
-    private static string IndexDbPath(string outputDir) => Path.Combine(Path.GetFullPath(outputDir), "index.db");
+    internal static string IndexDbPath(string outputDir) => Path.Combine(Path.GetFullPath(outputDir), "index.db");
 
     private static (string? OutputDir, bool IsExplicit, string? SolutionArg) LocateOutputDir(string[] args, Func<string, string?> getEnvironmentVariable)
     {

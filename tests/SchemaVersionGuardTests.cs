@@ -222,87 +222,6 @@ public sealed class SchemaVersionGuardTests : IDisposable
         Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
     }
 
-    [Fact]
-    public async Task McpAdvancePin_OnStaleSchema_FailsWithMessage_AndKeepsOldStore()
-    {
-        UseCurrentSchemaDatabase();
-        var snapshotId = "snap-guard";
-        using (var store = new SqliteIndexStore(_dbPath))
-        {
-            store.Open();
-            store.SaveWorkspace("ws-guard", "gitroot", "solution.sln");
-            store.SaveSnapshot(new SnapshotRow
-            {
-                SnapshotId = snapshotId,
-                WorkspaceId = "ws-guard",
-                GitRoot = "gitroot",
-                SolutionPath = "solution.sln",
-                CreatedAtUtc = DateTime.UtcNow
-            });
-            store.MarkSnapshotComplete(snapshotId);
-            store.Close();
-        }
-
-        await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal(snapshotId, session.PinnedSnapshotId);
-
-        using (var connection = TestDatabase.Open(_dbPath))
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = $"DELETE FROM schema_metadata WHERE version > {StaleVersion};";
-            command.ExecuteNonQuery();
-        }
-
-        var ex = Assert.Throws<CliExitException>(() => session.AdvancePin("snap-other"));
-
-        Assert.Equal(Message(StaleVersion), ex.Message);
-        Assert.Equal(snapshotId, session.PinnedSnapshotId);
-        using (var store = new SqliteIndexStore(_dbPath))
-        {
-            store.OpenReadOnly();
-            Assert.NotNull(store.GetLatestSnapshotId());
-        }
-    }
-
-    [Fact]
-    public async Task McpRefresh_OnNewerSchema_FailsWithMessage_AndDoesNotChangeIt()
-    {
-        UseCurrentSchemaDatabase();
-        var snapshotId = "snap-refresh-guard";
-        using (var store = new SqliteIndexStore(_dbPath))
-        {
-            store.Open();
-            store.SaveWorkspace("ws-guard", "gitroot", "solution.sln");
-            store.SaveSnapshot(new SnapshotRow
-            {
-                SnapshotId = snapshotId,
-                WorkspaceId = "ws-guard",
-                GitRoot = "gitroot",
-                SolutionPath = "solution.sln",
-                CreatedAtUtc = DateTime.UtcNow
-            });
-            store.MarkSnapshotComplete(snapshotId);
-            store.Close();
-        }
-
-        await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal(snapshotId, session.PinnedSnapshotId);
-
-        using (var connection = TestDatabase.Open(_dbPath))
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = $"INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES ({MigrationRunner.LatestVersion + 1}, '2030-01-01T00:00:00.0000000Z', 'FutureMigration');";
-            command.ExecuteNonQuery();
-        }
-
-        var tool = new RefreshTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh()));
-
-        Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
-        Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
-        Assert.Equal(snapshotId, session.PinnedSnapshotId);
-    }
-
     private void SeedCompleteSnapshot(string snapshotId)
     {
         using var store = new SqliteIndexStore(_dbPath);
@@ -356,7 +275,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         UseCurrentSchemaDatabase();
         SeedCompleteSnapshot("snap-sync-guard");
         await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal("snap-sync-guard", session.PinnedSnapshotId);
+        Assert.Equal("snap-sync-guard", session.ActiveSnapshotId);
 
         BumpSchemaAndRenameFqn(newer: true);
 
@@ -372,7 +291,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         UseCurrentSchemaDatabase();
         SeedCompleteSnapshot("snap-sync-guard");
         await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal("snap-sync-guard", session.PinnedSnapshotId);
+        Assert.Equal("snap-sync-guard", session.ActiveSnapshotId);
 
         BumpSchemaAndRenameFqn(newer: false);
 
@@ -388,7 +307,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         UseCurrentSchemaDatabase();
         SeedCompleteSnapshot("snap-async-guard");
         await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal("snap-async-guard", session.PinnedSnapshotId);
+        Assert.Equal("snap-async-guard", session.ActiveSnapshotId);
 
         BumpSchemaAndRenameFqn(newer: true);
 
@@ -404,7 +323,7 @@ public sealed class SchemaVersionGuardTests : IDisposable
         UseCurrentSchemaDatabase();
         SeedCompleteSnapshot("snap-guard-a");
         await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal("snap-guard-a", session.PinnedSnapshotId);
+        Assert.Equal("snap-guard-a", session.ActiveSnapshotId);
         SeedCompleteSnapshot("snap-guard-b");
 
         BumpSchemaAndRenameFqn(newer: true);
@@ -432,12 +351,12 @@ public sealed class SchemaVersionGuardTests : IDisposable
     }
 
     [Fact]
-    public async Task McpRefresh_WithPrunedPin_AfterNewerSchema_FailsWithSchemaMessage_ThenRecoversWhenSchemaRestored()
+    public async Task McpAutoAdvance_WithPrunedPreviousSnapshot_AfterNewerSchema_FailsWithSchemaMessage_ThenRecoversWhenSchemaRestored()
     {
         UseCurrentSchemaDatabase();
         SeedCompleteSnapshot("snap-refresh-a");
         await using var session = McpSessionContext.Create([$"--output-dir={_outputDir}"]);
-        Assert.Equal("snap-refresh-a", session.PinnedSnapshotId);
+        Assert.Equal("snap-refresh-a", session.ActiveSnapshotId);
         SeedCompleteSnapshot("snap-refresh-b");
 
         using (var store = new SqliteIndexStore(_dbPath))
@@ -449,18 +368,39 @@ public sealed class SchemaVersionGuardTests : IDisposable
 
         BumpSchemaAndRenameFqn(newer: true);
 
-        var tool = new RefreshTool(session);
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpRefresh()));
+        var tool = new SearchTool(session);
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpSearch(query: "Foo")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], ex.Message);
-        Assert.Equal("snap-refresh-a", session.PinnedSnapshotId);
+        Assert.Equal("snap-refresh-a", session.ActiveSnapshotId);
 
         RestoreSchemaAndFqn();
 
-        using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpRefresh(ack: "snap-refresh-b")));
-        Assert.Equal("snap-refresh-b", session.PinnedSnapshotId);
-        Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
-        Assert.Equal("snap-refresh-b", doc.RootElement.GetProperty("new_snapshot_id").GetString());
+        using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpSearch(query: "Foo")));
+        Assert.Equal("snap-refresh-b", session.ActiveSnapshotId);
+        Assert.Equal("snap-refresh-b", doc.RootElement.GetProperty("snapshot_id").GetString());
+        Assert.Equal("snap-refresh-a", doc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+        Assert.Equal("snap-refresh-b", doc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+    }
+
+    [Fact]
+    public void McpSession_WithWriteTools_OnOlderOrNewerSchema_StillFailsAtStartup()
+    {
+        var stale = Assert.Throws<CliExitException>(() =>
+            McpSessionContext.Create(["--enable-write-tools", $"--output-dir={_outputDir}"]));
+        Assert.Equal(Message(StaleVersion), stale.Message);
+
+        UseCurrentSchemaDatabase();
+        using (var connection = TestDatabase.Open(_dbPath))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"INSERT INTO schema_metadata (version, applied_at_utc, migration_id) VALUES ({MigrationRunner.LatestVersion + 1}, '2030-01-01T00:00:00.0000000Z', 'FutureMigration');";
+            command.ExecuteNonQuery();
+        }
+
+        var newer = Assert.Throws<CliExitException>(() =>
+            McpSessionContext.Create(["--enable-write-tools", $"--output-dir={_outputDir}"]));
+        Assert.Equal(Message(MigrationRunner.LatestVersion + 1), newer.Message);
     }
 
     [Fact]

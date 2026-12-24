@@ -963,7 +963,7 @@ public sealed class PinSnapshotTests : IDisposable
             var result = CapturingOutputSink.Capture(sink => session = McpSessionContext.Create([$"--output-dir={dir}"], sink));
 
             Assert.Contains(HandlerBootstrap.StalePinWarning(staleId, latestId), result.Stderr);
-            Assert.Equal(latestId, session!.PinnedSnapshotId);
+            Assert.Equal(latestId, session!.ActiveSnapshotId);
             await session.DisposeAsync();
         }
         finally

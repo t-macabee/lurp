@@ -515,7 +515,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("claude", "fake", "connect");
         Assert.True(run.Metadata.StopReason == "completed", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}\n{run.Stderr}");
-        Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], ListedTools(run.RunDirectory));
+        Assert.Equal(["lurp_query", "lurp_status"], ListedTools(run.RunDirectory));
     }
 
     [SkippableFact]
@@ -524,7 +524,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Skip.If(OperatingSystem.IsWindows(), "Test uses POSIX /bin/sh.");
         var run = await RunRealLaunchAsync("pi", "deepseek/fake", "connect");
         Assert.True(run.Metadata.StopReason == "completed", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}\n{run.Stderr}");
-        Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], ListedTools(run.RunDirectory));
+        Assert.Equal(["lurp_query", "lurp_status"], ListedTools(run.RunDirectory));
         Assert.True(File.Exists(Path.Combine(run.RunDirectory, "agent", "mcp.json")));
         foreach (var file in Directory.EnumerateFiles(run.RunDirectory, "*", SearchOption.AllDirectories))
             Assert.DoesNotContain(run.Marker, File.ReadAllText(file), StringComparison.Ordinal);
@@ -559,7 +559,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         var run = await RunRealLaunchAsync("claude", "fake", "notools");
         Assert.Contains("\"subtype\": \"init\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
         Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
-        Assert.Equal("missing tools: [mcp__lurp__lurp_status, mcp__lurp__lurp_refresh, mcp__lurp__lurp_query]", run.Metadata.Error);
+        Assert.Equal("missing tools: [mcp__lurp__lurp_status, mcp__lurp__lurp_query]", run.Metadata.Error);
         Assert.Equal(0, run.Metadata.Turns);
     }
 
@@ -570,7 +570,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         var run = await RunRealLaunchAsync("pi", "deepseek/fake", "notools");
         Assert.Contains("\"toolsAdded\"", File.ReadAllText(Path.Combine(run.RunDirectory, "events.jsonl")));
         Assert.True(run.Metadata.StopReason == "isolation_error", $"stop {run.Metadata.StopReason}: {run.Metadata.Error}");
-        Assert.Equal("missing tools: [mcp__lurp__lurp_status, mcp__lurp__lurp_refresh, mcp__lurp__lurp_query]", run.Metadata.Error);
+        Assert.Equal("missing tools: [mcp__lurp__lurp_status, mcp__lurp__lurp_query]", run.Metadata.Error);
         Assert.Equal(0, run.Metadata.Turns);
     }
 
@@ -724,7 +724,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         Assert.True(replies["init-a"].TryGetProperty("result", out _));
         var tools = replies["list-b"].GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(static tool => tool.GetProperty("name").GetString()!).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(["lurp_query", "lurp_refresh", "lurp_status"], tools);
+        Assert.Equal(["lurp_query", "lurp_status"], tools);
         Assert.Equal(-32601, replies["call-c"].GetProperty("error").GetProperty("code").GetInt32());
     }
 
@@ -891,7 +891,7 @@ public sealed class EvalHarnessTests : IntegrationTestBase
         var script = Path.Combine(TestDir, "usage-limit-then-budget.sh");
         var lines = new StringBuilder();
         lines.AppendLine("#!/usr/bin/env bash");
-        lines.AppendLine("printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"Read\",\"Edit\",\"mcp__lurp__lurp_status\",\"mcp__lurp__lurp_refresh\",\"mcp__lurp__lurp_context\"],\"mcp_servers\":[{\"name\":\"lurp\",\"status\":\"connected\"}]}'");
+        lines.AppendLine("printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"Read\",\"Edit\",\"mcp__lurp__lurp_status\",\"mcp__lurp__lurp_context\"],\"mcp_servers\":[{\"name\":\"lurp\",\"status\":\"connected\"}]}'");
         lines.AppendLine("printf '%s\\n' '{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\"}}'");
         lines.AppendLine("for i in $(seq 1 45); do printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0}}}'; done");
         File.WriteAllText(script, lines.ToString());

@@ -37,7 +37,7 @@ internal sealed class ImpactTool
         CancellationToken cancellationToken = default)
     {
         var budget = McpLimits.ResolvePayloadBudget(max_bytes);
-        return _session.RunReadTool(snapshot_id, (store, snapshotId) =>
+        return _session.RunReadTool(snapshot_id, budget, (store, snapshotId, contentBudget) =>
         {
             var (request, parseError) = ImpactRequest.Parse(
                 symbol,
@@ -65,6 +65,7 @@ internal sealed class ImpactTool
                 new GraphQueryEngine(store, store, snapshotId, request.IncludeGenerated, graph: reachability.Graph),
                 binding.ResolvedSymbolId, request.Direction, binding.Offset, cancellationToken);
             var semanticCauses = store.GetSemanticChangesForSymbol(snapshotId, binding.ResolvedSymbolId);
+            var isActive = _session.IsActiveSnapshot(snapshotId);
 
             var response = ImpactPaging.BuildSymbolsResponse(
                 snapshotId,
@@ -79,14 +80,15 @@ internal sealed class ImpactTool
                 request.Limit,
                 binding.Fingerprint,
                 ImpactRequest.CursorKind,
-                candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate, LurpJsonOptions.Compact)),
-                pinned: true,
+                candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate with { pinned = isActive }, LurpJsonOptions.Compact)),
+                pinned: isActive,
                 includeLimitEcho: true,
                 includeGroups: request.IncludeGroups,
-                budget: budget,
+                budget: contentBudget,
                 implementers: implementers);
 
-            return McpToolResult.Success(response, budget);
+            response = response with { pinned = isActive };
+            return McpToolResult.Success(response);
         }, cancellationToken);
     }
 }

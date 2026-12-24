@@ -100,7 +100,7 @@ public sealed class DocRenderersTests
             table);
 
         var rows = table.Split('\n').Where(line => line.StartsWith("| `", StringComparison.Ordinal)).ToList();
-        Assert.Equal(11, rows.Count);
+        Assert.Equal(10, rows.Count);
     }
 
     [Fact]

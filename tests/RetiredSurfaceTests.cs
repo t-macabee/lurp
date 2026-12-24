@@ -322,7 +322,10 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         var timeout = TimeSpan.FromSeconds(30);
         await server.Client.InitializeAsync("bytes", timeout);
         var list = await server.Client.SendAsync("tools/list", null, timeout);
-        Assert.Equal(10, list.GetProperty("result").GetProperty("tools").GetArrayLength());
+        Assert.Equal(9, list.GetProperty("result").GetProperty("tools").GetArrayLength());
+        var legacyRefresh = await server.Client.SendAsync("tools/call",
+            new { name = "lurp_refresh", arguments = new { } }, timeout);
+        Assert.Equal("lurp_refresh was removed in contract 13; MCP sessions now advance automatically to the latest complete snapshot (respecting any persistent --mode=pin-snapshot pin) and report snapshot_updated on transitions.", ToolErrorText(legacyRefresh));
 
         string raw;
         lock (sync)
@@ -351,7 +354,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         var list = await server.Client.SendAsync("tools/list", null, timeout);
         var names = list.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
-        Assert.Equal(11, names.Length);
+        Assert.Equal(10, names.Length);
         var retired = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["lurp_grep"] = "lurp_grep was removed in contract 13; use native grep/rg or run 'lurp --mode=grep'.",
@@ -360,7 +363,8 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             ["lurp_navigate"] = "lurp_navigate was removed in contract 13; call lurp_get_symbol with file and line or run 'lurp --mode=navigate'.",
             ["lurp_timings"] = "lurp_timings was removed in contract 13; run 'lurp --mode=timings'.",
             ["lurp_get_annotations"] = "lurp_get_annotations was removed in contract 13; run 'lurp --mode=get-annotations'.",
-            ["lurp_retract_annotation"] = "lurp_retract_annotation was removed in contract 13; run 'lurp --mode=retract-annotation'."
+            ["lurp_retract_annotation"] = "lurp_retract_annotation was removed in contract 13; run 'lurp --mode=retract-annotation'.",
+            ["lurp_refresh"] = "lurp_refresh was removed in contract 13; MCP sessions now advance automatically to the latest complete snapshot (respecting any persistent --mode=pin-snapshot pin) and report snapshot_updated on transitions."
         };
         foreach (var (name, message) in retired)
         {

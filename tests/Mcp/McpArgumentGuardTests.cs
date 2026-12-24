@@ -63,7 +63,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     }
 
     [Theory]
-    [InlineData("lurp_refresh", """{"ack":false}""", "ack", "a string")]
+    [InlineData("lurp_status", """{"sections":false}""", "sections", "a string")]
     [InlineData("lurp_search", """{"query":"Foo","limit":"abc"}""", "limit", "an integer")]
     [InlineData("lurp_impact", """{"max_depth":true}""", "max_depth", "an integer")]
     [InlineData("lurp_search", """{"query":"Foo","limit":1.5}""", "limit", "an integer")]
@@ -81,7 +81,7 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
     [InlineData("lurp_context", """{"symbol":"Demo.Foo.Bar","affected_project":[null]}""", "affected_project[0]", "a string")]
     [InlineData("lurp_search", """{"query":"Foo","max_bytes":"100"}""", "max_bytes", "an integer")]
     [InlineData("lurp_context", """{"symbol":"Demo.Foo.Bar","max_bytes":1.5}""", "max_bytes", "an integer")]
-    [InlineData("lurp_refresh", """{"max_bytes":2147483648}""", "max_bytes", "an integer")]
+    [InlineData("lurp_query", """{"max_bytes":2147483648}""", "max_bytes", "an integer")]
     [InlineData("lurp_diagnostics", """{"max_bytes":true}""", "max_bytes", "an integer")]
     [InlineData("lurp_dead_candidates", """{"max_bytes":1.0}""", "max_bytes", "an integer")]
     public async Task Serve_WrongArgumentType_ReturnsNamedError(string tool, string json, string parameter, string expectedType)
@@ -257,10 +257,9 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
             ("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId, max_bytes = 1 }),
             ("lurp_get_symbol", new { symbol = symbolId, max_bytes = 1 }),
             ("lurp_diagnostics", new { max_bytes = 1 }),
-            ("lurp_refresh", new { max_bytes = 1 }),
             ("lurp_dead_candidates", new { max_bytes = 1 }),
         };
-        Assert.Equal(9, calls.Length);
+        Assert.Equal(8, calls.Length);
 
         foreach (var (name, arguments) in calls)
         {

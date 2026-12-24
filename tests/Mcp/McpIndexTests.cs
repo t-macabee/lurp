@@ -59,7 +59,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         var state = new McpIndexSessionState();
         var tool = new IndexTool(session, state);
         using var cts = new CancellationTokenSource();
-        var op = state.TryStart("progress-op", cts, session.PinnedSnapshotId);
+        var op = state.TryStart("progress-op", cts, session.ActiveSnapshotId);
         Assert.NotNull(op);
         for (var i = 0; i < 503; i++)
             op!.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -160,7 +160,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         var tool = new IndexTool(session, state);
 
         using var ctsA = new CancellationTokenSource();
-        var opA = state.TryStart("op-a", ctsA, session.PinnedSnapshotId)!;
+        var opA = state.TryStart("op-a", ctsA, session.ActiveSnapshotId)!;
         for (var i = 0; i < 500; i++)
             opA.AppendProgress(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
@@ -219,7 +219,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         }
 
         using var ctsB = new CancellationTokenSource();
-        var opB = state.TryStart("op-b", ctsB, session.PinnedSnapshotId)!;
+        var opB = state.TryStart("op-b", ctsB, session.ActiveSnapshotId)!;
         opB.AppendProgress("only line");
         opB.Fail("boom", "index_failed", new { message = "boom" });
         using (var failed = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-b"))))
@@ -235,7 +235,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         }
 
         using var ctsC = new CancellationTokenSource();
-        var opC = state.TryStart("op-c", ctsC, session.PinnedSnapshotId)!;
+        var opC = state.TryStart("op-c", ctsC, session.ActiveSnapshotId)!;
         opC.Cancel();
         using var cancelled = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "op-c", progress_offset: 0)));
         AssertOperationShape(cancelled.RootElement);
@@ -254,7 +254,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         var state = new McpIndexSessionState();
         var tool = new IndexTool(session, state);
         using var cts = new CancellationTokenSource();
-        var op = state.TryStart("progress-parallel", cts, session.PinnedSnapshotId)!;
+        var op = state.TryStart("progress-parallel", cts, session.ActiveSnapshotId)!;
         for (var i = 0; i < 10; i++)
             op.AppendProgress("seed");
 
@@ -409,15 +409,18 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.False(string.IsNullOrEmpty(newSnapshotId));
         Assert.NotEqual(snapshot1, newSnapshotId);
 
-        // Verify new snapshot is visible via a fresh store, but session pin hasn't moved (D1).
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
         using var checkStore = OpenStore(DbPath);
         var latest = checkStore.GetLatestSnapshotId();
         Assert.Equal(newSnapshotId, latest);
         Assert.Equal(newSnapshotId, checkStore.GetSelectedLatestSnapshotId());
-        // Ensure new snapshot has symbols
         var ids = checkStore.GetSymbolIdsInSnapshot(newSnapshotId!);
         Assert.NotEmpty(ids);
+        var search = new SearchTool(session);
+        using var readDoc = Parse(McpToolText.Of(search.LurpSearch(query: "B")));
+        Assert.Equal(newSnapshotId, GetString(readDoc.RootElement, "snapshot_id"));
+        Assert.Equal(snapshot1, readDoc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+        Assert.Equal(newSnapshotId, readDoc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+        Assert.Equal(newSnapshotId, session.ActiveSnapshotId);
     }
 
     [Fact]
@@ -446,7 +449,8 @@ public sealed class McpIndexTests : IntegrationTestBase
         // Cleanup: wait for first to finish so test temp dir can be deleted.
         using var final = await WaitForCompletionAsync(tool, opId1);
         Assert.Equal("completed", GetString(final.RootElement, "status"));
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+        using var advanced = Parse(McpToolText.Of(new SearchTool(session).LurpSearch(query: "B")));
+        Assert.Equal(GetString(final.RootElement, "result_snapshot_id"), GetString(advanced.RootElement, "snapshot_id"));
     }
 
     [Fact]
@@ -492,7 +496,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         // Snapshot-immutability: the cancelled run wrote no new snapshot and advanced no pin.
         using var store = OpenStore(DbPath);
         Assert.Equal(snapshot1, store.GetLatestSnapshotId());
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+        Assert.Equal(snapshot1, session.ActiveSnapshotId);
 
         var workspaceId = store.LoadSnapshot(snapshot1)!.WorkspaceId;
         var completeSnapshots = store.GetSnapshotIds(workspaceId);
@@ -529,7 +533,10 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.Contains(final.RootElement.GetProperty("progress").EnumerateArray(),
             line => line.GetString()!.EndsWith($"snapshot: {snapshotC}", StringComparison.Ordinal));
         Assert.Equal(snapshotA, check.GetPinnedSnapshot(check.LoadSnapshot(snapshotA)!.WorkspaceId)?.PinnedSnapshotId);
-        Assert.Equal(snapshotA, session.PinnedSnapshotId);
+        Assert.Equal(snapshotA, session.ActiveSnapshotId);
+        using var status = Parse(McpToolText.Of(await new StatusTool(session).LurpStatus()));
+        Assert.Equal(snapshotA, GetString(status.RootElement, "snapshot_id"));
+        Assert.False(status.RootElement.TryGetProperty("snapshot_updated", out _));
     }
 
     [Fact]
@@ -640,7 +647,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.Equal(OperationKeys, operation.EnumerateObject().Select(p => p.Name));
 
     [Fact]
-    public async Task Refresh_AfterCompletion_AdvancesPin()
+    public async Task Read_AfterCompletion_AutoAdvancesSnapshot_AndEmitsTransitionOnce()
     {
         var snapshot1 = await IndexInitialAsync();
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
@@ -661,41 +668,31 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.Equal("completed", GetString(finalDoc.RootElement, "status"));
         var newId = GetString(finalDoc.RootElement, "result_snapshot_id");
         Assert.NotEqual(snapshot1, newId);
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
+        Assert.Equal(snapshot1, session.ActiveSnapshotId);
 
-        // lurp_refresh without ack reports changed.
-        var refreshTool = new RefreshTool(session);
-        var jsonRefreshNoAck = McpToolText.Of(refreshTool.LurpRefresh());
-        using var noAckDoc = Parse(jsonRefreshNoAck);
-        Assert.True(noAckDoc.RootElement.GetProperty("changed").GetBoolean());
-        Assert.Equal(newId, GetString(noAckDoc.RootElement, "new_snapshot_id"));
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
-
-        // Ack advances.
-        var jsonRefreshAck = McpToolText.Of(refreshTool.LurpRefresh(ack: newId));
-        using var ackDoc = Parse(jsonRefreshAck);
-        Assert.Equal(newId, GetString(ackDoc.RootElement, "new_snapshot_id"));
-        Assert.Equal(newId, session.PinnedSnapshotId);
-        Assert.False(ackDoc.RootElement.GetProperty("changed").GetBoolean());
+        var search = new SearchTool(session);
+        using (var firstDoc = Parse(McpToolText.Of(search.LurpSearch(query: "B"))))
+        {
+            Assert.Equal(newId, GetString(firstDoc.RootElement, "snapshot_id"));
+            Assert.Equal(snapshot1, firstDoc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+            Assert.Equal(newId, firstDoc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+        }
+        Assert.Equal(newId, session.ActiveSnapshotId);
+        using (var secondDoc = Parse(McpToolText.Of(search.LurpSearch(query: "B"))))
+        {
+            Assert.Equal(newId, GetString(secondDoc.RootElement, "snapshot_id"));
+            Assert.False(secondDoc.RootElement.TryGetProperty("snapshot_updated", out _));
+        }
     }
 
     [Fact]
-    public async Task OtherTools_KeepAnswering_FromOldPin_WhileRunIsActive()
+    public async Task OtherTools_KeepAnswering_FromPreviousSnapshot_WhileRunIsActive()
     {
         var snapshot1 = await IndexInitialAsync();
         var args = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(args);
         var state = new McpIndexSessionState();
 
-        // Move the store's latest past the session pin without moving the pin. Reads must
-        // answer from the pin (snapshot1), never from the newer complete snapshot, so this
-        // assertion cannot be satisfied by a tool that simply reads 'latest'.
-        WriteFile("IndexProj", "A.cs", "namespace IndexProj { public class A { public void Foo() {} public void Foo2() {} } }");
-        var latestAfterSecondRun = await RunIncrementalIndexAsync();
-        Assert.NotEqual(snapshot1, latestAfterSecondRun);
-        Assert.Equal(snapshot1, session.PinnedSnapshotId);
-
-        // Capture a known symbol from old snapshot.
         string symbolId;
         string docPath;
         using (var store = OpenStore(DbPath))
@@ -704,8 +701,6 @@ public sealed class McpIndexTests : IntegrationTestBase
             docPath = store.GetDocumentVersionIdsByPath(snapshot1).Keys.First();
         }
 
-        // A third run has a different deterministic identity, so it really writes while the
-        // queries below run.
         CreateProject("IndexProj3", new Dictionary<string, string>
         {
             ["C.cs"] = "namespace IndexProj3 { public class C { public void Baz() {} } }"
@@ -713,39 +708,94 @@ public sealed class McpIndexTests : IntegrationTestBase
 
         using var gatedStore = new GatedStoreFactory();
         var indexTool = new IndexTool(session, state, gatedStore.Create);
-        var jsonStart = McpToolText.Of(indexTool.LurpIndex(strategy: "full"));
-        using var startDoc = Parse(jsonStart);
+        using var startDoc = Parse(McpToolText.Of(indexTool.LurpIndex(strategy: "full")));
         var opId = GetString(startDoc.RootElement, "operation_id");
 
-        // Hold the background run inside the store factory: the operation stays 'running'
-        // for as long as the assertions below take, so the in-flight case is the tested one.
         Assert.True(gatedStore.WaitForEntered(TimeSpan.FromSeconds(30)),
             "the background index never reached the store factory, so the run was not in flight");
 
         using (var pollDoc = Parse(McpToolText.Of(indexTool.LurpIndex(operation_id: opId))))
             Assert.Equal("running", GetString(pollDoc.RootElement, "status"));
 
-        // While running, other tools must still answer from old pin.
         var searchTool = new SearchTool(session);
         var contextTool = new ContextTool(session);
         var getSymbolTool = new GetSymbolTool(session);
 
-        var searchJson = McpToolText.Of(searchTool.LurpSearch(query: "A"));
-        using var searchDoc = Parse(searchJson);
-        Assert.Equal(snapshot1, GetString(searchDoc.RootElement, "snapshot_id"));
-
-        var ctxJson = McpToolText.Of(contextTool.LurpContext(symbol: symbolId));
-        using var ctxDoc = Parse(ctxJson);
-        Assert.Equal(snapshot1, GetString(ctxDoc.RootElement, "snapshot_id"));
-
-        var srcJson = McpToolText.Of(getSymbolTool.LurpGetSymbol(file: docPath));
-        using var srcDoc = Parse(srcJson);
-        Assert.Equal(snapshot1, GetString(srcDoc.RootElement, "snapshot_id"));
+        using (var searchDoc = Parse(McpToolText.Of(searchTool.LurpSearch(query: "A"))))
+            Assert.Equal(snapshot1, GetString(searchDoc.RootElement, "snapshot_id"));
+        using (var ctxDoc = Parse(McpToolText.Of(contextTool.LurpContext(symbol: symbolId))))
+            Assert.Equal(snapshot1, GetString(ctxDoc.RootElement, "snapshot_id"));
+        using (var srcDoc = Parse(McpToolText.Of(getSymbolTool.LurpGetSymbol(file: docPath))))
+            Assert.Equal(snapshot1, GetString(srcDoc.RootElement, "snapshot_id"));
 
         gatedStore.Release();
 
         using var final = await WaitForCompletionAsync(indexTool, opId);
         Assert.Equal("completed", GetString(final.RootElement, "status"));
+        var newSnapshotId = GetString(final.RootElement, "result_snapshot_id");
+        using var advanced = Parse(McpToolText.Of(searchTool.LurpSearch(query: "Baz")));
+        Assert.Equal(newSnapshotId, GetString(advanced.RootElement, "snapshot_id"));
+        Assert.Equal(snapshot1, advanced.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
+        Assert.Equal(newSnapshotId, advanced.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+    }
+
+    [Fact]
+    public async Task Serve_UnindexedWithWriteTools_IndexBootstrapsAndReadToolsWorkOverStdio()
+    {
+        CreateProject("ServeBootstrapProj", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace ServeBootstrapProj; public class A {}"
+        });
+        var freshDir = Path.Combine(TestDir, "fresh-output");
+        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools",
+            $"--solution={SolutionPath}", $"--output-dir={freshDir}"));
+        var timeout = TimeSpan.FromSeconds(60);
+        await server.Client.InitializeAsync("test", timeout);
+
+        async Task<JsonElement> CallAsync(object arguments, CancellationToken deadline)
+        {
+            var reply = await server.Client.SendAsync("tools/call", new { name = "lurp_index", arguments }, timeout)
+                .WaitAsync(deadline);
+            var content = Assert.Single(reply.GetProperty("result").GetProperty("content").EnumerateArray());
+            using var json = Parse(GetString(content, "text"));
+            return json.RootElement.Clone();
+        }
+
+        async Task<JsonElement> CallToolAsync(string name, object arguments)
+        {
+            var reply = await server.Client.SendAsync("tools/call", new { name, arguments }, timeout);
+            var content = Assert.Single(reply.GetProperty("result").GetProperty("content").EnumerateArray());
+            using var json = Parse(GetString(content, "text"));
+            return json.RootElement.Clone();
+        }
+
+        var status = await CallToolAsync("lurp_status", new { });
+        Assert.False(status.GetProperty("indexed").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("snapshot_id").ValueKind);
+        Assert.Contains("lurp_index", status.GetProperty("note").GetString());
+
+        var searchReply = await server.Client.SendAsync("tools/call", new { name = "lurp_search", arguments = new { query = "A" } }, timeout);
+        Assert.True(searchReply.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Contains("lurp_index", searchReply.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+
+        using var deadline = new CancellationTokenSource(timeout);
+        var start = await CallAsync(new { strategy = "full" }, deadline.Token);
+        var operationId = GetString(start, "operation_id");
+        JsonElement final;
+        do
+        {
+            await Task.Delay(100, deadline.Token);
+            final = await CallAsync(new { operation_id = operationId }, deadline.Token);
+        }
+        while (GetString(final, "status") == "running");
+        Assert.Equal("completed", GetString(final, "status"));
+        var builtSnapshotId = GetString(final, "result_snapshot_id");
+
+        var search = await CallToolAsync("lurp_search", new { query = "A" });
+        Assert.Equal(builtSnapshotId, GetString(search, "snapshot_id"));
+        Assert.Equal(JsonValueKind.Null, search.GetProperty("snapshot_updated").GetProperty("from").ValueKind);
+        Assert.Equal(builtSnapshotId, search.GetProperty("snapshot_updated").GetProperty("to").GetString());
+        Assert.Equal(0, server.Close(120_000));
     }
 
     [Fact]

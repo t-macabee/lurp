@@ -9,7 +9,7 @@ internal enum EvalArm
 
 internal static class EvalArms
 {
-    private static readonly string[] Common = ["lurp_status", "lurp_refresh"];
+    private static readonly string[] Common = ["lurp_status"];
 
     internal static EvalArm Parse(string text) => text switch
     {

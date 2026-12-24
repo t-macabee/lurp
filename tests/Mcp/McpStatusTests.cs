@@ -1441,23 +1441,39 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         });
         var snapshotB = await RunFullIndexNoDeleteAsync(DbPath);
         Assert.NotEqual(snapshotA, snapshotB);
-        Assert.Equal(snapshotA, session.PinnedSnapshotId);
+        Assert.Equal(snapshotA, session.ActiveSnapshotId);
 
         using (var afterBDoc = await GetStatusAsync("manifest"))
         {
             var root = afterBDoc.RootElement;
             var detail = root.GetProperty("detail");
             var manifest = detail.GetProperty("manifest");
-            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("snapshot_id").GetString());
             Assert.Equal(snapshotB, detail.GetProperty("latest_snapshot_id").GetString());
-            Assert.Equal(snapshotA, manifest.GetProperty("snapshot_id").GetString());
-            Assert.Equal(snapshotA, root.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, manifest.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotA, root.GetProperty("snapshot_updated").GetProperty("from").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("snapshot_updated").GetProperty("to").GetString());
             var projects = manifest.GetProperty("target_frameworks").EnumerateObject().Select(p => p.Name).ToArray();
-            Assert.Equal(["StatusProj"], projects);
+            Assert.Equal(["StatusProj", "StatusProj2"], projects);
         }
+        Assert.Equal(snapshotB, session.ActiveSnapshotId);
+
+        using (var historicalDoc = JsonDocument.Parse(McpToolText.Of(await tool.LurpStatus(snapshot_id: snapshotA, sections: "manifest"))))
+        {
+            var root = historicalDoc.RootElement;
+            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("detail").GetProperty("latest_snapshot_id").GetString());
+            Assert.False(root.GetProperty("pinned").GetBoolean());
+            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
+            var projects = root.GetProperty("detail").GetProperty("manifest").GetProperty("target_frameworks").EnumerateObject().Select(p => p.Name).ToArray();
+            Assert.Equal(["StatusProj"], projects);
+            Assert.False(root.TryGetProperty("snapshot_updated", out _));
+        }
+        Assert.Equal(snapshotB, session.ActiveSnapshotId);
 
         var unknownProject = await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            McpToolText.Of(await tool.LurpStatus(sections: "manifest", projects: ["StatusProj2"])));
+            McpToolText.Of(await tool.LurpStatus(snapshot_id: snapshotA, sections: "manifest", projects: ["StatusProj2"])));
         Assert.Contains("unknown project", unknownProject.Message);
 
         CreateProject("StatusProj3", new Dictionary<string, string>
@@ -1466,7 +1482,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         });
         var snapshotC = await RunFullIndexNoDeleteAsync(DbPath);
         Assert.NotEqual(snapshotB, snapshotC);
-        Assert.Equal(snapshotA, session.PinnedSnapshotId);
+        Assert.Equal(snapshotB, session.ActiveSnapshotId);
 
         using (var store = OpenStore(DbPath))
             store.SetPinnedSnapshot(snapshotB);
@@ -1474,9 +1490,10 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         using (var pinnedBDoc = await GetStatusAsync("manifest"))
         {
             var root = pinnedBDoc.RootElement;
-            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("snapshot_id").GetString());
             Assert.Equal(snapshotB, root.GetProperty("detail").GetProperty("latest_snapshot_id").GetString());
-            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
+            Assert.False(root.TryGetProperty("snapshot_updated", out _));
         }
 
         using (var store = OpenStore(DbPath))
@@ -1485,30 +1502,17 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         using (var clearedDoc = await GetStatusAsync("manifest"))
         {
             var root = clearedDoc.RootElement;
-            Assert.Equal(snapshotA, root.GetProperty("snapshot_id").GetString());
-            Assert.Equal(snapshotC, root.GetProperty("detail").GetProperty("latest_snapshot_id").GetString());
-            Assert.Equal(snapshotA, root.GetProperty("detail").GetProperty("manifest").GetProperty("snapshot_id").GetString());
-        }
-
-        using (var refreshDoc = JsonDocument.Parse(McpToolText.Of(new RefreshTool(session).LurpRefresh(ack: snapshotC))))
-        {
-            Assert.Equal(snapshotA, refreshDoc.RootElement.GetProperty("old_snapshot_id").GetString());
-            Assert.Equal(snapshotC, refreshDoc.RootElement.GetProperty("new_snapshot_id").GetString());
-            Assert.True(refreshDoc.RootElement.GetProperty("pinned").GetBoolean());
-        }
-        Assert.Equal(snapshotC, session.PinnedSnapshotId);
-
-        using (var afterAckDoc = await GetStatusAsync("manifest"))
-        {
-            var root = afterAckDoc.RootElement;
             var detail = root.GetProperty("detail");
             var manifest = detail.GetProperty("manifest");
             Assert.Equal(snapshotC, root.GetProperty("snapshot_id").GetString());
             Assert.Equal(snapshotC, detail.GetProperty("latest_snapshot_id").GetString());
             Assert.Equal(snapshotC, manifest.GetProperty("snapshot_id").GetString());
             Assert.Equal(snapshotC, root.GetProperty("freshness").GetProperty("snapshot_id").GetString());
+            Assert.Equal(snapshotB, root.GetProperty("snapshot_updated").GetProperty("from").GetString());
+            Assert.Equal(snapshotC, root.GetProperty("snapshot_updated").GetProperty("to").GetString());
             var projects = manifest.GetProperty("target_frameworks").EnumerateObject().Select(p => p.Name).ToArray();
             Assert.Contains("StatusProj3", projects);
         }
+        Assert.Equal(snapshotC, session.ActiveSnapshotId);
     }
 }

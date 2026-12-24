@@ -383,7 +383,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
 
         var mcpSnapshotMismatch = await server.Client.SendAsync("tools/call",
             new { name = "lurp_impact", arguments = ImpactArguments(ids.Anchor, ExcludedMode.True, cursor: mcpExcludedCursor, limit: 1, snapshot: newSnapshot) }, StdioTimeout);
-        Assert.Contains("snapshot mismatch: session pinned to", McpErrorText(mcpSnapshotMismatch), StringComparison.Ordinal);
+        Assert.Contains("Cursor was issued for snapshot", McpErrorText(mcpSnapshotMismatch), StringComparison.Ordinal);
     }
 
     [Fact]

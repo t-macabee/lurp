@@ -26,8 +26,8 @@ internal static class StatementTerms
         var later = callers > 256 ? 1 : 0;
         const int declaringTypeEdgeRead = 1;
         const int declaringTypeMetadataRead = 1;
-        return new Terms(0, 2, 0, 1, 2 + declaringTypeMetadataRead, 0, 0, 0, pages + declaringTypeEdgeRead, later, 0, 0, 0, 1, 5, 0, 0,
-            13 + pages + later + declaringTypeEdgeRead + declaringTypeMetadataRead, 1, 0, 1);
+        return new Terms(0, 2, 2, 1, 2 + declaringTypeMetadataRead, 0, 0, 0, pages + declaringTypeEdgeRead, later, 0, 0, 0, 1, 5, 0, 0,
+            14 + pages + later + declaringTypeEdgeRead + declaringTypeMetadataRead, 0, 0, 1);
     }
 
     internal static Terms Classify(List<string> statements)
