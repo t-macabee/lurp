@@ -189,12 +189,12 @@ public abstract class IntegrationTestBase : IDisposable
     /// </summary>
     public void RestoreSolution() => TestProcess.RestoreSolution(SolutionPath);
 
-    public async Task<string> RunFullIndexAsync(string dbPath)
+    public async Task<string> RunFullIndexAsync(string dbPath, bool skipAnalyzers = false)
     {
         if (File.Exists(dbPath))
             TestFiles.DeleteFile(dbPath);
 
-        return await RunFullIndexNoDeleteAsync(dbPath);
+        return await RunFullIndexNoDeleteAsync(dbPath, skipAnalyzers: skipAnalyzers);
     }
 
     public async Task<string> IndexFullAsync(string projectName, IReadOnlyDictionary<string, string> sourceFiles)
@@ -210,28 +210,28 @@ public abstract class IntegrationTestBase : IDisposable
     ///     two full runs. <paramref name="force" /> requests <c>--force</c>
     ///     semantics: re-extract even when the identical snapshot already exists.
     /// </summary>
-    public async Task<string> RunFullIndexNoDeleteAsync(string dbPath, bool force = false)
+    public async Task<string> RunFullIndexNoDeleteAsync(string dbPath, bool force = false, bool skipAnalyzers = false)
     {
         using var store = OpenStore(dbPath);
 
         await IndexRunner.RunAsync(
             store, SolutionPath,
             [], "full",
-            false, null, false, force, CancellationToken.None);
+            false, null, false, force, skipAnalyzers, CancellationToken.None);
 
         var snapshot = store.LoadLatestSnapshot()
                        ?? throw new InvalidOperationException($"No snapshot found in {dbPath} after full index.");
         return snapshot.SnapshotId;
     }
 
-    public async Task<(string SnapshotId, string Output)> RunIndexAsync(string? strategy = null, bool force = false)
+    public async Task<(string SnapshotId, string Output)> RunIndexAsync(string? strategy = null, bool force = false, bool skipAnalyzers = false)
     {
         using var store = OpenStore(DbPath);
         var sink = new CapturingOutputSink();
         await IndexRunner.RunAsync(
             store, SolutionPath,
             [], strategy,
-            false, sink, false, force, CancellationToken.None);
+            false, sink, false, force, skipAnalyzers, CancellationToken.None);
 
         var workspaceId = WorkspaceId.Create(TestDir, Path.GetFullPath(SolutionPath)).Value;
         var snapshotId = store.GetSelectedLatestSnapshotId(workspaceId)

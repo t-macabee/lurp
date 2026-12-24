@@ -206,7 +206,7 @@ describe the current limits.
 |---|---|---|---|
 | 08-05 | Deterministic snapshot IDs | `SnapshotIdentity.Create` production default; `SnapshotId.New()` tests-only | `SnapshotIdentityCompletenessTests.cs` |
 | 08-05 | `SqliteIndexStore` decomposition | Facade forwards to leaf stores; `EdgeStore`/`SearchStore` removed | n/a |
-| 08-06 | Incremental doc-scoped re-extraction | `ExtractReplacementFacts` + `PrepareSnapshotData` narrow in lockstep; cross-doc refresh load-bearing; closures seed from binding incompleteness; adapters honor scope; doc-less binding falls back to containing type; CLI doc paths normalized to stored form | historical eNoteV2 run |
+| 08-06 | Incremental doc-scoped re-extraction | `ExtractReplacementFactsAsync` + `PrepareSnapshotData` narrow in lockstep; cross-doc refresh load-bearing; closures seed from binding incompleteness; adapters honor scope; doc-less binding falls back to containing type; CLI doc paths normalized to stored form | historical eNoteV2 run |
 | 08-07 | `--solution=` on every mode | `CliFlagValidation.GlobalFlags`; `ResolveOutputDir` fallback; `LURP_SOLUTION_PATH` env | n/a |
 | 08-07 | `impact` default `--max-depth` 10→3 | `ImpactHandler.Run` | finding 9 |
 | 08-07 | `context`/`impact` accept bare FQN/doc-comment ID | `HandlerBootstrap.ResolveSymbolArg` | finding 1, `d63d251` |

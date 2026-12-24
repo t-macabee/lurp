@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Lurp.Helpers;
+using Lurp.Storage;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -75,6 +76,64 @@ public sealed class CompilationHelperAnalyzerTests
         ];
         Assert.Equal(expected, rows.Select(r => (r.DocumentPath, r.Id, r.StartLine, r.StartColumn)));
     }
+
+    [Fact]
+    public async Task ParallelAnalyzerBatch_MultiProject_ProducesByteIdenticalCanonicalOrderMatchingSequential()
+    {
+        using var workspace = new AdhocWorkspace();
+        var solution = workspace.CurrentSolution;
+        foreach (var name in new[] { "ProjD", "ProjB", "ProjA", "ProjC" })
+        {
+            var id = ProjectId.CreateNewId();
+            solution = solution.AddProject(ProjectInfo.Create(id, VersionStamp.Create(), name, name, LanguageNames.CSharp,
+                    compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+                    metadataReferences: [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+                    analyzerReferences: [new AnalyzerImageReference([new SymbolEndAnalyzer(), new ReverseOrderAnalyzer()])]))
+                .AddDocument(DocumentId.CreateNewId(id), "A.cs", SourceText.From("class A {}\nclass C {}"), filePath: "A.cs")
+                .AddDocument(DocumentId.CreateNewId(id), "B.cs", SourceText.From("class B { void M() { int unused; } }"), filePath: "B.cs")
+                .AddDocument(DocumentId.CreateNewId(id), "Source.cs", SourceText.From("public partial class Source { public partial event System.Action Changed; }"), filePath: "Source.cs")
+                .AddDocument(DocumentId.CreateNewId(id), "Source2.cs", SourceText.From("public partial class Source { public partial event System.Action Changed { add { OnSubscribe(); } remove { } } private static void OnSubscribe() { } }"), filePath: "Source2.cs");
+        }
+
+        var projects = solution.Projects.ToArray();
+        Assert.Equal(["ProjD", "ProjB", "ProjA", "ProjC"], projects.Select(p => p.Name));
+        var compilations = new Dictionary<ProjectId, Compilation>();
+        var sequential = new List<DiagnosticRecord>();
+        foreach (var project in projects)
+        {
+            var compilation = (await project.GetCompilationAsync())!;
+            compilations[project.Id] = compilation;
+            sequential.AddRange(CompilationHelper.GetDiagnostics(project, compilation, Assert.Fail));
+        }
+
+        var expected = CompilationHelper.InCanonicalOrder(sequential).Select(DiagnosticKey).ToList();
+        for (var iteration = 0; iteration < 5; iteration++)
+        {
+            var combined = new List<DiagnosticRecord>();
+            await using (var batch = new ParallelAnalyzerBatch(null, false, CancellationToken.None, maxConcurrency: 4))
+            {
+                foreach (var project in projects)
+                {
+                    var compilation = compilations[project.Id];
+                    combined.AddRange(CompilationHelper.GetDiagnostics(project, compilation, Assert.Fail, measurements: null, skipAnalyzers: true));
+                    batch.Enqueue(project, compilation, null);
+                }
+
+                var results = await batch.CompleteAsync();
+                Assert.Equal(["ProjA", "ProjB", "ProjC", "ProjD"], results.Select(r => r.ProjectName));
+                Assert.All(results, r => Assert.Null(r.Warning));
+                foreach (var result in results)
+                    combined.AddRange(result.Diagnostics);
+            }
+
+            var actual = CompilationHelper.InCanonicalOrder(combined);
+            Assert.DoesNotContain(actual, r => r.Id is "LURPLATE" or "AD0001");
+            Assert.Equal(expected, actual.Select(DiagnosticKey).ToList());
+        }
+    }
+
+    private static (string?, string?, string, string?, int?, int?, int?, int?, string) DiagnosticKey(DiagnosticRecord r) =>
+        (r.ProjectName, r.DocumentPath, r.Id, r.Severity, r.StartLine, r.StartColumn, r.EndLine, r.EndColumn, r.Message);
 
     private static Project CreateProject(AdhocWorkspace workspace, DiagnosticAnalyzer analyzer, string a, string b)
     {

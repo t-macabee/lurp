@@ -22,9 +22,9 @@ public sealed class CliMcpContractSnapshotTests
     [Fact]
     public void ContractVersion_IsExpected()
     {
-        // Source: RELEASE_NOTES_5.0.0.md "(CLI/MCP contract version 12)": the gap capsule
-        // reports a null topology.
-        Assert.Equal(12, VersionConstants.CliMcpContractVersion);
+        // Source: RELEASE_NOTES_5.1.0.md "(CLI/MCP contract version 13)": third-party
+        // analyzers are skipped by default.
+        Assert.Equal(13, VersionConstants.CliMcpContractVersion);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class CliMcpContractSnapshotTests
             "get-symbol:--symbol=,--view=,--context-lines=,--include-generated,--snapshot=,--freshness=,--require-fresh,--quiet",
             "grep:--query=,--limit=,--cursor=,--ignore-case,--include-generated,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "impact:--symbol=,--direction=,--kinds=,--provenance=,--max-depth=,--limit=,--cursor=,--exclude-generated,--include-groups,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
-            "index:--solution=,--strategy=,--output-json=,--skip-adapter=,--skip-analyzers,--skip-diff,--verbose,--force",
+            "index:--solution=,--strategy=,--output-json=,--skip-adapter=,--with-analyzers,--skip-analyzers,--skip-diff,--verbose,--force",
             "navigate:--file=,--line=,--include-generated,--snapshot=,--freshness=,--require-fresh,--quiet",
             "outline:--document=,--include-generated,--limit=,--cursor=,--snapshot=,--output=,--freshness=,--require-fresh,--quiet",
             "pin-snapshot:--snapshot=,--clear,--json,--output=",
@@ -158,7 +158,7 @@ public sealed class CliMcpContractSnapshotTests
             "lurp_get_symbol[ro=true,open=false](symbol:string,symbols:string[],view:string,context_lines:int,include_generated:bool,cursor:string,snapshot_id:string,max_bytes:int)",
             "lurp_grep[ro=true,open=false](query:string!,limit:int,cursor:string,ignore_case:bool,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_impact[ro=true,open=false](symbol:string!,direction:string,kinds:string[],provenance:string[],max_depth:int,limit:int,cursor:string,snapshot_id:string,max_bytes:int,exclude_generated:bool,include_groups:bool)",
-            "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,skip_analyzers:bool,progress_offset:long)",
+            "lurp_index[ro=false,dest=true,open=false](strategy:string,force:bool,operation_id:string,cancel:bool,with_analyzers:bool,skip_analyzers:bool,progress_offset:long)",
             "lurp_navigate[ro=true,open=false](file:string!,line:int!,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_outline[ro=true,open=false](document:string!,include_generated:bool,limit:int,cursor:string,snapshot_id:string,max_bytes:int)",
             "lurp_query[ro=true,open=false](symbol:string,file:string,line:int,direction:string,relations:string[],dispatch:string[],projects:string[],exclude_tests:bool,name_contains:string,scope:string,group_by:string[],evidence:string,evidence_name_contains:string,limit:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",

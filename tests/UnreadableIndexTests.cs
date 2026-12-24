@@ -200,7 +200,7 @@ public sealed class UnreadableIndexTests(UnreadableIndexFixture fixture) : Integ
         });
         await AssertIndexFailsDuringRunAsync("full");
 
-        await RunFullIndexAsync(DbPath);
+        await RunFullIndexAsync(DbPath, skipAnalyzers: true);
         WriteFile("P", "Foo.cs", "namespace P; public class Foo { public void Bar() { Baz(); Baz(); } public void Baz() { } public void More() { Bar(); } }");
         Touch(Path.Combine(TestDir, "src", "P", "Foo.cs"));
         var incrementalOutput = await AssertIndexFailsDuringRunAsync("incremental");

@@ -5,6 +5,7 @@ using Lurp.Parity.Shared;
 using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 
 namespace Lurp.Tests.Mcp;
 
@@ -290,6 +291,78 @@ public sealed class McpIndexTests : IntegrationTestBase
         using var tail = Parse(McpToolText.Of(tool.LurpIndex(operation_id: "progress-parallel", progress_offset: 1010)));
         Assert.Empty(tail.RootElement.GetProperty("progress").EnumerateArray());
         Assert.Equal(1010, tail.RootElement.GetProperty("next_progress_offset").GetInt64());
+    }
+
+    private static async Task<string> StartAndWaitAsync(IndexTool tool, Func<CallToolResult> start)
+    {
+        using var startDoc = Parse(McpToolText.Of(start()));
+        var operationId = GetString(startDoc.RootElement, "operation_id");
+        using var finalDoc = await WaitForCompletionAsync(tool, operationId);
+        Assert.Equal("completed", GetString(finalDoc.RootElement, "status"));
+        return GetString(finalDoc.RootElement, "result_snapshot_id");
+    }
+
+    [Fact]
+    public async Task LurpIndex_DefaultSkipsAnalyzers_WithAnalyzersRunsThem_AndConflictIsRejected()
+    {
+        CreateProject("AnalyzerMcp", new Dictionary<string, string>
+        {
+            ["Service.cs"] = """
+                namespace AnalyzerMcp;
+                public class Service
+                {
+                    private int ComputeConstant() => 42;
+                    public int Run() { int unused; return ComputeConstant(); }
+                }
+                """
+        }, msbuildProperties: new Dictionary<string, string>
+        {
+            ["AnalysisMode"] = "All",
+            ["EnableNETAnalyzers"] = "true",
+            ["AnalysisLevel"] = "latest"
+        });
+
+        IndexedDirFixture.Create(1, stalePin: false, out _, out _, outputDir: TestDir);
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        var state = new McpIndexSessionState();
+        var tool = new IndexTool(session, state);
+
+        foreach (var (withAnalyzers, skipAnalyzers) in new (bool?, bool?)[]
+                 {
+                     (true, true), (false, false), (true, false), (false, true)
+                 })
+        {
+            var error = Assert.Throws<McpProtocolException>(() =>
+                McpToolText.Of(tool.LurpIndex(with_analyzers: withAnalyzers, skip_analyzers: skipAnalyzers)));
+            Assert.Equal(McpErrorCode.InvalidParams, error.ErrorCode);
+            Assert.Equal("with_analyzers and skip_analyzers cannot be combined.", error.Message);
+        }
+
+        var defaultId = await StartAndWaitAsync(tool, () => tool.LurpIndex(strategy: "full"));
+        using (var store = OpenStore(DbPath))
+        {
+            Assert.True(store.LoadSnapshotMetadata(defaultId)!.AnalyzersSkipped);
+            var diagnostics = store.GetDiagnostics(defaultId);
+            Assert.Contains(diagnostics, d => d.Id == "CS0168");
+            Assert.DoesNotContain(diagnostics, d => d.Id == "CA1822");
+        }
+
+        var withId = await StartAndWaitAsync(tool, () => tool.LurpIndex(with_analyzers: true));
+        Assert.NotEqual(defaultId, withId);
+        using (var store = OpenStore(DbPath))
+        {
+            Assert.False(store.LoadSnapshotMetadata(withId)!.AnalyzersSkipped);
+            var diagnostics = store.GetDiagnostics(withId);
+            Assert.Contains(diagnostics, d => d.Id == "CS0168");
+            Assert.Contains(diagnostics, d => d.Id == "CA1822");
+        }
+
+        var withFalseId = await StartAndWaitAsync(tool, () => tool.LurpIndex(with_analyzers: false));
+        Assert.Equal(defaultId, withFalseId);
+        var skipTrueId = await StartAndWaitAsync(tool, () => tool.LurpIndex(skip_analyzers: true));
+        Assert.Equal(defaultId, skipTrueId);
+        var skipFalseId = await StartAndWaitAsync(tool, () => tool.LurpIndex(skip_analyzers: false));
+        Assert.Equal(withId, skipFalseId);
     }
 
     private static async Task<JsonDocument> WaitForCompletionAsync(IndexTool tool, string operationId, int timeoutMs = 60000)

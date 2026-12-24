@@ -7,6 +7,12 @@ internal static class IndexHandler
 {
     public static async Task Run(string[] args, IOutputSink output, CancellationToken cancellationToken = default)
     {
+        var withAnalyzers = args.Contains("--with-analyzers");
+        var explicitSkipAnalyzers = args.Contains("--skip-analyzers");
+        if (withAnalyzers && explicitSkipAnalyzers)
+            HandlerBootstrap.Fail("ERROR: --with-analyzers cannot be combined with --skip-analyzers.");
+        var skipAnalyzers = !withAnalyzers;
+
         var solutionPathArg = HandlerBootstrap.GetArgValue(args, "--solution=")
                               ?? Environment.GetEnvironmentVariable("LURP_SOLUTION_PATH");
         if (string.IsNullOrEmpty(solutionPathArg) || !File.Exists(solutionPathArg)) HandlerBootstrap.Fail("ERROR: --solution=path or LURP_SOLUTION_PATH is required and must point to an existing .sln or .slnx file.");
@@ -48,7 +54,6 @@ internal static class IndexHandler
         }
 
         var verbose = args.Contains("--verbose");
-        var skipAnalyzers = args.Contains("--skip-analyzers");
         var skipDiff = args.Contains("--skip-diff");
         var force = args.Contains("--force");
 
@@ -56,8 +61,8 @@ internal static class IndexHandler
         output.WriteLine($"Output DB: {dbPath}");
         if (jsonExportPath != null)
             output.WriteLine($"JSON export: {jsonExportPath}");
-        if (skipAnalyzers)
-            output.WriteLine("Skipping analyzer diagnostics.");
+        if (!skipAnalyzers)
+            output.WriteLine("Running analyzer diagnostics (--with-analyzers).");
         output.WriteLine();
 
         var store = HandlerBootstrap.OpenStoreUnchecked(dbPath);

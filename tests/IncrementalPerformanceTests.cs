@@ -309,7 +309,7 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
                 public class Service
                 {
                     private int ComputeConstant() => 42;
-                    public int Run() => ComputeConstant();
+                    public int Run() { int unused; return ComputeConstant(); }
                 }
                 """
         }, msbuildProperties: new Dictionary<string, string>
@@ -319,77 +319,243 @@ public sealed class IncrementalPerformanceTests : IntegrationTestBase
             ["AnalysisLevel"] = "latest"
         });
 
-        // 1. Index with --skip-analyzers
-        var skipResult = await CapturingOutputSink.CaptureAsync(sink =>
-            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--strategy=full", "--skip-analyzers"], sink));
-        Assert.Null(skipResult.Failure);
+        var defaultResult = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--strategy=full"], sink));
+        Assert.Null(defaultResult.Failure);
 
-        string skippedSnapshotId;
+        string defaultSnapshotId;
         using (var store = OpenStore(DbPath))
         {
-            skippedSnapshotId = store.LoadLatestSnapshot()!.SnapshotId;
-            var diags = store.GetDiagnostics(skippedSnapshotId);
+            defaultSnapshotId = store.LoadLatestSnapshot()!.SnapshotId;
+            var diags = store.GetDiagnostics(defaultSnapshotId);
             Assert.DoesNotContain(diags, d => d.Id == "CA1822");
+            Assert.Contains(diags, d => d.Id == "CS0168");
         }
 
-        // Check diagnostics & status report analyzers_skipped: true
-        var diagSkip = CapturingOutputSink.Capture(sink =>
+        var diagDefault = CapturingOutputSink.Capture(sink =>
             DiagnosticsHandler.Run([$"--output-dir={TestDir}", "--output=json", "--severity=all"], sink));
-        using (var diagDoc = JsonDocument.Parse(diagSkip.Stdout))
+        using (var diagDoc = JsonDocument.Parse(diagDefault.Stdout))
         {
             Assert.True(diagDoc.RootElement.GetProperty("analyzers_skipped").GetBoolean());
         }
 
-        var statusSkip = await CapturingOutputSink.CaptureAsync(sink =>
+        var statusDefault = await CapturingOutputSink.CaptureAsync(sink =>
             StatusHandler.Run([$"--output-dir={TestDir}", "--json"], sink));
-        using (var statusDoc = JsonDocument.Parse(statusSkip.Stdout))
+        using (var statusDoc = JsonDocument.Parse(statusDefault.Stdout))
         {
             Assert.True(statusDoc.RootElement.GetProperty("manifest")
                 .GetProperty("completeness")
                 .GetProperty("analyzers_skipped").GetBoolean());
         }
 
-        // 2. Unflagged incremental run afterwards (even without file changes) must NOT reuse the skipped snapshot
-        var fullResult = await CapturingOutputSink.CaptureAsync(sink =>
-            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}"], sink));
-        Assert.Null(fullResult.Failure);
+        var statusTextDefault = await CapturingOutputSink.CaptureAsync(sink =>
+            StatusHandler.Run([$"--output-dir={TestDir}"], sink));
+        Assert.Contains("Analyzers: skipped (default; pass --with-analyzers to run)", statusTextDefault.Stdout, StringComparison.Ordinal);
 
-        string unflaggedSnapshotId;
+        var withResult = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--with-analyzers"], sink));
+        Assert.Null(withResult.Failure);
+
+        string withSnapshotId;
         using (var store = OpenStore(DbPath))
         {
-            unflaggedSnapshotId = store.LoadLatestSnapshot()!.SnapshotId;
-            Assert.NotEqual(skippedSnapshotId, unflaggedSnapshotId);
-            var diags = store.GetDiagnostics(unflaggedSnapshotId);
+            withSnapshotId = store.LoadLatestSnapshot()!.SnapshotId;
+            Assert.NotEqual(defaultSnapshotId, withSnapshotId);
+            var diags = store.GetDiagnostics(withSnapshotId);
             Assert.Contains(diags, d => d.Id == "CA1822");
+            Assert.Contains(diags, d => d.Id == "CS0168");
         }
 
-        var diagFull = CapturingOutputSink.Capture(sink =>
+        var diagWith = CapturingOutputSink.Capture(sink =>
             DiagnosticsHandler.Run([$"--output-dir={TestDir}", "--output=json", "--severity=all"], sink));
-        using (var diagDoc = JsonDocument.Parse(diagFull.Stdout))
+        using (var diagDoc = JsonDocument.Parse(diagWith.Stdout))
         {
             Assert.False(diagDoc.RootElement.GetProperty("analyzers_skipped").GetBoolean());
         }
 
-        // 3. Incremental run with --skip-analyzers after a body edit must rebuild without mixing analyzer diagnostics
+        var statusTextWith = await CapturingOutputSink.CaptureAsync(sink =>
+            StatusHandler.Run([$"--output-dir={TestDir}"], sink));
+        Assert.Contains("Analyzers: enabled (--with-analyzers)", statusTextWith.Stdout, StringComparison.Ordinal);
+
         WriteFile("AnalyzerApp", "Service.cs", """
             namespace AnalyzerApp;
             public class Service
             {
                 private int ComputeConstant() => 43;
-                public int Run() => ComputeConstant();
+                public int Run() { int unused; return ComputeConstant(); }
             }
             """);
 
-        var reSkipResult = await CapturingOutputSink.CaptureAsync(sink =>
-            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--skip-analyzers"], sink));
-        Assert.Null(reSkipResult.Failure);
-        Assert.Contains("Full rebuild required", reSkipResult.Stdout, StringComparison.Ordinal);
+        var reDefaultResult = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}"], sink));
+        Assert.Null(reDefaultResult.Failure);
+        Assert.Contains("Full rebuild required", reDefaultResult.Stdout, StringComparison.Ordinal);
 
+        string editedSnapshotId;
         using (var store = OpenStore(DbPath))
         {
             var latest = store.LoadLatestSnapshot()!;
+            editedSnapshotId = latest.SnapshotId;
             Assert.True(latest.AnalyzersSkipped);
-            Assert.DoesNotContain(store.GetDiagnostics(latest.SnapshotId), d => d.Id == "CA1822");
+            var diags = store.GetDiagnostics(editedSnapshotId);
+            Assert.DoesNotContain(diags, d => d.Id == "CA1822");
+            Assert.Contains(diags, d => d.Id == "CS0168");
+        }
+
+        var compatResult = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--skip-analyzers"], sink));
+        Assert.Null(compatResult.Failure);
+        Assert.Contains("Workspace load skipped", compatResult.Stdout, StringComparison.Ordinal);
+        using (var store = OpenStore(DbPath))
+        {
+            var latest = store.LoadLatestSnapshot()!;
+            Assert.Equal(editedSnapshotId, latest.SnapshotId);
+            Assert.True(latest.AnalyzersSkipped);
         }
     }
+
+    [Fact]
+    public async Task WithAnalyzers_AndSkipAnalyzers_FailsWithConflictError()
+    {
+        CreateProject("ConflictApp", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace ConflictApp; public class A { }"
+        });
+
+        var result = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={TestDir}", "--with-analyzers", "--skip-analyzers"], sink));
+
+        Assert.NotNull(result.Failure);
+        Assert.Equal(1, result.Failure!.ExitCode);
+        Assert.Equal("ERROR: --with-analyzers cannot be combined with --skip-analyzers.", result.Failure.Message);
+    }
+
+    [Fact]
+    public async Task WithAnalyzers_MultiProject_RepeatedAndIncrementalRunsProduceIdenticalDiagnosticsInOrder()
+    {
+        var analyzerProperties = new Dictionary<string, string>
+        {
+            ["AnalysisMode"] = "All",
+            ["EnableNETAnalyzers"] = "true",
+            ["AnalysisLevel"] = "latest"
+        };
+
+        CreateProject("Alpha", new Dictionary<string, string>
+        {
+            ["AlphaService.cs"] = """
+                namespace Alpha;
+                public class AlphaService
+                {
+                    private int Compute() => 42;
+                    public int Run() { int unused; return Compute(); }
+                }
+                """
+        }, msbuildProperties: analyzerProperties);
+
+        CreateProject("Beta", new Dictionary<string, string>
+        {
+            ["BetaService.cs"] = """
+                using Alpha;
+                namespace Beta;
+                public class BetaService
+                {
+                    private int Compute() => new AlphaService().Run();
+                    public int Run() { int unused; return Compute(); }
+                }
+                """
+        }, projectReferences: ["Alpha"], msbuildProperties: analyzerProperties);
+
+        CreateProject("Gamma", new Dictionary<string, string>
+        {
+            ["GammaService.cs"] = """
+                using Alpha;
+                namespace Gamma;
+                public class GammaService
+                {
+                    private int Compute() => new AlphaService().Run();
+                    public int Run() { int unused; return Compute(); }
+                }
+                """
+        }, projectReferences: ["Alpha"], msbuildProperties: analyzerProperties);
+
+        RestoreSolution();
+
+        var dir1 = Path.Combine(TestDir, "run1");
+        var dir2 = Path.Combine(TestDir, "run2");
+        var dir3 = Path.Combine(TestDir, "run3");
+
+        var result1 = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={dir1}", "--strategy=full", "--with-analyzers"], sink));
+        Assert.Null(result1.Failure);
+        var result2 = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={dir2}", "--strategy=full", "--with-analyzers"], sink));
+        Assert.Null(result2.Failure);
+
+        var db1 = Path.Combine(dir1, "index.db");
+        var db2 = Path.Combine(dir2, "index.db");
+        var db3 = Path.Combine(dir3, "index.db");
+
+        string id1, id2;
+        List<(string?, string?, string, string?, int?, int?, int?, int?, string)> diagnostics1, diagnostics2;
+        using (var store = OpenStore(db1))
+        {
+            id1 = store.LoadLatestSnapshot()!.SnapshotId;
+            diagnostics1 = store.GetDiagnostics(id1).Select(ToDiagnosticTuple).ToList();
+        }
+        using (var store = OpenStore(db2))
+        {
+            id2 = store.LoadLatestSnapshot()!.SnapshotId;
+            diagnostics2 = store.GetDiagnostics(id2).Select(ToDiagnosticTuple).ToList();
+        }
+
+        Assert.Equal(id1, id2);
+        Assert.Equal(diagnostics1, diagnostics2);
+        foreach (var project in new[] { "Alpha", "Beta", "Gamma" })
+        {
+            Assert.Contains(diagnostics1, d => d.Item1 == project && d.Item3 == "CA1822");
+            Assert.Contains(diagnostics1, d => d.Item1 == project && d.Item3 == "CS0168");
+        }
+
+        WriteFile("Alpha", "AlphaService.cs", """
+            namespace Alpha;
+            public class AlphaService
+            {
+                private int Compute() => 43;
+                public int Run(int step) { int unused; return Compute() + step; }
+            }
+            """);
+
+        var incrementalResult = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={dir1}", "--with-analyzers"], sink));
+        Assert.Null(incrementalResult.Failure);
+        Assert.Contains("Extracting replacement facts for affected projects", incrementalResult.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Full rebuild required", incrementalResult.Stdout, StringComparison.Ordinal);
+
+        var result3 = await CapturingOutputSink.CaptureAsync(sink =>
+            IndexHandler.Run([$"--solution={SolutionPath}", $"--output-dir={dir3}", "--strategy=full", "--with-analyzers"], sink));
+        Assert.Null(result3.Failure);
+
+        string incrementalId, fullId;
+        using (var store = OpenStore(db1))
+            incrementalId = store.LoadLatestSnapshot()!.SnapshotId;
+        using (var store = OpenStore(db3))
+            fullId = store.LoadLatestSnapshot()!.SnapshotId;
+
+        Assert.Equal(fullId, incrementalId);
+        using (var store = OpenStore(db1))
+        {
+            var diagnostics = store.GetDiagnostics(incrementalId);
+            foreach (var project in new[] { "Alpha", "Beta", "Gamma" })
+            {
+                Assert.Contains(diagnostics, d => d.ProjectName == project && d.Id == "CA1822");
+                Assert.Contains(diagnostics, d => d.ProjectName == project && d.Id == "CS0168");
+            }
+        }
+
+        var differences = SnapshotComparison.Compare(db1, incrementalId, db3, fullId);
+        Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
+    }
+
+    private static (string?, string?, string, string?, int?, int?, int?, int?, string) ToDiagnosticTuple(DiagnosticRecord r) =>
+        (r.ProjectName, r.DocumentPath, r.Id, r.Severity, r.StartLine, r.StartColumn, r.EndLine, r.EndColumn, r.Message);
 }

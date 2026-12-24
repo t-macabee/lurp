@@ -473,7 +473,7 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
     public async Task OutputJson_UsesCompletedSnapshot(string strategy, bool force, bool writable)
     {
         CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = RecoveryStateA });
-        var (target, _) = await RunIndexAsync("full");
+        var (target, _) = await RunIndexAsync("full", skipAnalyzers: true);
         using var store = OpenStore(DbPath);
         var before = store.LoadSnapshot(target)!.CreatedAtUtc;
         var destination = writable ? Path.Combine(TestDir, "manifest.json") : TestDir;
@@ -505,7 +505,7 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
     public async Task NoOpIncremental_InFreshProcess_DoesNotRegisterMSBuild()
     {
         CreateProject("P", new Dictionary<string, string> { ["Svc.cs"] = RecoveryStateA });
-        var (target, _) = await RunIndexAsync("full");
+        var (target, _) = await RunIndexAsync("full", skipAnalyzers: true);
 
         // A fresh process has no MSBuild registration. The no-op check reads only stored
         // inputs, so the run must end before WorkspaceLoader registers MSBuild.

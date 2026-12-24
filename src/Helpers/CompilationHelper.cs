@@ -53,7 +53,7 @@ internal static class CompilationHelper
         EdgeLocationResolver? locations) =>
         InCanonicalOrder(CollectCompilerDiagnostics(projectName, compilation, measurements, locations, null, null));
 
-    private static List<DiagnosticRecord> InCanonicalOrder(List<DiagnosticRecord> records) =>
+    internal static List<DiagnosticRecord> InCanonicalOrder(List<DiagnosticRecord> records) =>
         records.OrderBy(r => r.ProjectName, StringComparer.Ordinal)
             .ThenBy(r => r.DocumentPath, StringComparer.Ordinal)
             .ThenBy(r => r.Id, StringComparer.Ordinal)
@@ -174,28 +174,12 @@ internal static class CompilationHelper
 
         try
         {
-            var analyzers = project.AnalyzerReferences
-                .SelectMany(r => r.GetAnalyzers(project.Language))
-                .ToImmutableArray();
-            if (analyzers.Length == 0)
-                return;
-
-            var options = new CompilationWithAnalyzersOptions(
-                project.AnalyzerOptions,
-                onAnalyzerException: null,
-                concurrentAnalysis: false,
-                logAnalyzerExecutionTime: false);
-            var withAnalyzers = compilation.WithAnalyzers(analyzers, options);
-            var analyzerDiags = withAnalyzers.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
-            var analyzerRecords = new List<DiagnosticRecord>();
-            foreach (var diag in analyzerDiags)
-                analyzerRecords.Add(ToRecord(diag, project.Name, locations, project, solutionCache));
-            results.AddRange(analyzerRecords);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // A poisoned analyzer assembly must not stop indexing.
-            logWarning?.Invoke($"WARNING: Analyzer diagnostics for project '{project.Name}' are not stored: {ex.GetType().Name}: {ex.Message}. Compiler diagnostics are stored.");
+            var collected = CollectAnalyzerDiagnosticsAsync(
+                project, compilation, locations, solutionCache, collectMeasurement: false, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            if (collected.Warning != null)
+                logWarning?.Invoke(collected.Warning);
+            results.AddRange(collected.Diagnostics);
         }
         finally
         {
@@ -208,5 +192,127 @@ internal static class CompilationHelper
                     GC.GetAllocatedBytesForCurrentThread() - allocatedBefore));
             }
         }
+    }
+
+    internal sealed record AnalyzerDiagnosticsResult(
+        string ProjectName,
+        List<DiagnosticRecord> Diagnostics,
+        string? Warning,
+        CompilationFactExtractor.ExtractionMeasurement? Measurement);
+
+    internal static async Task<AnalyzerDiagnosticsResult> CollectAnalyzerDiagnosticsAsync(
+        Project project,
+        Compilation compilation,
+        EdgeLocationResolver? locations,
+        string? solutionCache,
+        bool collectMeasurement,
+        CancellationToken cancellationToken)
+    {
+        var stopwatch = collectMeasurement ? Stopwatch.StartNew() : null;
+        var diagnostics = new List<DiagnosticRecord>();
+        string? warning = null;
+
+        try
+        {
+            var analyzers = project.AnalyzerReferences
+                .SelectMany(r => r.GetAnalyzers(project.Language))
+                .ToImmutableArray();
+            if (analyzers.Length > 0)
+            {
+                var options = new CompilationWithAnalyzersOptions(
+                    project.AnalyzerOptions,
+                    onAnalyzerException: null,
+                    concurrentAnalysis: false,
+                    logAnalyzerExecutionTime: false);
+                var withAnalyzers = compilation.WithAnalyzers(analyzers, options);
+                var analyzerDiags = await withAnalyzers.GetAnalyzerDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
+                foreach (var diag in analyzerDiags)
+                    diagnostics.Add(ToRecord(diag, project.Name, locations, project, solutionCache));
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            warning = $"WARNING: Analyzer diagnostics for project '{project.Name}' are not stored: {ex.GetType().Name}: {ex.Message}. Compiler diagnostics are stored.";
+        }
+        finally
+        {
+            stopwatch?.Stop();
+        }
+
+        var measurement = stopwatch != null
+            ? new CompilationFactExtractor.ExtractionMeasurement("AnalyzerDiagnostics", stopwatch.ElapsedMilliseconds, 0)
+            : null;
+        return new AnalyzerDiagnosticsResult(project.Name, diagnostics, warning, measurement);
+    }
+}
+
+internal sealed class ParallelAnalyzerBatch : IAsyncDisposable
+{
+    private readonly string? _solutionCache;
+    private readonly bool _collectMeasurements;
+    private readonly SemaphoreSlim _semaphore;
+    private readonly CancellationTokenSource _cts;
+    private readonly List<Task<CompilationHelper.AnalyzerDiagnosticsResult>> _tasks = [];
+    private bool _completed;
+
+    public ParallelAnalyzerBatch(string? solutionCache, bool collectMeasurements, CancellationToken cancellationToken, int? maxConcurrency = null)
+    {
+        _solutionCache = solutionCache;
+        _collectMeasurements = collectMeasurements;
+        _semaphore = new SemaphoreSlim(Math.Max(1, maxConcurrency ?? Environment.ProcessorCount));
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    }
+
+    public void Enqueue(Project project, Compilation compilation, EdgeLocationResolver? locations)
+    {
+        if (project.AnalyzerReferences.Count == 0)
+            return;
+
+        _tasks.Add(Task.Run(async () =>
+        {
+            await _semaphore.WaitAsync(_cts.Token).ConfigureAwait(false);
+            try
+            {
+                return await CompilationHelper.CollectAnalyzerDiagnosticsAsync(
+                    project, compilation, locations, _solutionCache, _collectMeasurements, _cts.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
+        }, CancellationToken.None));
+    }
+
+    public async Task<IReadOnlyList<CompilationHelper.AnalyzerDiagnosticsResult>> CompleteAsync()
+    {
+        if (_tasks.Count == 0)
+        {
+            _completed = true;
+            return [];
+        }
+
+        var results = await Task.WhenAll(_tasks).ConfigureAwait(false);
+        _completed = true;
+        return results
+            .OrderBy(static r => r.ProjectName, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_completed && _tasks.Count > 0)
+        {
+            _cts.Cancel();
+            try
+            {
+                await Task.WhenAll(_tasks).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+
+        _semaphore.Dispose();
+        _cts.Dispose();
     }
 }

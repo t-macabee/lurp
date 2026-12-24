@@ -88,7 +88,7 @@ public sealed class ExtractorFailureDetailTests : IntegrationTestBase
         var stdout = Lines(sink.Stdout);
         var stderr = Lines(sink.Stderr);
         Assert.Contains(stdout, static line =>
-            System.Text.RegularExpressions.Regex.IsMatch(line, @"^  \[P\] \d+ symbols, \d+ edges, \d+ diagnostics\.$"));
+            System.Text.RegularExpressions.Regex.IsMatch(line, @"^  \[P\] \d+ symbols, \d+ edges, \d+ compiler diagnostics\.$"));
         Assert.Contains("  [P] WARNING: Adapter 'Fake' failed: boom", stderr);
         Assert.DoesNotContain(stdout.Concat(stderr), static line => line == "  [P] " || line == "  [P]");
         Assert.DoesNotContain(stdout.Concat(stderr), static line =>

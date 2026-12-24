@@ -304,8 +304,9 @@ internal static class StatusHandler
         output.WriteLine($"Schema version: {schemaVersion}");
         output.WriteLine($"Contract version: {VersionConstants.CliMcpContractVersion}");
         output.WriteLine($"Latest snapshot: {latestSnapshotId}");
-        if (analyzersSkipped)
-            output.WriteLine("Analyzers: skipped (--skip-analyzers)");
+        output.WriteLine(analyzersSkipped
+            ? "Analyzers: skipped (default; pass --with-analyzers to run)"
+            : "Analyzers: enabled (--with-analyzers)");
         if (pin.PinActive)
         {
             var pinnedRow = pin.PinnedRow!;

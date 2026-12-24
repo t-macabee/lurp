@@ -535,7 +535,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         Assert.True(cliStatus.ExitCode == 0, cliStatus.Stdout + cliStatus.Stderr);
         using (var cliStatusDoc = JsonDocument.Parse(cliStatus.Stdout))
         {
-            Assert.Equal(12, cliStatusDoc.RootElement.GetProperty("contract_version").GetInt32());
+            Assert.Equal(13, cliStatusDoc.RootElement.GetProperty("contract_version").GetInt32());
             var manifest = cliStatusDoc.RootElement.GetProperty("manifest");
             Assert.Equal(10, manifest.GetProperty("output_schema_version").GetInt32());
             Assert.Equal("1.17.0", manifest.GetProperty("extractor_version").GetString());
@@ -544,7 +544,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
 
         var mcpStatus = await server.Client.CallToolAsync("lurp_status", new JsonObject { ["detail"] = true }, StdioTimeout);
         var mcpStatusContent = mcpStatus.GetProperty("structuredContent");
-        Assert.Equal(12, mcpStatusContent.GetProperty("contract_version").GetInt32());
+        Assert.Equal(13, mcpStatusContent.GetProperty("contract_version").GetInt32());
         var mcpManifest = mcpStatusContent.GetProperty("detail").GetProperty("manifest");
         Assert.Equal(10, mcpManifest.GetProperty("output_schema_version").GetInt32());
         Assert.Equal("1.17.0", mcpManifest.GetProperty("extractor_version").GetString());

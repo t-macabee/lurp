@@ -211,6 +211,9 @@ public static class IndexRunner
             var excludedByProject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             var blindProjects = new List<string>(workspaceInfo.UnloadedProjects);
             var extractedProjects = 0;
+            var solutionCache = solution.FilePath is { } slnPath ? LurpCache.ResolveSolutionCacheDir(slnPath) : null;
+            var pendingDiagnostics = skipAnalyzers ? null : new List<DiagnosticRecord>();
+            await using var analyzerBatch = skipAnalyzers ? null : new ParallelAnalyzerBatch(solutionCache, verbose, cancellationToken);
 
             if (workspaceInfo.UnloadedProjects.Count > 0)
             {
@@ -253,7 +256,7 @@ public static class IndexRunner
                     continue;
                 }
 
-                var options = CompilationFactExtractor.CreateOptions(skipAdapters, output: sink, skipAnalyzers: skipAnalyzers, projectName: projectName);
+                var options = CompilationFactExtractor.CreateOptions(skipAdapters, output: sink, skipAnalyzers: true, projectName: projectName);
                 CompilationFactExtractor.ExtractionResult result;
                 try
                 {
@@ -277,15 +280,47 @@ public static class IndexRunner
                 store.SaveDeclarations(buildSnapshotId, result.Declarations);
                 totalDeclarations += result.Declarations.Count;
                 allEdges.AddRange(result.Edges);
-                store.SaveDiagnostics(buildSnapshotId, result.Diagnostics);
-                totalDiagnostics += result.Diagnostics.Count;
+                if (skipAnalyzers)
+                {
+                    store.SaveDiagnostics(buildSnapshotId, result.Diagnostics);
+                    totalDiagnostics += result.Diagnostics.Count;
+                }
+                else
+                {
+                    pendingDiagnostics!.AddRange(result.Diagnostics);
+                    var locations = new EdgeLocationResolver(
+                        workspaceInfo.GetDocumentIds(compilation, project.Id),
+                        workspaceInfo.GeneratedDocuments,
+                        workspaceInfo.ResolveDocumentId);
+                    analyzerBatch!.Enqueue(project, compilation, locations);
+                }
                 store.SaveBindingIncompleteness(buildSnapshotId, result.BindingIncompleteness);
                 allAnnotations.AddRange(result.Annotations);
                 foreach (var measurement in result.Measurements.Where(_ => verbose))
                     sink.WriteErrorLine($"    [measure] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
 
                 extractedProjects++;
-                sink.WriteLine($"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
+                sink.WriteLine(skipAnalyzers
+                    ? $"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics."
+                    : $"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} compiler diagnostics.");
+            }
+
+            if (!skipAnalyzers)
+            {
+                var analyzerResults = await analyzerBatch!.CompleteAsync();
+                foreach (var analyzerResult in analyzerResults)
+                {
+                    if (analyzerResult.Warning != null)
+                        sink.WriteErrorLine($"  [{analyzerResult.ProjectName}] {analyzerResult.Warning}");
+                    if (verbose && analyzerResult.Measurement is { } measurement)
+                        sink.WriteErrorLine($"    [measure] [{analyzerResult.ProjectName}] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
+                    sink.WriteLine($"  [{analyzerResult.ProjectName}] {analyzerResult.Diagnostics.Count} analyzer diagnostics.");
+                    pendingDiagnostics!.AddRange(analyzerResult.Diagnostics);
+                }
+
+                var orderedDiagnostics = CompilationHelper.InCanonicalOrder(pendingDiagnostics!);
+                store.SaveDiagnostics(buildSnapshotId, orderedDiagnostics);
+                totalDiagnostics = orderedDiagnostics.Count;
             }
 
             // Step: drop the relations with an endpoint outside the snapshot before any edge

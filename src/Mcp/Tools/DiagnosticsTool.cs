@@ -19,7 +19,7 @@ internal sealed class DiagnosticsTool
 
     [McpServerTool(Name = "lurp_diagnostics", Title = "Lurp Diagnostics", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(DiagnosticsResponse))]
-    [Description("Compiler and analyzer diagnostics captured at index time; analyzers_skipped marks --skip-analyzers runs. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated.")]
+    [Description("Compiler and analyzer diagnostics captured at index time; analyzers_skipped unless with_analyzers. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated.")]
     public CallToolResult LurpDiagnostics(
         [Description("Document path relative to the directory containing the solution, with forward slashes.")] string? document = null,
         [Description("Filter to one project name.")] string? project = null,

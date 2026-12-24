@@ -22,13 +22,14 @@ internal sealed class IndexTool
 
     [McpServerTool(Name = "lurp_index", Title = "Lurp Index", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true,
         OutputSchemaType = typeof(IndexOperationResponse))]
-    [Description("Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full|incremental, default full on the first run and incremental on subsequent runs; `force` with strategy full to re-extract an identical snapshot; `skip_analyzers` to skip Roslyn analyzer diagnostics while keeping compiler diagnostics). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it.")]
+    [Description("Index or re-index the solution the serve session was started with (`--solution=`). Starts a background run (`strategy` full|incremental, default full on the first run and incremental on subsequent runs; `force` with strategy full to re-extract an identical snapshot; `with_analyzers` to run third-party Roslyn analyzer diagnostics, off by default while compiler diagnostics always run). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. On completion do not auto-pin — use lurp_refresh to advance. While running, other tools keep answering from the old pin. After three runs, an old session pin can be pruned; call lurp_refresh to advance it.")]
     public CallToolResult LurpIndex(
         [Description("Index strategy: full or incremental. Default: full on the first run, incremental on subsequent runs.")] string? strategy = null,
         [Description("With strategy full, re-extract even when the deterministic snapshot id already exists as a completed snapshot. With incremental, an unchanged workspace reports no changes and skips the run.")] bool? force = null,
         [Description("Operation id returned by a start call; required for polling or cancelling.")] string? operation_id = null,
         [Description("Cancel the running operation named by operation_id.")] bool? cancel = null,
-        [Description("Skip Roslyn analyzer diagnostics while keeping compiler diagnostics.")] bool? skip_analyzers = null,
+        [Description("Run third-party Roslyn analyzer diagnostics during indexing (default false; compiler diagnostics always run).")] bool? with_analyzers = null,
+        [Description("Skip third-party Roslyn analyzer diagnostics (default true; kept for compatibility, cannot be combined with with_analyzers).")] bool? skip_analyzers = null,
         [Description("Return progress lines from this position onward; requires operation_id.")] long? progress_offset = null,
         CancellationToken cancellationToken = default) =>
         _session.RunTool(() =>
@@ -39,6 +40,11 @@ internal sealed class IndexTool
                 throw new McpProtocolException("cancel requires an operation_id.", McpErrorCode.InvalidParams);
             if (progress_offset != null && string.IsNullOrEmpty(operation_id))
                 throw new McpProtocolException("progress_offset requires an operation_id.", McpErrorCode.InvalidParams);
+            if (with_analyzers.HasValue && skip_analyzers.HasValue)
+                throw new McpProtocolException("with_analyzers and skip_analyzers cannot be combined.", McpErrorCode.InvalidParams);
+            var skipAnalyzers = with_analyzers.HasValue
+                ? !with_analyzers.Value
+                : skip_analyzers ?? true;
 
             // Poll / cancel path when operation_id is supplied.
             if (!string.IsNullOrEmpty(operation_id))
@@ -122,7 +128,7 @@ internal sealed class IndexTool
 
                             var skipAdapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                            var selectedSnapshotId = await IndexRunner.RunAsync(store, solutionPath, skipAdapters, strategy, verbose: false, output: opSink, skipDiff: false, force: force ?? false, skipAnalyzers: skip_analyzers ?? false, cancellationToken: opCts.Token);
+                            var selectedSnapshotId = await IndexRunner.RunAsync(store, solutionPath, skipAdapters, strategy, verbose: false, output: opSink, skipDiff: false, force: force ?? false, skipAnalyzers: skipAnalyzers, cancellationToken: opCts.Token);
                             opSink.WriteLine($"index operation {operationId} completed. snapshot: {selectedSnapshotId}");
                             publish = () => opRef.Complete(selectedSnapshotId);
                         }

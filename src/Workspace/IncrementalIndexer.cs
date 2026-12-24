@@ -224,7 +224,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
 
             cancellationToken.ThrowIfCancellationRequested();
             var swExtract = Stopwatch.StartNew();
-            var extracted = ExtractReplacementFacts(workspaceInfo, buildSnapshotId, affectedCompilations, extractionScope);
+            var extracted = await ExtractReplacementFactsAsync(workspaceInfo, buildSnapshotId, solution, affectedCompilations, extractionScope, cancellationToken);
             swExtract.Stop();
             totalDeclarations = extracted.TotalDeclarations;
             totalEdges = extracted.TotalEdges;
@@ -408,9 +408,10 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             _store.SaveAnnotations(newSnapshotIdStr, facts.Annotations);
     }
 
-    private ExtractedFacts ExtractReplacementFacts(
-        WorkspaceInfo workspaceInfo, string newSnapshotIdStr, Dictionary<ProjectId, (Project Project, Compilation Compilation)> affectedCompilations,
-        IReadOnlySet<DocumentId> extractionScope)
+    private async Task<ExtractedFacts> ExtractReplacementFactsAsync(
+        WorkspaceInfo workspaceInfo, string newSnapshotIdStr, Solution solution,
+        Dictionary<ProjectId, (Project Project, Compilation Compilation)> affectedCompilations,
+        IReadOnlySet<DocumentId> extractionScope, CancellationToken cancellationToken)
     {
         _output.WriteLine("Extracting replacement facts for affected projects...");
         int totalDecl = 0, totalEdge = 0, totalDiag = 0;
@@ -418,6 +419,8 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
         var diagnostics = new List<DiagnosticRecord>();
         var bindingIncompleteness = new List<BindingIncompletenessRecord>();
         var annotations = new List<AnnotationRecord>();
+        var solutionCache = solution.FilePath is { } slnPath ? LurpCache.ResolveSolutionCacheDir(slnPath) : null;
+        await using var analyzerBatch = skipAnalyzers ? null : new ParallelAnalyzerBatch(solutionCache, verbose, cancellationToken);
 
         foreach (var (project, compilation) in affectedCompilations.Values)
         {
@@ -431,7 +434,7 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
                 ]);
             }
 
-            var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScope, _output, skipAnalyzers, projectName);
+            var options = CompilationFactExtractor.CreateOptions(skipAdapters, extractionScope, _output, true, projectName);
             CompilationFactExtractor.ExtractionResult result;
             try
             {
@@ -458,13 +461,40 @@ public sealed class IncrementalIndexer(SqliteIndexStore store, HashSet<string> s
             totalEdge += projectEdgeKeys.Count;
             diagnostics.AddRange(result.Diagnostics);
             totalDiag += result.Diagnostics.Count;
+            if (!skipAnalyzers)
+            {
+                var locations = new EdgeLocationResolver(
+                    workspaceInfo.GetDocumentIds(compilation, project.Id),
+                    workspaceInfo.GeneratedDocuments,
+                    workspaceInfo.ResolveDocumentId);
+                analyzerBatch!.Enqueue(project, compilation, locations);
+            }
             bindingIncompleteness.AddRange(ScopeToDocuments(result.BindingIncompleteness, r => r.DocumentPath, extractionScope));
             annotations.AddRange(ScopeToDocuments(result.Annotations, a => a.DocumentPath, extractionScope));
 
             foreach (var measurement in result.Measurements.Where(_ => verbose))
                 _output.WriteErrorLine($"    [measure] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
 
-            _output.WriteLine($"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics.");
+            _output.WriteLine(skipAnalyzers
+                ? $"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} diagnostics."
+                : $"  [{projectName}] {result.Declarations.Count} symbols, {result.Edges.Count} edges, {result.Diagnostics.Count} compiler diagnostics.");
+        }
+
+        if (!skipAnalyzers)
+        {
+            var analyzerResults = await analyzerBatch!.CompleteAsync();
+            foreach (var analyzerResult in analyzerResults)
+            {
+                if (analyzerResult.Warning != null)
+                    _output.WriteErrorLine($"  [{analyzerResult.ProjectName}] {analyzerResult.Warning}");
+                if (verbose && analyzerResult.Measurement is { } measurement)
+                    _output.WriteErrorLine($"    [measure] [{analyzerResult.ProjectName}] {measurement.Extractor}: {measurement.ElapsedMilliseconds} ms, {measurement.AllocatedBytes} bytes");
+                _output.WriteLine($"  [{analyzerResult.ProjectName}] {analyzerResult.Diagnostics.Count} analyzer diagnostics.");
+                diagnostics.AddRange(analyzerResult.Diagnostics);
+            }
+
+            diagnostics = CompilationHelper.InCanonicalOrder(diagnostics);
+            totalDiag = diagnostics.Count;
         }
 
         return new ExtractedFacts(totalDecl, totalEdge, totalDiag, rawEdges, diagnostics, bindingIncompleteness, annotations);
