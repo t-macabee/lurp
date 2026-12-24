@@ -409,7 +409,7 @@ entry, not a new extractor.
 2. **C#/.NET specialization**: remain Roslyn-native; do not weaken the semantic model for multiple languages.
 3. **Fact before interpretation**: record `implements MediatR.IRequest<T>`, not "query" as compiler-proved business intent.
 4. **Unknown is a valid result**: make each blind spot the strongest honest form available.
-5. **Schema stability**: every field is a contract. Renaming or removing a field of the CLI or MCP output requires a `CliMcpContractVersion` bump, and a capsule field also an `OutputSchemaVersion` bump ([VERSIONING.md](../VERSIONING.md)). A change of a stored shape requires a schema migration.
+5. **Schema stability**: every CLI machine-contract field (`--output=json`, `--output=jsonl`, and context capsules) and every MCP tool/parameter input is a contract. Renaming or removing a CLI JSON/JSONL field or an MCP tool/parameter requires a `CliMcpContractVersion` bump, and a breaking capsule change also requires an `OutputSchemaVersion` bump ([VERSIONING.md](../VERSIONING.md)). LLM-facing presentation (CLI `--output=summary` and MCP response formatting) is separate and can evolve without a contract version bump. A change of a stored shape requires a schema migration.
 6. **Roslyn boundary**: Roslyn analysis belongs in `src/Workspace/`, `src/Adapters/`, `src/Shared/` and `src/Helpers/`, plus the MSBuild workspace load in `status`. Never in `src/Storage/`.
 
 ## 9. What Not to Build

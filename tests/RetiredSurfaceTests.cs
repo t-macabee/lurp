@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lurp.Mcp;
 using Lurp.Parity.Shared;
+using Lurp.Tests.Mcp;
+using static Lurp.Tests.Mcp.McpReplyReader;
 
 namespace Lurp.Tests;
 
@@ -12,12 +14,6 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
     private const string ModeMessage = "find-symbol was removed in contract 12; run get-symbol --view=metadata.";
     private const string ViewAllMessage = "view=\"all\" was removed in contract 12; use view=\"source\".";
     private const int ToolsListBytesLimit = 51839;
-
-    private static readonly string[] McpSymbolFields =
-    [
-        "snapshot_id", "freshness", "pinned", "symbol_id", "doc_comment_id", "assembly_identity",
-        "kind", "fully_qualified_name", "metadata", "declaration_count", "is_partial", "locations"
-    ];
 
     private async Task<string> SeedAsync()
     {
@@ -79,8 +75,6 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         Assert.Equal("text", content.GetProperty("type").GetString());
         return content.GetProperty("text").GetString()!;
     }
-
-    private static JsonNode Normalize(JsonElement payload) => Normalize(JsonNode.Parse(payload.GetRawText())!);
 
     private static JsonNode Normalize(JsonNode node)
     {
@@ -190,35 +184,29 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
 
             var mcpResult = await server.Client.CallToolAsync("lurp_get_symbol",
                 new { symbol = item.Name, view = "summary", include_generated = item.IncludeGenerated }, timeout);
-            using var mcpDocument = JsonDocument.Parse(ContentText(mcpResult));
-            var mcpRoot = mcpDocument.RootElement;
-            var mcpPayload = mcpRoot.GetProperty("items")[0];
+            var (mcpSnapshotId, mcpPinned, mcpItem) = McpReplyReader.ReadSymbolSummary(ContentText(mcpResult));
 
             Assert.Equal(expectedId, cliPayload.GetProperty("symbol_id").GetString());
-            Assert.Equal(expectedId, mcpPayload.GetProperty("symbol_id").GetString());
+            Assert.Equal(expectedId, mcpItem.SymbolId);
             Assert.Equal(item.Kind, cliPayload.GetProperty("kind").GetString());
-            Assert.Equal(item.Kind, mcpPayload.GetProperty("kind").GetString());
+            Assert.Equal(item.Kind, mcpItem.Kind);
             Assert.Equal(item.DeclarationCount, cliPayload.GetProperty("declaration_count").GetInt32());
+            Assert.Equal(item.DeclarationCount, mcpItem.DeclarationCount);
             Assert.Equal(item.IsPartial, cliPayload.GetProperty("is_partial").GetBoolean());
+            Assert.Equal(item.IsPartial, mcpItem.IsPartial);
             Assert.Equal(snapshotId, cliPayload.GetProperty("snapshot_id").GetString());
-            Assert.Equal(snapshotId, mcpRoot.GetProperty("snapshot_id").GetString());
-            Assert.True(mcpRoot.GetProperty("pinned").GetBoolean());
-
-            var cliNormalized = Normalize(cliPayload);
-            var mcpNode = JsonNode.Parse(mcpPayload.GetRawText())!.AsObject();
-            mcpNode["snapshot_id"] = mcpRoot.GetProperty("snapshot_id").GetString();
-            mcpNode["freshness"] = JsonNode.Parse(mcpRoot.GetProperty("freshness").GetRawText());
-            mcpNode["pinned"] = mcpRoot.GetProperty("pinned").GetBoolean();
-            var mcpNormalized = Normalize(mcpNode.DeepClone());
-            foreach (var field in McpSymbolFields)
-            {
-                Assert.True(mcpNormalized.AsObject().ContainsKey(field), $"MCP payload lacks '{field}'.");
-                if (field == "pinned")
-                    continue;
-                Assert.True(cliNormalized.AsObject().ContainsKey(field), $"CLI payload lacks '{field}'.");
-                Assert.True(JsonNode.DeepEquals(cliNormalized[field], mcpNormalized[field]),
-                    $"Field '{field}' differs between CLI and MCP for {item.Name}.");
-            }
+            Assert.Equal(snapshotId, mcpSnapshotId);
+            Assert.True(mcpPinned);
+            Assert.Equal(cliPayload.GetProperty("doc_comment_id").GetString(), mcpItem.DocCommentId);
+            Assert.Equal(cliPayload.GetProperty("fully_qualified_name").GetString(), mcpItem.FullyQualifiedName);
+            var cliLocationFacts = cliPayload.GetProperty("locations").EnumerateArray()
+                .Select(location => new SymbolLocationFact(
+                    location.GetProperty("document_path").GetString()!,
+                    location.GetProperty("start_line").GetInt32(),
+                    location.GetProperty("end_line").GetInt32(),
+                    location.GetProperty("is_generated").GetBoolean()))
+                .ToArray();
+            Assert.Equal(cliLocationFacts, mcpItem.Locations);
 
             var locations = cliPayload.GetProperty("locations").EnumerateArray().ToArray();
             Assert.Equal(item.Locations.Length, locations.Length);

@@ -5,9 +5,7 @@ namespace Lurp.Tests;
 public sealed class OutputContractKeyConsistencyTests
 {
     [Theory]
-    [InlineData("mcp:grep", true)]
     [InlineData("cli:grep:json", true)]
-    [InlineData("mcp:search", false)]
     [InlineData("cli:search:json", false)]
     public void KeyConsistency_ReportsAnOmittedResultKey(string surface, bool shouldReport)
     {

@@ -8,6 +8,7 @@ using Lurp.Shared;
 using Lurp.Tests.Docs;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using static Lurp.Tests.Mcp.McpReplyReader;
 
 namespace Lurp.Tests.Mcp;
 
@@ -205,48 +206,89 @@ public sealed class McpQueryTests : IntegrationTestBase
             cliArgs.AddRange(testCase.Cli);
             var cliJson = await CliModeRunner.RunAsync("query", [.. cliArgs]);
             using var cliDocument = JsonDocument.Parse(cliJson);
-            var (payload, _) = await CallQueryAsync(server.Client, testCase.Mcp, timeout);
+            var result = await server.Client.CallToolAsync("lurp_query", testCase.Mcp, timeout);
+            var content = Assert.Single(result.GetProperty("content").EnumerateArray());
+            Assert.Equal("text", content.GetProperty("type").GetString());
+            var mcp = McpReplyReader.ReadQuery(content.GetProperty("text").GetString()!);
+            var cli = cliDocument.RootElement;
 
-            Assert.True(payload.GetProperty("pinned").GetBoolean(), $"{testCase.Name}: pinned must be true");
-            Assert.Equal("fresh", payload.GetProperty("freshness").GetProperty("state").GetString());
-            Assert.Equal(anchorId, payload.GetProperty("anchor").GetProperty("symbol_id").GetString());
-
-            var mcpNormalized = JsonNode.Parse(payload.GetRawText())!.AsObject();
-            var cliNormalized = JsonNode.Parse(cliDocument.RootElement.GetRawText())!.AsObject();
-            mcpNormalized.Remove("pinned");
-            mcpNormalized.Remove("freshness");
-            cliNormalized.Remove("pinned");
-            cliNormalized.Remove("freshness");
-            Assert.True(JsonNode.DeepEquals(cliNormalized, mcpNormalized),
-                $"{testCase.Name} differs between CLI and MCP.\nCLI: {cliNormalized.ToJsonString()}\nMCP: {mcpNormalized.ToJsonString()}");
+            Assert.True(mcp.Pinned, $"{testCase.Name}: pinned must be true");
+            Assert.Equal("fresh", mcp.FreshnessState);
+            Assert.Equal(cli.GetProperty("snapshot_id").GetString(), mcp.SnapshotId);
+            Assert.Equal(anchorId, mcp.AnchorSymbolId);
+            Assert.Equal(cli.GetProperty("anchor").GetProperty("symbol_id").GetString(), mcp.AnchorSymbolId);
+            Assert.Equal(cli.GetProperty("anchor").GetProperty("fqn").GetString(), mcp.AnchorFqn);
+            Assert.Equal(cli.GetProperty("anchor").GetProperty("kind").GetString(), mcp.AnchorKind);
 
             switch (testCase.Name)
             {
                 case "anchor-only":
-                    Assert.Equal(JsonValueKind.Array, payload.GetProperty("facets").ValueKind);
-                    Assert.False(payload.GetProperty("facets").GetArrayLength() == 0);
-                    Assert.Equal(JsonValueKind.Null, payload.GetProperty("rows").ValueKind);
-                    Assert.Equal(JsonValueKind.Null, payload.GetProperty("counts").ValueKind);
+                    Assert.NotNull(mcp.Facets);
+                    Assert.NotEmpty(mcp.Facets!);
+                    var cliFacets = cli.GetProperty("facets").EnumerateArray()
+                        .Select(facet => new QueryFacetFact(
+                            facet.GetProperty("direction").GetString()!,
+                            facet.GetProperty("relation").GetString()!,
+                            facet.GetProperty("symbols").GetInt32(),
+                            facet.GetProperty("relationships").GetInt32(),
+                            facet.GetProperty("sites").GetInt32()))
+                        .ToArray();
+                    Assert.Equal(cliFacets, mcp.Facets);
+                    Assert.Null(mcp.Rows);
                     break;
                 case "selection":
-                    Assert.Equal(JsonValueKind.Array, payload.GetProperty("rows").ValueKind);
-                    Assert.True(payload.GetProperty("rows").GetArrayLength() > 0);
-                    Assert.Equal(JsonValueKind.Null, payload.GetProperty("facets").ValueKind);
+                    Assert.NotNull(mcp.Rows);
+                    Assert.NotEmpty(mcp.Rows!);
+                    Assert.Equal(CliQueryRows(cli), mcp.Rows);
+                    Assert.Null(mcp.Facets);
                     break;
                 case "grouped":
-                    Assert.Equal(JsonValueKind.Array, payload.GetProperty("groups").ValueKind);
-                    Assert.True(payload.GetProperty("groups").GetArrayLength() > 0);
-                    Assert.Equal(JsonValueKind.Null, payload.GetProperty("rows").ValueKind);
+                    Assert.NotNull(mcp.Groups);
+                    Assert.NotEmpty(mcp.Groups!);
+                    var cliGroups = cli.GetProperty("groups").EnumerateArray()
+                        .Select(group => new QueryGroupFact(
+                            group.GetProperty("direction").GetString()!,
+                            group.TryGetProperty("dispatch_route", out var dispatch) && dispatch.ValueKind == JsonValueKind.String ? dispatch.GetString()! : string.Empty,
+                            group.TryGetProperty("project", out var projectName) && projectName.ValueKind == JsonValueKind.String ? projectName.GetString()! : string.Empty,
+                            group.GetProperty("symbols").GetInt32(),
+                            group.GetProperty("relationships").GetInt32(),
+                            group.GetProperty("sites").GetInt32()))
+                        .ToArray();
+                    Assert.Equal(cliGroups, mcp.Groups);
+                    Assert.Null(mcp.Rows);
                     break;
                 case "evidence":
-                    Assert.Equal(1, payload.GetProperty("rows").GetArrayLength());
-                    Assert.True(payload.GetProperty("sources").GetArrayLength() > 0);
+                    Assert.NotNull(mcp.Rows);
+                    Assert.Single(mcp.Rows!);
+                    Assert.Equal(CliQueryRows(cli), mcp.Rows);
+                    Assert.NotNull(mcp.Sources);
+                    Assert.NotEmpty(mcp.Sources!);
+                    var cliSources = cli.GetProperty("sources").EnumerateArray()
+                        .Select(source => new QuerySourceFact(
+                            source.GetProperty("id").GetString()!,
+                            source.GetProperty("document").GetString()!,
+                            source.GetProperty("start_line").GetInt32(),
+                            source.GetProperty("end_line").GetInt32(),
+                            source.GetProperty("text").GetString()!))
+                        .ToArray();
+                    Assert.Equal(cliSources, mcp.Sources);
                     break;
             }
         }
 
         Assert.Equal(0, server.Close(120_000));
     }
+
+    private static QueryRowFact[] CliQueryRows(JsonElement root) =>
+        root.GetProperty("rows").EnumerateArray()
+            .Select(row => new QueryRowFact(
+                row.GetProperty("direction").GetString()!,
+                row.GetProperty("dispatch_route").GetString()!,
+                row.GetProperty("relation").GetString()!,
+                row.GetProperty("provenance").GetString()!,
+                row.GetProperty("symbol").GetProperty("symbol_id").GetString()!,
+                row.GetProperty("site_count").GetInt32()))
+            .ToArray();
 
     private McpSessionContext CreateInProcessSession() =>
         McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"],

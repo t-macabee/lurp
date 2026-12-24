@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
+using static Lurp.Tests.Mcp.McpReplyReader;
 
 namespace Lurp.Tests;
 
@@ -56,9 +58,16 @@ public sealed class ImpactImplementersTests : QueryFixture
         AssertNoBlock(downstream.RootElement);
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
-        var mcp = McpToolText.StructuredOf(new ImpactTool(session).LurpImpact(symbol: anchor, direction: "upstream", max_depth: 1));
-        Assert.True(JsonElement.DeepEquals(root.GetProperty("implementers"), mcp.GetProperty("implementers")));
-        Assert.Equal(2, mcp.GetProperty("implementers_total").GetInt32());
+        var mcp = McpReplyReader.ReadImpact(new ImpactTool(session).LurpImpact(symbol: anchor, direction: "upstream", max_depth: 1));
+        var cliImplementers = root.GetProperty("implementers").EnumerateArray()
+            .Select(entry => new ImpactImplementerFact(
+                entry.GetProperty("symbol_id").GetString()!,
+                entry.GetProperty("provenance").GetString()!,
+                entry.TryGetProperty("document", out var document) && document.ValueKind == JsonValueKind.String ? document.GetString()! : string.Empty,
+                entry.TryGetProperty("line", out var line) && line.ValueKind == JsonValueKind.Number ? line.GetInt32() : 0))
+            .ToArray();
+        Assert.Equal(cliImplementers, mcp.Implementers);
+        Assert.Equal(2, mcp.ImplementersTotal);
 
         var summary = await CliModeRunner.RunAsync("impact",
             [$"--output-dir={TestDir}", "--output=summary", $"--symbol={anchor}", "--direction=upstream"]);

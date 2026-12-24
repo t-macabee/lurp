@@ -1,21 +1,13 @@
 using System.Globalization;
-using System.Reflection;
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using Lurp.Mcp;
-using Lurp.Mcp.Tools;
-using Lurp.Parity.Shared;
 using Lurp.Storage;
-using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
-using ModelContextProtocol.Protocol;
-using ModelContextProtocol.Server;
 
 namespace Lurp.Tests;
 
 /// <summary>
 ///     Output-contract snapshot test (code review F6 step 1). Runs every CLI mode
-///     (JSON and JSONL) and every MCP tool against the CallShapes fixture, reduces
+///     (JSON, JSONL, and raw-source text) against the CallShapes fixture, reduces
 ///     each payload to a sorted list of "path: type" lines, and compares with the
 ///     committed snapshot. A later change to any output field, type, or shape shows
 ///     as a reviewed diff. The snapshot starts empty; the first run writes the
@@ -74,40 +66,10 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         // StatusHandler --detail=documents: SnapshotManifest.DocumentVersions, keys are document paths.
         "$.manifest.document_versions",
         // StatusHandler --detail=references: SnapshotManifest.MetadataReferenceIdentities, keys are project names.
-        "$.manifest.metadata_reference_identities",
-        // MCP lurp_status nests the manifest under "$.detail.manifest"; the CLI/MCP layout difference is review item B17, not fixed here.
-        // SnapshotManifest.TargetFrameworks: keys are project names.
-        "$.detail.manifest.target_frameworks",
-        // SnapshotManifest.ProjectGraph: keys are project names.
-        "$.detail.manifest.project_graph",
-        // SnapshotManifest.CompilationOptionsFingerprints: keys are project names ("Core", "App").
-        "$.detail.manifest.compilation_options_fingerprints",
-        // SnapshotManifest.ProjectDocuments: keys are project names.
-        "$.detail.manifest.project_documents",
-        // SnapshotManifestJson.Render project_document_counts (sections=documents off): keys are project names.
-        "$.detail.manifest.project_document_counts",
-        // SnapshotManifest.AssemblyNames: keys are project names.
-        "$.detail.manifest.assembly_names",
-        // SnapshotManifest.InternalsVisibleTo: keys are project names.
-        "$.detail.manifest.internals_visible_to",
-        // SnapshotCompleteness.ActiveTfms: keys are target framework monikers ("net8.0").
-        "$.detail.manifest.completeness.active_tfms",
-        // SnapshotManifestJson.Render metadata_reference_counts (sections=references off): keys are project names.
-        "$.detail.manifest.metadata_reference_counts",
-        // SnapshotManifest.DocumentVersions (MCP sections=all): keys are document paths.
-        "$.detail.manifest.document_versions",
-        // SnapshotManifest.MetadataReferenceIdentities (MCP sections=references|all): keys are project names.
-        "$.detail.manifest.metadata_reference_identities",
-        // SnapshotCompleteness.ActiveTfms (capsule's completeness): keys are target framework monikers.
-        "$.capsule.completeness.active_tfms"
+        "$.manifest.metadata_reference_identities"
     };
 
     private readonly HashSet<string> coveredModes = new(StringComparer.Ordinal);
-
-    // MCP tool names exercised by the snapshot (T9): the surface is
-    // "mcp:" + the name without the "lurp_" prefix. T10 checks this set against the
-    // tools found by reflection.
-    private readonly HashSet<string> coveredTools = new(StringComparer.Ordinal);
 
     // Modes that are deliberately never run through RunMode, with the reason (T10). Every
     // Program.ModeRegistry name must be in coveredModes or here. A mode in both sets is a
@@ -115,10 +77,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
     // `serve` is excluded; get-source is covered as a text surface.
     private static readonly Dictionary<string, string> ExcludedModes = new(StringComparer.Ordinal)
     {
-        ["serve"] = "MCP stdio transport; its payloads are the MCP tool payloads."
+        ["serve"] = "MCP stdio transport; MCP surface is governed by CliMcpContractSnapshotTests and tests/Mcp/."
     };
-
-    private static readonly string[] CallShapesAppProject = ["CallShapes.App"];
 
     // Key-pattern violations collected while walking every payload (T6). The test
     // reports all of them at once.
@@ -141,17 +101,16 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             coveredModes.Add("index");
 
         // --- write modes, in the order the reads depend on them ---
-        // annotate three times; each annotation_id is read from that call's JSON stdout,
-        // never from the store. "retract-cli" is retracted below, "retract-mcp" is left
-        // for the MCP retract (T9), and "keep" stays attached.
+        // annotate twice; each annotation_id is read from that call's JSON stdout,
+        // never from the store. "retract-cli" is retracted below, and "keep" stays attached.
         var annotationIds = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var value in new[] { "keep", "retract-cli", "retract-mcp" })
+        foreach (var value in new[] { "keep", "retract-cli" })
             annotationIds[value] = await Annotate(value);
 
         await Annotate("get-symbol-target", fixture.CallerSymbolId);
         await Annotate("constraint-on-caller", fixture.CallerSymbolId, "constraint");
 
-        // get-annotations while all three annotations exist.
+        // get-annotations while both annotations exist.
         ExtractJsonShape("cli:get-annotations:json",
             await RunMode("get-annotations", $"--symbol={fixture.MethodGroupSymbolId}", "--output=json"));
         ExtractJsonlShape("get-annotations",
@@ -359,209 +318,8 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         ExtractJsonShape("cli:status:json",
             await RunMode("status", $"--output-dir={failedDir}", "--output=json"));
 
-        // --- MCP tools (T9) ---
-        // One session for every tool call; it pins to the latest snapshot, which is
-        // snapshot B (indexed last in the fixture). Every read below answers from B.
-        await using var session = McpSessionContext.Create(new[] { $"--solution={fixture.SolutionPath}", $"--output-dir={fixture.OutputDir}" });
-        Assert.Equal(fixture.SnapshotB, session.PinnedSnapshotId);
-
-        // lurp_context: a capsule for each anchor, then a real tier first page and
-        // its cursor page (T7).
-        var contextTool = new ContextTool(session);
-        foreach (var anchor in fixture.AnchorSymbolIds)
-            ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: anchor, affected_project: CallShapesAppProject));
-
-        // The limited capsules of the CLI runs above, CLI/MCP parity.
-        ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.CallerSymbolId, max_hops: 1));
-        ExtractToolShape("lurp_context", () => contextTool.LurpContext(symbol: fixture.TypeSymbolId, content_budget: 6000));
-        ExtractToolShape("lurp_context", () => contextTool.LurpContext(file: fixture.NavDocPath, line: 9999));
-
-        // lurp_get_source: without and with the outline payload.
-        var getSourceTool = new GetSourceTool(session);
-        ExtractToolShape("lurp_get_source", () => getSourceTool.LurpGetSource(document: fixture.DocPath));
-        ExtractToolShape("lurp_get_source", () => getSourceTool.LurpGetSource(document: fixture.DocPath, outline: true));
-
-        ExtractToolShape("lurp_outline", () => new OutlineTool(session).LurpOutline(document: fixture.DocPath));
-        ExtractToolShape("lurp_navigate", () => new NavigateTool(session).LurpNavigate(file: fixture.NavDocPath, line: fixture.NavLine));
-
-        // lurp_search: one call per type value. Same query as the
-        // CLI search (R9), so MCP and CLI are exercised with the same input.
-        var searchTool = new SearchTool(session);
-        foreach (var type in new[] { "all", "source", "symbol" })
-            ExtractToolShape("lurp_search", () => searchTool.LurpSearch(query: "CoreApi", type: type));
-
-        ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream"));
-        ExtractToolShape("lurp_impact", () => new ImpactTool(session).LurpImpact(symbol: fixture.DiffSymbolId, direction: "upstream", include_groups: true));
-        ExtractJsonShape("mcp:impact:implementers", McpToolText.Of(new ImpactTool(session).LurpImpact(symbol: fixture.ContractSymbolId, direction: "upstream")));
-        var queryTool = new QueryTool(session);
-        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId));
-        ExtractJsonShape("mcp:query:external", McpToolText.Of(queryTool.LurpQuery(symbol: "T:System.IDisposable")));
-        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", limit: 5));
-        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", group_by: ["project", "dispatch_route"], limit: 5));
-        ExtractToolShape("lurp_query", () => queryTool.LurpQuery(symbol: fixture.DiffSymbolId, direction: "incoming", evidence: "signature"));
-        ExtractToolShape("lurp_diff", () => new DiffTool(session).LurpDiff(from_snapshot: fixture.SnapshotA, to_snapshot: fixture.SnapshotB));
-
-        // lurp_get_symbol: every view the tool accepts.
-        var getSymbolTool = new GetSymbolTool(session);
-        foreach (var view in new[] { "summary", "source", "signature", "body", "declaration", "surrounding" })
-            ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.CallerSymbolId, view: view));
-
-        // Type anchor (T11), CLI/MCP parity.
-        ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.ContractImplSymbolId, view: "summary"));
-        ExtractToolShape("lurp_get_symbol", () => getSymbolTool.LurpGetSymbol(symbol: fixture.ExternalMemberImplSymbolId, view: "summary"));
-
-        ExtractToolShape("lurp_get_annotations", () => new AnnotationsTool(session).LurpGetAnnotations(symbol: fixture.MethodGroupSymbolId));
-        ExtractToolShape("lurp_diagnostics", () => new DiagnosticsTool(session).LurpDiagnostics(document: fixture.DocPath));
-        ExtractToolShape("lurp_grep", () => new GrepTool(session).LurpGrep(query: "CoreApi."));
-
-        // lurp_status: every sections value, then the full MSBuild freshness check.
-        var statusTool = new StatusTool(session);
-        foreach (var sections in new[] { "freshness", "manifest", "references", "completeness", "all" })
-            await ExtractToolShapeAsync("lurp_status", () => statusTool.LurpStatus(sections: sections));
-        await ExtractToolShapeAsync("lurp_status", () => statusTool.LurpStatus(sections: "references", projects: CallShapesAppProject, max_bytes: 100_000));
-        await ExtractToolShapeAsync("lurp_status", () => statusTool.LurpStatus(full: true));
-        await ExtractToolShapeAsync("lurp_status", () => statusTool.LurpStatus(documents: [fixture.DocPath]));
-
-        // Error paths of lurp_status: fields that stay null on every success run.
-        // Both run before the tree edit below, so freshness still compares clean.
-        // full=true with no solution: full_check_error carries the reason.
-        await using (var noSolutionSession = McpSessionContext.Create(new[] { $"--output-dir={fixture.OutputDir}" }))
-            await ExtractToolShapeAsync("lurp_status", () => new StatusTool(noSolutionSession).LurpStatus(full: true));
-
-        // lurp_status detail on a store failure: dropping binding_incompleteness leaves the
-        // freshness check usable and makes the manifest read throw.
-        var storeErrorDir = CopyDatabaseToNewDirectory("status-store-error");
-        await using (var storeErrorSession = McpSessionContext.Create(new[] { $"--output-dir={storeErrorDir}" }))
-        {
-            using (var connection = TestDatabase.Open(Path.Combine(storeErrorDir, "index.db")))
-            {
-                using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE binding_incompleteness;";
-                command.ExecuteNonQuery();
-            }
-
-            await ExtractToolShapeAsync("lurp_status", () => new StatusTool(storeErrorSession).LurpStatus(sections: "manifest"));
-        }
-
-        ExtractToolShape("lurp_timings", () => new TimingsTool(session).LurpTimings());
-        ExtractToolShape("lurp_dead_candidates", () => new DeadCandidatesTool(session).LurpDeadCandidates());
-
-        // --- MCP write tools (T9) ---
-        // lurp_retract_annotation: retract the "retract-mcp" annotation left by the
-        // CLI annotate calls above ("retract-cli" was already retracted over the CLI).
-        ExtractToolShape("lurp_retract_annotation", () => new RetractAnnotationTool(session).LurpRetractAnnotation(annotation_id: annotationIds["retract-mcp"]));
-
-        // lurp_index needs a changed tree to produce a new snapshot: the snapshot id
-        // is content-addressed, so an unchanged full re-index reuses B. Add one
-        // member (the run sequence does the same for snapshot B) before indexing.
-        var indexCorePath = Path.Combine(Path.GetDirectoryName(fixture.SolutionPath)!, "Core", "CoreApi.cs");
-        var indexCoreContent = File.ReadAllText(indexCorePath);
-        indexCoreContent = indexCoreContent.Insert(indexCoreContent.LastIndexOf('}'), "    public static int McpIndexSentinel() => 7;\n");
-        File.WriteAllText(indexCorePath, indexCoreContent);
-        Assert.Contains("McpIndexSentinel", File.ReadAllText(indexCorePath));
-
-        await RunIndexToolToCompletion(new IndexTool(session, new McpIndexSessionState()));
-
-        // lurp_refresh, after lurp_index: without ack it reports the new snapshot
-        // without moving the pin; the ack advances the pin.
-        var refreshTool = new RefreshTool(session);
-        var refreshNoAck = refreshTool.LurpRefresh();
-        string refreshTarget;
-        using (var noAckDoc = JsonDocument.Parse(McpToolText.Of(refreshNoAck)))
-        {
-            Assert.True(noAckDoc.RootElement.GetProperty("requires_ack").GetBoolean(),
-                "lurp_refresh without ack must require an ack after a completed lurp_index.");
-            refreshTarget = noAckDoc.RootElement.GetProperty("new_snapshot_id").GetString()!;
-        }
-        ExtractToolShape("lurp_refresh", () => refreshNoAck);
-        ExtractToolShape("lurp_refresh", () => refreshTool.LurpRefresh(ack: refreshTarget));
-        ExtractToolShape("lurp_refresh", () => refreshTool.LurpRefresh(ack: refreshTarget));
-
-        // lurp_index on an unreadable workspace: a failed run fills error, error_code and error_data.
-        var failedIndexDir = CopyDatabaseToNewDirectory("index-failed");
-        var unreadableSolutionDir = Path.Combine(fixture.TempDir, "unreadable-solution");
-        IntegrationTestBase.WriteUnreadableSolution(unreadableSolutionDir);
-        var unreadableSolution = Path.Combine(unreadableSolutionDir, "Test.slnx");
-        try
-        {
-            await using var failedIndexSession = McpSessionContext.Create(new[] { $"--solution={unreadableSolution}", $"--output-dir={failedIndexDir}" });
-            await RunIndexToolToCompletion(new IndexTool(failedIndexSession, new McpIndexSessionState()), "failed");
-        }
-        finally
-        {
-            TestDatabase.DeleteSolutionCache(unreadableSolution);
-        }
-
-        var wireAnnotationId = await Annotate("retract-over-stdio");
-        using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", "--enable-write-tools",
-            $"--solution={fixture.SolutionPath}", $"--output-dir={fixture.OutputDir}"));
-        var timeout = TimeSpan.FromSeconds(30);
-        await server.Client.InitializeAsync("output-contract", timeout);
-        await CheckToolResultsOverStdio(server.Client, wireAnnotationId, timeout);
-        var missingSymbol = await server.Client.SendAsync("tools/call",
-            new { name = "lurp_get_symbol", arguments = new { symbol = "T:Does.Not.Exist|Nope", view = "summary" } }, timeout);
-        var unknownArgument = await server.Client.SendAsync("tools/call",
-            new { name = "lurp_search", arguments = new { query = "CoreApi", bogus = 1 } }, timeout);
-        ExtractJsonShape("mcp:error", missingSymbol.GetProperty("result").GetRawText());
-        ExtractJsonShape("mcp:error", unknownArgument.GetProperty("result").GetRawText());
-
         // --- compare with snapshot ---
         EnforceCompletenessThenCompare();
-    }
-
-    private async Task CheckToolResultsOverStdio(McpStdioClient client, long annotationId, TimeSpan timeout)
-    {
-        var calls = new (string Name, object? Arguments)[]
-        {
-            ("lurp_context", new { symbol = fixture.CallerSymbolId }),
-            ("lurp_get_source", new { document = fixture.DocPath, outline = true }),
-            ("lurp_outline", new { document = fixture.DocPath }),
-            ("lurp_navigate", new { file = fixture.NavDocPath, line = fixture.NavLine }),
-            ("lurp_search", new { query = "CoreApi" }),
-            ("lurp_impact", new { symbol = fixture.ContractSymbolId, direction = "upstream" }),
-            ("lurp_query", new { symbol = fixture.DiffSymbolId }),
-            ("lurp_diff", new { from_snapshot = fixture.SnapshotA, to_snapshot = fixture.SnapshotB }),
-            ("lurp_get_symbol", new { symbol = fixture.CallerSymbolId, view = "source" }),
-            ("lurp_get_annotations", new { symbol = fixture.MethodGroupSymbolId }),
-            ("lurp_diagnostics", new { document = fixture.DocPath }),
-            ("lurp_grep", new { query = "CoreApi." }),
-            ("lurp_status", new { sections = "all" }),
-            ("lurp_timings", null),
-            ("lurp_refresh", null),
-            ("lurp_dead_candidates", null),
-            ("lurp_retract_annotation", new { annotation_id = annotationId }),
-            ("lurp_index", new { strategy = "full" })
-        };
-        var list = await client.SendAsync("tools/list", null, timeout);
-        var schemas = list.GetProperty("result").GetProperty("tools").EnumerateArray()
-            .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("outputSchema"));
-        Assert.Equal(schemas.Keys.Order(StringComparer.Ordinal), calls.Select(call => call.Name).Order(StringComparer.Ordinal));
-
-        var problems = new List<string>();
-        foreach (var (name, arguments) in calls)
-        {
-            var result = await client.CallToolAsync(name, arguments, timeout);
-            var content = Assert.Single(result.GetProperty("content").EnumerateArray());
-            Assert.Equal("text", content.GetProperty("type").GetString());
-            using var text = JsonDocument.Parse(content.GetProperty("text").GetString()!);
-            var payload = text.RootElement;
-            var schema = schemas[name];
-            var structured = result.GetProperty("structuredContent");
-            var samePayload = structured.ValueKind == JsonValueKind.Object && JsonElement.DeepEquals(payload, structured);
-            if (!samePayload)
-                problems.Add($"{name}: structuredContent must be the same object as the JSON text.");
-
-            if (schema.GetProperty("type").GetString() != "object"
-                || !schema.GetProperty("properties").EnumerateObject().Select(property => property.Name)
-                    .ToHashSet(StringComparer.Ordinal).SetEquals(payload.EnumerateObject().Select(property => property.Name)))
-                problems.Add($"{name}: outputSchema must declare the payload's top-level properties.");
-
-            // The tool snapshots already record the payload fields.
-            var envelope = JsonNode.Parse(result.GetRawText())!.AsObject();
-            envelope["structuredContent"] = new JsonObject();
-            ExtractJsonShape("mcp:success", envelope.ToJsonString());
-        }
-        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
     // --- helpers ---
@@ -607,24 +365,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
 
         coveredModes.Add(mode);
         return ($"{mode} {string.Join(" ", fullArgs)}", stdout);
-    }
-
-    private static string? ReadStringProperty(string json, string property)
-    {
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-    }
-
-    private static string? ReadNestedStringProperty(string json, string outer, string property)
-    {
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty(outer, out var parent)
-               && parent.TryGetProperty(property, out var value)
-               && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
     }
 
     private void ExtractJsonShape(string surface, string json)
@@ -759,55 +499,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         Accumulate(surface, new Dictionary<string, HashSet<string>> { ["$"] = new HashSet<string> { "text" } });
     }
 
-    private void ExtractToolShape(string name, Func<CallToolResult> call)
-    {
-        coveredTools.Add(name);
-        ExtractJsonShape(McpSurface(name), McpToolText.Of(call()));
-    }
-
-    private async Task ExtractToolShapeAsync(string name, Func<Task<CallToolResult>> call)
-    {
-        coveredTools.Add(name);
-        ExtractJsonShape(McpSurface(name), McpToolText.Of(await call()));
-    }
-
-    private static string McpSurface(string toolName) => $"mcp:{toolName["lurp_".Length..]}";
-
-    private async Task RunIndexToolToCompletion(IndexTool tool, string expectedStatus = "completed")
-    {
-        const string name = "lurp_index";
-        coveredTools.Add(name);
-
-        var startResult = tool.LurpIndex(strategy: "full");
-        ExtractJsonShape(McpSurface(name), McpToolText.Of(startResult));
-
-        string operationId;
-        using (var startDoc = JsonDocument.Parse(McpToolText.Of(startResult)))
-            operationId = startDoc.RootElement.GetProperty("operation_id").GetString()!;
-
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < 120000)
-        {
-            var result = tool.LurpIndex(operation_id: operationId);
-
-            using (var doc = JsonDocument.Parse(McpToolText.Of(result)))
-            {
-                var status = doc.RootElement.GetProperty("status").GetString();
-                if (status != "running")
-                {
-                    Assert.Equal(expectedStatus, status);
-                    ExtractJsonShape(McpSurface(name), McpToolText.Of(result));
-                    ExtractJsonShape(McpSurface(name), McpToolText.Of(tool.LurpIndex(operation_id: operationId, cancel: true)));
-                    return;
-                }
-            }
-
-            await Task.Delay(250);
-        }
-
-        throw new TimeoutException($"operation {operationId} did not finish within 120000ms");
-    }
-
     private readonly ObjectKeyConsistency objectKeys = new();
 
     private Dictionary<string, HashSet<string>> ExtractShape(JsonElement root, string surface) =>
@@ -823,13 +514,11 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         {
             if (surface is "cli:context:json[capsule]" or "cli:index:export"
                 || MapPaths.Any(map => IsAtOrUnder(path, map))
-                || IsAtOrUnder(path, "$.manifest") || IsAtOrUnder(path, "$.detail.manifest")
-                || IsAtOrUnder(path, "$.capsule") || IsAtOrUnder(path, "$.metadata")
-                || IsAtOrUnder(path, "$.items[].metadata")
+                || IsAtOrUnder(path, "$.manifest")
+                || IsAtOrUnder(path, "$.metadata")
                 || IsAtOrUnder(path, "$.changes[].detail")
-                || IsAtOrUnder(path, "$.semantic_causes[].detail") || IsAtOrUnder(path, "$.meta.semantic_causes[].detail") || IsAtOrUnder(path, "$.error_data")
-                || (surface is "cli:search:json" or "mcp:search" && IsAtOrUnder(path, "$.results[]"))
-                || ((surface is "cli:search:json" or "mcp:search") && path == "$")
+                || IsAtOrUnder(path, "$.semantic_causes[].detail") || IsAtOrUnder(path, "$.meta.semantic_causes[].detail")
+                || (surface == "cli:search:json" && (path == "$" || IsAtOrUnder(path, "$.results[]")))
                 || (surface == "cli:search:jsonl:meta" && path == "$.meta")
                 || (surface == "cli:search:jsonl:result" && IsAtOrUnder(path, "$.result")))
                 return;
@@ -923,13 +612,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             if (ExcludedModes.ContainsKey(mode))
                 problems.Add($"excluded mode '{mode}' was run");
 
-        // Tools: the reflection name set and the covered set must match exactly.
-        var reflectedTools = GetMcpToolNames().ToHashSet(StringComparer.Ordinal);
-        foreach (var tool in reflectedTools.Except(coveredTools).OrderBy(t => t, StringComparer.Ordinal))
-            problems.Add($"MCP tool '{tool}' was not exercised");
-        foreach (var tool in coveredTools.Except(reflectedTools).OrderBy(t => t, StringComparer.Ordinal))
-            problems.Add($"covered MCP tool '{tool}' does not exist");
-
         // Keys: every schema-invalid key collected while walking the payloads (T6).
         problems.AddRange(keyViolations);
         problems.AddRange(objectKeys.Problems.Order(StringComparer.Ordinal));
@@ -1000,18 +682,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
         return directory;
     }
 
-    // T10: the same reflection CliMcpContractSnapshotTests.GetMcpSurface uses, reduced to
-    // the MCP-facing tool names ([McpServerToolType] types, [McpServerTool] methods, attr.Name).
-    private static IEnumerable<string> GetMcpToolNames()
-    {
-        var asm = typeof(Program).Assembly;
-        return asm.GetTypes()
-            .Where(t => t.GetCustomAttribute<McpServerToolTypeAttribute>() != null)
-            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .Where(m => m.GetCustomAttribute<McpServerToolAttribute>() != null)
-                .Select(m => m.GetCustomAttribute<McpServerToolAttribute>()!.Name!));
-    }
-
     private static string ReadFile(string path)
     {
         return File.ReadAllText(path);
@@ -1062,18 +732,6 @@ public sealed class OutputContractSnapshotTests(OutputContractFixture fixture) :
             command.ExecuteNonQuery();
         }
 
-        return directory;
-    }
-
-    // R139: a copy of the fixture database where snapshot A (the older one) is failed and
-    // snapshot B (the newer one) is complete. latest_failure must be absent: the newest
-    // snapshot did not fail.
-    private string CopyDatabaseToNewDirectory(string name)
-    {
-        var directory = Path.Combine(fixture.TempDir, name);
-        Directory.CreateDirectory(directory);
-        SqliteConnection.ClearAllPools();
-        File.Copy(fixture.DbPath, Path.Combine(directory, "index.db"), overwrite: true);
         return directory;
     }
 

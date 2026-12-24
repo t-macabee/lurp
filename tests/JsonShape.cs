@@ -6,7 +6,7 @@ namespace Lurp.Tests;
 /// <summary>
 ///     Reduces a JSON payload to a sorted list of "path: type" lines that describe
 ///     the shape of the output without its values. Used by
-///     <see cref="OutputContractSnapshotTests"/> to assert that CLI and MCP output
+///     <see cref="OutputContractSnapshotTests"/> to assert that CLI output
 ///     contracts stay stable.
 /// </summary>
 public static class JsonShape
@@ -59,9 +59,7 @@ public static class JsonShape
                 {
                     foreach (var prop in element.EnumerateObject())
                     {
-                        var isMcpResultKey = path == "$" && (surface, prop.Name) is
-                            ("mcp:error", "isError") or ("mcp:success", "structuredContent");
-                        if (!FixedKey.IsMatch(prop.Name) && !isMcpResultKey)
+                        if (!FixedKey.IsMatch(prop.Name))
                         {
                             violations.Add($"{surface} {path}: key '{prop.Name}'");
                             continue; // do not descend into a value with a schema-invalid key

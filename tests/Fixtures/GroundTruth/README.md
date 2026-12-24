@@ -15,7 +15,7 @@ in scope. A sampled method with no declaration in the index is a miss.
 `CrossProjectBoundaryTests` runs the VB boundary test against `NonCSharp`.
 `ExtractorVersionGateTests` extracts `CallShapes`,
 `CrossProject` and `ExtractorGate`. `OutputContractSnapshotTests` compares the
-output shape on `CallShapes`; `FrameworkFactTests` and `AdapterGateOutputTests`
+CLI output shape on `CallShapes`; `FrameworkFactTests` and `AdapterGateOutputTests`
 run against these corpora.
 
 Restore a solution before an MSBuildWorkspace consumer loads it; no `obj/` assets

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -40,7 +41,6 @@ public sealed class DeadCandidatesEnvelopeTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
         var tool = new DeadCandidatesTool(session);
-        var mcpJson = McpToolText.Of(tool.LurpDeadCandidates());
 
         using var cliDoc = JsonDocument.Parse(cliJsonResult.Stdout);
         var cliKeys = cliDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
@@ -50,13 +50,20 @@ public sealed class DeadCandidatesEnvelopeTests : IntegrationTestBase
         Assert.Equal("meta", jsonlDoc.RootElement.GetProperty("type").GetString());
         var jsonlMetaKeys = jsonlDoc.RootElement.GetProperty("meta").EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
 
-        using var mcpDoc = JsonDocument.Parse(mcpJson);
-        var mcpKeys = mcpDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-
-        Assert.Contains("pinned", mcpKeys);
-        Assert.DoesNotContain("pinned", cliKeys);
-        var mcpWithoutPinned = mcpKeys.Where(k => k != "pinned").ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(cliKeys, mcpWithoutPinned);
+        var mcp = McpReplyReader.ReadDeadCandidates(tool.LurpDeadCandidates());
+        var cli = cliDoc.RootElement;
+        Assert.Equal(cli.GetProperty("snapshot_id").GetString(), mcp.SnapshotId);
+        Assert.Equal(cli.GetProperty("dead_count").GetInt32(), mcp.DeadCount);
+        Assert.Equal(cli.GetProperty("uncertain_count").GetInt32(), mcp.UncertainCount);
+        Assert.Equal(cli.GetProperty("unresolved_count").GetInt32(), mcp.UnresolvedCount);
+        Assert.Equal(cli.GetProperty("page").GetProperty("total").GetInt32(), mcp.Total);
+        var cliCandidates = cli.GetProperty("candidates").EnumerateArray()
+            .Select(candidate => (
+                candidate.GetProperty("symbol_id").GetString()!,
+                candidate.GetProperty("status").GetString()!,
+                candidate.GetProperty("reason").GetString()!))
+            .ToArray();
+        Assert.Equal(cliCandidates, mcp.Candidates);
 
         Assert.Contains("candidates", cliKeys);
         Assert.DoesNotContain("candidates", jsonlMetaKeys);

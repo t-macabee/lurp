@@ -32,7 +32,8 @@ public sealed class McpImpactTests : ImpactIndexFixture
         var target = ResolveSymbolId(snapshot, "global::Groups.C.Target");
         await using var session = CreateSession();
         var tool = new ImpactTool(session);
-        using var first = JsonDocument.Parse(McpToolText.Of(tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, include_groups: true)));
+        var firstResult = tool.LurpImpact(symbol: target, direction: "upstream", kinds: CallsKind, limit: 1, include_groups: true);
+        using var first = JsonDocument.Parse(McpToolText.Of(firstResult));
         Assert.Equal(count, first.RootElement.GetProperty("group_count_total").GetInt32());
         Assert.Equal(count > 50, first.RootElement.GetProperty("groups_truncated").GetBoolean());
         Assert.Equal(50, first.RootElement.GetProperty("groups").GetArrayLength());
@@ -46,8 +47,7 @@ public sealed class McpImpactTests : ImpactIndexFixture
         Assert.Equal(count, cliDoc.RootElement.GetProperty("group_count_total").GetInt32());
         Assert.Equal(count > 50, cliDoc.RootElement.GetProperty("groups_truncated").GetBoolean());
         Assert.Equal(50, cliDoc.RootElement.GetProperty("groups").GetArrayLength());
-        // The CLI writes indented JSON and MCP writes compact JSON, so compare the content.
-        Assert.True(JsonElement.DeepEquals(cliDoc.RootElement.GetProperty("groups"), first.RootElement.GetProperty("groups")));
+        Assert.Equal(McpReplyReader.CliImpactGroups(cliDoc.RootElement), McpReplyReader.ReadImpact(firstResult).Groups);
     }
 
     // Contract/acceptance: pins the v2 lurp_impact response shape.
@@ -247,11 +247,8 @@ public sealed class McpImpactTests : ImpactIndexFixture
         using (var store = OpenStore(DbPath))
             callerId = store.GetSymbolIdsInSnapshot(snap).First(id => store.GetSymbolInfo(id, snap)?.FullyQualifiedName?.Contains("ImpactProj.Foo.Caller") == true);
 
-        var mcpJson = McpToolText.Of(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind, max_depth: 3, limit: 50, include_groups: true));
-        using var mcpDoc = JsonDocument.Parse(mcpJson);
+        var mcp = McpReplyReader.ReadImpact(impact.LurpImpact(symbol: callerId, direction: "downstream", kinds: CallsKind, max_depth: 3, limit: 50, include_groups: true));
 
-        // Contract/acceptance: the CLI and MCP documents come from the same
-        // ImpactPaging builder; the MCP envelope adds only pinned and limit.
         var cliResult = CapturingOutputSink.Capture(sink => ImpactHandler.Run([
             "--mode=impact",
             $"--symbol={callerId}",
@@ -265,35 +262,20 @@ public sealed class McpImpactTests : ImpactIndexFixture
         ], sink));
         Assert.Null(cliResult.Failure);
         using var cliDoc = JsonDocument.Parse(cliResult.Stdout);
+        var cli = cliDoc.RootElement;
 
-        var cliFields = cliDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-        var mcpFields = mcpDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.True(cliFields.SetEquals(mcpFields.Except(["pinned", "limit"])));
-
-        Assert.True(cliDoc.RootElement.TryGetProperty("symbols", out var cliSymbols));
-        Assert.True(mcpDoc.RootElement.TryGetProperty("symbols", out var mcpSymbols));
-        Assert.True(JsonElement.DeepEquals(cliSymbols, mcpSymbols));
-        Assert.True(JsonElement.DeepEquals(cliDoc.RootElement.GetProperty("hops"), mcpDoc.RootElement.GetProperty("hops")));
-        foreach (var symbol in mcpSymbols.EnumerateArray())
+        Assert.Equal(cli.GetProperty("snapshot_id").GetString(), mcp.SnapshotId);
+        Assert.Equal(cli.GetProperty("symbol_id").GetString(), mcp.SymbolId);
+        Assert.Equal(cli.GetProperty("direction").GetString(), mcp.Direction);
+        Assert.Equal(cli.GetProperty("frontier_count").GetInt32(), mcp.FrontierCount);
+        Assert.Equal(cli.GetProperty("page").GetProperty("returned").GetInt32(), mcp.Returned);
+        Assert.Equal(McpReplyReader.CliImpactSymbols(cli), mcp.Symbols);
+        Assert.All(mcp.Symbols, symbol =>
         {
-            Assert.True(symbol.TryGetProperty("symbol_id", out _));
-            Assert.True(symbol.GetProperty("depth").GetInt32() >= 1);
-            Assert.True(symbol.TryGetProperty("shortest_path_count", out _));
-            Assert.True(symbol.TryGetProperty("frontier", out _));
-            Assert.True(symbol.TryGetProperty("witness_path", out var witness));
-            Assert.True(witness.TryGetProperty("total_steps", out _));
-            Assert.NotEmpty(ImpactJson.WitnessHops(mcpDoc.RootElement, symbol));
-        }
-
-        foreach (var group in mcpDoc.RootElement.GetProperty("groups").EnumerateArray())
-        {
-            Assert.True(group.TryGetProperty("first_hop_source_symbol_id", out _));
-            Assert.True(group.TryGetProperty("first_hop_target_symbol_id", out _));
-            Assert.True(group.TryGetProperty("edge_kind", out _));
-            Assert.True(group.TryGetProperty("provenance", out _));
-            Assert.True(group.TryGetProperty("symbol_count", out _));
-            Assert.True(group.TryGetProperty("max_depth", out _));
-        }
+            Assert.True(symbol.Depth >= 1);
+            Assert.NotEmpty(symbol.WitnessHops);
+        });
+        Assert.Equal(McpReplyReader.CliImpactGroups(cli), mcp.Groups);
     }
 
     [Fact]
