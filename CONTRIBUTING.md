@@ -64,17 +64,7 @@ attribute APIs. NuGet and GitHub Actions updates are watched by
 
 ## CLI/MCP contract versioning
 
-What counts as breaking or non-breaking, and the tests that enforce it, are in
-[VERSIONING.md](VERSIONING.md).
-
-A shape snapshot covers the JSON/JSONL *shape* (field paths and types) of every CLI
-machine-contract mode: `tests/OutputContractSnapshotTests.cs` compares against
-`tests/Snapshots/output-contract.txt`. On a mismatch the test writes
-`tests/Snapshots/output-contract.actual.txt` (gitignored) and fails with the diff. Review
-the `.actual` file, copy it over `output-contract.txt`, and re-run. Bump
-`CliMcpContractVersion` when the change is breaking. This test is tagged
-`[Trait("Category", "Slow")]`, so `dotnet test` skips it; run it with
-`dotnet test tests/Lurp.Tests.csproj --filter "FullyQualifiedName~OutputContractSnapshotTests" --settings tests/full.runsettings`.
+What counts as breaking or non-breaking, and the shape-snapshot workflow that enforces it, are in [VERSIONING.md](VERSIONING.md#process).
 
 A change to a flag or an MCP tool also changes the generated docs. Regenerate them, then
 review the diff of the docs.

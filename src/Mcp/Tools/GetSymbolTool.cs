@@ -230,7 +230,7 @@ internal sealed class GetSymbolTool
                         page.Items.Take(kept).ToList(), pageEnvelope, outlineColliding);
                 }
 
-                return McpToolResult.Paged(page.Items.Count, ComposeOutline, contentBudget, enforceCeiling: false);
+                return McpToolResult.Paged(page.Items.Count, ComposeOutline, contentBudget);
             }
 
             var singleMode = hasSymbol;
@@ -551,7 +551,7 @@ internal sealed class GetSymbolTool
 
             if (segments.Any(segment => string.Equals(segment.Text, text, StringComparison.Ordinal)))
                 continue;
-            var endLine = startLine + Math.Max(0, McpTextPrimitives.SplitSourceLines(text).Count - 1);
+            var endLine = startLine + Math.Max(0, TextLines.SplitLines(text).Count - 1);
             segments.Add(new SourceSegment(text, part.DocumentPath, startLine, endLine));
         }
 
@@ -602,7 +602,7 @@ internal sealed class GetSymbolTool
         }
         var last = source.Segments[point.SegmentIndex];
         var text = last.Text[..point.SegmentLength];
-        var endLine = last.StartLine + Math.Max(0, McpTextPrimitives.SplitSourceLines(text).Count - 1);
+        var endLine = last.StartLine + Math.Max(0, TextLines.SplitLines(text).Count - 1);
         result.Add(new RenderedSourceSegment(last.DocumentPath, last.StartLine, endLine, text));
         return result;
     }

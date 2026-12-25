@@ -8,13 +8,13 @@ internal sealed record SnapshotTransition(string? from, string to);
 
 internal static class McpToolResult
 {
-    internal static CallToolResult Paged(int itemCount, Func<int, string> render, int budget, bool enforceCeiling = true)
+    internal static CallToolResult Paged(int itemCount, Func<int, string> render, int budget)
     {
         var fitting = itemCount == 0
             ? 0
             : PageByteCap.LargestFitting(1, itemCount,
                 count => PageByteCap.Utf8Bytes(render(count)) <= budget) ?? 1;
-        return Success(render(fitting), enforceCeiling ? budget : null);
+        return Success(render(fitting));
     }
 
     internal static CallToolResult Success(string text, int? maxBytes = null)
@@ -41,13 +41,13 @@ internal static class McpToolResult
     internal static int TransitionOverheadBytes(SnapshotTransition? transition) =>
         transition is null ? 0 : PageByteCap.Utf8Bytes(FormatTransitionHeader(transition));
 
-    internal static CallToolResult WithSnapshotTransition(CallToolResult result, SnapshotTransition? transition, int? maxBytes = null)
+    internal static CallToolResult WithSnapshotTransition(CallToolResult result, SnapshotTransition? transition)
     {
         if (transition is null || result.IsError == true)
-            return EnsureWithinBudget(result, maxBytes);
+            return result;
 
         var text = result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text ?? string.Empty;
-        return Success(FormatTransitionHeader(transition) + text, maxBytes);
+        return Success(FormatTransitionHeader(transition) + text);
     }
 
     internal static bool ExceedsBudget(CallToolResult result, int? maxBytes) =>

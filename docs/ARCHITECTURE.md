@@ -58,7 +58,7 @@ has two parts:
 - The configuration part contains the workspace id (derived from the solution
   folder and solution path), .NET SDK and Roslyn compiler versions, `ExtractorVersion`,
   each extractor and adapter version, unloaded project paths, skipped adapters,
-  and the skip-analyzers flag. For each project, it contains the target framework,
+  and the analyzer mode (`--with-analyzers`). For each project, it contains the target framework,
   assembly name, project file path, project references, metadata reference
   identities, analyzer reference identities, paths and content hashes for
   analyzer configs and additional files, the excluded-document fingerprint, the
@@ -168,7 +168,10 @@ snapshot of the workspace.
 
 In `--mode=serve` with `--enable-write-tools`, `WarmWorkspaceCache` retains a
 warm Roslyn workspace across `lurp_index` runs (with a 5-minute idle eviction
-timeout and deterministic disposal on shutdown). When all build inputs, metadata
+timeout and deterministic disposal on shutdown). It caches the workspace only
+when the cold load had no unloaded projects, unrestored projects, evaluation
+errors, or blind projects; all projects are C#; analyzer references are fully
+resolved; and build inputs were observed. When all build inputs, metadata
 references, non-`.cs` inputs, and the on-disk `.cs` file set are unchanged,
 `IndexRunner.RunAsync` updates only modified `.cs` documents in memory without
 re-running MSBuild and produces the same snapshot identity and facts as a cold
@@ -305,12 +308,7 @@ workspace through MSBuild to compare it against the stored snapshot.
 
 Each CLI mode has its handler in `src/Handlers`, except `serve` (`McpServeHandler` in
 `src/Mcp`). `Program.ModeRegistry` maps each mode to its handler, and
-[CLI_REFERENCE.md](CLI_REFERENCE.md#modes) lists the modes. MCP surface (`--mode=serve`):
-<!-- generated:mcp-tools:read -->9 read tools (`lurp_context`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_diagnostics`, `lurp_status`, `lurp_dead_candidates`, `lurp_query`)<!-- /generated:mcp-tools:read --> over stdio;
-`--enable-write-tools` additionally registers
-<!-- generated:mcp-tools:write -->`lurp_index`<!-- /generated:mcp-tools:write --> (write),
-which starts a background (re-)index through a separate writer connection (see
-[CLI_REFERENCE.md](CLI_REFERENCE.md#mcp-server---modeserve)).
+[CLI_REFERENCE.md](CLI_REFERENCE.md#modes) lists the modes and the [MCP tool list](CLI_REFERENCE.md#mcp-server---modeserve).
 
 Read commands compare the database schema version with `MigrationRunner.LatestVersion`,
 the highest migration number; see
@@ -364,7 +362,7 @@ With generated evidence excluded (the capsule default), generated-only symbols a
 
 Intent orders the fill of the mapped sections and `relevant_tests`. `inspect` uses `contracts`, `direct_callees`, `direct_callers`, `relevant_tests`, `registered_implementations`, `surrounding_source`; `modify` uses `contracts`, `direct_callers`, `relevant_tests`, `registered_implementations`, `direct_callees`, `surrounding_source`; `diagnose` uses `direct_callers`, `relevant_tests`, `registered_implementations`, `contracts`, `direct_callees`, `surrounding_source`. For a type anchor, `modify` places `surrounding_source` ahead of `direct_callees`: `contracts`, `direct_callers`, `relevant_tests`, `registered_implementations`, `surrounding_source`, `direct_callees`. An explicit `scope` prefix filters mapped rows before ordering.
 
-The envelope is reserved first: the anchor, capsule-only parts at their cut rules, and every section header with its counts and `continue_with`. Rows of the mapped sections and `relevant_tests` are then added round-robin in intent order until each list is complete or its next row does not fit. When a row does not fit and the anchor source takes more than half of `content_budget`, the source is cut to at most half and the fill runs again. When the second fill adds no more rows, the first fill and the whole source stay, as long as they fit. Row evidence goes through one `DeclarationRequestCache` so no span is read twice. When the envelope cannot fit, the optional capsule-only parts are trimmed in order and the anchor source is bounded last; a size error names the actual and allowed bytes when the mandatory metadata alone exceeds the budget.
+The envelope is reserved first: the anchor, capsule-only parts at their cut rules, and every section header with its counts and `continue_with`. Rows of the mapped sections and `relevant_tests` are then added round-robin in intent order until each list is complete or its next row does not fit. When a row does not fit and the anchor source takes more than half of `content_budget`, measured in JSON-escaped UTF-8 bytes on the CLI and numbered UTF-8 source lines over MCP, the source is cut to at most half, `anchor` is recorded as `summarized`, and the fill runs again. Over MCP the anchor is cut at a whole-line boundary in briefing mode too and emits a `lurp_get_symbol` `continue:` hint pointing at the next unread line; in lean briefing mode an unexpanded `relevant_tests` section emits a `lurp_context` `continue:` hint with `sections=relevant_tests`. When the second fill adds no more rows, the first fill and the whole source stay, as long as they fit. Row evidence goes through one `DeclarationRequestCache` so no span is read twice. When the metadata still does not fit with every list empty, the capsule bounds paths and causes and clears optional sections in this order: `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` detail then whole section, `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` from its end, `uncertainties` items from the largest group first (headers and counts stay), and the anchor source last. That last cut keeps at least the first line when it fits, and records `anchor` as `budget_exhausted` when it does not; a size error names the actual and allowed bytes when the mandatory metadata alone exceeds the budget. Every cut is recorded in `omitted_tiers`.
 
 `uncertainties` is a list of kind groups `{kind, count, items}` in the detector's collector order: every group keeps its header and full `count`, while a cut drops items from the end of the largest group first (ties in group order). A gap capsule retains its one `location_gap` warning item and its `topology` is `null`, because no topology walk ran; the field stays present. `suggested_verification` groups covering tests by indexed project.
 
@@ -416,7 +414,7 @@ entry, not a new extractor.
 
 ## 8. Non-Negotiable Design Rules
 
-1. **Read-only relationship to source**: may read, index, report consequences; must not apply fixes. Lurp loads projects through MSBuild design-time builds, but redirects their intermediates and their `OutputPath` out of the target tree through the `CustomAfterMicrosoftCommonProps` global property on `MSBuildWorkspace`, so an index run does not create or change `bin/` or `obj/` files in the target tree. `<path hash>` is MSBuild's `StableStringHash` of the project file path, so two projects with one name do not share a folder. The solution's own `CustomBeforeMicrosoftCommonTargets` hook still runs; Lurp replaces a solution's `CustomAfterMicrosoftCommonProps` value, and this replacement produces no warning. A project that moves its own intermediate path or assigns that hook in its project file is reported with a warning (declared boundary `intermediate_redirect_not_applied`) and keeps its files in its own `obj/`. MSBuild reads the evaluated `ProjectAssetsFile` from `obj/`, `artifacts/obj/<project>/`, or a custom location. [What Lurp writes](../SECURITY.md#what-lurp-writes) lists the cache, lock and database paths; the only other location Lurp writes is any explicit `--output-dir=`/`--output-json=` path the caller names.
+1. **Read-only relationship to source**: may read, index, report consequences; must not apply fixes. Lurp redirects MSBuild design-time builds out of the target tree; [What Lurp writes](../SECURITY.md#what-lurp-writes) lists every write location and the boundary for projects that set their own intermediate path.
 2. **C#/.NET specialization**: remain Roslyn-native; do not weaken the semantic model for multiple languages.
 3. **Fact before interpretation**: record `implements MediatR.IRequest<T>`, not "query" as compiler-proved business intent.
 4. **Unknown is a valid result**: make each blind spot the strongest honest form available.

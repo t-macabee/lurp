@@ -239,6 +239,82 @@ public sealed class WarmWorkspaceTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task WarmIncremental_TrueMultiTargetCsEdit_MatchesColdRebuild()
+    {
+        CreateProject("MultiTfm", new Dictionary<string, string>
+        {
+            ["Shared.cs"] = """
+                namespace MultiTfm;
+                public static class Shared
+                {
+                #if NET9_0
+                    public static string Mode() => "net9";
+                #else
+                    public static string Mode() => "net10";
+                #endif
+                }
+                """
+        }, targetFramework: "net9.0;net10.0");
+        RestoreSolution();
+
+        using var cache = new WarmWorkspaceCache();
+        var (_, firstOutput) = await IndexAsync(SolutionPath, TestDir, DbPath, cache, strategy: "full");
+        Assert.Contains("Loading solution...", firstOutput);
+        Assert.True(cache.HasCachedWorkspace);
+
+        WriteFile("MultiTfm", "Shared.cs", """
+            namespace MultiTfm;
+            public static class Shared
+            {
+            #if NET9_0
+                public static string Mode() => "net9-edited";
+            #else
+                public static string Mode() => "net10-edited";
+            #endif
+            }
+            """);
+        var (warmSnapshotId, secondOutput) = await IndexAsync(SolutionPath, TestDir, DbPath, cache, strategy: "incremental");
+        Assert.Contains("Workspace reused from warm cache (updated 1 file(s)).", secondOutput);
+        Assert.DoesNotContain("Loading solution...", secondOutput);
+
+        await AssertSnapshotParityAsync(SolutionPath, TestDir, DbPath, warmSnapshotId, TestDir);
+    }
+
+    [Theory]
+    [InlineData(".slnx")]
+    [InlineData("Directory.Build.props")]
+    [InlineData("global.json")]
+    [InlineData(".globalconfig")]
+    public async Task WarmCache_RootBuildInputChange_ForcesColdReloadAndEvicts(string fileName)
+    {
+        var caseDir = Path.Combine(TestDir, fileName.Replace('.', '_'));
+        var sln = Path.Combine(caseDir, "Test.slnx");
+        var db = Path.Combine(caseDir, "index.db");
+        WriteSolution(caseDir, "Core", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace Core; public class A { public int M() => 1; }"
+        });
+        TestProcess.RestoreSolution(sln);
+        var (cache, loads, disposes) = await IndexColdForFallbackAsync(sln, caseDir, db);
+        using (cache)
+        {
+            var path = fileName == ".slnx" ? sln : Path.Combine(caseDir, fileName);
+            var content = fileName switch
+            {
+                ".slnx" => File.ReadAllText(path).Replace("</Solution>", "  <!-- build input change -->\n</Solution>", StringComparison.Ordinal),
+                "Directory.Build.props" => "<Project></Project>",
+                "global.json" => "{}",
+                ".globalconfig" => "is_global = true\n",
+                _ => throw new InvalidOperationException(fileName)
+            };
+            File.WriteAllText(path, content);
+            var id = await AssertColdFallbackAsync(sln, caseDir, db, cache, loads, disposes);
+            await AssertSnapshotParityAsync(sln, caseDir, db, id, caseDir);
+            TestDatabase.DeleteSolutionCache(sln);
+        }
+    }
+
+    [Fact]
     public async Task WarmCache_StructuralAndNonCsChanges_ForceColdReloadAndEvict()
     {
         {
@@ -451,7 +527,7 @@ public sealed class WarmWorkspaceTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task IdleEviction_TimerDisposesCachedLoaderOnce_ReArmsOnEarlyFire_AndNextRunLoadsCold()
+    public void IdleEviction_TimerDisposesCachedLoaderOnce_ReArmsOnEarlyFire_AndNextRunLoadsCold()
     {
         var clock = new ManualTimeProvider();
         var disposeCount = 0;
@@ -483,11 +559,10 @@ public sealed class WarmWorkspaceTests : IntegrationTestBase
 
         using var next = cache.AcquireLease(canonical, true, false);
         Assert.Null(next.Entry);
-        await Task.CompletedTask;
     }
 
     [Fact]
-    public async Task IdleEviction_DoesNotEvictWhileLeaseIsActive_AndResetsOnNoOpTouch()
+    public void IdleEviction_DoesNotEvictWhileLeaseIsActive_AndResetsOnNoOpTouch()
     {
         var clock = new ManualTimeProvider();
         var disposeCount = 0;
@@ -522,7 +597,6 @@ public sealed class WarmWorkspaceTests : IntegrationTestBase
         clock.Advance(TimeSpan.FromMinutes(5));
         Assert.False(cache.HasCachedWorkspace);
         Assert.Equal(1, disposeCount);
-        await Task.CompletedTask;
     }
 
     [Fact]

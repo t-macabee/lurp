@@ -105,14 +105,31 @@ public sealed class McpDiffTests : IntegrationTestBase
         {
             var ids = new List<(string, string, string?)>();
             string? cursor = null;
+            var offset = 0;
+            int? total = null;
             do
             {
                 var page = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: 2, cursor: cursor));
                 ids.AddRange(page.Changes.Select(c => (c.ChangeType, c.SymbolId, c.Detail)));
                 Assert.True(page.Changes.Length <= 2);
                 Assert.True(page.Page.Total > 2);
+                total = page.Page.Total;
+                Assert.Equal(page.Changes.Length, page.Page.Returned);
+                var remaining = page.Page.Total!.Value - offset - page.Page.Returned;
+                Assert.Equal(remaining > 0 ? remaining : null, page.Page.Remaining);
+                if (page.Page.NextCursor != null)
+                {
+                    Assert.True(remaining > 0);
+                    Assert.Equal(PageEnds.Limit, page.Page.PageEnd);
+                }
+                else
+                {
+                    Assert.Null(page.Page.PageEnd);
+                }
+                offset += page.Page.Returned;
                 cursor = page.Page.NextCursor;
             } while (cursor != null);
+            Assert.Equal(offset, total);
             return ids;
         }
         var first = ReadPages();
@@ -215,17 +232,25 @@ public sealed class McpDiffTests : IntegrationTestBase
         var differ = new SemanticDiffer(store, store, store);
         var (directChanges, _) = differ.ComputeDiff(snap1, snap2);
         Assert.Equal(directChanges.Count, facts.Changes.Length);
-        var remaining = directChanges.Select(change => (change.ChangeType, SymbolId: McpReplyReader.CompactId(change.SymbolId), HasDetail: change.DetailJson != null)).ToList();
+        var remaining = directChanges.Select(change => (change.ChangeType, SymbolId: McpReplyReader.CompactId(change.SymbolId), change.DetailJson)).ToList();
         foreach (var row in facts.Changes)
         {
             var index = remaining.FindIndex(change => change.ChangeType == row.ChangeType && change.SymbolId == row.SymbolId);
             Assert.True(index >= 0, $"Unexpected change for {row.ChangeType} {row.SymbolId}");
-            if (remaining[index].HasDetail)
-                Assert.NotNull(row.Detail);
+            var expectedDetail = CompactParityOracle.DetailFieldsFromJson(remaining[index].DetailJson);
+            var actualDetail = CompactParityOracle.ParseDetailFields(row.Detail);
+            Assert.Equal(expectedDetail.Keys.OrderBy(k => k, StringComparer.Ordinal), actualDetail.Keys.OrderBy(k => k, StringComparer.Ordinal));
+            foreach (var (key, value) in expectedDetail)
+                Assert.Equal(value, actualDetail[key]);
             remaining.RemoveAt(index);
         }
         Assert.Empty(remaining);
         Assert.Contains(directChanges, change => change.DetailJson is not null);
+        Assert.Equal(directChanges.Count, facts.Page.Total);
+        Assert.Equal(directChanges.Count, facts.Page.Returned);
+        Assert.Null(facts.Page.Remaining);
+        Assert.Null(facts.Page.NextCursor);
+        Assert.Null(facts.Page.PageEnd);
 
         var symbolChanges = facts.Changes.Select(row => (
             Type: row.ChangeType,

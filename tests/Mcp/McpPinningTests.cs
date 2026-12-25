@@ -21,7 +21,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         {
             ["A.cs"] = "namespace GenerationProj; public class A {}"
         });
-        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], timeProvider: new FakeTimeProvider());
+        await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"], timeProvider: new ManualTimeProvider());
         using var retired = session.OpenReadStore();
         File.SetLastWriteTimeUtc(DbPath, File.GetLastWriteTimeUtc(DbPath).AddMinutes(-5));
         using var current = session.OpenReadStore();
@@ -494,7 +494,7 @@ public sealed class McpPinningTests : IntegrationTestBase
         {
             ["A.cs"] = "namespace FreshExpProj; public class A {}"
         });
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"], timeProvider: clock);
         var projDir = Path.Combine(Path.GetDirectoryName(SolutionPath)!, "src", "FreshExpProj");
         var projFile = Path.Combine(projDir, "A.cs");
@@ -557,7 +557,7 @@ public sealed class McpPinningTests : IntegrationTestBase
             ["A.cs"] = "namespace DiffFreshProj; public class A {}"
         });
         var projFile = Path.Combine(Path.GetDirectoryName(SolutionPath)!, "src", "DiffFreshProj", "A.cs");
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         await using var session = McpSessionContext.Create([$"--output-dir={TestDir}", $"--solution={SolutionPath}"], timeProvider: clock);
         Assert.Equal(snapshot1, session.ActiveSnapshotId);
 
@@ -739,7 +739,7 @@ public sealed class McpPinningTests : IntegrationTestBase
     [Fact]
     public void FreshnessCache_HitsBeforeExpiryAndMissesExactlyAtExpiryWithoutSliding()
     {
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         var calls = 0;
         var cache = new SessionFreshnessCache(clock, (store, snapshotId) =>
         {
@@ -771,7 +771,7 @@ public sealed class McpPinningTests : IntegrationTestBase
     [Fact]
     public void FreshnessCache_KeysBySnapshotAndGenerationWithOneEntry()
     {
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         var calls = 0;
         var cache = new SessionFreshnessCache(clock, (store, snapshotId) =>
         {
@@ -796,7 +796,7 @@ public sealed class McpPinningTests : IntegrationTestBase
     [Fact]
     public void FreshnessCache_DoesNotRetainUnknownFailedOrCancelledChecks()
     {
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         var unknownCalls = 0;
         var unknownCache = new SessionFreshnessCache(clock, (store, snapshotId) =>
         {
@@ -851,7 +851,7 @@ public sealed class McpPinningTests : IntegrationTestBase
     [Fact]
     public async Task FreshnessCache_CoalescesConcurrentMissesAndHonorsWaiterCancellation()
     {
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         var calls = 0;
         var entered = new ManualResetEventSlim(false);
         var release = new ManualResetEventSlim(false);
@@ -912,7 +912,7 @@ public sealed class McpPinningTests : IntegrationTestBase
     [Fact]
     public async Task FreshnessCache_InvalidateDuringScanPreventsLatePublication()
     {
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         var calls = 0;
         var entered = new ManualResetEventSlim(false);
         var release = new ManualResetEventSlim(false);
@@ -951,7 +951,7 @@ public sealed class McpPinningTests : IntegrationTestBase
     [Fact]
     public void FreshnessCache_ShutdownStopsRetention()
     {
-        var clock = new FakeTimeProvider();
+        var clock = new ManualTimeProvider();
         var calls = 0;
         var cache = new SessionFreshnessCache(clock, (store, snapshotId) =>
         {
@@ -975,17 +975,4 @@ public sealed class McpPinningTests : IntegrationTestBase
         return new FreshnessStamp(state, "stat", 0, [], new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "snap", "documents_only");
     }
 
-    private sealed class FakeTimeProvider : TimeProvider
-    {
-        private static readonly DateTimeOffset Epoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        private long _elapsedTicks;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => Interlocked.Read(ref _elapsedTicks);
-
-        public override DateTimeOffset GetUtcNow() => Epoch + TimeSpan.FromTicks(Interlocked.Read(ref _elapsedTicks));
-
-        public void Advance(TimeSpan amount) => Interlocked.Add(ref _elapsedTicks, amount.Ticks);
-    }
 }

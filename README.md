@@ -117,14 +117,7 @@ dotnet tool install --global lurp --version 5.0.0
 lurp --mode=index --solution=path/to/Your.slnx
 ```
 
-Without `--output-dir`, the database and the capsule files go to
-`%LOCALAPPDATA%\lurp\<sha256-12 of the solution path>\` on Windows and to
-`~/.local/share/lurp/<sha256-12 of the solution path>/` on Linux (under
-`$XDG_DATA_HOME` when it is set). If both `HOME` and `XDG_DATA_HOME` are missing
-on Linux, or `LOCALAPPDATA` is unavailable on Windows, the cache falls back to
-the system temp folder. Pass `--output-dir=./out` to put them
-elsewhere. All other write locations, including the MSBuild design-time
-intermediates, are in [SECURITY.md](SECURITY.md#what-lurp-writes).
+Without `--output-dir=`, the database and capsule files go to the default cache and temp-fallback locations described in [What Lurp writes](SECURITY.md#what-lurp-writes).
 
 <details>
 <summary>Build from source & environment variables</summary>
@@ -148,19 +141,10 @@ Run `lurp --version` afterward to confirm that the installed build is yours.
 
 ## Common recipes
 
-Task-first lookup for things you already know Lurp can do but not which mode does it:
-
 | Task | Command |
 |---|---|
 | Find unused `using` directives (requires `GenerateDocumentationFile=true`) | `lurp --mode=diagnostics --severity=hidden --id=CS8019 --output-dir=./out` |
 | Confirm the installed build matches these docs | `lurp --version` |
-| Find dead-code candidates (public API and tests are never `proved_dead`; see [CLI Reference](docs/CLI_REFERENCE.md#--modedead-candidates)) | `lurp --mode=dead-candidates --output-dir=./out` |
-| Search source text literally (not symbol search) | `lurp --mode=grep --query=<text> --output-dir=./out` |
-| See what changed between two indexing runs | `lurp --mode=diff --from-snapshot=<id> --to-snapshot=<id> --output-dir=./out` |
-| Pull just the code relevant to a change | `lurp --mode=context --file=<path> --line=<n> --output-dir=./out` |
-| Find what depends on a symbol | `lurp --mode=impact --symbol=<id> --direction=upstream --output-dir=./out` |
-| Count a symbol's neighborhood without fetching its neighbors | `lurp --mode=query --symbol=<id> --output-dir=./out` |
-| Find direct callers of a symbol | `lurp --mode=query --symbol=<id> --direction=incoming --output-dir=./out` |
 
 ## Framework adapters
 
@@ -171,15 +155,11 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 ## Limitations
 
-- **ASP.NET Core endpoints.** Lurp models attribute-routed controller actions and Minimal API routes, and uses `?` for a route part it cannot read. It does not model SignalR, gRPC, health checks, Razor Pages or conventional controller routes.
 - **Windows and Linux only**: macOS is not tested.
-- **Multi-target projects are indexed as a union**: one snapshot per index run holds every target framework the solution declares. The declared TFM list is recorded per project, and declarations and symbols from all target frameworks are stored together in one snapshot. The index does not record which target framework a declaration came from, so a member present in only one target framework cannot be told apart by a consumer from one present in all of them.
-- **Source generators.** Lurp indexes C# output from source generators as generated documents; `--include-generated` shows them in reads that hide generated code by default. Lurp indexes gitignored compile items. The generator, analyzer and Razor gaps are in [Declared boundaries](docs/ARCHITECTURE.md#61-declared-boundaries).
-- **Additional files.** Editing, deleting or adding a project's additional files skips the incremental no-op shortcut: an edit or delete of a recorded file fails the build-input hash check, and a new file that matches a project's `<AdditionalFiles>` pattern, or has the extension of a recorded extra input, triggers a workspace load. The changed configuration identity then forces a full rebuild.
-- **Reflection string-literal candidates are `name_candidate`**, not `compiler_proved`.
-- **3-snapshot retention**: the 3 newest complete snapshots and their document versions are retained; older ones are pruned automatically, except a snapshot pinned via `pin-snapshot`, which is kept in addition and does not take a slot.
-- **Restore first.** Run `dotnet restore` before `--mode=index`. Lurp checks the evaluated `ProjectAssetsFile` for each project file (under `obj/` by default, under `artifacts/obj/<project>/` with the artifacts layout). If the file is missing, Lurp warns and continues. Missing references can cause missing edges and incorrect diagnostics.
-- **MSBuild warnings show in the workspace load list**: Roslyn reports each MSBuild error and each MSBuild warning of the workspace load (for example a NuGet audit warning) with the same kind, with the text "Msbuild failed when processing the file" and without its MSBuild code. So the index run prints all of them under `WARNING: the workspace load reported N error(s) or warning(s):`, one `  - <message>` line each, and does not say which are errors. A warning does not stop the index.
+- **Multi-target projects are indexed as a union**; see [Declared boundaries](docs/ARCHITECTURE.md#61-declared-boundaries) for the target-framework limits.
+- **Source generators** run and their output is indexed as generated documents; see [Declared boundaries](docs/ARCHITECTURE.md#61-declared-boundaries) for the generator, analyzer and Razor gaps.
+- **Restore first.** Run `dotnet restore` before `--mode=index`. Missing reference assets warn and can cause missing edges and incorrect diagnostics.
+- **3-snapshot retention**: the 3 newest complete snapshots are retained, with a pinned snapshot kept in addition; see [Snapshot Lifecycle](docs/CLI_REFERENCE.md#snapshot-lifecycle).
 
 ## Performance
 
@@ -193,11 +173,7 @@ Measured on 2026-12-21 with a Release build of 5.0.0 at `14c2f94` and eNoteV2 at
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->. Each release, and whether it needs an index run, is listed under
-[Documentation & license](#documentation--license). The 5.0.0 release advances the extractor to 1.17.0; the next index run re-extracts once, an existing snapshot stays readable and a pin stays until advanced or cleared. `windows-latest` and `ubuntu-latest` run CI, and a manual real-parity gate on eNoteV2 runs on
-Windows and Linux GitHub-hosted runners (`workflow_dispatch`); a release publishes only the CI-built package of a commit
-that passed that gate, unless the release run is started with an `override_reason` (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
-Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->. Release history and index-run impact are in [Documentation & license](#documentation--license); the CI and release gate are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing). Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
 
 ## MCP server
 

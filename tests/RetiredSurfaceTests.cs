@@ -13,7 +13,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
     private const string ToolMessage = "lurp_find_symbol was removed in contract 12; call lurp_get_symbol with view=\"summary\".";
     private const string ModeMessage = "find-symbol was removed in contract 12; run get-symbol --view=metadata.";
     private const string ViewAllMessage = "view=\"all\" was removed in contract 12; use view=\"source\".";
-    private const int ToolsListBytesLimit = 51839;
+    private const int ToolsListBytesLimit = 30_000;
 
     private async Task<string> SeedAsync()
     {

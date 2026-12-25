@@ -1,7 +1,6 @@
 # Names that a live doc cites and that are not in this repository (DocReferenceTests, D107).
 # One line each: <name exactly as the doc writes it, without "()"> | <reason>
 dotnet-install.sh | Microsoft's SDK install script; CONTRIBUTING tells the reader to download it
-tests/Snapshots/output-contract.actual.txt | written by OutputContractSnapshotTests on a mismatch; gitignored
 tests/Snapshots/extractor-versions.actual.txt | written by ExtractorVersionGateTests on a mismatch; gitignored
 LinePosition.Character | Roslyn API (Microsoft.CodeAnalysis.Text); Lurp reads it through FileLinePositionSpan
 eNote/eNote.Tests/Foo.cs | example path in the eNoteV2 layout (CLI_REFERENCE document-path base)

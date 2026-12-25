@@ -92,7 +92,7 @@ internal sealed class DiffTool
                         PageEnvelope.Offset(kept, changes.Count, offset, next, pageEnd), collidingDocIds);
                 }
 
-                var result = McpToolResult.Paged(rows.Count, Compose, contentBudget, enforceCeiling: false);
+                var result = McpToolResult.Paged(rows.Count, Compose, contentBudget);
                 return _session.FinalizeReadResult(result, usesLatest ? defaultSnapshotId : null, budget);
             }
             catch (SqliteException)

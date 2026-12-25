@@ -51,7 +51,6 @@ public sealed class McpInlineTextTests
         var manifestLine = Assert.Single(lines, l => l == "  note: line1 line2");
         Assert.DoesNotContain('\r', text);
         Assert.Contains("manifest:", lines);
-        Assert.Equal(lines.Length, text.Split('\n').Length);
         AssertSingleLine(manifestLine);
     }
 

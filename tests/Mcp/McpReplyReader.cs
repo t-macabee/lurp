@@ -2706,9 +2706,4 @@ internal static class McpReplyReader
             offset, next, omitted, [.. progress]);
     }
 
-    internal static JsonElement ParseJson(string text)
-    {
-        using var document = JsonDocument.Parse(text);
-        return document.RootElement.Clone();
-    }
 }

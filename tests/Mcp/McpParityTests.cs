@@ -49,6 +49,26 @@ public sealed class McpParityTests : IntegrationTestBase
                 location.GetProperty("is_generated").GetBoolean()))
             .ToArray();
 
+    private static int? JsonIntOrNull(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+            ? value.GetInt32()
+            : null;
+
+    private static string? JsonStringOrNull(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static void AssertPageMatches(JsonElement cliPage, PageFact mcpPage)
+    {
+        Assert.Equal(cliPage.GetProperty("returned").GetInt32(), mcpPage.Returned);
+        Assert.Equal(JsonIntOrNull(cliPage, "total"), mcpPage.Total);
+        var cliRemaining = JsonIntOrNull(cliPage, "remaining");
+        Assert.Equal(cliRemaining is > 0 ? cliRemaining : null, mcpPage.Remaining);
+        Assert.Equal(JsonStringOrNull(cliPage, "next_cursor") is not null, mcpPage.NextCursor is not null);
+        Assert.Equal(JsonStringOrNull(cliPage, "page_end"), mcpPage.PageEnd);
+    }
+
     [Fact]
     public async Task GetSource_Parity()
     {
@@ -84,7 +104,8 @@ public sealed class McpParityTests : IntegrationTestBase
             Assert.Equal(c.GetProperty("is_partial").GetBoolean(), m.IsPartial);
             Assert.Equal(c.GetProperty("is_generated").GetBoolean(), m.IsGenerated);
         }
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("total").GetInt32(), mcp.Page.Total);
+        Assert.Equal(cli.RootElement.GetProperty("document").GetString(), mcp.Document);
+        AssertPageMatches(cli.RootElement.GetProperty("page"), mcp.Page);
         Assert.Equal(snapshotId, mcp.SnapshotId);
     }
 
@@ -131,15 +152,20 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var (mcpSnapshotId, _, item) = McpReplyReader.ReadSymbolSummary(
+        var mcp = McpReplyReader.ReadSymbol(
             new GetSymbolTool(session).LurpGetSymbol(symbol: BarFqn, view: "summary"));
         using var cli = RunCliJson(GetSymbolHandler.Run, [$"--symbol={BarFqn}", "--view=metadata", $"--snapshot={snapshotId}"]);
 
+        Assert.Equal(snapshotId, mcp.SnapshotId);
+        var cliItem = cli.RootElement;
+        var item = Assert.Single(mcp.Items);
+        var assemblyIdentity = cliItem.GetProperty("assembly_identity").GetString()!;
+        var comma = assemblyIdentity.IndexOf(',');
+        var expectedProject = (comma >= 0 ? assemblyIdentity[..comma] : assemblyIdentity).Trim();
         Assert.Equal(McpReplyReader.StripGlobal(BarFqn), item.FullyQualifiedName);
         Assert.Equal("Method", item.Kind);
-        Assert.Equal(BarId, item.DocCommentId);
-        Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), mcpSnapshotId);
-        var cliItem = cli.RootElement;
+        Assert.Equal(BarId, item.SymbolId);
+        Assert.Equal(expectedProject, item.Project);
         var expected = new SymbolSummaryFact(
             CompactId(cliItem.GetProperty("symbol_id").GetString()!),
             cliItem.GetProperty("doc_comment_id").GetString()!,
@@ -148,7 +174,16 @@ public sealed class McpParityTests : IntegrationTestBase
             cliItem.GetProperty("declaration_count").GetInt32(),
             cliItem.GetProperty("is_partial").GetBoolean(),
             CliLocations(cliItem.GetProperty("locations")));
-        Assert.Equal(expected, item);
+        Assert.Equal(expected, new SymbolSummaryFact(item.SymbolId, CompactId(item.SymbolId), item.FullyQualifiedName ?? string.Empty,
+            item.Kind, item.DeclarationCount, item.IsPartial, item.Locations));
+
+        var metadataElement = cliItem.GetProperty("metadata");
+        var (signature, meta) = CompactParityOracle.MetadataFields(
+            metadataElement.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : metadataElement);
+        Assert.Equal(signature, item.Signature);
+        Assert.Equal(meta.Keys.OrderBy(k => k, StringComparer.Ordinal), item.Meta.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        foreach (var (key, value) in meta)
+            Assert.Equal(value, item.Meta[key]);
     }
 
     [Fact]
@@ -161,14 +196,35 @@ public sealed class McpParityTests : IntegrationTestBase
 
         Assert.Equal(["T:ParityProj.Foo", BarId, "M:ParityProj.Foo.Caller"],
             search.Symbols.Select(row => row.SymbolId).ToArray());
-        var cliResults = cli.RootElement.GetProperty("results").EnumerateArray()
-            .Select(row => (CompactId(row.GetProperty("symbol_id").GetString()!), row.GetProperty("kind").GetString()!))
+        Assert.Equal("Foo", search.Query);
+        Assert.Equal("symbol", search.Type);
+        var cliResults = cli.RootElement.GetProperty("results").EnumerateArray().ToList();
+        Assert.Empty(search.Sources);
+        var cliSymbols = cliResults
+            .Where(row => row.GetProperty("type").GetString() == "symbol")
+            .Select(row => new SearchSymbolFact(
+                CompactId(row.GetProperty("symbol_id").GetString()!),
+                row.GetProperty("kind").GetString()!,
+                JsonStringOrNull(row, "document_path"),
+                JsonIntOrNull(row, "start_line"),
+                false))
             .ToArray();
-        var mcpResults = search.Symbols.Select(row => (row.SymbolId, row.Kind)).ToArray();
-        Assert.Equal(cliResults, mcpResults);
+        Assert.Equal(cliSymbols, search.Symbols);
         Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), search.SnapshotId);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("returned").GetInt32(), search.Page.Returned);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.String, search.Page.NextCursor != null);
+        AssertPageMatches(cli.RootElement.GetProperty("page"), search.Page);
+
+        var sourceSearch = McpReplyReader.ReadSearch(new SearchTool(session).LurpSearch(query: "Foo", type: "source"));
+        using var cliSource = RunCliJson(SearchHandler.Run, ["--query=Foo", "--type=source", "--output=json", $"--snapshot={snapshotId}"]);
+        var cliSourceRows = cliSource.RootElement.GetProperty("results").EnumerateArray()
+            .Where(row => row.GetProperty("type").GetString() == "source")
+            .Select(row => new SearchSourceFact(
+                row.GetProperty("document_path").GetString()!,
+                CompactParityOracle.Inline(row.GetProperty("snippet").GetString())))
+            .ToArray();
+        Assert.NotEmpty(cliSourceRows);
+        Assert.Equal(cliSourceRows, sourceSearch.Sources);
+        Assert.Empty(sourceSearch.Symbols);
+        AssertPageMatches(cliSource.RootElement.GetProperty("page"), sourceSearch.Page);
     }
 
     [Fact]
@@ -210,7 +266,7 @@ public sealed class McpParityTests : IntegrationTestBase
         Assert.Equal(cli.RootElement.GetProperty("from_snapshot").GetString(), mcp.FromSnapshot);
         Assert.Equal(cli.RootElement.GetProperty("to_snapshot").GetString(), mcp.ToSnapshot);
         Assert.Equal(cli.RootElement.GetProperty("skipped_comparisons").GetInt32(), mcp.SkippedComparisons);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("returned").GetInt32(), mcp.Returned);
+        AssertPageMatches(cli.RootElement.GetProperty("page"), mcp.Page);
 
         static (string ChangeType, string SymbolId)[] Changes(JsonElement root) =>
             root.GetProperty("changes").EnumerateArray()
@@ -233,6 +289,35 @@ public sealed class McpParityTests : IntegrationTestBase
             actual.Where(row => row.ChangeType is "symbol_added" or "symbol_removed")
                 .Select(row => (row.ChangeType, Symbol: row.SymbolId))
                 .OrderBy(row => row.Symbol, StringComparer.Ordinal));
+
+        static string DetailKey(Dictionary<string, string> fields) =>
+            string.Join("\u001f", fields.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}"));
+
+        var expectedWithDetail = cli.RootElement.GetProperty("changes").EnumerateArray()
+            .Select(row =>
+            {
+                var detail = row.GetProperty("detail");
+                var fields = CompactParityOracle.DetailFields(
+                    detail.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : detail);
+                return (
+                    ChangeType: row.GetProperty("change_type").GetString()!,
+                    SymbolId: CompactId(row.GetProperty("symbol_id").GetString()!),
+                    Detail: DetailKey(fields));
+            })
+            .OrderBy(row => row.ChangeType, StringComparer.Ordinal)
+            .ThenBy(row => row.SymbolId, StringComparer.Ordinal)
+            .ThenBy(row => row.Detail, StringComparer.Ordinal)
+            .ToArray();
+        var actualWithDetail = mcp.Changes
+            .Select(row => (
+                row.ChangeType,
+                row.SymbolId,
+                Detail: DetailKey(CompactParityOracle.ParseDetailFields(row.Detail))))
+            .OrderBy(row => row.ChangeType, StringComparer.Ordinal)
+            .ThenBy(row => row.SymbolId, StringComparer.Ordinal)
+            .ThenBy(row => row.Detail, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedWithDetail, actualWithDetail);
     }
 
 }

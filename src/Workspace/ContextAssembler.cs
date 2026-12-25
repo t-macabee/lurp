@@ -632,33 +632,16 @@ internal sealed class ContextAssembler
 
     private static int NumberedSourceBytes(string source, int startLine)
     {
-        var lines = SplitWholeLines(source);
+        var lines = TextLines.SplitLines(source);
         long total = 0;
         for (var i = 0; i < lines.Count; i++)
             total += PageByteCap.Utf8Bytes((startLine + i).ToString(CultureInfo.InvariantCulture)) + 1 + PageByteCap.Utf8Bytes(lines[i]) + 1;
         return (int)Math.Min(int.MaxValue, total);
     }
 
-    private static List<string> SplitWholeLines(string source)
-    {
-        var rawLines = source.Split('\n');
-        var count = rawLines.Length;
-        if (count > 1 && source.EndsWith('\n'))
-            count--;
-        var result = new List<string>(count);
-        for (var i = 0; i < count; i++)
-        {
-            var line = rawLines[i];
-            if (line.EndsWith('\r'))
-                line = line[..^1];
-            result.Add(line);
-        }
-        return result;
-    }
-
     private static string HalfBudgetTextSource(string source, int startLine, int maxBytes)
     {
-        var lines = SplitWholeLines(source);
+        var lines = TextLines.SplitLines(source);
         var sb = new System.Text.StringBuilder();
         var used = 0;
         var kept = 0;
@@ -1697,7 +1680,7 @@ internal sealed class ContextAssembler
             }
             else
             {
-                var lines = SplitWholeLines(anchorSource);
+                var lines = TextLines.SplitLines(anchorSource);
                 var originalSource = capsule.Anchor.Source;
                 var beforeAnchor = MeasureCapsule(capsule);
                 RecordTruncation(capsule, new TruncationEntry("anchor", "summarized"));

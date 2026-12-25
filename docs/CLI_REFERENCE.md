@@ -26,7 +26,7 @@ no per-project or per-directory scoping flag. To point Lurp at one part of a lar
 codebase, index the whole `.sln`/`.slnx` once and then query narrowly (`--mode=search`,
 `--mode=context`, etc.). You cannot index a subset up front.
 
-**MCP tool errors** return a result with `isError: true` and a message in `content[0].text`. This covers invalid arguments, snapshot mismatches, missing symbols or documents, and store failures that prevent the tool from running. Messages name plain parameters, as in `document is required.`, and omit the CLI's `ERROR:` prefix. A corrupt `index.db` gives the [unreadable-database message](#schema-version-of-the-database), which names the file and the fix. Unknown tools and malformed requests return JSON-RPC errors. A `tools/call` request whose `params` or `params.arguments` is not a JSON object is malformed and returns error `-32602` (Invalid params); `null` counts as absent. A wrong value inside `arguments` is a tool result with `isError: true`.
+**MCP tool errors** return a result with `isError: true` and a message in `content[0].text`. This covers invalid arguments, snapshot mismatches, missing symbols or documents, and store failures that prevent the tool from running. Messages name plain parameters, as in `document is required.`, and omit the CLI's `ERROR:` prefix. A corrupt `index.db` gives the [unreadable-database message](#schema-version-of-the-database), which names the file and the fix. Calling a retired tool name returns `isError: true` with migration guidance. Unknown tools and malformed requests return JSON-RPC errors. A `tools/call` request whose `params` or `params.arguments` is not a JSON object is malformed and returns error `-32602` (Invalid params); `null` counts as absent. A wrong value inside `arguments` is a tool result with `isError: true`.
 
 ## Read-command options
 
@@ -56,7 +56,7 @@ whose overflow reports `page_end` `limit` with a null cursor (see
 a hash of the request it belongs to and a place in the result, and a request
 with other filters or another snapshot rejects it.
 
-**Page size cap.** Every MCP read tool except `lurp_status` caps its compact plain-text payload in `content[0].text` at `max_bytes`: default 16,000 UTF-8 bytes, at most 400,000 (structuredContent is not emitted). Paged tools fill pages to that cap; `diagnostics`, `diff`, `search`, and `lurp_get_symbol` (file outline mode) fit their fetched page to it and set `page.page_end` to `size` when the cap cut the page early. `lurp_get_symbol` cuts source at the last whole line within the cap and reports a continue hint naming `lurp_get_symbol`, `file`, and `start_line`. `lurp_context` measures rendered compact UTF-8 text against `content_budget` (default 8,000 in lean briefing mode or 16,000 when `sections` is supplied) and re-assembles once to fit `max_bytes` when needed. A CLI page of `impact`, `query` or `dead-candidates` ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes first. The CLI counts the bytes it writes: for `--output=json` the indented document and its line ending, for `--output=jsonl` every record and line ending. `--output=summary` has no byte cap. `page.page_end` says which bound ended the page: `limit`, `size`, `source_cap`, or `truncated` for a search reply whose byte cap dropped results that no cursor can resume.
+**Page size cap.** A CLI page of `impact`, `query` or `dead-candidates` ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes first. The CLI counts the bytes it writes: for `--output=json` the indented document and its line ending, for `--output=jsonl` every record and line ending. `--output=summary` has no byte cap. `page.page_end` says which bound ended the page: `limit`, `size`, `source_cap`, or `truncated` for a search reply whose byte cap dropped results that no cursor can resume. MCP `max_bytes` caps and `lurp_context` budgets are in [MCP server](#mcp-server---modeserve).
 On the last page, `next_cursor` and `page_end` are `null` (except the search overflow case above). Each page is one complete JSON document
 (or one complete JSONL stream). When one item alone does not fit, the page still
 carries that item, cut so that it fits:
@@ -121,7 +121,7 @@ An MCP serve session reuses one completed cheap check for ordinary read tools in
 
 A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A required freshness check that reports `stale` or `unknown` exits `2`. A workspace load failure also exits `2`. If the .NET SDK is missing, `--mode=index` and `--mode=status --solution=` print `ERROR: Indexing requires a .NET SDK that can build the target solution. Install a .NET SDK, restore the solution, and retry.` and exit `2`. Read modes need only the .NET runtime. Status with `--solution=` also needs the .NET SDK. An unexpected internal failure prints one line and exits `1`. Set `LURP_DEBUG=1` or use `--verbose` with `--mode=index` to see a full stack trace.
 
-**Null fields:** every CLI `--output=json` and `--output=jsonl` response prints every key of its mode by contract; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys. MCP responses belong to the flexible LLM presentation layer rather than the strict CLI JSON schema contract (see [VERSIONING.md](../VERSIONING.md)); MCP tools emit compact plain text in `content[0].text` (omitting null and empty fields and emitting no `structuredContent` or `outputSchema`), and presentation changes do not require a contract bump.
+**Null fields:** every CLI `--output=json` and `--output=jsonl` response prints every key of its mode by contract; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys. MCP responses follow the flexible presentation layer in [VERSIONING.md](../VERSIONING.md); see [MCP server](#mcp-server---modeserve) for their wire format.
 
 **Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`).
 
@@ -172,7 +172,7 @@ Index a solution and store facts in the database.
 
 The index summary prints two declaration counters that measure different things. `declarations_extracted_this_run` counts declaration records extracted in this run: a symbol contributes one record per distinct declaration span, so a `partial` type declared in two documents contributes two records, while conditional declarations with an identical span collapse to one. `symbols_in_snapshot` counts the distinct symbols in the snapshot, so a full index reports more extracted records than snapshot symbols when a symbol has more than one distinct span.
 
-Lurp loads projects through MSBuild design-time builds. Those builds regenerate intermediate files, so Lurp redirects them out of the target tree. An index run does not create or change `bin/` or `obj/` files in the target tree, unless the project sets its own intermediate path (the run then reports `intermediate_redirect_not_applied`). By default the database and capsules are written to the same cache folder. If an explicit `--output-dir=` lies inside the solution directory, Lurp warns on stderr and proceeds. [What Lurp writes](../SECURITY.md#what-lurp-writes) lists every path. The guarantee is enforced for the packed tool by `TargetTreeIntegrityTests`, which hashes the fixture tree before and after it runs every CLI mode and every MCP tool, and fails if a CLI mode or an MCP tool did not succeed.
+Lurp redirects MSBuild design-time intermediates and `OutputPath` out of the target tree; [What Lurp writes](../SECURITY.md#what-lurp-writes) lists every write location and the exception for projects that set their own intermediate path.
 
 ---
 
@@ -552,19 +552,19 @@ The mapped sections are `contracts`, `direct_callees`, `direct_callers`, `regist
 | `registered_implementations` | outgoing `Registers`, `Handles`, `MayDispatchTo` and incoming `Registers`, `Handles`; dispatch `direct,polymorphic`. For a member anchor, also outgoing and incoming `Registers` of its declaring type; dispatch `direct` | `site_line` |
 | `surrounding_source` | for a nested type anchor, the enclosing type as anchor with outgoing `Contains`; for a top-level type anchor, the anchor itself with outgoing `Declares`; for a member anchor, its containing type with outgoing `Declares` | `signature` |
 
-Each section is an object with `total`, `exact`, `returned`, `remaining`, `rows`, `sources` and `continue_with`. `total` is the exact row count or `null` when the scan stopped early; `remaining` is `total - returned` or `null`. `rows` are `lurp_query` rows with evidence, and `sources` holds the source spans their evidence references. A `direct_callers` row shows the source lines of each listed site, not the caller's body; to read the bodies, send the section's request to `lurp_query` with `evidence=member_body` and no `cursor`, or name the caller in `lurp_get_symbol`. `direct_callees` leaves out the `StaticallyCalls` dispatch marker, as the `lurp_query` default does, so each access is one row. `continue_with` is a list of ready `lurp_query` requests `{tool, arguments}`; when a section is cut, its arguments carry the anchor, direction, relations, dispatch, evidence, the `scope` filter when one was set, `exclude_tests` when the section excludes tests, and, when the section shows at least one row of that request, a `cursor` that continues after the last shown row and validates in `lurp_query`. With no row shown there is no `cursor`, and the request returns the first page. `registered_implementations` lists only the registrations of the declaring type itself, while the `lurp_query` request on that type also returns the registrations its members make, so that request can return more rows than `remaining`. When the scan stopped early (`exact` is `false`), `continue_with` also holds a `lurp_impact` request for the direct relations of the anchor: it has no scan cap, and it does not apply `scope` or `exclude_tests`. A cursor is bound to the snapshot, anchor, filters and order, so a re-index rejects it.
+Each section is an object with `total`, `exact`, `returned`, `remaining`, `rows`, `sources` and `continue_with`. `total` is the exact row count or `null` when the scan stopped early; `remaining` is `total - returned` or `null`. `rows` are `lurp_query` rows with evidence, and `sources` holds the source spans their evidence references. A `direct_callers` row shows the source lines of each listed site, not the caller's body; to read the bodies, send the section's request to `lurp_query` with `evidence=member_body` and no `cursor`, or name the caller in `lurp_get_symbol`. `direct_callees` leaves out the `StaticallyCalls` dispatch marker, as the `lurp_query` default does, so each access is one row. `continue_with` is a list of ready continuation requests `{tool, arguments}`; MCP compact text renders each as a `continue:` line. When a section is cut, its arguments carry the anchor, direction, relations, dispatch, evidence, the `scope` filter when one was set, `exclude_tests` when the section excludes tests, and, when the section shows at least one row of that request, a `cursor` that continues after the last shown row and validates in `lurp_query`. With no row shown there is no `cursor`, and the request returns the first page. `registered_implementations` lists only the registrations of the declaring type itself, while the `lurp_query` request on that type also returns the registrations its members make, so that request can return more rows than `remaining`. When the scan stopped early (`exact` is `false`), `continue_with` also holds a `lurp_impact` request for the direct relations of the anchor: it has no scan cap, and it does not apply `scope` or `exclude_tests`. A cursor is bound to the snapshot, anchor, filters and order, so a re-index rejects it.
 
 The capsule-only parts come from the persisted facts and the same request-scoped traversal graph: `anchor`, `topology`, `incoming_paths`, `outgoing_paths`, `semantic_causes`, `constraints`, `likely_change_sites`, `affected_public_surfaces`, `completeness`, `uncertainties`, `suggested_verification` and `relevant_tests`. The former second-degree section is removed; its symbols are the incoming paths of `topology`. `relevant_tests` uses `TestedBy` over the upstream walk to `--max-hops`.
 
-Intent orders the fill of the mapped sections and `relevant_tests`. `inspect` uses `contracts`, `direct_callees`, `direct_callers`, `relevant_tests`, `registered_implementations`, `surrounding_source`; `modify` uses `contracts`, `direct_callers`, `relevant_tests`, `registered_implementations`, `direct_callees`, `surrounding_source`; `diagnose` uses `direct_callers`, `relevant_tests`, `registered_implementations`, `contracts`, `direct_callees`, `surrounding_source`. For a type anchor, `modify` places `surrounding_source` ahead of `direct_callees`: `contracts`, `direct_callers`, `relevant_tests`, `registered_implementations`, `surrounding_source`, `direct_callees`. An explicit `scope` path prefix filters mapped rows to symbols whose sites or declarations are under that path, matching `lurp_query --scope=`; `max_hops`, `include_generated`, `content_budget` and `max_bytes` apply before intent ordering. Rows are added round-robin: in each round every list, in intent order, takes its next row when that row fits. A list whose next row does not fit is closed, and the other lists go on until each is complete or closed. `contracts` shows its outgoing rows before its incoming ones. Evidence spans go through one request-scoped `DeclarationRequestCache`.
+An explicit `scope` path prefix filters mapped rows to symbols whose sites or declarations are under that path, matching `lurp_query --scope=`. Intent ordering, round-robin fill and the envelope cut rules are in [ARCHITECTURE.md §6](ARCHITECTURE.md#6-context-capsules).
 
 #### Capsule byte budget
 
-`content_budget` (CLI `--content-budget=`) is a byte budget. On the CLI it measures the UTF-8 bytes of the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact options), framing included, with defaults of 24000 bytes for a member anchor and 40000 bytes for a type anchor, at most 400000; CLI `--mode=context` output is unchanged. MCP `lurp_context` measures rendered compact UTF-8 text directly, and its `content_budget` defaults to 8000 bytes in lean briefing mode (`sections` omitted) and 16000 bytes when `sections` is supplied, at most 400000 and never above `max_bytes` (default 16000, at most 400000). `sections` is an optional comma-separated, case-insensitive list of `contracts`, `direct_callees`, `direct_callers`, `registered_implementations`, `relevant_tests`, `surrounding_source`, `paths` or `all`; omitting it returns the lean briefing, a subset expands only those sections, and `all` returns the full capsule. A larger `content_budget` needs a larger `max_bytes` in the same call, and a budget smaller than the mandatory capsule metadata is a size error naming the measured bytes and the budget. `budget` reports the budget that was used. When an omitted `content_budget` reply exceeds a tighter `max_bytes`, MCP re-assembles once at `max_bytes`.
+`content_budget` (CLI `--content-budget=`) is a byte budget. On the CLI it measures the UTF-8 bytes of the compact serialized capsule (`ContextCapsuleJson.Serialize` with compact options), framing included, with defaults of 24000 bytes for a member anchor and 40000 bytes for a type anchor, at most 400000; CLI `--mode=context` output is unchanged. MCP `lurp_context` measures rendered compact UTF-8 text against `content_budget`; its defaults, `sections` values, `max_bytes` interaction and size errors are in [MCP server](#mcp-server---modeserve).
 
 The byte unit replaces the former character-based token estimate. To migrate an old `content_budget` value, multiply it by three. The divisor 3 came from measurements on eNoteV2 capsules (whole file, characters per token): OpenAI `o200k_base` 3.82–4.02, OpenAI `cl100k_base` 3.86–4.08, DeepSeek V4.1-Flash and V3 3.17–3.51. Claude was not measured; 3 sits below every measured value, so the old estimate erred large for sizing a context window.
 
-The envelope is reserved first: the anchor, the capsule-only parts at their cut rules, and every section header with its counts and `continue_with`. When the mandatory metadata alone exceeds the budget, the surface returns the size error naming the measured bytes. The anchor source stays whole while every list fits. When a row does not fit and the source takes more than half the budget, measured in JSON-escaped UTF-8 bytes on the CLI and numbered UTF-8 source lines over MCP, the source is cut to at most half, `anchor` is recorded as `summarized` and the lists are filled again. Over MCP the anchor is cut at a whole-line boundary in briefing mode too and emits a `lurp_get_symbol` `continue:` hint pointing at the next unread line; in lean briefing mode an unexpanded `relevant_tests` section emits a `lurp_context` `continue:` hint with `sections=relevant_tests`. When the cut adds no more rows, the capsule keeps the whole source and the first fill, as long as they fit. When the metadata still does not fit with every list empty, the capsule bounds paths and causes, clears optional sections in this order: `inclusion_reasons` (except `omitted_tiers_*`), `affected_public_surfaces`, `likely_change_sites`, `completeness` detail then whole section, `constraints`, `topology`, `semantic_causes`, `outgoing_paths`, `incoming_paths`, `suggested_verification` from its end, `uncertainties` items from the largest group first (headers and counts stay), and the anchor source last. That last cut keeps at least the first line when it fits, and records `anchor` as `budget_exhausted` when it does not. Every cut is recorded in `omitted_tiers`. A section cut ends with `continue_with` and records `budget_exhausted`; a cut `relevant_tests` has no `continue_with` and only records `budget_exhausted`. `suggested_verification` groups entries by test project as before.
+The envelope, fill order and trimming rules are in [ARCHITECTURE.md §6](ARCHITECTURE.md#6-context-capsules). Every cut is recorded in `omitted_tiers`. A section cut ends with `continue_with` and records `budget_exhausted`; a cut `relevant_tests` records `budget_exhausted` and adds no `continue_with` request to the capsule. In lean briefing mode over MCP, an unexpanded `relevant_tests` section emits a `continue:` hint for `lurp_context` with `sections=relevant_tests`.
 
 #### Reading `omitted_tiers`
 
@@ -625,18 +625,17 @@ When the latest snapshot failed, `latest_failure` has `snapshot_id`, `reason_cod
 Without `--detail=documents` (or `all`), the manifest summarizes both document
 maps: `document_count` replaces `document_versions`, `project_document_counts`
 (project name to document count) replaces `project_documents`, and
-`documents_note` names the flag that restores both maps. In MCP, `lurp_status`
-with `sections=documents` (or `all`) restores them. The paths in `project_documents`
-are relative to the solution folder, so a file outside the solution folder (for example a compile
-input from a NuGet package cache) has a path that starts with parent-directory segments.
+`documents_note` names the flag that restores both maps. The paths in
+`project_documents` are relative to the solution folder, so a file outside the
+solution folder (for example a compile input from a NuGet package cache) has a
+path that starts with parent-directory segments.
 
 The manifest always carries a completeness block (`binding_incompleteness_summary`
 plus `binding_incompleteness_total`); `--detail=completeness` (or `all`) adds the
 per-document `binding_incompleteness` rows. An `extractor_failure` row carries
 `detail`, the failed stages with the assembly identity, and its summary entry
-carries `stages`, the distinct descriptors. In MCP, `lurp_status` with
-`sections=completeness` also adds those rows. See [MCP server](#mcp-server---modeserve)
-for the accepted `sections` values.
+carries `stages`, the distinct descriptors. MCP `lurp_status` `sections` values
+and their effect are in [MCP server](#mcp-server---modeserve).
 
 Batch document freshness — checking a specific list of documents against the
 snapshot, the MCP `lurp_status` `documents`, `projects` and `max_bytes`
@@ -876,7 +875,7 @@ reopens the file and checks the schema version before it reads anything (see
 never write to the database or target tree.
 `lurp_index` uses a separate writable connection and indexes the solution configured at session startup (`--solution=`). Annotations (`--mode=annotate`, `--mode=get-annotations`, `--mode=retract-annotation`), literal grep (`--mode=grep`), timings (`--mode=timings`), whole-file source reads (`--mode=get-source`), and snapshot pinning (`--mode=pin-snapshot`) are CLI-only; file outline, file+line navigation, and stored line-window reads are served through `lurp_get_symbol`.
 
-When `--enable-write-tools` is set, `serve` keeps the loaded Roslyn workspace warm in memory between `lurp_index` runs for in-place `.cs` edits, reloads cold on any build-input, structural, or non-`.cs` change (or `strategy: "full"` with `force: true`), and evicts and disposes the warm workspace after 5 minutes of idle time or when the server exits.
+When `--enable-write-tools` is set, `serve` can keep the loaded workspace warm between `lurp_index` runs; eviction and reload rules are in [ARCHITECTURE.md §4](ARCHITECTURE.md#4-indexing-pipeline).
 
 Successful MCP calls return compact, deterministic plain text in
 `content[0].text` only; `structuredContent` is omitted and `tools/list` does not
@@ -943,9 +942,9 @@ A `full_check_error:` line appears only when a requested full check failed or
 could not run. If it did, the response gives the cheap-check result and the
 reason.
 
-Only the CLI JSON output of `--mode=pin-snapshot --json` keeps the same keys
-across branches, with inapplicable values set to `null`; MCP compact text
-omits inapplicable fields.
+The CLI JSON outputs of `--mode=status --json` and `--mode=pin-snapshot --json`
+keep the same keys across branches, with inapplicable values set to `null`; MCP
+compact text omits inapplicable fields.
 
 `lurp_status`'s `sections` accepts `freshness`, `manifest`, `documents`, `references`,
 `completeness` or `all`, comma-separated and case-insensitive; the values combine
@@ -982,7 +981,18 @@ text in `content[0].text`. Paged tools fill each page to that budget;
 `lurp_get_symbol` cuts source at the last whole line within the budget (and caps
 outline pages). `lurp_context` sizes its rendered compact UTF-8 text directly
 (default briefing `8,000`, expanded `sections` `16,000`) and fits to `max_bytes`.
-A reply at or under the budget returns unchanged. If the mandatory metadata cannot fit, the call returns an
+Its `content_budget` defaults to 8000 bytes in lean briefing mode (`sections`
+omitted) and 16000 bytes when `sections` is supplied, at most 400000 and never
+above `max_bytes`; a larger `content_budget` needs a larger `max_bytes` in the
+same call. `sections` is an optional comma-separated, case-insensitive list of
+`contracts`, `direct_callees`, `direct_callers`, `registered_implementations`,
+`relevant_tests`, `surrounding_source`, `paths` or `all`; omitting it returns the
+lean briefing, a subset expands only those sections, and `all` returns the full
+capsule. `budget` reports the budget that was used. When an omitted
+`content_budget` reply exceeds a tighter `max_bytes`, MCP re-assembles once at
+`max_bytes`. In lean briefing mode an unexpanded `relevant_tests` section emits a
+`continue:` hint for `lurp_context` with `sections=relevant_tests`. A reply at or
+under the budget returns unchanged. If the mandatory metadata cannot fit, the call returns an
 `InvalidParams` tool error naming the actual and allowed byte counts, with
 guidance to narrow the scope or raise `max_bytes`. Existing page caps and
 trimming run first, so a byte-trimmed page is measured at its final size, not

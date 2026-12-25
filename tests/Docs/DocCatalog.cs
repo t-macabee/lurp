@@ -8,8 +8,6 @@ internal static class DocCatalog
         new("docs/CLI_REFERENCE.md", "versions", DocRenderers.RenderVersionFacts),
         new("docs/ARCHITECTURE.md", "versions", DocRenderers.RenderVersionFacts),
         new("docs/ARCHITECTURE.md", "declared-boundaries", DocRenderers.RenderDeclaredBoundaries),
-        new("docs/ARCHITECTURE.md", "mcp-tools:read", DocRenderers.RenderMcpReadTools),
-        new("docs/ARCHITECTURE.md", "mcp-tools:write", DocRenderers.RenderMcpWriteTools),
         new("docs/CLI_REFERENCE.md", "flags:read-options", DocRenderers.RenderReadOptions),
         new("docs/CLI_REFERENCE.md", "modes:read", DocRenderers.RenderReadModes),
         new("docs/CLI_REFERENCE.md", "modes:output", DocRenderers.RenderOutputModes),

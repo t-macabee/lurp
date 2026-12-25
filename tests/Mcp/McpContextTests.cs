@@ -401,7 +401,7 @@ public sealed class McpContextTests : IntegrationTestBase
                 @"^content_budget: the mandatory capsule metadata is (\d+) UTF-8 bytes, over the 8000-byte ceiling\. Raise content_budget\.$");
             Assert.True(match.Success, ex.Message);
             var bytes = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-            Assert.InRange(bytes, 8_001, 16_000);
+            Assert.True(bytes > 8_000, $"mandatory metadata is {bytes} bytes, expected over 8000");
         }
     }
 

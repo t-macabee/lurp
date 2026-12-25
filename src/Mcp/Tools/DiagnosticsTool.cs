@@ -87,7 +87,7 @@ internal sealed class DiagnosticsTool
                     PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
-            return McpToolResult.Paged(page.Items.Count, Compose, contentBudget, enforceCeiling: false);
+            return McpToolResult.Paged(page.Items.Count, Compose, contentBudget);
         }, cancellationToken);
     }
 }

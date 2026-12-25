@@ -44,7 +44,7 @@ A release increases `CliMcpContractVersion` at most once. If the version already
 - Adding a new enum value to an accepted-values set where the previous values remain valid.
 - Rejecting a value that no document, tool description or test ever listed as accepted, and that an earlier version accepted only by accident (for example an empty string read as the default). The release notes must name the case. A value that appears in docs, tool descriptions or tests is not covered.
 - Rejecting an MCP tool argument whose name the tool's input schema does not declare. The CLI rejects an unknown flag in the same way (`ERROR: unknown flag ...`). The release notes must name the case.
-- Changing LLM-facing presentation: CLI `--output=summary` formatting or MCP tool response presentation (`content[0].text` format, field abbreviation, omitting `null` or empty fields, or changing/omitting `structuredContent` and `outputSchema`) when tool inputs, error semantics, and underlying facts stay valid. These changes do not update `tests/Snapshots/output-contract.txt`.
+- Changing LLM-facing presentation when tool inputs, error semantics, and underlying facts stay valid; see [Contract layers](#contract-layers).
 
 ### Description text
 

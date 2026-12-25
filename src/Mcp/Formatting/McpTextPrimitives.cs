@@ -150,7 +150,7 @@ internal static class McpTextPrimitives
 
     internal static void AppendNumberedSource(StringBuilder sb, string text, int startLine)
     {
-        var lines = SplitSourceLines(text);
+        var lines = TextLines.SplitLines(text);
         for (var i = 0; i < lines.Count; i++)
         {
             if (sb.Length > 0 && sb[^1] != '\n')
@@ -160,23 +160,6 @@ internal static class McpTextPrimitives
               .Append(lines[i])
               .Append('\n');
         }
-    }
-
-    internal static List<string> SplitSourceLines(string text)
-    {
-        var parts = text.Split('\n');
-        var count = parts.Length;
-        if (count > 1 && text.EndsWith('\n'))
-            count--;
-        var result = new List<string>(count);
-        for (var i = 0; i < count; i++)
-        {
-            var line = parts[i];
-            if (line.EndsWith('\r'))
-                line = line[..^1];
-            result.Add(line);
-        }
-        return result;
     }
 
     internal static void AppendSemanticCause(StringBuilder sb, SemanticCauseJson cause, IReadOnlySet<string>? collidingDocIds)

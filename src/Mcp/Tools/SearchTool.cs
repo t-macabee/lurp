@@ -99,7 +99,7 @@ internal sealed class SearchTool
                     combined.Sources, combined.Symbols, kept, page, collidingDocIds);
             }
 
-            return McpToolResult.Paged(totalCount, Compose, contentBudget, enforceCeiling: false);
+            return McpToolResult.Paged(totalCount, Compose, contentBudget);
         }, cancellationToken);
     }
 }

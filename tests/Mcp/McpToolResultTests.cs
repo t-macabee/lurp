@@ -52,7 +52,7 @@ public sealed class McpToolResultTests : IntegrationTestBase
     public void Paged_FitsRenderedUtf8Bytes()
     {
         var budget = 100;
-        var result = McpToolResult.Paged(50, count => string.Join("\n", Enumerable.Range(0, count).Select(i => $"row {i}")), budget, enforceCeiling: true);
+        var result = McpToolResult.Paged(50, count => string.Join("\n", Enumerable.Range(0, count).Select(i => $"row {i}")), budget);
         var text = McpToolText.Of(result);
         Assert.True(Encoding.UTF8.GetByteCount(text) <= budget);
         Assert.StartsWith("row 0", text, StringComparison.Ordinal);
@@ -76,12 +76,6 @@ public sealed class McpToolResultTests : IntegrationTestBase
         var fromNone = new SnapshotTransition(null, newId);
         Assert.Equal("snapshot_updated: none -> a1b2c3d4e5f6\nbody",
             McpToolText.Of(McpToolResult.WithSnapshotTransition(McpToolResult.Success("body"), fromNone)));
-
-        var bytes = Encoding.UTF8.GetByteCount(header + "body");
-        Assert.Throws<McpProtocolException>(() =>
-            McpToolResult.WithSnapshotTransition(McpToolResult.Success("body"), transition, bytes - 1));
-        Assert.Equal(header + "body",
-            McpToolText.Of(McpToolResult.WithSnapshotTransition(McpToolResult.Success("body"), transition, bytes)));
     }
 
     private async Task<(string SnapshotId, string DocumentPath)> IndexAsync()

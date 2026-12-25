@@ -47,7 +47,7 @@ internal static class McpContextFormatter
             var shownLines = 0;
             if (!string.IsNullOrEmpty(anchor.Source))
             {
-                var sourceLines = McpTextPrimitives.SplitSourceLines(anchor.Source);
+                var sourceLines = TextLines.SplitLines(anchor.Source);
                 shownLines = sourceLines.Count;
                 if (shownLines > 0 && sourceLines[^1] == ContextAssembler.SourceTruncationMarkerLine)
                     shownLines--;

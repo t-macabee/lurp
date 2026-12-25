@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using ModelContextProtocol;
+using static Lurp.Tests.Mcp.McpReplyReader;
 
 namespace Lurp.Tests.Mcp;
 
@@ -42,6 +43,86 @@ public sealed class ContextParityTests : IntegrationTestBase
         capsule.GetProperty(name).EnumerateArray()
             .Select(item => McpReplyReader.CompactId(item.GetProperty("symbol_id").GetString()!))
             .ToArray();
+
+    private static void AssertPathsEqual(JsonElement cliPaths, ContextPathFact[] mcpPaths)
+    {
+        var paths = cliPaths.EnumerateArray().ToList();
+        Assert.Equal(paths.Count, mcpPaths.Length);
+        for (var i = 0; i < paths.Count; i++)
+        {
+            var hops = paths[i].GetProperty("hops").EnumerateArray()
+                .Select(hop => new ContextHopFact(
+                    McpReplyReader.CompactId(hop.GetProperty("source_symbol_id").GetString()!),
+                    McpReplyReader.CompactId(hop.GetProperty("target_symbol_id").GetString()!),
+                    hop.GetProperty("edge_kind").GetString()!,
+                    hop.GetProperty("provenance").GetString()!))
+                .ToArray();
+            Assert.Equal(hops, mcpPaths[i].Hops);
+        }
+    }
+
+    private static void AssertUncertaintiesEqual(JsonElement cliUncertainties, UncertaintyGroupFact[] mcpGroups)
+    {
+        var groups = cliUncertainties.EnumerateArray().ToList();
+        Assert.Equal(groups.Count, mcpGroups.Length);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var group = groups[i];
+            var mcpGroup = mcpGroups[i];
+            Assert.Equal(group.GetProperty("kind").GetString(), mcpGroup.Kind);
+            Assert.Equal(group.GetProperty("count").GetInt32(), mcpGroup.Count);
+            var items = group.GetProperty("items").EnumerateArray().ToList();
+            Assert.Equal(items.Count, mcpGroup.Items.Length);
+            for (var j = 0; j < items.Count; j++)
+            {
+                var item = items[j];
+                var mcpItem = mcpGroup.Items[j];
+                Assert.Equal(item.GetProperty("relationship_kind").GetString(), mcpItem.RelationshipKind);
+                Assert.Equal(CompactParityOracle.Inline(item.GetProperty("description").GetString()), mcpItem.Description);
+                Assert.Equal(
+                    item.GetProperty("symbol_ids").EnumerateArray().Select(e => McpReplyReader.CompactId(e.GetString()!)).ToArray(),
+                    mcpItem.SymbolIds);
+            }
+        }
+    }
+
+    private static void AssertLikelyChangeSitesEqual(JsonElement cliSites, LikelyChangeSiteFact[] mcpSites)
+    {
+        var sites = cliSites.EnumerateArray().ToList();
+        Assert.Equal(sites.Count, mcpSites.Length);
+        for (var i = 0; i < sites.Count; i++)
+        {
+            var site = sites[i];
+            var mcpSite = mcpSites[i];
+            Assert.Equal(site.GetProperty("rank").GetInt32(), mcpSite.Rank);
+            Assert.Equal(McpReplyReader.CompactId(site.GetProperty("symbol_id").GetString()!), mcpSite.SymbolId);
+            Assert.Equal(site.GetProperty("path").GetString(), mcpSite.Path);
+            Assert.Equal(CompactParityOracle.Inline(site.GetProperty("role").GetString()), mcpSite.Role);
+        }
+    }
+
+    private static void AssertCompletenessEqual(JsonElement cliCompleteness, CompletenessFact? mcpCompleteness)
+    {
+        Assert.NotNull(mcpCompleteness);
+        var tfms = cliCompleteness.GetProperty("active_tfms").EnumerateObject()
+            .ToDictionary(pair => pair.Name, pair => pair.Value.GetString()!, StringComparer.Ordinal);
+        Assert.Equal(tfms.Count, mcpCompleteness!.Tfms.Count);
+        foreach (var (key, value) in tfms)
+            Assert.Equal(value, mcpCompleteness.Tfms[key]);
+        var skipped = cliCompleteness.GetProperty("skipped_adapters").EnumerateArray()
+            .Select(e => e.GetString()!).ToArray();
+        Assert.Equal(skipped, mcpCompleteness.SkippedAdapters);
+        var total = cliCompleteness.GetProperty("binding_incompleteness_total").GetInt32();
+        Assert.Equal(total > 0 ? total : null, mcpCompleteness.IncompleteTotal);
+        var byReason = cliCompleteness.GetProperty("binding_incompleteness_summary").EnumerateArray()
+            .GroupBy(row => row.GetProperty("reason").GetString()!, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(row => row.GetProperty("count").GetInt32()), StringComparer.Ordinal);
+        Assert.Equal(byReason.Count, mcpCompleteness.IncompleteByReason.Count);
+        foreach (var (key, value) in byReason)
+            Assert.Equal(value, mcpCompleteness.IncompleteByReason[key]);
+        Assert.Empty(cliCompleteness.GetProperty("binding_incompleteness").EnumerateArray());
+        Assert.Empty(mcpCompleteness.DetailLines);
+    }
 
     [Fact]
     public async Task UncutFullCapsule_CliEqualsMcp()
@@ -82,6 +163,13 @@ public sealed class ContextParityTests : IntegrationTestBase
             .Select(tier => (tier.GetProperty("category").GetString()!, tier.GetProperty("reason").GetString()!))
             .ToArray();
         Assert.Equal(omitted, mcp.OmittedTiers);
+
+        Assert.Equal(anchor.GetProperty("source").GetString(), mcp.AnchorSource ?? string.Empty);
+        AssertPathsEqual(capsule.GetProperty("incoming_paths"), mcp.IncomingPaths);
+        AssertPathsEqual(capsule.GetProperty("outgoing_paths"), mcp.OutgoingPaths);
+        AssertUncertaintiesEqual(capsule.GetProperty("uncertainties"), mcp.Uncertainties);
+        AssertLikelyChangeSitesEqual(capsule.GetProperty("likely_change_sites"), mcp.LikelyChangeSites);
+        AssertCompletenessEqual(capsule.GetProperty("completeness"), mcp.Completeness);
     }
 
     private static string[] SectionSymbols(McpReplyReader.ContextFacts facts, string name) =>
@@ -117,8 +205,16 @@ public sealed class ContextParityTests : IntegrationTestBase
         Assert.True(mcp.DirectCallers.Length > cliCallers.Length,
             $"MCP compact text keeps {mcp.DirectCallers.Length} callers, CLI JSON keeps {cliCallers.Length}");
         Assert.Equal(cliCallers, mcp.DirectCallers.Take(cliCallers.Length).ToArray());
+        var cliTopology = capsule.GetProperty("topology").GetProperty("current");
+        Assert.NotNull(mcp.Topology);
+        Assert.Equal(cliTopology.GetProperty("incoming_symbol_count").GetInt32(), mcp.Topology!.InSymbols);
+        Assert.Equal(cliTopology.GetProperty("outgoing_symbol_count").GetInt32(), mcp.Topology.OutSymbols);
+        Assert.Equal(cliTopology.GetProperty("incoming_witness_path_count").GetInt32(), mcp.Topology.InPaths);
+        Assert.Equal(cliTopology.GetProperty("outgoing_witness_path_count").GetInt32(), mcp.Topology.OutPaths);
+        Assert.Equal(cliTopology.GetProperty("total_hop_count").GetInt32(), mcp.Topology.TotalHops);
         Assert.Equal(SectionSymbolIds(capsule, "contracts"), mcp.Contracts);
         Assert.Equal(SectionSymbolIds(capsule, "direct_callees"), mcp.DirectCallees);
+        Assert.Equal(SectionSymbolIds(capsule, "surrounding_source"), mcp.SectionSymbols("surrounding_source"));
         Assert.Equal(ItemSymbolIds(capsule, "relevant_tests"), mcp.RelevantTests);
         Assert.Equal(SectionSymbolIds(capsule, "registered_implementations"), mcp.RegisteredImplementations);
         var omitted = capsule.GetProperty("omitted_tiers").EnumerateArray()
