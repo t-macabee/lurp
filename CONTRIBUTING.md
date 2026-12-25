@@ -5,8 +5,8 @@
 - .NET 10 SDK, exactly the version in `global.json` (`rollForward=disable`).
   CI installs the SDK from that same file (`setup-dotnet` `global-json-file`),
   so local and CI builds use the same compiler and the same analyzer rules.
-  A new SDK, a patch included, can add analyzer rules, and Release builds treat
-  warnings as errors. Dependabot proposes each SDK update as a pull request, so
+  A new SDK, a patch included, can add analyzer rules. Builds treat warnings as
+  errors in every configuration. Dependabot proposes each SDK update as a pull request, so
   CI checks the new rules before they reach `main`. Lurp hosts Roslyn 5.12
   and targets `net10.0`. The hosted Roslyn must not be older than the compiler
   of the pinned SDK, because Roslyn does not load an SDK generator (Razor) that

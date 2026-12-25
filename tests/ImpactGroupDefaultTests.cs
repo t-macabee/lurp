@@ -189,7 +189,7 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
                 Assert.Equal(count, page.Total);
                 Assert.Equal(page.Returned, facts.Symbols.Length);
                 if (count == 1)
-                    Assert.Equal(1, facts.Symbols.Length);
+                    Assert.Single(facts.Symbols);
                 else
                     Assert.InRange(facts.Symbols.Length, 1, 50);
                 if (!includeGroups)
@@ -240,7 +240,7 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
                 var facts = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(traced.Payload);
                 Assert.Equal(count, facts.Page.Total);
                 if (count == 1)
-                    Assert.Equal(1, facts.Symbols.Length);
+                    Assert.Single(facts.Symbols);
                 else
                     Assert.InRange(facts.Symbols.Length, 1, 50);
                 after.Add(traced);

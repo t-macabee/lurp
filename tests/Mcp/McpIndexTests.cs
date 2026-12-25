@@ -11,6 +11,9 @@ namespace Lurp.Tests.Mcp;
 
 public sealed class McpIndexTests : IntegrationTestBase
 {
+    private static readonly string[] OperationStatuses = ["running", "completed", "failed", "cancelled"];
+    private static readonly string[] CancelStatuses = ["cancelled", "completed"];
+
     private async Task<string> IndexInitialAsync()
     {
         return await IndexFullAsync("IndexProj", new Dictionary<string, string>
@@ -22,7 +25,7 @@ public sealed class McpIndexTests : IntegrationTestBase
     private static void AssertOperationShape(IndexFacts operation)
     {
         Assert.False(string.IsNullOrEmpty(operation.OperationId));
-        Assert.Contains(operation.Status, new[] { "running", "completed", "failed", "cancelled" });
+        Assert.Contains(operation.Status, OperationStatuses);
         Assert.NotEqual(default, operation.StartedAtUtc);
     }
 
@@ -581,7 +584,7 @@ public sealed class McpIndexTests : IntegrationTestBase
         }
         while (final.Status == "running");
 
-        Assert.Contains(final.Status, new[] { "cancelled", "completed" });
+        Assert.Contains(final.Status, CancelStatuses);
         var wasRunning = cancel.Status == "running";
         Assert.Equal(wasRunning, cancel.CancelRequested);
         Assert.Equal(wasRunning, final.CancelRequested);

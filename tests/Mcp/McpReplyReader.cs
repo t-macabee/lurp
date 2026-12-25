@@ -913,7 +913,8 @@ internal static class McpReplyReader
     {
         var (transition, headerLine, body) = SplitReply(text);
         var (_, fields, flags) = ParseHeader(headerLine);
-        string anchorKind = string.Empty, anchorSymbol = string.Empty, anchorFqn = null, anchorProject = null, anchorSignature = null;
+        string anchorKind = string.Empty, anchorSymbol = string.Empty;
+        string? anchorFqn = null, anchorProject = null, anchorSignature = null;
         var anchorExternal = false;
         var anchorLineCount = 0;
         var spans = new List<QuerySpanFact>();
@@ -1053,7 +1054,7 @@ internal static class McpReplyReader
                 unresolvedBy = [];
                 unresolved = new QueryUnresolvedFact(sites, relationships, unlocated, exact, []);
             }
-            else if (line.StartsWith("  ") && section == string.Empty && unresolvedBy != null && line.Contains(": ") && line.TrimEnd().EndsWith(" site", StringComparison.Ordinal))
+            else if (line.StartsWith("  ", StringComparison.Ordinal) && section == string.Empty && line.Contains(": ") && line.TrimEnd().EndsWith(" site", StringComparison.Ordinal))
             {
                 var trimmed = line.Trim();
                 var colon = trimmed.LastIndexOf(": ", StringComparison.Ordinal);
@@ -1468,7 +1469,7 @@ internal static class McpReplyReader
                 {
                     var segs = ScanSegments(content);
                     var src = segs[0].Value;
-                    var edge = segs[1].Value.StartsWith("->") ? segs[1].Value[2..] : segs[1].Value;
+                    var edge = segs[1].Value.StartsWith("->", StringComparison.Ordinal) ? segs[1].Value[2..] : segs[1].Value;
                     var dst = segs[2].Value;
                     var provenance = "compiler_proved";
                     int symbolCount = 0, maxDepth = 0;
@@ -1539,7 +1540,7 @@ internal static class McpReplyReader
         var segs = ScanSegments(content);
         var index = int.Parse(segs[0].Value.Trim('[', ']'), CultureInfo.InvariantCulture);
         var src = segs[1].Value;
-        var edge = segs[2].Value.StartsWith("->") ? segs[2].Value[2..] : segs[2].Value;
+        var edge = segs[2].Value.StartsWith("->", StringComparison.Ordinal) ? segs[2].Value[2..] : segs[2].Value;
         var dst = segs[3].Value;
         var provenance = "compiler_proved";
         string? doc = null;
@@ -2029,7 +2030,7 @@ internal static class McpReplyReader
         {
             var segs = ScanSegments(part);
             var src = segs[0].Value;
-            var edge = segs[1].Value.StartsWith("->") ? segs[1].Value[2..] : segs[1].Value;
+            var edge = segs[1].Value.StartsWith("->", StringComparison.Ordinal) ? segs[1].Value[2..] : segs[1].Value;
             var dst = segs[2].Value;
             var provenance = "compiler_proved";
             foreach (var seg in segs.Skip(3))
@@ -2199,7 +2200,6 @@ internal static class McpReplyReader
         int? total = null;
         var byReason = new Dictionary<string, int>(StringComparer.Ordinal);
         var head = text;
-        var parenStart = text.IndexOf(" (", StringComparison.Ordinal);
         var incompleteIdx = text.IndexOf(" incomplete=", StringComparison.Ordinal);
         if (incompleteIdx >= 0)
         {

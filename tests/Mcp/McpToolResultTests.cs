@@ -13,6 +13,8 @@ namespace Lurp.Tests.Mcp;
 
 public sealed class McpToolResultTests : IntegrationTestBase
 {
+    private static readonly string[] CallsRelations = ["Calls"];
+
     [Fact]
     public void AllTools_ReturnCallToolResultDirectly()
     {
@@ -276,7 +278,7 @@ public sealed class McpToolResultTests : IntegrationTestBase
                 await McpText("lurp_impact", new { symbol = "ShrinkProj.Foo.Bar", direction = "downstream" }),
                 await Cli("impact", "--symbol=ShrinkProj.Foo.Bar", "--direction=downstream", "--output=json", "--quiet")),
             ("lurp_query",
-                await McpText("lurp_query", new { symbol = "ShrinkProj.Foo.Bar", direction = "incoming", relations = new[] { "Calls" } }),
+                await McpText("lurp_query", new { symbol = "ShrinkProj.Foo.Bar", direction = "incoming", relations = CallsRelations }),
                 await Cli("query", "--symbol=ShrinkProj.Foo.Bar", "--direction=incoming", "--relations=Calls", "--output=json", "--quiet")),
             ("lurp_context",
                 await McpText("lurp_context", new { symbol = "ShrinkProj.Foo.Bar" }),
