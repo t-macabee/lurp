@@ -12,8 +12,12 @@ public static class IndexRunner
         bool force = false, CancellationToken cancellationToken = default) =>
         RunAsync(store, solutionPath, skipAdapters, strategyArg, verbose, output, skipDiff, force, skipAnalyzers: false, cancellationToken);
 
-    public static async Task<string> RunAsync(SqliteIndexStore store, string solutionPath, HashSet<string> skipAdapters, string? strategyArg, bool verbose, IOutputSink? output, bool skipDiff,
-        bool force, bool skipAnalyzers, CancellationToken cancellationToken = default)
+    public static Task<string> RunAsync(SqliteIndexStore store, string solutionPath, HashSet<string> skipAdapters, string? strategyArg, bool verbose, IOutputSink? output, bool skipDiff,
+        bool force, bool skipAnalyzers, CancellationToken cancellationToken = default) =>
+        RunAsync(store, solutionPath, skipAdapters, strategyArg, verbose, output, skipDiff, force, skipAnalyzers, warmWorkspace: null, cancellationToken);
+
+    internal static async Task<string> RunAsync(SqliteIndexStore store, string solutionPath, HashSet<string> skipAdapters, string? strategyArg, bool verbose, IOutputSink? output, bool skipDiff,
+        bool force, bool skipAnalyzers, WarmWorkspaceCache? warmWorkspace, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var runStartedAtUtc = DateTime.UtcNow;
@@ -29,6 +33,7 @@ public static class IndexRunner
         var totalSw = Stopwatch.StartNew();
 
         var gitRoot = Path.GetDirectoryName(Path.GetFullPath(solutionPath))!;
+        var canonicalSolutionPath = PathIdentity.CanonicalKey(solutionPath);
 
         long? precheckMs = null;
         var inputScan = Stopwatch.StartNew();
@@ -56,114 +61,216 @@ public static class IndexRunner
                 store.MarkSnapshotSelected(builtSnapshot.SnapshotId, runStartedAtUtc);
                 PruneAndRecord(store, sink, null);
 
+                warmWorkspace?.TouchIfCached(canonicalSolutionPath, skipAnalyzers);
                 return WriteCompletion(sink, builtSnapshot.SnapshotId, "incremental", totalSw);
             }
         }
 
-        // The no-op path above uses no MSBuild, so MSBuild is registered only here.
-        using var loader = new WorkspaceLoader(sink);
-        var loaded = await loader.LoadAsync(solutionPath, gitRoot, cancellationToken, capturedBuildInputs.CaptureExternalProjects);
-        var (solution, loadElapsed) = loaded;
-        // Only an index run records analyzer load failures. The check loads every
-        // analyzer and generator assembly, so freshness-only loads must not run it.
-        // Its time counts in solution_load, as it did when the loader ran it.
-        var swAnalyzerCheck = Stopwatch.StartNew();
-        var analyzerLoadFailures = AnalyzerLoadCheck.Report(solution, sink);
-        loadElapsed += swAnalyzerCheck.ElapsedMilliseconds;
+        var bypassWarmCache = strategy == SnapshotBuildStrategies.Full && force;
+        using var warmLease = warmWorkspace?.AcquireLease(canonicalSolutionPath, skipAnalyzers, bypassWarmCache);
 
-        var swWorkspaceInfo = Stopwatch.StartNew();
-        sink.Write("Building workspace info... ");
+        Solution solution = null!;
+        long loadElapsed = 0;
+        WorkspaceInfo workspaceInfo = null!;
+        long workspaceInfoElapsed = 0;
+        List<string> unrestoredProjects = null!;
+        IReadOnlyDictionary<string, string> buildInputs = null!;
+        SnapshotTimingRow restoreGateTiming = null!;
+        var usedWarmWorkspace = false;
+        IReadOnlyList<(string FullPath, string ContentHash)>? warmUpdatedFiles = null;
+        var loadedUnloadedProjectsCount = 0;
+        IReadOnlyDictionary<string, int> analyzerLoadFailures = new Dictionary<string, int>();
+        var analyzerWarnings = new List<string>();
+        WorkspaceLoader? coldLoader = null;
+        var transferColdLoaderToCache = false;
+        var evaluationErrors = 0;
 
-        var workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects, analyzerLoadFailures);
-        // Analyzer binaries, analyzer-config files and additional files that the
-        // pre-load walk does not visit are captured here. A named *.globalconfig
-        // inside the tree is a walked input, and a cache-root file is not a
-        // workspace input.
-        capturedBuildInputs.CaptureExtraInputs(
-            solution.Projects.SelectMany(p => p.AnalyzerReferences)
-                .OfType<Microsoft.CodeAnalysis.Diagnostics.AnalyzerFileReference>()
-                .Select(r => r.FullPath)
-                .Concat(solution.Projects
-                    .SelectMany(p => p.AnalyzerConfigDocuments.Concat(p.AdditionalDocuments))
-                    .Select(d => d.FilePath)));
-
-        sink.WriteLine("done.");
-        swWorkspaceInfo.Stop();
-
-        var swRestoreGate = Stopwatch.StartNew();
-        var (unrestoredProjects, inputGlobs) = WorkspaceLoadGate.EvaluateProjects(solution, solutionPath, sink, cancellationToken);
-        swRestoreGate.Stop();
-        capturedBuildInputs.CaptureInputGlobs(inputGlobs);
-        var buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
-        var restoreGateTiming = new SnapshotTimingRow(SnapshotTimingSteps.RestoreGate, swRestoreGate.ElapsedMilliseconds);
-        if (unrestoredProjects.Count > 0)
+        try
         {
-            var projectCount = solution.Projects.Select(project => project.FilePath).OfType<string>()
-                .Distinct(PathNormalizer.PathComparer).Count();
-            sink.WriteErrorLine();
-            sink.WriteErrorLine($"WARNING: {unrestoredProjects.Count} of {projectCount} project(s) have not been restored:");
-            foreach (var name in unrestoredProjects.OrderBy(static n => n, StringComparer.Ordinal))
-                sink.WriteErrorLine($"  - {name}");
-            sink.WriteErrorLine(WorkspaceLoadGate.DescribeUnrestored(unrestoredProjects));
-            sink.WriteErrorLine();
-        }
-
-        if (strategy == SnapshotBuildStrategies.Incremental)
-        {
-            var previousStorageManifest = store.LoadSelectedLatestSnapshot(workspaceInfo.Id.Value);
-
-            if (previousStorageManifest == null)
+            if (warmLease?.Entry is { } cachedEntry)
             {
-                sink.WriteLine("No previous snapshot found. Falling back to full index.");
-            }
-            else
-            {
-                try
+                var swWarm = Stopwatch.StartNew();
+                var attempt = await cachedEntry.TryReuseAsync(capturedBuildInputs, sink, cancellationToken);
+                swWarm.Stop();
+                if (attempt is not null)
                 {
-                    var incrementalIndexer = new IncrementalIndexer(store, skipAdapters, verbose, sink, skipDiff, force, skipAnalyzers);
-                    var result = await incrementalIndexer.RunIncrementalAsync(
-                        solution, workspaceInfo, previousStorageManifest, buildInputs, loadElapsed, cancellationToken, unrestoredProjects);
-
-                    WriteIncrementalSummary(store, sink, result);
-                    store.MarkSnapshotSelected(result.NewSnapshotId, runStartedAtUtc, result.SnapshotWritten ? null : buildInputs);
-                    var incrementalTimings = new List<SnapshotTimingRow>
+                    var bufferedWarmWarnings = new List<string>();
+                    var bufferedWarmSink = new BufferingErrorOutputSink(bufferedWarmWarnings);
+                    var swWarmWorkspaceInfo = Stopwatch.StartNew();
+                    var candidateWorkspaceInfo = new WorkspaceInfo(attempt.UpdatedSolution, gitRoot, bufferedWarmSink, [], cachedEntry.AnalyzerLoadFailures);
+                    swWarmWorkspaceInfo.Stop();
+                    if (cachedEntry.MatchesWorkspaceConfiguration(candidateWorkspaceInfo))
                     {
-                        new(SnapshotTimingSteps.WorkspaceInfo, swWorkspaceInfo.ElapsedMilliseconds),
-                        restoreGateTiming
-                    };
-                    if (precheckMs is { } precheckElapsed)
-                        incrementalTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, precheckElapsed));
-                    PruneAndRecord(store, sink, result.SnapshotWritten ? result.NewSnapshotId : null, incrementalTimings);
-
-                    return WriteCompletion(sink, result.NewSnapshotId, "incremental", totalSw);
+                        solution = attempt.UpdatedSolution;
+                        workspaceInfo = candidateWorkspaceInfo;
+                        workspaceInfoElapsed = swWarmWorkspaceInfo.ElapsedMilliseconds;
+                        loadElapsed = swWarm.ElapsedMilliseconds;
+                        unrestoredProjects = [];
+                        buildInputs = cachedEntry.BuildInputs;
+                        restoreGateTiming = new SnapshotTimingRow(SnapshotTimingSteps.RestoreGate, 0);
+                        usedWarmWorkspace = true;
+                        warmUpdatedFiles = attempt.UpdatedFiles;
+                        analyzerLoadFailures = cachedEntry.AnalyzerLoadFailures;
+                        sink.WriteLine($"Workspace reused from warm cache (updated {attempt.UpdatedFiles.Count} file(s)).");
+                        sink.Write("Building workspace info... ");
+                        sink.WriteLine("done.");
+                        foreach (var warning in cachedEntry.AnalyzerLoadWarnings)
+                            sink.WriteErrorLine(warning);
+                        foreach (var warning in bufferedWarmWarnings)
+                            sink.WriteErrorLine(warning);
+                    }
+                    else
+                    {
+                        warmLease.EvictBorrowed();
+                    }
                 }
-                catch (FullRebuildRequiredException ex)
+                else
                 {
-                    sink.WriteLine(ex.Message);
+                    warmLease.EvictBorrowed();
+                }
+            }
+
+            if (!usedWarmWorkspace)
+            {
+                coldLoader = warmWorkspace?.CreateLoaderOrNull(sink) ?? new WorkspaceLoader(sink);
+                var loaded = await coldLoader.LoadAsync(solutionPath, gitRoot, cancellationToken, capturedBuildInputs.CaptureExternalProjects);
+                (solution, loadElapsed) = loaded;
+                loadedUnloadedProjectsCount = loaded.UnloadedProjects.Count;
+                // Only an index run records analyzer load failures. The check loads every
+                // analyzer and generator assembly, so freshness-only loads must not run it.
+                // Its time counts in solution_load, as it did when the loader ran it.
+                var swAnalyzerCheck = Stopwatch.StartNew();
+                analyzerLoadFailures = AnalyzerLoadCheck.Report(solution, new CapturingErrorOutputSink(sink, analyzerWarnings));
+                loadElapsed += swAnalyzerCheck.ElapsedMilliseconds;
+
+                var swWorkspaceInfo = Stopwatch.StartNew();
+                sink.Write("Building workspace info... ");
+
+                workspaceInfo = new WorkspaceInfo(solution, gitRoot, sink, loaded.UnloadedProjects, analyzerLoadFailures);
+                // Analyzer binaries, analyzer-config files and additional files that the
+                // pre-load walk does not visit are captured here. A named *.globalconfig
+                // inside the tree is a walked input, and a cache-root file is not a
+                // workspace input.
+                capturedBuildInputs.CaptureExtraInputs(
+                    solution.Projects.SelectMany(p => p.AnalyzerReferences)
+                        .OfType<Microsoft.CodeAnalysis.Diagnostics.AnalyzerFileReference>()
+                        .Select(r => r.FullPath)
+                        .Concat(solution.Projects
+                            .SelectMany(p => p.AnalyzerConfigDocuments.Concat(p.AdditionalDocuments))
+                            .Select(d => d.FilePath)));
+
+                sink.WriteLine("done.");
+                swWorkspaceInfo.Stop();
+                workspaceInfoElapsed = swWorkspaceInfo.ElapsedMilliseconds;
+
+                var swRestoreGate = Stopwatch.StartNew();
+                var (unrestored, inputGlobs, projectEvaluationErrors) = WorkspaceLoadGate.EvaluateProjects(solution, solutionPath, sink, cancellationToken);
+                swRestoreGate.Stop();
+                unrestoredProjects = unrestored;
+                evaluationErrors = projectEvaluationErrors;
+                capturedBuildInputs.CaptureInputGlobs(inputGlobs);
+                buildInputs = capturedBuildInputs.ForLoadedProjects(workspaceInfo.ProjectPaths.Values);
+                restoreGateTiming = new SnapshotTimingRow(SnapshotTimingSteps.RestoreGate, swRestoreGate.ElapsedMilliseconds);
+                if (unrestoredProjects.Count > 0)
+                {
+                    var projectCount = solution.Projects.Select(project => project.FilePath).OfType<string>()
+                        .Distinct(PathNormalizer.PathComparer).Count();
+                    sink.WriteErrorLine();
+                    sink.WriteErrorLine($"WARNING: {unrestoredProjects.Count} of {projectCount} project(s) have not been restored:");
+                    foreach (var name in unrestoredProjects.OrderBy(static n => n, StringComparer.Ordinal))
+                        sink.WriteErrorLine($"  - {name}");
+                    sink.WriteErrorLine(WorkspaceLoadGate.DescribeUnrestored(unrestoredProjects));
+                    sink.WriteErrorLine();
+                }
+            }
+
+            if (strategy == SnapshotBuildStrategies.Incremental)
+            {
+                var previousStorageManifest = store.LoadSelectedLatestSnapshot(workspaceInfo.Id.Value);
+
+                if (previousStorageManifest == null)
+                {
+                    sink.WriteLine("No previous snapshot found. Falling back to full index.");
+                }
+                else
+                {
+                    try
+                    {
+                        var incrementalIndexer = new IncrementalIndexer(store, skipAdapters, verbose, sink, skipDiff, force, skipAnalyzers);
+                        var result = await incrementalIndexer.RunIncrementalAsync(
+                            solution, workspaceInfo, previousStorageManifest, buildInputs, loadElapsed, cancellationToken, unrestoredProjects);
+
+                        WriteIncrementalSummary(store, sink, result);
+                        store.MarkSnapshotSelected(result.NewSnapshotId, runStartedAtUtc, result.SnapshotWritten ? null : buildInputs);
+                        var incrementalTimings = new List<SnapshotTimingRow>
+                        {
+                            new(SnapshotTimingSteps.WorkspaceInfo, workspaceInfoElapsed),
+                            restoreGateTiming
+                        };
+                        if (precheckMs is { } precheckElapsed)
+                            incrementalTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, precheckElapsed));
+                        PruneAndRecord(store, sink, result.SnapshotWritten ? result.NewSnapshotId : null, incrementalTimings);
+
+                        CommitWarmWorkspaceIfEligible(0);
+                        return WriteCompletion(sink, result.NewSnapshotId, "incremental", totalSw);
+                    }
+                    catch (FullRebuildRequiredException ex)
+                    {
+                        sink.WriteLine(ex.Message);
+                    }
+                }
+            }
+
+            var setupTimings = new List<SnapshotTimingRow>
+            {
+                new("solution_load", loadElapsed),
+                new(SnapshotTimingSteps.WorkspaceInfo, workspaceInfoElapsed),
+                restoreGateTiming
+            };
+            if (precheckMs is { } fullPrecheckElapsed)
+                setupTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, fullPrecheckElapsed));
+            var (selectedId, built, blindProjectCount) = await RunFullIndexAsync(
+                store, solution, workspaceInfo, skipAdapters, buildInputs, setupTimings, verbose, sink, skipDiff, force, skipAnalyzers, cancellationToken);
+            var newSnapshotId = built ? selectedId : null;
+            store.MarkSnapshotSelected(selectedId, runStartedAtUtc, built ? null : buildInputs);
+
+            PruneAndRecord(store, sink, newSnapshotId);
+
+            CommitWarmWorkspaceIfEligible(blindProjectCount);
+            var runKind = built ? "full rebuild" : "snapshot reused, nothing rebuilt";
+            return WriteCompletion(sink, selectedId, runKind, totalSw);
+
+            void CommitWarmWorkspaceIfEligible(int fullBlindProjectCount)
+            {
+                if (warmLease is null || !warmLease.CanCache || fullBlindProjectCount > 0)
+                    return;
+                if (usedWarmWorkspace)
+                {
+                    warmLease.CommitWarmUpdate(solution, warmUpdatedFiles!);
+                    return;
+                }
+                if (loadedUnloadedProjectsCount == 0 && unrestoredProjects.Count == 0 && evaluationErrors == 0 &&
+                    buildInputs.Count > 0 && solution.Projects.All(static p => p.Language == LanguageNames.CSharp) &&
+                    !WarmWorkspaceEntry.HasUnresolvedAnalyzerReferences(solution))
+                {
+                    var newEntry = WarmWorkspaceEntry.TryCreate(coldLoader!, canonicalSolutionPath, gitRoot, skipAnalyzers, solution,
+                        workspaceInfo, buildInputs, analyzerLoadFailures, analyzerWarnings, cancellationToken);
+                    if (newEntry is not null)
+                    {
+                        warmLease.CommitNewEntry(newEntry);
+                        transferColdLoaderToCache = true;
+                    }
                 }
             }
         }
-
-        var setupTimings = new List<SnapshotTimingRow>
+        finally
         {
-            new("solution_load", loadElapsed),
-            new(SnapshotTimingSteps.WorkspaceInfo, swWorkspaceInfo.ElapsedMilliseconds),
-            restoreGateTiming
-        };
-        if (precheckMs is { } fullPrecheckElapsed)
-            setupTimings.Add(new SnapshotTimingRow(SnapshotTimingSteps.IncrementalPrecheck, fullPrecheckElapsed));
-        var (selectedId, built) = await RunFullIndexAsync(
-            store, solution, workspaceInfo, skipAdapters, buildInputs, setupTimings, verbose, sink, skipDiff, force, skipAnalyzers, cancellationToken);
-        var newSnapshotId = built ? selectedId : null;
-        store.MarkSnapshotSelected(selectedId, runStartedAtUtc, built ? null : buildInputs);
-
-        PruneAndRecord(store, sink, newSnapshotId);
-
-        var runKind = built ? "full rebuild" : "snapshot reused, nothing rebuilt";
-        return WriteCompletion(sink, selectedId, runKind, totalSw);
+            if (coldLoader is not null && !transferColdLoaderToCache)
+                coldLoader.Dispose();
+        }
     }
 
-    private static async Task<(string SelectedSnapshotId, bool Built)> RunFullIndexAsync(
+    private static async Task<(string SelectedSnapshotId, bool Built, int BlindProjectCount)> RunFullIndexAsync(
         SqliteIndexStore store, Solution solution, WorkspaceInfo workspaceInfo, HashSet<string> skipAdapters,
         IReadOnlyDictionary<string, string> buildInputs, List<SnapshotTimingRow>? setupTimings, bool verbose, IOutputSink sink,
         bool skipDiff = false, bool force = false, bool skipAnalyzers = false, CancellationToken cancellationToken = default)
@@ -176,7 +283,7 @@ public static class IndexRunner
         var disposition = ExistingSnapshotPolicy.ResolveDestination(
             store, snapshotIdStr, workspaceId, SnapshotBuildStrategies.Full, force, sink);
         if (disposition == ExistingSnapshotDisposition.Reuse)
-            return (snapshotIdStr, false);
+            return (snapshotIdStr, false, 0);
 
         var isRebuild = disposition == ExistingSnapshotDisposition.Rebuild;
         var buildId = isRebuild ? new SnapshotId(Guid.NewGuid()) : snapshotId;
@@ -432,7 +539,7 @@ public static class IndexRunner
                 sink.WriteErrorLine($"WARNING: Failed to save timings: {ex.Message}");
             }
 
-            return (snapshotIdStr, true);
+            return (snapshotIdStr, true, blindProjects.Count);
         }
         catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
         {
@@ -557,5 +664,34 @@ public static class IndexRunner
         sink.WriteLine($"Index complete. Snapshot: {snapshotId}");
         sink.WriteLine($"  Total time ({runKind}): {totalSw.ElapsedMilliseconds} ms");
         return snapshotId;
+    }
+
+    private sealed class BufferingErrorOutputSink(List<string> warnings) : IOutputSink
+    {
+        public void Write(string message)
+        {
+        }
+
+        public void WriteLine(string message = "")
+        {
+        }
+
+        public void WriteErrorLine(string message = "")
+        {
+            warnings.Add(message);
+        }
+    }
+
+    private sealed class CapturingErrorOutputSink(IOutputSink inner, List<string> warnings) : IOutputSink
+    {
+        public void Write(string message) => inner.Write(message);
+
+        public void WriteLine(string message = "") => inner.WriteLine(message);
+
+        public void WriteErrorLine(string message = "")
+        {
+            warnings.Add(message);
+            inner.WriteErrorLine(message);
+        }
     }
 }

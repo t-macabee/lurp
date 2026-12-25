@@ -15,7 +15,7 @@ internal sealed class WorkspaceBuildInputs
         "nuget.config", "NuGet.config", "NuGet.Config", ".editorconfig", ".globalconfig"
     ];
 
-    private static readonly EnumerationOptions ObjAssetsEnumerationOptions = new()
+    internal static readonly EnumerationOptions ObjAssetsEnumerationOptions = new()
     {
         IgnoreInaccessible = true,
         AttributesToSkip = FileAttributes.ReparsePoint,
@@ -243,7 +243,7 @@ internal sealed class WorkspaceBuildInputs
         return extensions;
     }
 
-    private static bool IsBuildInputPath(string path)
+    internal static bool IsBuildInputPath(string path)
     {
         var extension = Path.GetExtension(path);
         if (extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||

@@ -353,6 +353,38 @@ public sealed class McpIndexTests : IntegrationTestBase
         Assert.Equal(withId, skipFalseId);
     }
 
+    [Fact]
+    public async Task IndexTool_WithWarmWorkspaceCache_ReusesWarmWorkspaceOnInPlaceCsEdit()
+    {
+        CreateProject("WarmProj", new Dictionary<string, string>
+        {
+            ["A.cs"] = "namespace WarmProj; public class A { public void Foo() {} }"
+        });
+        RestoreSolution();
+        await using var session = McpSessionContext.Create(["--enable-write-tools", $"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        var state = new McpIndexSessionState();
+        using var warmCache = new WarmWorkspaceCache();
+        var tool = new IndexTool(session, state, warmWorkspace: warmCache);
+
+        var start = ReadIndex(tool.LurpIndex(strategy: "full"));
+        var first = await WaitForCompletionAsync(tool, start.OperationId);
+        Assert.Equal("completed", first.Status);
+        Assert.Contains(first.ProgressLines, line => line.Contains("Loading solution...", StringComparison.Ordinal));
+        Assert.True(warmCache.HasCachedWorkspace);
+
+        WriteFile("WarmProj", "A.cs", "namespace WarmProj; public class A { public void Foo() {} public void Bar() {} }");
+        var startSecond = ReadIndex(tool.LurpIndex(strategy: "incremental"));
+        var second = await WaitForCompletionAsync(tool, startSecond.OperationId);
+        Assert.Equal("completed", second.Status);
+        Assert.Contains("Workspace reused from warm cache (updated 1 file(s)).", second.ProgressLines);
+        Assert.DoesNotContain(second.ProgressLines, line => line.Contains("Loading solution...", StringComparison.Ordinal));
+        Assert.NotEqual(first.ResultSnapshotId, second.ResultSnapshotId);
+
+        var search = ReadSearch(new SearchTool(session).LurpSearch(query: "Bar"));
+        Assert.Equal(second.ResultSnapshotId, search.SnapshotId);
+        Assert.Contains(search.Symbols, symbol => symbol.SymbolId.Contains("Bar", StringComparison.Ordinal));
+    }
+
     private static async Task<IndexFacts> WaitForCompletionAsync(IndexTool tool, string operationId, int timeoutMs = 60000)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();

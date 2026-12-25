@@ -80,6 +80,8 @@ each tool are in [CLI_REFERENCE.md](docs/CLI_REFERENCE.md), section "MCP server"
 `lurp_index` starts a background index run of the session's solution. It runs
 MSBuild, writes a new snapshot and prunes old snapshots as `--mode=index` does.
 
+With `--enable-write-tools`, `serve` may keep the loaded Roslyn workspace warm in memory for up to 5 minutes of idle time without holding target-tree file locks or writing to target source files; read-only `serve` never keeps a warm workspace.
+
 ## Input limits
 
 Each bound is a constant in `src/Mcp/McpLimits.cs`. A larger value returns a

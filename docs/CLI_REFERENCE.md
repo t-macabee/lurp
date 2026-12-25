@@ -876,6 +876,8 @@ reopens the file and checks the schema version before it reads anything (see
 never write to the database or target tree.
 `lurp_index` uses a separate writable connection and indexes the solution configured at session startup (`--solution=`). Annotations (`--mode=annotate`, `--mode=get-annotations`, `--mode=retract-annotation`), literal grep (`--mode=grep`), timings (`--mode=timings`), whole-file source reads (`--mode=get-source`), and snapshot pinning (`--mode=pin-snapshot`) are CLI-only; file outline, file+line navigation, and stored line-window reads are served through `lurp_get_symbol`.
 
+When `--enable-write-tools` is set, `serve` keeps the loaded Roslyn workspace warm in memory between `lurp_index` runs for in-place `.cs` edits, reloads cold on any build-input, structural, or non-`.cs` change (or `strategy: "full"` with `force: true`), and evicts and disposes the warm workspace after 5 minutes of idle time or when the server exits.
+
 Successful MCP calls return compact, deterministic plain text in
 `content[0].text` only; `structuredContent` is omitted and `tools/list` does not
 emit `outputSchema`. `max_bytes` counts the UTF-8 bytes of `content[0].text`. A

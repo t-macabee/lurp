@@ -91,7 +91,7 @@ internal static class WorkspaceLoadGate
         Solution solution, string solutionPath, IOutputSink output, CancellationToken cancellationToken = default) =>
         EvaluateProjects(solution, solutionPath, output, cancellationToken).Unrestored;
 
-    internal static (List<string> Unrestored, List<BuildInputGlob> InputGlobs) EvaluateProjects(
+    internal static (List<string> Unrestored, List<BuildInputGlob> InputGlobs, int EvaluationErrors) EvaluateProjects(
         Solution solution, string solutionPath, IOutputSink output, CancellationToken cancellationToken = default)
     {
         var globalProperties = LurpCache.CreateWorkspaceGlobalProperties(solutionPath);
@@ -124,18 +124,22 @@ internal static class WorkspaceLoadGate
 
         var unrestored = new List<string>();
         var inputGlobs = new List<BuildInputGlob>();
+        var evaluationErrors = 0;
         for (var index = 0; index < projectPaths.Length; index++)
         {
             var path = projectPaths[index];
             var (missing, projectGlobs, error) = results[index];
             inputGlobs.AddRange(projectGlobs);
             if (error != null)
+            {
+                evaluationErrors++;
                 output.WriteErrorLine($"WARNING: Could not check restore assets and additional-file patterns for '{path}'. {error}");
+            }
             if (missing)
                 unrestored.Add(Path.GetFileNameWithoutExtension(path));
         }
 
-        return (unrestored, inputGlobs);
+        return (unrestored, inputGlobs, evaluationErrors);
     }
 
     private static (bool Missing, List<BuildInputGlob> InputGlobs, string? Error) EvaluateProject(

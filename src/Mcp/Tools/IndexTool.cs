@@ -13,12 +13,14 @@ internal sealed class IndexTool
     private readonly McpSessionContext _session;
     private readonly McpIndexSessionState _indexState;
     private readonly Func<string, SqliteIndexStore> _storeFactory;
+    private readonly WarmWorkspaceCache? _warmWorkspace;
 
-    public IndexTool(McpSessionContext session, McpIndexSessionState indexState, Func<string, SqliteIndexStore>? storeFactory = null)
+    public IndexTool(McpSessionContext session, McpIndexSessionState indexState, Func<string, SqliteIndexStore>? storeFactory = null, WarmWorkspaceCache? warmWorkspace = null)
     {
         _session = session;
         _indexState = indexState;
         _storeFactory = storeFactory ?? (static path => new SqliteIndexStore(path));
+        _warmWorkspace = warmWorkspace;
     }
 
     [McpServerTool(Name = "lurp_index", Title = "Lurp Index", ReadOnly = false, Destructive = true, OpenWorld = false)]
@@ -128,7 +130,7 @@ internal sealed class IndexTool
 
                             var skipAdapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                            var selectedSnapshotId = await IndexRunner.RunAsync(store, solutionPath, skipAdapters, strategy, verbose: false, output: opSink, skipDiff: false, force: force ?? false, skipAnalyzers: skipAnalyzers, cancellationToken: opCts.Token);
+                            var selectedSnapshotId = await IndexRunner.RunAsync(store, solutionPath, skipAdapters, strategy, verbose: false, output: opSink, skipDiff: false, force: force ?? false, skipAnalyzers: skipAnalyzers, warmWorkspace: _warmWorkspace, cancellationToken: opCts.Token);
                             opSink.WriteLine($"index operation {operationId} completed. snapshot: {selectedSnapshotId}");
                             publish = () => opRef.Complete(selectedSnapshotId);
                         }

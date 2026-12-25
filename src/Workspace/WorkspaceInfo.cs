@@ -513,7 +513,7 @@ public sealed class WorkspaceInfo
     ///     in a <c>bin/</c> or <c>obj/</c> directory below it (the redirected <c>OutputPath</c>
     ///     is <c>&lt;intermediate&gt;/bin/</c>).
     /// </summary>
-    private static string? IntermediateRelativePath(string fullPath, string? intermediateDirectory)
+    internal static string? IntermediateRelativePath(string fullPath, string? intermediateDirectory)
     {
         if (intermediateDirectory == null ||
             PathNormalizer.TryGetRelativePathInside(fullPath, intermediateDirectory) is not { } relativePath ||

@@ -1,4 +1,5 @@
 using Lurp.Mcp.Tools;
+using Lurp.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -34,11 +35,17 @@ internal static class McpServeHandler
     /// <summary>Write tools registered only behind <c>--enable-write-tools</c>.</summary>
     internal static readonly Type[] WriteToolTypes = [typeof(IndexTool)];
 
-    public static async Task Run(string[] args, Stream input, Stream output)
+    public static Task Run(string[] args, Stream input, Stream output) =>
+        Run(args, input, output, warmWorkspaceFactory: null);
+
+    internal static async Task Run(string[] args, Stream input, Stream output, Func<WarmWorkspaceCache>? warmWorkspaceFactory)
     {
         var enableWriteTools = args.Contains("--enable-write-tools");
 
         await using var session = McpSessionContext.Create(args);
+        using var warmWorkspace = enableWriteTools
+            ? (warmWorkspaceFactory?.Invoke() ?? new WarmWorkspaceCache())
+            : null;
 
         // Empty builder on purpose: the host must not read the target repo's
         // appsettings*.json, DOTNET_*/LURP_* environment configuration, or the
@@ -114,6 +121,7 @@ internal static class McpServeHandler
         // not be able to start an index run or hard-delete annotations by default.
         if (enableWriteTools)
         {
+            builder.Services.AddSingleton(warmWorkspace!);
             mcp.WithTools((IEnumerable<Type>)WriteToolTypes);
         }
 

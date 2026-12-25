@@ -166,6 +166,17 @@ content changes; it never mutates an existing snapshot. When nothing changed, th
 existing snapshot is reused via content-addressed dedup and becomes the latest
 snapshot of the workspace.
 
+In `--mode=serve` with `--enable-write-tools`, `WarmWorkspaceCache` retains a
+warm Roslyn workspace across `lurp_index` runs (with a 5-minute idle eviction
+timeout and deterministic disposal on shutdown). When all build inputs, metadata
+references, non-`.cs` inputs, and the on-disk `.cs` file set are unchanged,
+`IndexRunner.RunAsync` updates only modified `.cs` documents in memory without
+re-running MSBuild and produces the same snapshot identity and facts as a cold
+load. Any structural, build-input, or non-`.cs` change, any `with_analyzers`
+toggle, or `strategy: "full"` with `force: true` evicts the cached
+`WorkspaceLoader` and reloads cold. CLI `--mode=index` and read-only
+`--mode=serve` do not retain a warm workspace.
+
 The incremental writer extracts and saves declarations first, then prepares the
 destination snapshot in one SQLite transaction: it copies only surviving
 declaration links, linked symbol metadata, unaffected diagnostics, annotations,

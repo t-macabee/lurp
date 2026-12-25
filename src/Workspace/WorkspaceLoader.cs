@@ -16,9 +16,11 @@ internal sealed class WorkspaceLoader : IDisposable
 {
     private readonly Func<string, CancellationToken, Task<Solution>> _openSolutionAsync;
     private readonly IOutputSink _output;
+    private readonly Action? _onDisposed;
     private IReadOnlyList<WorkspaceDiagnostic> _loadDiagnostics = [];
     private MSBuildWorkspace? _workspace;
     private NonLockingAnalyzerService? _analyzerService;
+    private int _disposed;
 
     public WorkspaceLoader(IOutputSink? output = null)
     {
@@ -33,34 +35,47 @@ internal sealed class WorkspaceLoader : IDisposable
         _openSolutionAsync = OpenWithWorkspaceAsync;
     }
 
+    internal WorkspaceLoader(IOutputSink? output, Action onDisposed) : this(output)
+    {
+        _onDisposed = onDisposed ?? throw new ArgumentNullException(nameof(onDisposed));
+    }
+
     /// <summary>
     ///     Test seam: substitutes the solution opener so recovery ordering can be
     ///     verified deterministically without MSBuild. No workspace is created.
     /// </summary>
-    internal WorkspaceLoader(Func<string, CancellationToken, Task<Solution>> openSolutionAsync, IOutputSink? output = null, IReadOnlyList<WorkspaceDiagnostic>? loadDiagnostics = null)
+    internal WorkspaceLoader(Func<string, CancellationToken, Task<Solution>> openSolutionAsync, IOutputSink? output = null, IReadOnlyList<WorkspaceDiagnostic>? loadDiagnostics = null, Action? onDisposed = null)
     {
         _output = output ?? ConsoleOutputSink.Instance;
         _openSolutionAsync = openSolutionAsync ?? throw new ArgumentNullException(nameof(openSolutionAsync));
         _loadDiagnostics = loadDiagnostics ?? [];
+        _onDisposed = onDisposed;
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         var workspace = _workspace;
         var analyzerService = _analyzerService;
         _workspace = null;
         _analyzerService = null;
 
-        // Workspace.Dispose does not dispose the analyzer service. Release its load
-        // contexts after the workspace, so the shared cache unloads a replaced context only
-        // once this workspace no longer uses its analyzers.
         try
         {
             workspace?.Dispose();
         }
         finally
         {
-            analyzerService?.Dispose();
+            try
+            {
+                analyzerService?.Dispose();
+            }
+            finally
+            {
+                _onDisposed?.Invoke();
+            }
         }
     }
 
