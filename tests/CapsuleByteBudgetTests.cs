@@ -89,15 +89,15 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
     [Fact]
     public async Task BudgetIsBytes()
     {
-        var (method, _) = await IndexFixtureAsync();
+        var (method, _) = await IndexFixtureAsync(callers: 25);
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-budget", Timeout);
 
-        var full = Capsule(await SendAsync(server, new { symbol = method }));
+        var full = Capsule(await SendAsync(server, new { symbol = method, sections = "all", max_bytes = 40_000 }));
         Assert.True(full.EnvelopeBytes > 6_000,
             $"fixture full capsule is {full.EnvelopeBytes} bytes, expected over 6000");
 
-        var bounded = Capsule(await SendAsync(server, new { symbol = method, content_budget = 6000 }));
+        var bounded = Capsule(await SendAsync(server, new { symbol = method, sections = "all", content_budget = 6000 }));
         Assert.True(bounded.EnvelopeBytes <= 6000,
             $"capsule compact bytes {bounded.EnvelopeBytes} exceed 6000");
     }
@@ -109,10 +109,14 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-defaults", Timeout);
 
-        var methodCapsule = Capsule(await SendAsync(server, new { symbol = method }));
-        var typeCapsule = Capsule(await SendAsync(server, new { symbol = type }));
-        Assert.Equal(24_000, methodCapsule.Budget);
-        Assert.Equal(40_000, typeCapsule.Budget);
+        var methodBriefing = Capsule(await SendAsync(server, new { symbol = method }));
+        var typeBriefing = Capsule(await SendAsync(server, new { symbol = type }));
+        var methodAll = Capsule(await SendAsync(server, new { symbol = method, sections = "all" }));
+        var typeAll = Capsule(await SendAsync(server, new { symbol = type, sections = "all" }));
+        Assert.Equal(8_000, methodBriefing.Budget);
+        Assert.Equal(8_000, typeBriefing.Budget);
+        Assert.Equal(16_000, methodAll.Budget);
+        Assert.Equal(16_000, typeAll.Budget);
     }
 
     [Fact]
@@ -127,36 +131,40 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         var fileLineDefaultText = CapsuleText(fileLineDefaultResponse);
         var fileLineDefault = McpReplyReader.ReadContext(fileLineDefaultText);
         Assert.False(fileLineDefault.Truncated, fileLineDefaultResponse.GetRawText());
-        Assert.Equal(40_000, fileLineDefault.Budget);
+        Assert.Equal(8_000, fileLineDefault.Budget);
         var fileLineCap = fileLineDefault.EnvelopeBytes + 500;
-        Assert.True(fileLineCap < 40_000, $"fixture file+line capsule needs {fileLineCap} bytes, expected under 40000");
+        Assert.True(fileLineCap < 8_000, $"fixture file+line capsule needs {fileLineCap} bytes, expected under 8000");
         var fileLineText = CapsuleText(await SendAsync(server,
             new { file = "src/BudgetProj/Models.cs", line = 2, max_bytes = fileLineCap }));
         Assert.Equal(fileLineDefaultText, fileLineText);
 
-        var symbolDefaultText = CapsuleText(await SendAsync(server, new { symbol = type, scope = "nonexistent" }));
+        var symbolDefaultText = CapsuleText(await SendAsync(server,
+            new { symbol = type, scope = "nonexistent", sections = "all" }));
+        var symbolDefault = McpReplyReader.ReadContext(symbolDefaultText);
+        Assert.False(symbolDefault.Truncated);
+        Assert.Equal(16_000, symbolDefault.Budget);
         var symbolUnderCapText = CapsuleText(await SendAsync(server,
-            new { symbol = type, scope = "nonexistent", max_bytes = 35_000 }));
+            new { symbol = type, scope = "nonexistent", sections = "all", max_bytes = 12_000 }));
         var symbolUnderCap = McpReplyReader.ReadContext(symbolUnderCapText);
         Assert.False(symbolUnderCap.Truncated);
-        Assert.Equal(40_000, symbolUnderCap.Budget);
+        Assert.Equal(16_000, symbolUnderCap.Budget);
         Assert.Equal(symbolDefaultText, symbolUnderCapText);
     }
 
     [Fact]
     public async Task TypeAnchorDefaultBudgetClampsToMaxBytes()
     {
-        var (_, type) = await IndexFixtureAsync();
+        var (_, type) = await IndexFixtureAsync(callers: 20);
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-type-clamp", Timeout);
 
-        var full = Capsule(await SendAsync(server, new { symbol = type }));
+        var full = Capsule(await SendAsync(server, new { symbol = type, sections = "all" }));
         var cap = full.EnvelopeBytes - 200;
         Assert.True(cap > 1_000);
-        var response = await SendAsync(server, new { symbol = type, max_bytes = cap });
+        var response = await SendAsync(server, new { symbol = type, sections = "all", max_bytes = cap });
         var bounded = Capsule(response);
         Assert.True(bounded.Truncated, response.GetRawText());
-        Assert.InRange(bounded.Budget, 1, 40_000);
+        Assert.InRange(bounded.Budget, 1, 16_000);
         Assert.True(bounded.EnvelopeBytes <= cap, $"capsule compact bytes {bounded.EnvelopeBytes} exceed {cap}");
     }
 
@@ -204,15 +212,15 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-omitted-tiers", Timeout);
 
-        var full = Capsule(await SendAsync(server, new { symbol = method }));
+        var full = Capsule(await SendAsync(server, new { symbol = method, sections = "all" }));
         Assert.NotNull(full.Topology);
         Assert.NotEmpty(full.IncomingPaths);
         Assert.NotEmpty(full.OutgoingPaths);
 
         var topologyCuts = 0;
-        for (var budget = 6_000; budget > 0; budget -= 50)
+        for (var budget = 2_000; budget > 0; budget -= 50)
         {
-            var response = await SendAsync(server, new { symbol = method, content_budget = budget });
+            var response = await SendAsync(server, new { symbol = method, sections = "all", content_budget = budget });
             if (!IsSuccess(response))
             {
                 Assert.Contains("mandatory capsule metadata", ToolError(response), StringComparison.Ordinal);
@@ -246,6 +254,10 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         Assert.Contains("max_bytes", message, StringComparison.Ordinal);
         Assert.Contains("50000", message, StringComparison.Ordinal);
         Assert.Contains("40000", message, StringComparison.Ordinal);
+
+        var defaultCapMessage = ToolError(await SendAsync(server, new { symbol = method, content_budget = 20_000 }));
+        Assert.Contains("20000", defaultCapMessage, StringComparison.Ordinal);
+        Assert.Contains("16000", defaultCapMessage, StringComparison.Ordinal);
     }
 
     [Fact]

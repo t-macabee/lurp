@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Lurp.Handlers;
 using Lurp.Workspace;
 
 namespace Lurp.Mcp.Formatting;
@@ -38,6 +39,28 @@ internal static class McpContextFormatter
             sb.Append("source ").Append(location.DocumentPath).Append(':')
               .Append(location.StartLine.ToString(CultureInfo.InvariantCulture)).Append(":\n");
             McpTextPrimitives.AppendNumberedSource(sb, anchor.Source, location.StartLine);
+        }
+        if (anchor.Locations.Count > 0
+            && capsule.OmittedTiers.Any(static t => t.Category == "anchor" && t.Reason is "summarized" or "budget_exhausted"))
+        {
+            var location = anchor.Locations[0];
+            var shownLines = 0;
+            if (!string.IsNullOrEmpty(anchor.Source))
+            {
+                var sourceLines = McpTextPrimitives.SplitSourceLines(anchor.Source);
+                shownLines = sourceLines.Count;
+                if (shownLines > 0 && sourceLines[^1] == ContextAssembler.SourceTruncationMarkerLine)
+                    shownLines--;
+            }
+            var nextLine = Math.Min(location.EndLine, location.StartLine + Math.Max(0, shownLines));
+            var anchorArgs = new List<(string Key, object? Value)>
+            {
+                ("file", location.DocumentPath),
+                ("start_line", nextLine)
+            };
+            if (location.EndLine >= nextLine)
+                anchorArgs.Add(("end_line", location.EndLine));
+            sb.Append("  ").Append(McpTextPrimitives.FormatContinue("lurp_get_symbol", anchorArgs)).Append('\n');
         }
 
         foreach (var name in ContextAssembler.MappedSectionNames)
@@ -84,6 +107,24 @@ internal static class McpContextFormatter
                 AppendItemLocation(sb, item.DocumentPath, item.StartLine, item.EndLine);
                 sb.Append('\n');
             }
+        }
+        else if (capsule.RelevantTestsTotal is > 0 and var relevantTestsTotal)
+        {
+            sb.Append("relevant_tests (0/")
+              .Append(relevantTestsTotal.ToString(CultureInfo.InvariantCulture))
+              .Append(" remaining=")
+              .Append(relevantTestsTotal.ToString(CultureInfo.InvariantCulture))
+              .Append("):\n");
+            var args = new List<(string Key, object? Value)>
+            {
+                ("symbol", McpTextPrimitives.CompactSymbolId(anchor.SymbolId, collidingDocIds)),
+                ("sections", "relevant_tests")
+            };
+            if (anchor.MaxHops != ContextRequest.DefaultMaxHops)
+                args.Add(("max_hops", anchor.MaxHops));
+            if (capsule.IncludeGeneratedFlag)
+                args.Add(("include_generated", true));
+            sb.Append("  ").Append(McpTextPrimitives.FormatContinue("lurp_context", args)).Append('\n');
         }
 
         if (capsule.IncomingPaths.Count > 0)

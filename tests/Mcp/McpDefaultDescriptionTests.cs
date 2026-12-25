@@ -6,7 +6,7 @@ namespace Lurp.Tests.Mcp;
 public sealed class McpDefaultDescriptionTests : IntegrationTestBase
 {
     private const string MaxBytesText =
-        "UTF-8 byte ceiling for the compact payload: default 40000, at most 400000.";
+        "UTF-8 byte ceiling for the compact payload: default 16000, at most 400000.";
 
     private static readonly string[] NonStatusReadTools =
     [

@@ -406,4 +406,8 @@ internal sealed class ContextCapsule
 
     [JsonPropertyName("suggested_verification")]
     public List<VerificationSuggestion> SuggestedVerification { get; init; } = [];
+
+    [JsonIgnore] internal int? RelevantTestsTotal { get; set; }
+
+    [JsonIgnore] internal bool IncludeGeneratedFlag { get; set; }
 }

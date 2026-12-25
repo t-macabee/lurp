@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Lurp.Mcp;
 using Lurp.Parity.Shared;
 using Lurp.Storage;
 using Lurp.Tests.Mcp;
@@ -39,10 +40,11 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         var arguments = new Dictionary<string, object?>
         {
             ["symbol"] = symbol,
+            ["sections"] = "all",
             ["content_budget"] = contentBudget,
             ["max_hops"] = maxHops ?? 2
         };
-        if (contentBudget > 40000)
+        if (contentBudget > McpLimits.DefaultPayloadBytes)
             arguments["max_bytes"] = contentBudget;
         if (includeGenerated.HasValue)
             arguments["include_generated"] = includeGenerated.Value;
@@ -270,7 +272,38 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         Assert.Equal(1, CountSql("SELECT COUNT(*) FROM binding_incompleteness WHERE snapshot_id = @snapshot;", snapshotId));
 
         using var server = await StartServerAsync();
-        var capsule = await CallCapsuleAsync(server, "Fixture.FixtureHost.Anchor", 3400, maxHops: 1);
+        async Task<bool> Succeeds(int budget)
+        {
+            var response = await server.Client.SendAsync("tools/call", new
+            {
+                name = "lurp_context",
+                arguments = new Dictionary<string, object?>
+                {
+                    ["symbol"] = "Fixture.FixtureHost.Anchor",
+                    ["sections"] = "all",
+                    ["content_budget"] = budget,
+                    ["max_hops"] = 1,
+                    ["max_bytes"] = 200_000
+                }
+            }, TimeSpan.FromSeconds(60));
+            if (response.TryGetProperty("error", out _))
+                return false;
+            var result = response.GetProperty("result");
+            return !(result.TryGetProperty("isError", out var isError) && isError.GetBoolean());
+        }
+        var low = 1;
+        var high = 200_000;
+        Assert.True(await Succeeds(high));
+        while (high - low > 1)
+        {
+            var middle = low + ((high - low) / 2);
+            if (await Succeeds(middle))
+                high = middle;
+            else
+                low = middle;
+        }
+        var minimum = high;
+        var capsule = await CallCapsuleAsync(server, "Fixture.FixtureHost.Anchor", minimum, maxHops: 1);
 
         var expected = new (string Kind, int Count)[]
         {

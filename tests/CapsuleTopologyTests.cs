@@ -171,7 +171,10 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
         Assert.Equal(1, facts.Topology!.InSymbols);
         Assert.Equal((int)oracleIncoming, facts.Topology.InPaths);
         Assert.Equal((int)oracleIncoming, facts.Topology.TotalHops);
-        Assert.Equal(oracleIncoming, facts.IncomingPaths.Length);
+        Assert.Empty(facts.IncomingPaths);
+
+        var withPaths = await CallContextAsync(server, new { symbol = anchorId, sections = "paths" });
+        Assert.Equal(oracleIncoming, withPaths.IncomingPaths.Length);
     }
 
     [Fact]

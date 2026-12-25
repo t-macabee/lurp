@@ -17,7 +17,7 @@ namespace Lurp.Tests;
 public sealed class DefaultByteCapTests : IntegrationTestBase
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(90);
-    private const int DefaultCap = 40_000;
+    private const int DefaultCap = McpLimits.DefaultPayloadBytes;
     private const int MaxContextLines = 475;
 
     private static int Utf8(string text) => Encoding.UTF8.GetByteCount(text);
@@ -89,20 +89,25 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.InRange(expectedEnd, 1, 599);
         Assert.True(Utf8(firstLineText) <= DefaultCap);
 
-        var text = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = 1 });
-        var facts = McpReplyReader.ReadSourceFacts(text);
-        Assert.True(Utf8(text) <= DefaultCap, $"whole document reply is {Utf8(text)} bytes");
-        Assert.True(facts.Truncated);
-        Assert.Equal(1, facts.StartLine);
-        Assert.Equal(expectedEnd, facts.EndLine);
-        Assert.Equal(lines.Length + 1, facts.TotalLines);
-        Assert.Equal(string.Concat(lines.Take(expectedEnd)).TrimEnd('\n'), facts.SourceText);
-
-        var secondText = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = expectedEnd + 1 });
-        var second = McpReplyReader.ReadSourceFacts(secondText);
-        Assert.Equal(string.Concat(lines.Skip(expectedEnd)).TrimEnd('\n'), second.SourceText);
-        Assert.Equal(expectedEnd + 1, second.StartLine);
-        Assert.Equal(lines.Length + 1, second.EndLine);
+        var pages = new List<string>();
+        var next = 1;
+        while (true)
+        {
+            var pageText = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = next });
+            Assert.True(Utf8(pageText) <= DefaultCap, $"whole document page is {Utf8(pageText)} bytes");
+            var page = McpReplyReader.ReadSourceFacts(pageText);
+            pages.Add(page.SourceText);
+            if (pages.Count == 1)
+                Assert.Equal(expectedEnd, page.EndLine);
+            Assert.Equal(lines.Length + 1, page.TotalLines);
+            if (!page.Truncated)
+                break;
+            Assert.Equal("lurp_get_symbol", page.Continue!.Tool);
+            next = int.Parse(page.Continue.RawArgs["start_line"], CultureInfo.InvariantCulture);
+            Assert.Equal(page.EndLine + 1, next);
+        }
+        Assert.True(pages.Count >= 2);
+        Assert.Equal(string.Concat(lines).TrimEnd('\n'), string.Join("\n", pages));
         Assert.Equal(0, server.Close(5000));
     }
 
@@ -226,6 +231,10 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.True(getSource.Truncated);
         Assert.True(getSource.EndLine < getSource.TotalLines);
 
+        var overDefault = await CallOkAsync(server, "lurp_get_symbol", new { file = document, start_line = 1, max_bytes = 50_000 });
+        Assert.True(Utf8(overDefault) > DefaultCap);
+        Assert.True(Utf8(overDefault) <= 50_000);
+
         var outlineText = await CallOkAsync(server, "lurp_get_symbol", new { file = document, limit = 500, max_bytes = 8_000 });
         var outline = McpReplyReader.ReadOutline(outlineText);
         Assert.True(Utf8(outlineText) <= DefaultCap);
@@ -296,7 +305,7 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
         Assert.Contains("content_budget", contextTooBig, StringComparison.Ordinal);
         Assert.Contains("max_bytes", contextTooBig, StringComparison.Ordinal);
         Assert.Contains("50000", contextTooBig, StringComparison.Ordinal);
-        Assert.Contains("40000", contextTooBig, StringComparison.Ordinal);
+        Assert.Contains("16000", contextTooBig, StringComparison.Ordinal);
 
         var oneLine = await CallErrorAsync(server, "lurp_get_symbol", new { file = "src/CapProj/OneLine.cs", start_line = 1 });
         AssertSizeError(oneLine, DefaultCap);
@@ -356,7 +365,7 @@ public sealed class DefaultByteCapTests : IntegrationTestBase
             ("lurp_impact", new { symbol, direction = "upstream" }),
             ("lurp_query", new { symbol, direction = "incoming" }),
             ("lurp_diff", new { from_snapshot = snapshot, to_snapshot = snapshot }),
-            ("lurp_context", new { symbol })
+            ("lurp_context", new { symbol, sections = "all" })
         };
 
         using var beforeDocument = JsonDocument.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "SmallRepliesBefore.json")));

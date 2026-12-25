@@ -652,7 +652,7 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
     }
 
     [Fact]
-    public async Task Status_MaxBytes_Default_IsFortyThousand()
+    public async Task Status_MaxBytes_Default_IsSixteenThousand()
     {
         await IndexAsync();
         var args = new[] { $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
@@ -660,8 +660,11 @@ public async Task Status_Cheap_WhenNoSolution_ReturnsStatMethod()
         var tool = new StatusTool(session);
 
         var facts = Read(await tool.LurpStatus(sections: "manifest"));
-        Assert.Equal(40000, facts.Detail!.MaxBytes);
+        Assert.Equal(16000, facts.Detail!.MaxBytes);
         Assert.Empty(facts.Detail.Projects);
+
+        var overridden = Read(await tool.LurpStatus(sections: "all", max_bytes: 400_000));
+        Assert.Equal(400_000, overridden.Detail!.MaxBytes);
     }
 
     [Fact]

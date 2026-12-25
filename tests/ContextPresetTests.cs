@@ -169,7 +169,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var constructor = ResolveSymbolId(snapshot, "global::Core.MarkAttribute.MarkAttribute");
 
         using var server = await StartAsync();
-        var capsule = await CallContextAsync(server, new { symbol = constructor });
+        var capsule = await CallContextAsync(server, new { symbol = constructor, sections = "all" });
         var caller = Assert.Single(Section(capsule, "direct_callers").Rows);
         Assert.StartsWith("assembly://Core,", caller.SymbolId, StringComparison.Ordinal);
         Assert.Equal("Assembly", caller.SymbolKind);
@@ -206,7 +206,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         using var server = await StartAsync();
         var handlerCapsule = await CallContextAsync(server,
-            new { symbol = handler, content_budget = 90_000, max_bytes = 120_000 });
+            new { symbol = handler, sections = "all", content_budget = 90_000, max_bytes = 120_000 });
         var handlerCallers = Section(handlerCapsule, "direct_callers").Rows;
         Assert.DoesNotContain(handlerCallers, row => row.Relation is "Handles" or "RoutesTo");
         var bridgedHandle = Assert.Single(handlerCallers);
@@ -216,7 +216,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         Assert.Contains(registered, row => row.SymbolId == McpReplyReader.CompactId(request));
 
         var endpointCapsule = await CallContextAsync(server,
-            new { symbol = endpoint, content_budget = 90_000, max_bytes = 120_000 });
+            new { symbol = endpoint, sections = "all", content_budget = 90_000, max_bytes = 120_000 });
         var endpointCallers = Section(endpointCapsule, "direct_callers").Rows;
         Assert.DoesNotContain(endpointCallers, row => row.Relation is "Handles" or "RoutesTo");
         var bridgedRoute = Assert.Single(endpointCallers);
@@ -274,7 +274,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         using var server = await StartAsync();
         var capsule = await CallContextAsync(server,
-            new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
+            new { symbol = anchor, sections = "all", content_budget = 90_000, max_bytes = 120_000 });
         var callees = Section(capsule, "direct_callees");
         var actual = callees.Rows
             .Select(static row => (row.Relation, row.SymbolId))
@@ -336,7 +336,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         foreach (var (anchor, rows) in expected)
         {
             var capsule = await CallContextAsync(server,
-                new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
+                new { symbol = anchor, sections = "all", content_budget = 90_000, max_bytes = 120_000 });
             var section = Section(capsule, "registered_implementations");
             var actual = section.Rows
                 .Select(static row => (row.Direction, row.Relation, row.SymbolId))
@@ -379,7 +379,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         using var server = await StartAsync();
         var capsule = await CallContextAsync(server,
-            new { symbol = work, content_budget = 12_000, max_bytes = 40_000 });
+            new { symbol = work, sections = "all", content_budget = 3_000, max_bytes = 40_000 });
         var section = Section(capsule, "registered_implementations");
         Assert.Equal(count, section.Total);
         var shown = section.Rows.Select(static row => row.SymbolId).ToList();
@@ -422,7 +422,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         using var server = await StartAsync();
         var capsule = await CallContextAsync(server,
-            new { symbol = anchor, intent = "diagnose", scope, content_budget = 12_000, max_bytes = 40_000 });
+            new { symbol = anchor, sections = "all", intent = "diagnose", scope, content_budget = 4_000, max_bytes = 40_000 });
         var callers = Section(capsule, "direct_callers");
         Assert.Equal(60, callers.Total);
         Assert.True(callers.Returned < 60);
@@ -514,7 +514,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         using var server = await StartAsync();
         var capsule = await CallContextAsync(server,
-            new { symbol = handler, intent = "modify", content_budget = 12_000, max_bytes = 40_000 });
+            new { symbol = handler, sections = "all", intent = "modify", content_budget = 3_000, max_bytes = 40_000 });
         var contracts = Section(capsule, "contracts");
         Assert.True(contracts.Returned < contracts.Total);
         var continuation = Assert.Single(contracts.Continuations,
@@ -533,7 +533,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         Assert.Equal(13, oracle.Count);
 
         using var server = await StartAsync();
-        var capsule = await CallContextAsync(server, new { symbol = anchor, content_budget = 12_000 });
+        var capsule = await CallContextAsync(server, new { symbol = anchor, sections = "all", content_budget = 3_000, max_bytes = 40_000 });
         var section = Section(capsule, "direct_callers");
         var rows = section.Rows.Select(static row => row.SymbolId).ToList();
         Assert.InRange(rows.Count, 1, oracle.Count - 1);
@@ -552,7 +552,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
     {
         var (snapshot, anchor, _) = await IndexAsync();
         using var server = await StartAsync();
-        var capsule = await CallContextAsync(server, new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
+        var capsule = await CallContextAsync(server, new { symbol = anchor, sections = "all", content_budget = 90_000, max_bytes = 120_000 });
 
         var mappings = new (string Section, string Direction, string[] Relations, string[] Dispatch, string Evidence, string? QueryAnchor)[]
         {
@@ -666,7 +666,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var thresholds = new Dictionary<(string Anchor, string Intent, string Section), int>();
         foreach (var (anchor, intent, order) in orders)
         {
-            var full = await TryCapsuleAsync(server, new { symbol = anchor, intent, content_budget = 40_000 });
+            var full = await TryCapsuleAsync(server, new { symbol = anchor, intent, sections = "all", content_budget = 40_000, max_bytes = 40_000 });
             Assert.NotNull(full);
             Assert.All(order, name => Assert.True(Section(full!, name).Total > 0,
                 $"{intent} {anchor}: section {name} is empty in the fixture."));
@@ -676,7 +676,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
             while (low < high)
             {
                 var middle = low + ((high - low) / 2);
-                if (await TryCapsuleAsync(server, new { symbol = anchor, intent, content_budget = middle }) is null)
+                if (await TryCapsuleAsync(server, new { symbol = anchor, intent, sections = "all", content_budget = middle, max_bytes = 40_000 }) is null)
                     low = middle + 1;
                 else
                     high = middle;
@@ -687,7 +687,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
             for (var budget = low; ; budget += step)
             {
                 Assert.True(budget <= 40_000, $"{intent} {anchor}: round 1 never completed.");
-                var capsule = await TryCapsuleAsync(server, new { symbol = anchor, intent, content_budget = budget });
+                var capsule = await TryCapsuleAsync(server, new { symbol = anchor, intent, sections = "all", content_budget = budget, max_bytes = 40_000 });
                 Assert.NotNull(capsule);
                 var returned = order.ToDictionary(name => name, name => Section(capsule!, name).Returned, StringComparer.Ordinal);
                 var shown = order.Where(name => returned[name] > 0).ToHashSet(StringComparer.Ordinal);
@@ -707,8 +707,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var c01 = McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.Callers.C01"));
         foreach (var intent in new[] { "inspect", "modify", "diagnose" })
         {
-            var unscoped = await TryCapsuleAsync(server, new { symbol = method, intent, content_budget = 40_000 });
-            var scoped = await TryCapsuleAsync(server, new { symbol = method, intent, scope = "src/Core/Core.cs", content_budget = 40_000 });
+            var unscoped = await TryCapsuleAsync(server, new { symbol = method, intent, sections = "all", content_budget = 40_000, max_bytes = 40_000 });
+            var scoped = await TryCapsuleAsync(server, new { symbol = method, intent, sections = "all", scope = "src/Core/Core.cs", content_budget = 40_000, max_bytes = 40_000 });
             var unscopedRows = MappedSections.SelectMany(name => Section(unscoped!, name).Rows)
                 .Select(static row => row.SymbolId).ToList();
             var scopedRows = MappedSections.SelectMany(name => Section(scoped!, name).Rows)
@@ -745,12 +745,21 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var snapshot = await RunFullIndexAsync(DbPath);
         var anchor = ResolveSymbolId(snapshot, "global::Hub.Target.Hit");
         using var server = await StartAsync();
-        var result = await RawCallAsync(server, "lurp_context", new { symbol = anchor });
-        var text = McpToolText.FromStdioResult(result);
-        Assert.True(Encoding.UTF8.GetByteCount(text) <= 40_000, $"reply is {Encoding.UTF8.GetByteCount(text)} bytes");
-        var capsule = McpReplyReader.ReadContext(text);
-        Assert.True(capsule.EnvelopeBytes <= 24_000, $"capsule is {capsule.EnvelopeBytes} bytes");
-        Assert.Equal(24_000, capsule.Budget);
+        var briefingResult = await RawCallAsync(server, "lurp_context", new { symbol = anchor });
+        var briefingText = McpToolText.FromStdioResult(briefingResult);
+        var briefing = McpReplyReader.ReadContext(briefingText);
+        Assert.True(briefing.EnvelopeBytes <= 8_000, $"briefing capsule is {briefing.EnvelopeBytes} bytes");
+        Assert.Equal(8_000, briefing.Budget);
+        var briefingCallers = briefing.Sections["direct_callers"];
+        Assert.Equal(703, briefingCallers.Total);
+        Assert.Equal(0, briefingCallers.Returned);
+        Assert.NotEmpty(briefingCallers.Continuations);
+
+        var allResult = await RawCallAsync(server, "lurp_context", new { symbol = anchor, sections = "all" });
+        var allText = McpToolText.FromStdioResult(allResult);
+        var capsule = McpReplyReader.ReadContext(allText);
+        Assert.True(capsule.EnvelopeBytes <= 16_000, $"capsule is {capsule.EnvelopeBytes} bytes");
+        Assert.Equal(16_000, capsule.Budget);
         var callers = capsule.Sections["direct_callers"];
         Assert.Equal(703, callers.Total);
         Assert.InRange(callers.Returned, 1, 702);
@@ -774,7 +783,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
     {
         var (snapshot, anchor, _) = await IndexAsync();
         using var server = await StartAsync();
-        var result = await server.Client.CallToolAsync("lurp_context", new { symbol = anchor, content_budget = 40_000 }, Timeout);
+        var result = await server.Client.CallToolAsync("lurp_context", new { symbol = anchor, sections = "all", content_budget = 40_000, max_bytes = 40_000 }, Timeout);
         var text = TextOf(result);
         var facts = McpReplyReader.ReadContext(text);
         var before = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "CapsuleOnlyBefore.json")))!.AsObject();
@@ -941,12 +950,15 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var assembly = AssemblyOf(anchor);
         const string symbolArg = "global::Hub.Anchor.Go";
         var sessionArgs = McpStatementProbe.SessionArgs(SolutionPath, Path.GetDirectoryName(DbPath)!);
-        var contextArgs = new Dictionary<string, object?> { ["symbol"] = symbolArg, ["content_budget"] = 40_000 };
+        var contextArgs = new Dictionary<string, object?> { ["symbol"] = symbolArg, ["sections"] = "all", ["content_budget"] = 40_000, ["max_bytes"] = 40_000 };
         TracedCall contextBefore;
         var sectionQueries = new List<(string Section, TracedCall Call)>();
         using (var probe = new McpStatementProbe(sessionArgs))
         {
         contextBefore = probe.Trace("lurp_context", contextArgs);
+        var briefingTrace = probe.Trace("lurp_context", new Dictionary<string, object?> { ["symbol"] = symbolArg });
+        Assert.True(briefingTrace.Statements.Count < contextBefore.Statements.Count,
+            $"briefing used {briefingTrace.Statements.Count} statements, full sections used {contextBefore.Statements.Count}.");
         var contextTerms = StatementTerms.Classify(contextBefore.Statements);
         Assert.True(ContextTerms(count, separateFiles, assemblyPasses) == contextTerms,
             $"Context expected {ContextTerms(count, separateFiles, assemblyPasses)} actual {contextTerms}\n{StatementTerms.Describe(contextBefore.Statements)}");

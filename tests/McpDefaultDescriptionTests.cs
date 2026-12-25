@@ -18,8 +18,8 @@ public sealed class McpDefaultDescriptionTests
 {
     public static IEnumerable<object[]> NumericDefaults()
     {
-        yield return [typeof(ContextTool), "content_budget", ContextRequest.DefaultBudget];
-        yield return [typeof(ContextTool), "content_budget", ContextRequest.DefaultTypeAnchorBudget];
+        yield return [typeof(ContextTool), "content_budget", ContextTool.DefaultBriefingBudget];
+        yield return [typeof(ContextTool), "content_budget", ContextTool.DefaultSectionsBudget];
         yield return [typeof(DeadCandidatesTool), "limit", DeadCandidateLiveness.DefaultPageSize];
         yield return [typeof(DeadCandidatesTool), "limit", DeadCandidateLiveness.MaxPageSize];
         yield return [typeof(QueryTool), "limit", QueryRequest.DefaultLimit];

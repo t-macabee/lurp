@@ -94,7 +94,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     private static string CallReadTool(McpSessionContext session, string tool, string symbolId, string documentPath, string snapshotId, int? maxBytes) =>
         tool switch
         {
-            "context" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, max_bytes: maxBytes)),
+            "context" => McpToolText.Of(new ContextTool(session).LurpContext(symbol: symbolId, sections: "all", max_bytes: maxBytes)),
             "dead_candidates" => McpToolText.Of(new DeadCandidatesTool(session).LurpDeadCandidates(max_bytes: maxBytes)),
             "diagnostics" => McpToolText.Of(new DiagnosticsTool(session).LurpDiagnostics(max_bytes: maxBytes)),
             "diff" => McpToolText.Of(new DiffTool(session).LurpDiff(from_snapshot: snapshotId, to_snapshot: snapshotId, max_bytes: maxBytes)),

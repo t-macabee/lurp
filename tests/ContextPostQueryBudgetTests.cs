@@ -90,7 +90,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var anchor = ResolveSymbolId(snapshot, "global::Core.Many.M20");
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, content_budget = 6000, max_bytes = 40_000 }));
+            new { symbol = anchor, sections = "all", content_budget = 2500, max_bytes = 40_000 }));
         var section = capsule.Sections["surrounding_source"];
         Assert.Equal(40, section.Total);
         Assert.True(section.Returned < 40);
@@ -149,7 +149,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         SeedBridgeEdges(snapshot, (anchor, testWork, "Calls"));
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, content_budget = 35000, max_bytes = 40_000 }));
+            new { symbol = anchor, sections = "all", content_budget = 4000, max_bytes = 40_000 }));
         var section = capsule.Sections["direct_callees"];
         Assert.Equal(30, section.Total);
         Assert.True(section.Returned is >= 1 and < 30, $"{section.Returned}/{section.Total}");
@@ -196,7 +196,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         SeedBridgeEdges(snapshot, [.. edges]);
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, intent = "diagnose", content_budget = 40_000, max_bytes = 40_000 }));
+            new { symbol = anchor, sections = "all", intent = "diagnose", content_budget = 3000, max_bytes = 40_000 }));
         Assert.NotNull(capsule.Topology);
         Assert.NotNull(capsule.Completeness);
         var contracts = capsule.Sections["contracts"];
@@ -219,7 +219,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var anchor = ResolveSymbolId(snapshot, "global::Hub.Target.Hit");
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, content_budget = 200_000, max_bytes = 200_000 }));
+            new { symbol = anchor, sections = "all", content_budget = 200_000, max_bytes = 200_000 }));
         var callers = capsule.Sections["direct_callers"];
         Assert.Equal(60, callers.Total);
         Assert.Equal(60, callers.Returned);
@@ -298,7 +298,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var anchor = ResolveSymbolId(snapshot, "global::Core.Hub.Go");
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, content_budget = 100_000, max_bytes = 400_000 }));
+            new { symbol = anchor, sections = "all", content_budget = 100_000, max_bytes = 400_000 }));
         var section = capsule.Sections["direct_callers"];
         Assert.Equal(2, section.Total);
         Assert.Equal(1, section.Returned);
@@ -360,10 +360,10 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
     {
         var anchor = await BuildStarvationFixtureAsync();
         using var server = await StartAsync();
-        foreach (var budget in new[] { 12000, 16000 })
+        foreach (var budget in new[] { 4000, 6000 })
         {
             var response = await SendAsync(server, "lurp_context",
-                new { symbol = anchor, intent = "diagnose", content_budget = budget, max_bytes = 40_000 });
+                new { symbol = anchor, sections = "all", intent = "diagnose", content_budget = budget, max_bytes = 40_000 });
             var text = CapsuleText(response);
             var capsule = McpReplyReader.ReadContext(text);
             var measured = System.Text.Encoding.UTF8.GetByteCount(text);
@@ -408,14 +408,14 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         var scope = "src/Core/Core.cs";
         var high = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, scope, content_budget = 400_000, max_bytes = 400_000 }));
+            new { symbol = anchor, sections = "all", scope, content_budget = 400_000, max_bytes = 400_000 }));
         var fullPaths = high.IncomingPaths.Length;
         Assert.True(fullPaths > 3, $"expected more than 3 incoming paths, got {fullPaths}");
         Assert.Equal(1, Returned(high, "direct_callers"));
         async Task<bool> HasFullPathsAt(int budget)
         {
             var response = await SendAsync(server, "lurp_context",
-                new { symbol = anchor, scope, content_budget = budget, max_bytes = 400_000 });
+                new { symbol = anchor, sections = "all", scope, content_budget = budget, max_bytes = 400_000 });
             if (!IsSuccess(response))
                 return false;
             return Capsule(response).IncomingPaths.Length == fullPaths;
@@ -433,7 +433,7 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
                 low = middle;
         }
         var capsule = Capsule(await SendAsync(server, "lurp_context",
-            new { symbol = anchor, scope, content_budget = upper, max_bytes = 400_000 }));
+            new { symbol = anchor, sections = "all", scope, content_budget = upper, max_bytes = 400_000 }));
         Assert.Equal(0, Returned(capsule, "direct_callers"));
         Assert.Equal(fullPaths, capsule.IncomingPaths.Length);
         Assert.DoesNotContain(capsule.OmittedTiers, static entry =>
@@ -447,10 +447,10 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var sections = new[] { "contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source" };
         using var server = await StartAsync();
         var checkedAny = false;
-        foreach (var budget in new[] { 8000, 9500, 12000, 16000 })
+        foreach (var budget in new[] { 2500, 4000, 6000 })
         {
             var response = await SendAsync(server, "lurp_context",
-                new { symbol = anchor, intent = "diagnose", content_budget = budget, max_bytes = 40_000 });
+                new { symbol = anchor, sections = "all", intent = "diagnose", content_budget = budget, max_bytes = 40_000 });
             if (!IsSuccess(response))
                 continue;
             checkedAny = true;

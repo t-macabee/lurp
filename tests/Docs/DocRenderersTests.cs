@@ -148,7 +148,7 @@ public sealed class DocRenderersTests
             "| `symbols` entries on `lurp_get_symbol` | 50 |\n" +
             "| `max_bytes` on `lurp_status` (UTF-8 bytes) | 400000 |\n" +
             "| `max_bytes` on every read tool except `lurp_status`, and `content_budget` on `lurp_context` (UTF-8 bytes) | 400000 |\n" +
-            "| Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 40000 |\n" +
+            "| Default `max_bytes` on every read tool except `lurp_status` (UTF-8 bytes) | 16000 |\n" +
             "| `context_lines` on `lurp_get_symbol` and CLI `--context-lines=` | 475 |\n";
 
         Assert.Equal(expected, DocRenderers.RenderMcpLimits());

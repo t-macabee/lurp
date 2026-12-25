@@ -149,7 +149,7 @@ public sealed class CliMcpContractSnapshotTests
         // dest= appears for write tools only. The SDK defaults Destructive to true, so the value says nothing on a read-only tool.
         var expected = new[]
         {
-            "lurp_context[ro=true,open=false](symbol:string,file:string,line:int,intent:string,content_budget:int,max_hops:int,scope:string,affected_project:string[],include_generated:bool,completeness_detail:bool,snapshot_id:string,max_bytes:int)",
+            "lurp_context[ro=true,open=false](symbol:string,file:string,line:int,intent:string,sections:string,content_budget:int,max_hops:int,scope:string,affected_project:string[],include_generated:bool,completeness_detail:bool,snapshot_id:string,max_bytes:int)",
             "lurp_dead_candidates[ro=true,open=false](limit:int,cursor:string,snapshot_id:string,project:string,document:string,kind:string,include_public:bool,include_generated:bool,include_tests:bool,status:string,max_bytes:int)",
             "lurp_diagnostics[ro=true,open=false](document:string,project:string,severity:string,id:string,limit:int,cursor:string,include_generated:bool,snapshot_id:string,max_bytes:int)",
             "lurp_diff[ro=true,open=false](from_snapshot:string!,to_snapshot:string!,limit:int,cursor:string,max_bytes:int)",

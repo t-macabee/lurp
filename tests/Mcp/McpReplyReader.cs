@@ -231,7 +231,7 @@ internal static class McpReplyReader
         string SnapshotId, TransitionFact? Transition, string Freshness, string FreshnessState, bool IsActive,
         int EnvelopeBytes, int CapsuleBytes, int Budget, bool Truncated,
         string Intention, string AnchorSymbolId, string AnchorFqn, string AnchorKind, int? AnchorMaxHops,
-        SymbolLocationFact[] AnchorLocations, string? AnchorSource,
+        SymbolLocationFact[] AnchorLocations, string? AnchorSource, ContinueFact? AnchorContinue,
         Dictionary<string, ContextSectionFact> Sections,
         ContextTestFact[] RelevantTestItems,
         ContextPathFact[] IncomingPaths, ContextPathFact[] OutgoingPaths,
@@ -1625,6 +1625,7 @@ internal static class McpReplyReader
         int? maxHops = null;
         var anchorLocations = new List<SymbolLocationFact>();
         string? anchorSource = null;
+        ContinueFact? anchorContinue = null;
         var sections = new Dictionary<string, ContextSectionFact>(StringComparer.Ordinal);
         var relevantTests = new List<ContextTestFact>();
         var incomingPaths = new List<ContextPathFact>();
@@ -1852,6 +1853,15 @@ internal static class McpReplyReader
                     }
                 }
             }
+            else if (currentSectionName.Length == 0 && line.StartsWith("  continue: ", StringComparison.Ordinal))
+            {
+                anchorContinue = ParseContinueLine(line["  ".Length..]);
+            }
+            else if (currentSectionName == "relevant_tests" && line.StartsWith("  continue: ", StringComparison.Ordinal))
+            {
+                sectionContinues ??= [];
+                sectionContinues.Add(ParseContinueLine(line["  ".Length..]));
+            }
             else if (currentSectionName == "relevant_tests" && line.StartsWith("  ", StringComparison.Ordinal))
             {
                 relevantTests.Add(ParseRelevantTest(line.TrimStart()));
@@ -1927,7 +1937,7 @@ internal static class McpReplyReader
             fields.GetValueOrDefault("snapshot", string.Empty), transition, freshness, FreshnessStateOf(freshness),
             !flags.Contains("historical"), envelopeBytes, envelopeBytes, budget, flags.Contains("truncated"),
             fields.GetValueOrDefault("intent", string.Empty), anchorSymbol, anchorFqn, anchorKind, maxHops,
-            [.. anchorLocations], anchorSource, sections, [.. relevantTests], [.. incomingPaths], [.. outgoingPaths],
+            [.. anchorLocations], anchorSource, anchorContinue, sections, [.. relevantTests], [.. incomingPaths], [.. outgoingPaths],
             topology, [.. semanticCauses], [.. constraints], [.. likelyChangeSites], [.. affectedSurfaces],
             [.. uncertainties], [.. suggestions], completeness, [.. omittedTiers]);
     }

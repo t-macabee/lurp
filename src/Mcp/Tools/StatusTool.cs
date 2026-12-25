@@ -16,7 +16,7 @@ internal sealed class StatusTool
 {
     private readonly McpSessionContext _session;
     private const int DefaultMaxDocuments = 50;
-    internal const int DefaultMaxBytes = 40_000;
+    internal const int DefaultMaxBytes = McpLimits.DefaultPayloadBytes;
 
     public StatusTool(McpSessionContext session)
     {
@@ -24,7 +24,7 @@ internal sealed class StatusTool
     }
 
     [McpServerTool(Name = "lurp_status", Title = "Lurp Status", ReadOnly = true, OpenWorld = false)]
-    [Description("Show active snapshot status and freshness (or report an unindexed workspace before the first lurp_index run). Cheap stat check by default; pass full=true for MSBuild freshness (requires serve --solution=). max_bytes (default 40000) bounds manifest parts only; over target, largest parts are summarized or omitted and listed in omitted_fields. Pass projects to narrow the manifest.")]
+    [Description("Show active snapshot status and freshness (or report an unindexed workspace before the first lurp_index run). Cheap stat check by default; pass full=true for MSBuild freshness (requires serve --solution=). max_bytes (default 16000) bounds manifest parts only; over target, largest parts are summarized or omitted and listed in omitted_fields. Pass projects to narrow the manifest.")]
     public Task<CallToolResult> LurpStatus(
         string? snapshot_id = null,
         [Description("Legacy; use sections. true selects sections=manifest; false or omitted selects none. Accepts true, false, 1 or 0; any other value is an error.")] object? detail = null,
@@ -34,7 +34,7 @@ internal sealed class StatusTool
         [Description("Document paths relative to the directory containing the solution, with forward slashes, for per-document freshness. Empty array omits per-document freshness; blank entry is an error.")] string[]? documents = null,
         [Description("Run the full MSBuild workspace freshness check (default false; needs serve --solution=).")] bool? full = null,
         [Description("Project names (from target_frameworks) to filter the manifest. Requires a manifest section (any sections value except freshness).")] string[]? projects = null,
-        [Description("Manifest size target in UTF-8 bytes (default 40000, max 400000). Over target, largest manifest parts are summarized or omitted in omitted_fields; other sections stay in full.")] int? max_bytes = null,
+        [Description("Manifest size target in UTF-8 bytes (default 16000, max 400000). Over target, largest manifest parts are summarized or omitted in omitted_fields; other sections stay in full.")] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
         _session.RunToolAsync(async () =>
         {

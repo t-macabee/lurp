@@ -13,6 +13,9 @@ namespace Lurp.Mcp.Tools;
 [McpServerToolType]
 internal sealed class ContextTool
 {
+    internal const int DefaultBriefingBudget = 8_000;
+    internal const int DefaultSectionsBudget = McpLimits.DefaultPayloadBytes;
+
     private readonly McpSessionContext _session;
 
     public ContextTool(McpSessionContext session)
@@ -21,14 +24,16 @@ internal sealed class ContextTool
     }
 
     [McpServerTool(Name = "lurp_context", Title = "Lurp Context Capsule", ReadOnly = true, OpenWorld = false)]
-    [Description("Assemble a bounded context capsule around an anchor symbol or file+line. Incoming means callers; outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Intent defaults to inspect; cut sections include continue hints.")]
+    [Description("Assemble a bounded context briefing or selected capsule sections around an anchor symbol or file+line. Incoming means callers; outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Omitting sections returns a lean briefing (anchor source, exact section counts, topology, uncertainties, completeness, and ready continue hints); pass sections to expand specific sections or all. Intent defaults to inspect.")]
     public CallToolResult LurpContext(
         [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Pass symbol or file with line, not both.")] string? symbol = null,
         [Description("Source file path relative to the directory containing the solution, with forward slashes (use with line).")] string? file = null,
         [Description("1-based line number in the file.")] int? line = null,
         [Description("Intent hint: inspect | modify | diagnose (default: inspect).")]
         string? intent = null,
-        [Description("Capsule content byte budget in UTF-8 bytes (default 24000, or 40000 for type anchors when omitted; max 400000 and <= max_bytes).")]
+        [Description("Sections to expand, comma-separated: contracts, direct_callees, direct_callers, registered_implementations, relevant_tests, surrounding_source, paths or all. Omit for a lean briefing with counts and continue hints.")]
+        string? sections = null,
+        [Description("Rendered compact text byte budget in UTF-8 bytes (default 8000 in briefing mode, 16000 when sections is specified; max 400000 and <= max_bytes).")]
         int? content_budget = null,
         [Description("Maximum graph hops to expand (default 3, max 20).")] int? max_hops = null,
         [Description("Document-path prefix filter for mapped context rows and query rows, relative to the directory containing the solution.")] string? scope = null,
@@ -60,6 +65,21 @@ internal sealed class ContextTool
                 throw new McpProtocolException($"content_budget ({requestedContentBudget}) must be <= max_bytes ({budget}).", McpErrorCode.InvalidParams);
             McpLimits.RequireAtMost(max_hops, McpLimits.MaxMaxHops, "max_hops");
 
+            var sectionMode = ContextAssemblyMode.Briefing;
+            ContextSectionSet parsedSections = default;
+            if (sections is not null)
+            {
+                if (!ContextSections.TryParse(sections, out parsedSections, out var badSection))
+                {
+                    if (badSection is null)
+                        throw new McpProtocolException($"sections: value must not be empty. Use {ContextSections.Vocabulary}.", McpErrorCode.InvalidParams);
+                    throw new McpProtocolException($"sections: unknown value '{badSection}'. Use {ContextSections.Vocabulary}.", McpErrorCode.InvalidParams);
+                }
+                sectionMode = parsedSections.IsAll ? ContextAssemblyMode.Full : ContextAssemblyMode.Selected;
+            }
+            var configuredBudget = request.ContentBudget
+                ?? (sectionMode == ContextAssemblyMode.Briefing ? DefaultBriefingBudget : DefaultSectionsBudget);
+
             var (binding, bindError) = request.Bind(store, snapshotId);
             if (bindError != null)
                 throw new McpProtocolException(bindError.FormatMcp(), McpErrorCode.InvalidParams);
@@ -70,66 +90,26 @@ internal sealed class ContextTool
             var freshnessStamp = _session.GetFreshness(store, snapshotId, cancellationToken);
             var isActive = _session.IsActiveSnapshot(snapshotId);
             var collidingDocIds = _session.GetCollidingDocIds(store, snapshotId);
-            var assemblyOptions = new ContextAssemblyOptions(
-                request.Intent, request.ContentBudget, request.MaxHops, request.IncludeGenerated,
-                request.Scope, request.AffectedProjects, request.CompletenessDetail, CapsuleDeliveryFormat.Compact);
-            var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store, cancellationToken);
-            var measuredBytes = ContextCapsuleJson.Measure(capsule);
-            if (measuredBytes > capsule.Budget)
-                throw new McpProtocolException($"content_budget: the mandatory capsule metadata is {measuredBytes} UTF-8 bytes, over the {capsule.Budget}-byte ceiling. Raise content_budget.", McpErrorCode.InvalidParams);
-
             string Render(ContextCapsule value) => McpContextFormatter.Format(value, freshnessStamp, isActive, collidingDocIds);
-            ContextCapsule Reassemble(int budget) => ContextAssembler.ResolveAndAssemble(store, store, lookup,
-                assemblyOptions with { Budget = budget }, store, store, store, cancellationToken);
-
+            int Measure(ContextCapsule value) => PageByteCap.Utf8Bytes(Render(value));
+            var assemblyOptions = new ContextAssemblyOptions(
+                request.Intent, configuredBudget, request.MaxHops, request.IncludeGenerated,
+                request.Scope, request.AffectedProjects, request.CompletenessDetail,
+                CapsuleDeliveryFormat.Compact, sectionMode, parsedSections, Measure);
+            var capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup, assemblyOptions, store, store, store, cancellationToken);
             var text = Render(capsule);
-            var targetCap = request.ContentBudget is { } requestedCap ? Math.Min(requestedCap, contentBudget) : contentBudget;
             var textBytes = PageByteCap.Utf8Bytes(text);
-            if (textBytes > targetCap)
-            {
-                var effectiveBudget = Math.Min(capsule.Budget, measuredBytes);
-                var guess = Math.Max(1, (int)((long)effectiveBudget * targetCap / textBytes) - 128);
-                if (guess < capsule.Budget)
-                {
-                    capsule = Reassemble(guess);
-                    text = Render(capsule);
-                    textBytes = PageByteCap.Utf8Bytes(text);
-                }
 
-                if (textBytes > targetCap && guess > 1)
-                {
-                    var minText = Render(Reassemble(1));
-                    if (PageByteCap.Utf8Bytes(minText) > targetCap)
-                    {
-                        text = minText;
-                    }
-                    else
-                    {
-                        var lo = 1;
-                        var hi = guess - 1;
-                        var best = minText;
-                        while (lo <= hi)
-                        {
-                            var mid = lo + ((hi - lo) / 2);
-                            if (mid == 1)
-                            {
-                                lo = mid + 1;
-                                continue;
-                            }
-                            var candidate = Render(Reassemble(mid));
-                            if (PageByteCap.Utf8Bytes(candidate) <= targetCap)
-                            {
-                                best = candidate;
-                                lo = mid + 1;
-                            }
-                            else
-                            {
-                                hi = mid - 1;
-                            }
-                        }
-                        text = best;
-                    }
-                }
+            if (textBytes > configuredBudget && (request.ContentBudget.HasValue || configuredBudget <= contentBudget))
+                throw new McpProtocolException(
+                    $"content_budget: the mandatory capsule metadata is {textBytes} UTF-8 bytes, over the {configuredBudget}-byte ceiling. Raise content_budget.",
+                    McpErrorCode.InvalidParams);
+
+            if (textBytes > contentBudget && contentBudget < configuredBudget)
+            {
+                capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup,
+                    assemblyOptions with { Budget = contentBudget }, store, store, store, cancellationToken);
+                text = Render(capsule);
             }
 
             return McpToolResult.Success(text);

@@ -1,6 +1,6 @@
 # Lurp 5.1.0 (draft)
 
-5.1.0 skips third-party Roslyn analyzers by default during indexing, runs them concurrently across projects when opted in, trims the MCP toolset to 10 tools (retiring 7 non-semantic tools and `lurp_refresh` while folding `navigate`, `outline`, and stored line-window reads into `lurp_get_symbol`), auto-advances MCP sessions to the latest complete snapshot, allows `--mode=serve --enable-write-tools` to start on an unindexed workspace, and switches MCP responses to compact plain text without duplicate `structuredContent` or `outputSchema`. The CLI/MCP contract moves from 12 to 13. The database schema, extractor version and output schema are unchanged.
+5.1.0 skips third-party Roslyn analyzers by default during indexing, runs them concurrently across projects when opted in, trims the MCP toolset to 10 tools (retiring 7 non-semantic tools and `lurp_refresh` while folding `navigate`, `outline`, and stored line-window reads into `lurp_get_symbol`), auto-advances MCP sessions to the latest complete snapshot, allows `--mode=serve --enable-write-tools` to start on an unindexed workspace, switches MCP responses to compact plain text without duplicate `structuredContent` or `outputSchema`, makes MCP `lurp_context` a lean pull-based briefing with an optional `sections` parameter, and lowers MCP default `max_bytes` caps to 16,000 bytes. The CLI/MCP contract moves from 12 to 13. The database schema, extractor version and output schema are unchanged.
 
 ### Third-party analyzers are skipped by default; opt in with `--with-analyzers` (CLI/MCP contract version 13)
 
@@ -35,6 +35,18 @@ Changed descriptions: `lurp_index`, `lurp_status`, and `lurp_search`.
 ### Compact plain-text MCP wire format (drops duplicate structuredContent and outputSchema)
 
 All 10 MCP tools emit compact plain text in `content[0].text` only. `structuredContent` is omitted and `tools/list` omits `outputSchema`. `max_bytes`, paging limits, and the `snapshot_updated:` header measure the rendered UTF-8 text directly. CLI `--output=json` and `--output=jsonl` are unchanged. Changed tool descriptions: `lurp_context`, `lurp_search`, `lurp_impact`, `lurp_diff`, `lurp_get_symbol`, `lurp_diagnostics`, `lurp_status`, `lurp_dead_candidates`, `lurp_query`, and `lurp_index`.
+
+### Lean pull-based default `lurp_context` and 16,000-byte MCP default caps (CLI/MCP contract version 13)
+
+`lurp_context` omits unrequested section bodies by default (`sections` omitted), returning a lean briefing with the anchor source, exact counts and `continue:` hints for every non-empty section, `topology`, uncertainties, suggested verification, completeness, and `omitted_tiers`.
+
+MCP `lurp_context` adds an optional comma-separated `sections` parameter (`contracts`, `direct_callees`, `direct_callers`, `registered_implementations`, `relevant_tests`, `surrounding_source`, `paths`, `all`); unrequested sections are skipped, and `all` returns the full capsule. Empty or unknown values return `InvalidParams`.
+
+MCP `lurp_context` `content_budget` now measures rendered compact UTF-8 text directly, defaulting to 8000 bytes in briefing mode and 16000 bytes when `sections` is passed; CLI `--mode=context` defaults (24000 member / 40000 type) and JSON measurement are unchanged.
+
+Default `max_bytes` on all 9 MCP read tools (`McpLimits.DefaultPayloadBytes` and `StatusTool.DefaultMaxBytes`) drops from 40000 to 16000 UTF-8 bytes; the explicit upper bound stays 400000 and CLI `PageByteCap.MaxBytes` stays 40000.
+
+Changed descriptions: `lurp_context` (tool description, new `sections` parameter, `content_budget` parameter), `lurp_status` (tool description and `max_bytes` parameter), and the shared `max_bytes` parameter description on the 8 non-status read tools.
 
 ## Versions
 
