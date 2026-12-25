@@ -539,7 +539,7 @@ try {
     Assert-True (@(($mcpOutline -split "`n") | Where-Object { $_ -notmatch '^(outline |page: )' }).Count -ge 2) 'lurp_get_symbol outline returned too few declarations'
 
     $mcpNavigate = Get-McpToolText $serve 6 'lurp_get_symbol' @{ file = 'App/Lib.cs'; line = 5 }
-    Assert-True ($mcpNavigate -match '(?m)^target: M:Smoke\.App\.Lib\.Greet(?: |$)') 'lurp_get_symbol navigation resolved the wrong symbol'
+    Assert-True ($mcpNavigate -match '(?m)^target: M:Smoke\.App\.Lib\.Greet\(System\.String\)(?: |$)') 'lurp_get_symbol navigation resolved the wrong symbol'
 
     $null = Get-McpToolText $serve 9 'lurp_get_symbol' @{ symbol = 'Smoke.App.Lib.Greet'; view = 'summary' }
     $null = Get-McpToolText $serve 10 'lurp_get_symbol' @{ symbol = $symbolId }
@@ -553,7 +553,7 @@ try {
     $null = Get-McpToolText $serve 16 'lurp_dead_candidates' @{ limit = 5 }
 
     $mcpQuery = Get-McpToolText $serve 21 'lurp_query' @{ symbol = $symbolId }
-    Assert-True ($mcpQuery -match '(?m)^anchor: .* M:Smoke\.App\.Lib\.Greet(?: |$)') 'lurp_query did not echo the anchor symbol'
+    Assert-True ($mcpQuery -match '(?m)^anchor: .* M:Smoke\.App\.Lib\.Greet\(System\.String\)(?: |$)') 'lurp_query did not echo the anchor symbol'
 } finally {
     $null = Stop-Serve $serve
 }
