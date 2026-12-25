@@ -1,5 +1,7 @@
 # Lurp: a Roslyn semantic map for .NET agents
 
+<!-- mcp-name: io.github.t-macabee/lurp -->
+
 [![CI](https://github.com/t-macabee/lurp/actions/workflows/ci.yml/badge.svg)](https://github.com/t-macabee/lurp/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/v/lurp)](https://www.nuget.org/packages/lurp)
 ![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4c6b8a)
