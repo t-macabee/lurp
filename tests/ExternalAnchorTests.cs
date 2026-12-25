@@ -2,6 +2,7 @@ using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using ModelContextProtocol;
@@ -59,8 +60,8 @@ public sealed class ExternalAnchorTests : QueryFixture
         Assert.Equal(["M:Q.Data.Delete", "M:Q.Data.Save"], RowDocIds(document.RootElement));
 
         await using var session = StartSession();
-        var reply = McpToolText.StructuredOf(new QueryTool(session).LurpQuery(symbol: DocId, direction: "incoming", relations: ["Catches"]));
-        Assert.Equal(["M:Q.Data.Delete", "M:Q.Data.Save"], RowDocIds(reply));
+        var reply = McpReplyReader.ReadQuery(new QueryTool(session).LurpQuery(symbol: DocId, direction: "incoming", relations: ["Catches"]));
+        Assert.Equal(["M:Q.Data.Delete", "M:Q.Data.Save"], reply.Rows!.Select(r => r.SymbolId.Split('|')[0]).ToList());
     }
 
     [Fact]
@@ -150,11 +151,11 @@ public sealed class ExternalAnchorTests : QueryFixture
         await using var session = StartSession();
         var search = new SearchTool(session);
 
-        var all = SearchHits(McpToolText.StructuredOf(search.LurpSearch(query: "DbUpdateException", type: "symbol")));
-        Assert.Equal([("Type", "global::Q.DbUpdateExceptionLog"), ("ExternalType", Fqn)], all);
+        var all = McpSearchHits(McpReplyReader.ReadSearch(search.LurpSearch(query: "DbUpdateException", type: "symbol")));
+        Assert.Equal([("Type", "T:Q.DbUpdateExceptionLog"), ("ExternalType", NodeId)], all);
 
-        var filtered = SearchHits(McpToolText.StructuredOf(search.LurpSearch(query: "dbupdateexception", type: "symbol", kind: "ExternalType")));
-        Assert.Equal([("ExternalType", Fqn)], filtered);
+        var filtered = McpSearchHits(McpReplyReader.ReadSearch(search.LurpSearch(query: "dbupdateexception", type: "symbol", kind: "ExternalType")));
+        Assert.Equal([("ExternalType", NodeId)], filtered);
 
         using var cli = JsonDocument.Parse(await CliModeRunner.RunAsync("search",
             [$"--output-dir={TestDir}", "--type=symbol", "--query=DbUpdateException", "--kind=ExternalType"]));
@@ -164,12 +165,12 @@ public sealed class ExternalAnchorTests : QueryFixture
         Assert.Equal(DocId, hit.GetProperty("doc_comment_id").GetString());
         Assert.Equal(JsonValueKind.Null, hit.GetProperty("document_path").ValueKind);
 
-        var byFqn = SearchHits(McpToolText.StructuredOf(search.LurpSearch(
+        var byFqn = McpSearchHits(McpReplyReader.ReadSearch(search.LurpSearch(
             query: "Microsoft.EntityFrameworkCore.DbUpdateException", type: "symbol")));
-        Assert.Equal([("ExternalType", Fqn)], byFqn);
+        Assert.Equal([("ExternalType", NodeId)], byFqn);
 
-        var typesOnly = SearchHits(McpToolText.StructuredOf(search.LurpSearch(query: "DbUpdateException", type: "symbol", kind: "Type")));
-        Assert.Equal([("Type", "global::Q.DbUpdateExceptionLog")], typesOnly);
+        var typesOnly = McpSearchHits(McpReplyReader.ReadSearch(search.LurpSearch(query: "DbUpdateException", type: "symbol", kind: "Type")));
+        Assert.Equal([("Type", "T:Q.DbUpdateExceptionLog")], typesOnly);
     }
 
     [Fact]
@@ -179,14 +180,14 @@ public sealed class ExternalAnchorTests : QueryFixture
         await using var session = StartSession();
         var search = new SearchTool(session);
 
-        var first = McpToolText.StructuredOf(search.LurpSearch(query: "DbUpdateException", type: "symbol", limit: 1));
-        Assert.Equal([("Type", "global::Q.DbUpdateExceptionLog")], SearchHits(first));
-        var cursor = first.GetProperty("page").GetProperty("next_cursor").GetString();
+        var first = McpReplyReader.ReadSearch(search.LurpSearch(query: "DbUpdateException", type: "symbol", limit: 1));
+        Assert.Equal([("Type", "T:Q.DbUpdateExceptionLog")], McpSearchHits(first));
+        var cursor = first.Page.NextCursor;
         Assert.NotNull(cursor);
 
-        var second = McpToolText.StructuredOf(search.LurpSearch(query: "DbUpdateException", type: "symbol", limit: 1, cursor: cursor));
-        Assert.Equal([("ExternalType", Fqn)], SearchHits(second));
-        Assert.Equal(JsonValueKind.Null, second.GetProperty("page").GetProperty("next_cursor").ValueKind);
+        var second = McpReplyReader.ReadSearch(search.LurpSearch(query: "DbUpdateException", type: "symbol", limit: 1, cursor: cursor));
+        Assert.Equal([("ExternalType", NodeId)], McpSearchHits(second));
+        Assert.Null(second.Page.NextCursor);
     }
 
     [Fact]
@@ -246,6 +247,9 @@ public sealed class ExternalAnchorTests : QueryFixture
         root.GetProperty("rows").EnumerateArray()
             .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!.Split('|')[0])
             .ToList();
+
+    private static List<(string? Kind, string? SymbolId)> McpSearchHits(McpReplyReader.SearchFacts facts) =>
+        facts.Symbols.Select(static hit => ((string?)hit.Kind, (string?)hit.SymbolId)).ToList();
 
     private static List<(string? Kind, string? Fqn)> SearchHits(JsonElement root) =>
         root.GetProperty("results").EnumerateArray()

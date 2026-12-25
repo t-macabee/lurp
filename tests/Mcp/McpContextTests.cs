@@ -4,6 +4,7 @@ using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using ModelContextProtocol;
+using static Lurp.Tests.Mcp.McpReplyReader;
 
 namespace Lurp.Tests.Mcp;
 
@@ -43,11 +44,12 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var capsule = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar")));
-            string[] expectedKeys = ["snapshot_id", "freshness", "pinned", "capsule"];
-            Assert.Equal(expectedKeys, capsule.RootElement.EnumerateObject().Select(p => p.Name));
-            Assert.False(capsule.RootElement.TryGetProperty("tier_page", out _));
-            Assert.Equal(JsonValueKind.Object, capsule.RootElement.GetProperty("capsule").ValueKind);
+            var text = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar"));
+            var facts = ReadContext(text);
+            Assert.StartsWith("context snapshot=", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("tier_page", text, StringComparison.Ordinal);
+            Assert.Equal("M:CtxProj.Foo.Bar", facts.AnchorSymbolId);
+            Assert.True(facts.IsActive);
         }
     }
 
@@ -64,11 +66,11 @@ public sealed class McpContextTests : IntegrationTestBase
             var capsules = new List<string>();
             foreach (var form in forms)
             {
-                using var document = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: form)));
-                Assert.Equal(snapshotId, document.RootElement.GetProperty("snapshot_id").GetString());
-                var capsule = document.RootElement.GetProperty("capsule");
-                Assert.Equal(symbolId, capsule.GetProperty("anchor").GetProperty("symbol_id").GetString());
-                capsules.Add(capsule.GetRawText());
+                var text = McpToolText.Of(tool.LurpContext(symbol: form));
+                var facts = ReadContext(text);
+                Assert.Equal(snapshotId, facts.SnapshotId);
+                Assert.Equal("M:CtxProj.Foo.Bar", facts.AnchorSymbolId);
+                capsules.Add(text);
             }
             Assert.Equal(capsules[0], capsules[1]);
             Assert.Equal(capsules[0], capsules[2]);
@@ -82,15 +84,12 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            var json = McpToolText.Of(tool.LurpContext(file: "src/CtxProj/Models.cs", line: 9999));
-            using var doc = JsonDocument.Parse(json);
-            Assert.Equal(snapshotId, doc.RootElement.GetProperty("snapshot_id").GetString());
-            Assert.True(doc.RootElement.GetProperty("pinned").GetBoolean());
-            var capsule = doc.RootElement.GetProperty("capsule");
-            Assert.Equal("gap", capsule.GetProperty("anchor").GetProperty("kind").GetString());
-            Assert.Equal(JsonValueKind.Null, capsule.GetProperty("topology").ValueKind);
-            Assert.True(capsule.TryGetProperty("omitted_tiers", out var omitted));
-            Assert.True(omitted.GetArrayLength() > 0);
+            var facts = ReadContext(tool.LurpContext(file: "src/CtxProj/Models.cs", line: 9999));
+            Assert.Equal(snapshotId, facts.SnapshotId);
+            Assert.True(facts.IsActive);
+            Assert.Equal("gap", facts.AnchorKind);
+            Assert.Null(facts.Topology);
+            Assert.NotEmpty(facts.OmittedTiers);
         }
     }
 
@@ -137,15 +136,15 @@ public sealed class McpContextTests : IntegrationTestBase
         var (session, tool) = CreateSessionTool();
         await using (session)
         {
-            using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar")));
-            var capsule = doc.RootElement.GetProperty("capsule");
-            Assert.False(capsule.TryGetProperty("uncertainties_omitted", out _));
-            Assert.False(capsule.TryGetProperty("second_degree_context", out _));
-            foreach (var group in capsule.GetProperty("uncertainties").EnumerateArray())
+            var text = McpToolText.Of(tool.LurpContext(symbol: "CtxProj.Foo.Bar"));
+            Assert.DoesNotContain("uncertainties_omitted", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("second_degree_context", text, StringComparison.Ordinal);
+            var facts = ReadContext(text);
+            foreach (var group in facts.Uncertainties)
             {
-                Assert.Equal(JsonValueKind.String, group.GetProperty("kind").ValueKind);
-                Assert.Equal(JsonValueKind.Number, group.GetProperty("count").ValueKind);
-                Assert.Equal(JsonValueKind.Array, group.GetProperty("items").ValueKind);
+                Assert.False(string.IsNullOrEmpty(group.Kind));
+                Assert.True(group.Count >= group.Items.Length && group.Items.Length > 0);
+                Assert.NotNull(group.Items);
             }
         }
     }

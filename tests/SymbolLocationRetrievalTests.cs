@@ -6,6 +6,8 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
+using Lurp.Tests.Mcp;
+
 namespace Lurp.Tests;
 
 /// <summary>
@@ -434,12 +436,11 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new GetSymbolTool(session);
-        var json = McpToolText.Of(tool.LurpGetSymbol(file: "src/Core/Shapes.cs", line: 8));
-        using var doc = JsonDocument.Parse(json);
-        var symbolId = doc.RootElement.GetProperty("target").GetProperty("symbol_id").GetString();
+        var facts = McpReplyReader.ReadSymbol(tool.LurpGetSymbol(file: "src/Core/Shapes.cs", line: 8));
+        var symbolId = facts.NavigateTarget?.SymbolId;
         Assert.NotNull(symbolId);
-        Assert.Equal("F:Core.Foo.A", SymbolId.DocCommentIdOf(symbolId!));
-        Assert.Equal(symbolId, doc.RootElement.GetProperty("items")[0].GetProperty("symbol_id").GetString());
+        Assert.Equal("F:Core.Foo.A", symbolId);
+        Assert.Equal(symbolId, facts.Items[0].SymbolId);
     }
 
     [Fact]
@@ -466,9 +467,13 @@ public sealed class SymbolLocationRetrievalTests : IntegrationTestBase
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new GetSymbolTool(session);
-        var json = McpToolText.Of(tool.LurpGetSymbol(symbol: "Core.Split"));
-        using var doc = JsonDocument.Parse(json);
-        AssertSplitLocations(doc.RootElement.GetProperty("items")[0]);
+        var item = Assert.Single(McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: "Core.Split")).Items);
+        Assert.Equal(2, item.DeclarationCount);
+        Assert.Equal(2, item.Locations.Length);
+        Assert.Equal(SplitUserDoc, item.Locations[0].DocumentPath);
+        Assert.False(item.Locations[0].IsGenerated);
+        Assert.Equal(SplitGenDoc, item.Locations[1].DocumentPath);
+        Assert.True(item.Locations[1].IsGenerated);
     }
 
     [Fact]

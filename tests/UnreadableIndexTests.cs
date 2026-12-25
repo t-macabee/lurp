@@ -160,20 +160,19 @@ public sealed class UnreadableIndexTests(UnreadableIndexFixture fixture) : Integ
         CopyNotADatabase();
 
         var tool = new IndexTool(session, new McpIndexSessionState());
-        using var started = JsonDocument.Parse(McpToolText.Of(tool.LurpIndex()));
-        var operationId = started.RootElement.GetProperty("operation_id").GetString()!;
-        var root = started.RootElement.Clone();
+        var started = Lurp.Tests.Mcp.McpReplyReader.ReadIndex(McpToolText.Of(tool.LurpIndex()));
+        var operationId = started.OperationId;
+        var root = started;
         var watch = Stopwatch.StartNew();
-        while (root.GetProperty("status").GetString() == "running" && watch.Elapsed < TimeSpan.FromSeconds(30))
+        while (root.Status == "running" && watch.Elapsed < TimeSpan.FromSeconds(30))
         {
             await Task.Delay(50);
-            using var poll = JsonDocument.Parse(McpToolText.Of(tool.LurpIndex(operation_id: operationId)));
-            root = poll.RootElement.Clone();
+            root = Lurp.Tests.Mcp.McpReplyReader.ReadIndex(McpToolText.Of(tool.LurpIndex(operation_id: operationId)));
         }
 
-        Assert.Equal("failed", root.GetProperty("status").GetString());
-        Assert.Equal(Message(NotADatabase), root.GetProperty("error").GetString());
-        Assert.DoesNotContain("SQLite Error", root.GetRawText());
+        Assert.Equal("failed", root.Status);
+        Assert.Equal(Message(NotADatabase), root.Error);
+        Assert.DoesNotContain("SQLite Error", root.Error);
     }
 
     [Fact]

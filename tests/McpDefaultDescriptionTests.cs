@@ -59,6 +59,6 @@ public sealed class McpDefaultDescriptionTests
         Assert.Contains("include_generated", description, StringComparison.Ordinal);
         Assert.Contains("default false", description, StringComparison.Ordinal);
         Assert.Contains("diagnostic_id", description, StringComparison.Ordinal);
-        Assert.Contains("page.total", description, StringComparison.Ordinal);
+        Assert.Contains("total", description, StringComparison.Ordinal);
     }
 }

@@ -18,8 +18,7 @@ public static class DeadCandidateLadder
     /// <summary>
     /// Short model-facing description of <c>lurp_dead_candidates</c>. It goes into every
     /// <c>tools/list</c>, so it gives only the interpretation rules and points to the
-    /// full <see cref="Ladder" /> in <c>docs/CLI_REFERENCE.md</c>. The tool's
-    /// <c>outputSchema</c> declares the response fields.
+    /// full <see cref="Ladder" /> in <c>docs/CLI_REFERENCE.md</c>.
     /// </summary>
     public const string ToolDescription =
         "Dead-code candidates (Type, Method, Property, Field, Event) with no incoming live edge of strong provenance (compiler_proved, framework_derived). "

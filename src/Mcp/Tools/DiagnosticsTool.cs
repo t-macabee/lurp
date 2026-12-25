@@ -1,6 +1,6 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -17,16 +17,15 @@ internal sealed class DiagnosticsTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_diagnostics", Title = "Lurp Diagnostics", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(DiagnosticsResponse))]
-    [Description("Compiler and analyzer diagnostics captured at index time; analyzers_skipped unless with_analyzers. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated.")]
+    [McpServerTool(Name = "lurp_diagnostics", Title = "Lurp Diagnostics", ReadOnly = true, OpenWorld = false)]
+    [Description("Index-time compiler and analyzer diagnostics; analyzers_skipped unless with_analyzers. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Keyset pagination via limit/cursor ordered by diagnostic_id; page footer includes total. Not re-evaluated.")]
     public CallToolResult LurpDiagnostics(
         [Description("Document path relative to the directory containing the solution, with forward slashes.")] string? document = null,
         [Description("Filter to one project name.")] string? project = null,
         [Description("Severity filter: Hidden, Info, Warning, Error or all (default excludes Hidden).")] string? severity = null,
         [Description("Filter by diagnostic ID, for example CS8933.")] string? id = null,
         [Description("Most diagnostics per page (default 100, max 500).")] int? limit = null,
-        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
+        [Description("Continue from a previous page's next_cursor.")] string? cursor = null,
         [Description("Include diagnostics in generated documents (default false).")] bool? include_generated = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
@@ -65,7 +64,7 @@ internal sealed class DiagnosticsTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var freshness = _session.GetFreshness(store, snapshotId, cancellationToken);
             var isActive = _session.IsActiveSnapshot(snapshotId);
             var analyzersSkipped = store.LoadSnapshotMetadata(snapshotId)?.AnalyzersSkipped ?? false;
 
@@ -79,13 +78,12 @@ internal sealed class DiagnosticsTool
                 }.Encode()
                 : page.NextCursor;
 
-            DiagnosticsResponse Compose(int kept)
+            string Compose(int kept)
             {
                 var next = CursorAfter(kept);
                 var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
-                return new DiagnosticsResponse(snapshotId, freshness, pinned: isActive,
-                    normalizedDocument, projectFilter, severityFilter, idFilter, includeGenerated,
-                    analyzersSkipped, diagnostics.Take(kept).ToList(),
+                return McpDiagnosticsFormatter.Format(snapshotId, freshness, isActive, analyzersSkipped,
+                    diagnostics.Take(kept).ToList(),
                     PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore));
             }
 
@@ -93,8 +91,3 @@ internal sealed class DiagnosticsTool
         }, cancellationToken);
     }
 }
-
-internal sealed record DiagnosticsResponse(
-    string snapshot_id, object freshness, bool pinned, string? document, string? project, string? severity,
-    string? id, bool? include_generated, bool analyzers_skipped, IReadOnlyList<SurfacePayloads.DiagnosticPayload> diagnostics,
-    PageEnvelope page);

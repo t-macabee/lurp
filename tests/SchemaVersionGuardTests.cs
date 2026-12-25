@@ -195,30 +195,25 @@ public sealed class SchemaVersionGuardTests : IDisposable
         }
 
         var tool = new IndexTool(session, new McpIndexSessionState());
-        using var startDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpIndex()));
-        var opId = startDoc.RootElement.GetProperty("operation_id").GetString()!;
+        var opId = Lurp.Tests.Mcp.McpReplyReader.ReadIndex(McpToolText.Of(tool.LurpIndex())).OperationId;
 
-        JsonDocument? finalDoc = null;
+        Lurp.Tests.Mcp.McpReplyReader.IndexFacts? finalFacts = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < 15000)
         {
-            var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpIndex(operation_id: opId)));
-            if (doc.RootElement.GetProperty("status").GetString() != "running")
+            var facts = Lurp.Tests.Mcp.McpReplyReader.ReadIndex(McpToolText.Of(tool.LurpIndex(operation_id: opId)));
+            if (facts.Status != "running")
             {
-                finalDoc = doc;
+                finalFacts = facts;
                 break;
             }
-            doc.Dispose();
             await Task.Delay(50);
         }
 
-        Assert.NotNull(finalDoc);
-        using (finalDoc)
-        {
-            Assert.Equal("failed", finalDoc.RootElement.GetProperty("status").GetString());
-            Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], finalDoc.RootElement.GetProperty("error").GetString());
-            Assert.Equal("index_failed", finalDoc.RootElement.GetProperty("error_code").GetString());
-        }
+        Assert.NotNull(finalFacts);
+        Assert.Equal("failed", finalFacts!.Status);
+        Assert.Equal(Message(MigrationRunner.LatestVersion + 1)["ERROR: ".Length..], finalFacts.Error);
+        Assert.Equal("index_failed", finalFacts.ErrorCode);
         Assert.Equal(MigrationRunner.LatestVersion + 1, new MigrationRunner(_dbPath).GetCurrentSchemaVersion());
     }
 
@@ -376,11 +371,11 @@ public sealed class SchemaVersionGuardTests : IDisposable
 
         RestoreSchemaAndFqn();
 
-        using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpSearch(query: "Foo")));
+        var facts = Lurp.Tests.Mcp.McpReplyReader.ReadSearch(McpToolText.Of(tool.LurpSearch(query: "Foo")));
         Assert.Equal("snap-refresh-b", session.ActiveSnapshotId);
-        Assert.Equal("snap-refresh-b", doc.RootElement.GetProperty("snapshot_id").GetString());
-        Assert.Equal("snap-refresh-a", doc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
-        Assert.Equal("snap-refresh-b", doc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+        Assert.Equal("snap-refresh-b", facts.SnapshotId);
+        Assert.Equal("snap-refresh-a"[..12], facts.Transition!.From12);
+        Assert.Equal("snap-refresh-b"[..12], facts.Transition.To12);
     }
 
     [Fact]

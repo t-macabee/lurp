@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
+using Lurp.Shared;
 using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol;
@@ -22,9 +22,8 @@ internal sealed class GetSymbolTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(McpGetSymbolResponse))]
-    [Description("Inspect symbols, resolve a file+line(+column) declaration, list a file's declaration outline, or read a stored line window (for ~generated/... files or truncated source continuations). Pass exactly one of symbol, symbols (1 to 50), or file. " + HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. File alone returns a paged declaration outline (limit default 100, max 500; compiler-generated record members excluded); file+line(+0-based column) resolves the containing declaration (empty items when none contains the position); file+start_line/end_line reads stored source lines. View summary|source|signature|body|declaration|surrounding controls symbol payload; the `metadata` and `containing-type` views are CLI-only; every symbol reply carries the `metadata` object. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_symbol with file and start_line.")]
+    [McpServerTool(Name = "lurp_get_symbol", Title = "Lurp Get Symbol", ReadOnly = true, OpenWorld = false)]
+    [Description("Inspect symbols, resolve a file+line(+0-based column) declaration, list a file outline, or read a stored line window (for ~generated/... files or truncated source). Pass exactly one of symbol, symbols (1-50), or file. " + HandlerBootstrap.AcceptedSymbolFormsText + " Ambiguity is an error. File alone returns a paged outline (limit default 100, max 500); file+line resolves the containing declaration; file+start_line/end_line reads stored lines. View summary|source|signature|body|declaration|surrounding selects symbol payload; metadata and containing-type views are CLI-only; every symbol reply carries symbol metadata. context_lines max 475; oversized source truncates at a line boundary with a continue hint.")]
     public CallToolResult LurpGetSymbol(
         [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Mutually exclusive with symbols and file.")] string? symbol = null,
         [Description("1 to 50 symbol identifiers to resolve in first-request order. Mutually exclusive with symbol and file.")] string[]? symbols = null,
@@ -37,7 +36,7 @@ internal sealed class GetSymbolTool
         [Description("Lines of context for source/surrounding views or start_line/end_line windows (default 3 for symbol views, 0 for line windows; max 475).")] int? context_lines = null,
         [Description("Include source-generated symbols and declarations.")] bool? include_generated = null,
         [Description("Max declarations per page in file outline mode (default 100, max 500).")] int? limit = null,
-        [Description("Continue from a previous page's page.next_cursor (symbols batch or file outline mode).")] string? cursor = null,
+        [Description("Continue from a previous page's next_cursor (symbols batch or file outline mode).")] string? cursor = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
@@ -95,9 +94,12 @@ internal sealed class GetSymbolTool
 
                     var includeGenerated = include_generated ?? false;
                     var target = store.NavigateToLocation(normalized, line.Value, snapshotId, includeGenerated, column);
-                    var locFreshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+                    var locFreshness = _session.GetFreshness(store, snapshotId, cancellationToken);
+                    var navColliding = _session.GetCollidingDocIds(store, snapshotId);
                     if (target is null)
-                        return McpToolResult.Success(new McpGetSymbolResponse(snapshotId, locFreshness, pinned: isActive, items: [], page: PageEnvelope.Keyset(0, 0, null, null, 0), document: normalized));
+                        return McpToolResult.Success(McpGetSymbolFormatter.FormatSymbols(
+                            snapshotId, locFreshness, isActive, false, [], PageEnvelope.Keyset(0, 0, null, null, 0),
+                            navColliding, navigateDocument: normalized, navigateTarget: null));
 
                     var info = store.GetSymbolInfo(target.SymbolId, snapshotId)
                                ?? throw new McpProtocolException($"Symbol '{target.SymbolId}' not found in snapshot '{snapshotId}'.", McpErrorCode.InvalidParams);
@@ -112,11 +114,12 @@ internal sealed class GetSymbolTool
                     AssignEntryPayload(parsed, includeGenerated, entry, symbolParts, annotations);
 
                     var fullItem = BuildFullItem(entry);
-                    JsonElement ComposeLocation(JsonElement item) => JsonSerializer.SerializeToElement(
-                        new McpGetSymbolResponse(snapshotId, locFreshness, pinned: isActive, items: [item], page: PageEnvelope.Keyset(1, 1, null, null, 0), document: normalized, target: target), LurpJsonOptions.Compact);
+                    string ComposeLocation(RenderedSymbolItem item) => McpGetSymbolFormatter.FormatSymbols(
+                        snapshotId, locFreshness, isActive, false, [item], PageEnvelope.Keyset(1, 1, null, null, 0),
+                        navColliding, navigateDocument: normalized, navigateTarget: target);
 
                     var fullResponse = ComposeLocation(fullItem);
-                    if (PageByteCap.Utf8Bytes(fullResponse.GetRawText()) <= contentBudget)
+                    if (PageByteCap.Utf8Bytes(fullResponse) <= contentBudget)
                         return McpToolResult.Success(fullResponse);
                     if (entry.Source is not null)
                     {
@@ -124,10 +127,10 @@ internal sealed class GetSymbolTool
                         if (cuts.Count > 0)
                         {
                             var best = PageByteCap.LargestFitting(0, cuts.Count - 1,
-                                candidateIndex => PageByteCap.Utf8Bytes(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex]))).GetRawText()) <= contentBudget);
+                                candidateIndex => PageByteCap.Utf8Bytes(ComposeLocation(BuildCutItem(entry, cuts[candidateIndex]))) <= contentBudget);
                             if (best is not null)
-                                return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[best.Value]))));
-                            return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, CutAt(entry.Source, cuts[0]))));
+                                return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, cuts[best.Value])));
+                            return McpToolResult.Success(ComposeLocation(BuildCutItem(entry, cuts[0])));
                         }
                     }
 
@@ -167,7 +170,7 @@ internal sealed class GetSymbolTool
                     if (slice is null)
                         throw new McpProtocolException(DocumentMessages.NotFound(normalized, snapshotId), McpErrorCode.InvalidParams);
 
-                    var windowFreshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+                    var windowFreshness = _session.GetFreshness(store, snapshotId, cancellationToken);
                     var lineEnds = new List<int>();
                     for (var i = 0; i < slice.Source.Length; i++)
                     {
@@ -177,21 +180,20 @@ internal sealed class GetSymbolTool
                     if (lineEnds.Count == 0 || lineEnds[^1] < slice.Source.Length)
                         lineEnds.Add(slice.Source.Length);
 
-                    McpGetSymbolResponse ComposeLines(int lineCount)
+                    string ComposeLines(int lineCount)
                     {
                         var full = lineCount == lineEnds.Count;
                         var text = slice.Source[..lineEnds[lineCount - 1]];
                         var actualEndLine = full ? slice.EndLine : slice.StartLine + lineCount - 1;
-                        var continuation = full
-                            ? null
-                            : new SymbolSourceContinuation("lurp_get_symbol", normalized, actualEndLine + 1, end_line.HasValue ? slice.EndLine : null);
-                        return new McpGetSymbolResponse(snapshotId, windowFreshness, pinned: isActive,
-                            document: normalized, source: text, start_line: slice.StartLine, end_line: actualEndLine,
-                            total_lines: slice.TotalLines, truncated: !full, continue_with: continuation);
+                        var continueStart = full ? (int?)null : actualEndLine + 1;
+                        var continueEnd = full ? (int?)null : end_line.HasValue ? slice.EndLine : (int?)null;
+                        return McpGetSymbolFormatter.FormatLineWindow(snapshotId, windowFreshness, isActive,
+                            normalized, slice.StartLine, actualEndLine, slice.TotalLines, text,
+                            !full, continueStart, continueEnd);
                     }
 
                     var keptLines = PageByteCap.LargestFitting(1, lineEnds.Count,
-                        count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(ComposeLines(count), LurpJsonOptions.Compact)) <= contentBudget) ?? 1;
+                        count => PageByteCap.Utf8Bytes(ComposeLines(count)) <= contentBudget) ?? 1;
                     return McpToolResult.Success(ComposeLines(keptLines));
                 }
 
@@ -216,16 +218,16 @@ internal sealed class GetSymbolTool
                 if (page is null)
                     throw new McpProtocolException(DocumentMessages.NotFound(normalized, snapshotId), McpErrorCode.InvalidParams);
 
-                var outlineFreshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-                var declarations = page.Items.Select(SurfacePayloads.OutlineDeclaration).ToList();
+                var outlineFreshness = _session.GetFreshness(store, snapshotId, cancellationToken);
+                var outlineColliding = _session.GetCollidingDocIds(store, snapshotId);
 
-                McpGetSymbolResponse ComposeOutline(int kept)
+                string ComposeOutline(int kept)
                 {
                     var next = page.CursorAfter(kept, snapshotId, normalized, outlineIncludeGenerated);
                     var pageEnd = next is null ? null : kept < page.Items.Count ? PageEnds.Size : PageEnds.Limit;
-                    return new McpGetSymbolResponse(snapshotId, outlineFreshness, pinned: isActive,
-                        page: PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore),
-                        document: normalized, declarations: declarations.Take(kept).ToList());
+                    var pageEnvelope = PageEnvelope.Keyset(kept, page.TotalCount, next, pageEnd, page.ConsumedBefore);
+                    return McpGetSymbolFormatter.FormatOutline(snapshotId, outlineFreshness, isActive, normalized,
+                        page.Items.Take(kept).ToList(), pageEnvelope, outlineColliding);
                 }
 
                 return McpToolResult.Paged(page.Items.Count, ComposeOutline, contentBudget, enforceCeiling: false);
@@ -344,21 +346,24 @@ internal sealed class GetSymbolTool
                 }
             }
 
-            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var fullItems = new JsonElement[entries.Count];
+            var freshness = _session.GetFreshness(store, snapshotId, cancellationToken);
+            var collidingDocIds = _session.GetCollidingDocIds(store, snapshotId);
+            var fullItems = new RenderedSymbolItem[entries.Count];
             for (var i = start; i < entries.Count; i++)
                 fullItems[i] = BuildFullItem(entries[i]);
             var total = entries.Count;
 
-            JsonElement ComposeItems(int returned, JsonElement? cutItem = null)
+            string ComposeItems(int returned, RenderedSymbolItem? cutItem = null)
             {
-                if (returned == 0)
-                    return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, isActive, [], BuildPage(start, 0, total)), LurpJsonOptions.Compact);
-                var items = new List<JsonElement>(returned);
-                for (var i = start; i < start + returned - 1; i++)
-                    items.Add(fullItems[i]);
-                items.Add(cutItem ?? fullItems[start + returned - 1]);
-                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, isActive, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
+                var items = new List<RenderedSymbolItem>(returned);
+                if (returned > 0)
+                {
+                    for (var i = start; i < start + returned - 1; i++)
+                        items.Add(fullItems[i]);
+                    items.Add(cutItem ?? fullItems[start + returned - 1]);
+                }
+                return McpGetSymbolFormatter.FormatSymbols(snapshotId, freshness, isActive, batchMode,
+                    items, BuildPage(start, returned, total), collidingDocIds);
             }
 
             PageEnvelope BuildPage(int startIndex, int returned, int count)
@@ -370,7 +375,7 @@ internal sealed class GetSymbolTool
                 return PageEnvelope.Keyset(returned, count, nextCursor, nextCursor is null ? null : PageEnds.Size, startIndex);
             }
 
-            int Measure(JsonElement element) => PageByteCap.Utf8Bytes(element.GetRawText());
+            int Measure(string text) => PageByteCap.Utf8Bytes(text);
 
             if (start >= total)
                 return McpToolResult.Success(ComposeItems(0));
@@ -392,7 +397,7 @@ internal sealed class GetSymbolTool
 
             return McpToolResult.Success(SmallestCutItem(start) ?? ComposeItems(1));
 
-            JsonElement? SmallestCutItem(int entryIndex)
+            string? SmallestCutItem(int entryIndex)
             {
                 var entry = entries[entryIndex];
                 if (entry.Error is not null || entry.Source is null)
@@ -400,12 +405,12 @@ internal sealed class GetSymbolTool
                 var cuts = BuildCutCandidates(entry.Source);
                 if (cuts.Count == 0)
                     return null;
-                return ComposeWithCut(0, BuildCutItem(entry, CutAt(entry.Source, cuts[0])));
+                return ComposeWithCut(0, BuildCutItem(entry, cuts[0]));
             }
 
-            bool TryCutItem(int entryIndex, int itemsBefore, out JsonElement composed)
+            bool TryCutItem(int entryIndex, int itemsBefore, out string composed)
             {
-                composed = default;
+                composed = string.Empty;
                 if (entryIndex >= total)
                     return false;
                 var entry = entries[entryIndex];
@@ -415,21 +420,22 @@ internal sealed class GetSymbolTool
                 if (cuts.Count == 0)
                     return false;
                 var best = PageByteCap.LargestFitting(0, cuts.Count - 1,
-                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[candidateIndex])))) <= contentBudget);
+                    candidateIndex => Measure(ComposeWithCut(itemsBefore, BuildCutItem(entry, cuts[candidateIndex]))) <= contentBudget);
                 if (best is null)
                     return false;
-                composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, CutAt(entry.Source, cuts[best.Value])));
+                composed = ComposeWithCut(itemsBefore, BuildCutItem(entry, cuts[best.Value]));
                 return true;
             }
 
-            JsonElement ComposeWithCut(int itemsBefore, JsonElement cutItem)
+            string ComposeWithCut(int itemsBefore, RenderedSymbolItem cutItem)
             {
                 var returned = itemsBefore + 1;
-                var items = new List<JsonElement>(returned);
+                var items = new List<RenderedSymbolItem>(returned);
                 for (var i = start; i < start + itemsBefore; i++)
                     items.Add(fullItems[i]);
                 items.Add(cutItem);
-                return JsonSerializer.SerializeToElement(new McpGetSymbolResponse(snapshotId, freshness, isActive, items, BuildPage(start, returned, total)), LurpJsonOptions.Compact);
+                return McpGetSymbolFormatter.FormatSymbols(snapshotId, freshness, isActive, batchMode,
+                    items, BuildPage(start, returned, total), collidingDocIds);
             }
         }, cancellationToken);
     }
@@ -545,84 +551,77 @@ internal sealed class GetSymbolTool
 
             if (segments.Any(segment => string.Equals(segment.Text, text, StringComparison.Ordinal)))
                 continue;
-            segments.Add(new SourceSegment(text, part.DocumentPath, startLine));
+            var endLine = startLine + Math.Max(0, McpTextPrimitives.SplitSourceLines(text).Count - 1);
+            segments.Add(new SourceSegment(text, part.DocumentPath, startLine, endLine));
         }
 
-        return segments.Count == 0
-            ? null
-            : new SymbolSource(string.Join("\n\n", segments.Select(static segment => segment.Text)), segments);
+        return segments.Count == 0 ? null : new SymbolSource(segments);
     }
 
     private static List<CutPoint> BuildCutCandidates(SymbolSource source)
     {
         var candidates = new List<CutPoint>();
-        var offset = 0;
         for (var segmentIndex = 0; segmentIndex < source.Segments.Count; segmentIndex++)
         {
             var segment = source.Segments[segmentIndex];
-            if (segmentIndex > 0)
-                offset += 2;
             var newlines = 0;
             for (var index = 0; index < segment.Text.Length; index++)
             {
                 if (segment.Text[index] != '\n')
                     continue;
                 newlines++;
-                var cutOffset = offset + index + 1;
-                if (cutOffset == source.Text.Length)
+                var cutLength = index + 1;
+                if (segmentIndex == source.Segments.Count - 1 && cutLength == segment.Text.Length)
                     continue;
-                var document = segment.DocumentPath;
-                var startLine = segment.StartLine + newlines;
-                if (index == segment.Text.Length - 1 && segmentIndex + 1 < source.Segments.Count)
+                if (cutLength == segment.Text.Length && segmentIndex + 1 < source.Segments.Count)
                 {
                     var next = source.Segments[segmentIndex + 1];
-                    document = next.DocumentPath;
-                    startLine = next.StartLine;
+                    candidates.Add(new CutPoint(segmentIndex, cutLength, next.DocumentPath, next.StartLine));
                 }
-                candidates.Add(new CutPoint(cutOffset, document, startLine));
+                else
+                {
+                    candidates.Add(new CutPoint(segmentIndex, cutLength, segment.DocumentPath, segment.StartLine + newlines));
+                }
             }
-            offset += segment.Text.Length;
+            if (segmentIndex + 1 < source.Segments.Count && !segment.Text.EndsWith('\n'))
+            {
+                var next = source.Segments[segmentIndex + 1];
+                candidates.Add(new CutPoint(segmentIndex, segment.Text.Length, next.DocumentPath, next.StartLine));
+            }
         }
         return candidates;
     }
 
-    private static CutCandidate CutAt(SymbolSource source, CutPoint point) =>
-        new(source.Text[..point.Offset], point.DocumentPath, point.StartLine);
+    private static List<RenderedSourceSegment> CutAt(SymbolSource source, CutPoint point)
+    {
+        var result = new List<RenderedSourceSegment>();
+        for (var i = 0; i < point.SegmentIndex; i++)
+        {
+            var segment = source.Segments[i];
+            result.Add(new RenderedSourceSegment(segment.DocumentPath, segment.StartLine, segment.EndLine, segment.Text));
+        }
+        var last = source.Segments[point.SegmentIndex];
+        var text = last.Text[..point.SegmentLength];
+        var endLine = last.StartLine + Math.Max(0, McpTextPrimitives.SplitSourceLines(text).Count - 1);
+        result.Add(new RenderedSourceSegment(last.DocumentPath, last.StartLine, endLine, text));
+        return result;
+    }
 
-    private static JsonElement BuildFullItem(BatchEntry entry) =>
+    private static RenderedSymbolItem BuildFullItem(BatchEntry entry) =>
         entry.Error is not null
             ? BuildErrorItem(entry.Requested, entry.Error)
-            : BuildSymbolItem(entry, entry.Source?.Text, null);
+            : BuildSymbolItem(entry, entry.Source?.Segments.Select(static segment =>
+                new RenderedSourceSegment(segment.DocumentPath, segment.StartLine, segment.EndLine, segment.Text)).ToList(), null);
 
-    private static JsonElement BuildCutItem(BatchEntry entry, CutCandidate cut) =>
-        BuildSymbolItem(entry, cut.Text, cut);
+    private static RenderedSymbolItem BuildCutItem(BatchEntry entry, CutPoint point) =>
+        BuildSymbolItem(entry, CutAt(entry.Source!, point), point);
 
-    private static JsonElement BuildErrorItem(IReadOnlyList<string> requested, string error)
-    {
-        var item = new JsonObject
-        {
-            ["requested"] = new JsonArray(requested.Select(static value => (JsonNode?)JsonValue.Create(value)).ToArray()),
-            ["error"] = error
-        };
-        return JsonSerializer.SerializeToElement(item);
-    }
+    private static RenderedSymbolItem BuildErrorItem(IReadOnlyList<string> requested, string error) =>
+        new(null, requested, error, [], [], null, false, null, null);
 
-    private static JsonElement BuildSymbolItem(BatchEntry entry, string? source, CutCandidate? cut)
-    {
-        var data = McpSymbolEnvelope.Build(entry.Info!, entry.Locations);
-        var item = JsonSerializer.SerializeToNode(data, LurpJsonOptions.Compact)!.AsObject();
-        item["source"] = source is null ? null : JsonValue.Create(source);
-        item["annotations"] = JsonSerializer.SerializeToNode(entry.Annotations, LurpJsonOptions.Compact);
-        item["requested"] = new JsonArray(entry.Requested.Select(static value => (JsonNode?)JsonValue.Create(value)).ToArray());
-        if (cut is not null)
-        {
-            item["source_truncated"] = true;
-            item["continue_with"] = JsonSerializer.SerializeToNode(
-                new SymbolSourceContinuation("lurp_get_symbol", cut.DocumentPath, cut.StartLine),
-                LurpJsonOptions.Compact);
-        }
-        return JsonSerializer.SerializeToElement(item);
-    }
+    private static RenderedSymbolItem BuildSymbolItem(BatchEntry entry, IReadOnlyList<RenderedSourceSegment>? segments, CutPoint? cut) =>
+        new(entry.Info, entry.Requested, null, entry.Locations, entry.Annotations, segments,
+            cut is not null, cut?.DocumentPath, cut?.StartLine);
 
     private sealed record ParsedView(string ViewArg, int ContextLines, bool IsSurrounding, ViewKind PartsView, int EffectiveContextLines);
 
@@ -637,10 +636,9 @@ internal sealed class GetSymbolTool
         public SymbolSource? Source { get; set; }
     }
 
-    private sealed record SourceSegment(string Text, string DocumentPath, int StartLine);
+    private sealed record SourceSegment(string Text, string DocumentPath, int StartLine, int EndLine);
 
-    private sealed record SymbolSource(string Text, IReadOnlyList<SourceSegment> Segments);
+    private sealed record SymbolSource(IReadOnlyList<SourceSegment> Segments);
 
-    private sealed record CutCandidate(string Text, string DocumentPath, int StartLine);
-    private sealed record CutPoint(int Offset, string DocumentPath, int StartLine);
+    private sealed record CutPoint(int SegmentIndex, int SegmentLength, string DocumentPath, int StartLine);
 }

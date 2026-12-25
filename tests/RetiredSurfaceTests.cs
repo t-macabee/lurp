@@ -187,7 +187,7 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             var (mcpSnapshotId, mcpPinned, mcpItem) = McpReplyReader.ReadSymbolSummary(ContentText(mcpResult));
 
             Assert.Equal(expectedId, cliPayload.GetProperty("symbol_id").GetString());
-            Assert.Equal(expectedId, mcpItem.SymbolId);
+            Assert.Equal(CompactId(expectedId), mcpItem.SymbolId);
             Assert.Equal(item.Kind, cliPayload.GetProperty("kind").GetString());
             Assert.Equal(item.Kind, mcpItem.Kind);
             Assert.Equal(item.DeclarationCount, cliPayload.GetProperty("declaration_count").GetInt32());
@@ -198,12 +198,14 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
             Assert.Equal(snapshotId, mcpSnapshotId);
             Assert.True(mcpPinned);
             Assert.Equal(cliPayload.GetProperty("doc_comment_id").GetString(), mcpItem.DocCommentId);
-            Assert.Equal(cliPayload.GetProperty("fully_qualified_name").GetString(), mcpItem.FullyQualifiedName);
+            Assert.Equal(StripGlobal(cliPayload.GetProperty("fully_qualified_name").GetString()), mcpItem.FullyQualifiedName);
             var cliLocationFacts = cliPayload.GetProperty("locations").EnumerateArray()
                 .Select(location => new SymbolLocationFact(
                     location.GetProperty("document_path").GetString()!,
                     location.GetProperty("start_line").GetInt32(),
+                    location.GetProperty("start_column").GetInt32(),
                     location.GetProperty("end_line").GetInt32(),
+                    location.GetProperty("end_column").GetInt32(),
                     location.GetProperty("is_generated").GetBoolean()))
                 .ToArray();
             Assert.Equal(cliLocationFacts, mcpItem.Locations);
@@ -237,8 +239,8 @@ public sealed class RetiredSurfaceTests : IntegrationTestBase
         Assert.False(sourceResponse.TryGetProperty("error", out var sourceError), $"Expected a tool result, got error: {sourceError}");
         var sourceResult = sourceResponse.GetProperty("result");
         Assert.False(sourceResult.TryGetProperty("isError", out var sourceIsError) && sourceIsError.GetBoolean(), sourceResponse.GetRawText());
-        using (var sourceDocument = JsonDocument.Parse(ContentText(sourceResult)))
-            Assert.Equal("public void TargetMethod() {}", sourceDocument.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+        var sourceFacts = McpReplyReader.ReadSymbol(ContentText(sourceResult));
+        Assert.Equal("public void TargetMethod() {}", Assert.Single(sourceFacts.Items).SourceText);
 
         var plain = await server.Client.SendAsync("tools/call",
             new { name = "lurp_get_symbol", arguments = new { symbol = "RetiredProj.Caller.TargetMethod", view = "all" } }, timeout);

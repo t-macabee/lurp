@@ -133,8 +133,7 @@ public sealed class TargetTreeIntegrityTests
             await client.CallToolAsync("lurp_diff", new { from_snapshot = snapshotId, to_snapshot = snapshotId });
 
             var started = await client.CallToolAsync("lurp_index", new { strategy = "incremental" });
-            using var startedDoc = JsonDocument.Parse(started.GetProperty("content")[0].GetProperty("text").GetString()!);
-            var operationId = startedDoc.RootElement.GetProperty("operation_id").GetString()!;
+            var operationId = Lurp.Tests.Mcp.McpReplyReader.ReadIndex(McpToolText.FromStdioResult(started)).OperationId;
             await WaitForIndexAsync(client, operationId);
 
             Assert.Equal(0, server.Close(120_000));
@@ -165,12 +164,12 @@ public sealed class TargetTreeIntegrityTests
         {
             await Task.Delay(500);
             var poll = await client.CallToolAsync("lurp_index", new { operation_id = operationId });
-            using var pollDoc = JsonDocument.Parse(poll.GetProperty("content")[0].GetProperty("text").GetString()!);
-            var status = pollDoc.RootElement.GetProperty("status").GetString();
+            var pollText = McpToolText.FromStdioResult(poll);
+            var status = Lurp.Tests.Mcp.McpReplyReader.ReadIndex(pollText).Status;
             if (status == "completed")
                 return;
             if (status == "failed")
-                throw new InvalidOperationException($"lurp_index failed: {pollDoc.RootElement}");
+                throw new InvalidOperationException($"lurp_index failed: {pollText}");
             if (status == "cancelled")
                 throw new InvalidOperationException("lurp_index was cancelled unexpectedly");
         }

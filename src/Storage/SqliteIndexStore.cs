@@ -932,6 +932,26 @@ public class SqliteIndexStore : IEdgeStore, IDeclarationStore, IBindingIncomplet
         return _textSearch!.SearchTextPage(query, snapshotId, limit, includeGenerated, ignoreCase, cursor);
     }
 
+    internal IReadOnlySet<string> GetCollidingDocCommentIds(string snapshotId)
+    {
+        EnsureOpen();
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        using var command = _connection!.CreateCommand();
+        command.CommandText = """
+            SELECT s.doc_comment_id
+            FROM snapshot_symbols ss
+            JOIN symbols s ON s.symbol_id = ss.symbol_id
+            WHERE ss.snapshot_id = @snapshotId
+            GROUP BY s.doc_comment_id
+            HAVING COUNT(*) > 1;
+            """;
+        command.Parameters.AddWithValue("@snapshotId", snapshotId);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add(reader.GetString(0));
+        return result;
+    }
+
     public DeadCandidatePage GetDeadCandidatesPage(string snapshotId, string? project, string? document, string? kind, bool includePublic, bool includeGenerated, bool includeTests, int limit, DeadCandidateCursor? cursor, string? status = null)
     {
         EnsureOpen();

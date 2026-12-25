@@ -92,10 +92,6 @@ public sealed class PageEnvelopeStructureTests
 
         Assert.Contains("ImpactResponse.page", pagePropertyOwners);
         Assert.Contains("QueryResponse.page", pagePropertyOwners);
-        Assert.Contains("DiagnosticsResponse.page", pagePropertyOwners);
-        Assert.Contains("DiffResponse.page", pagePropertyOwners);
         Assert.Contains("PageResponse.page", pagePropertyOwners);
-        Assert.Contains("SearchResponse.page", pagePropertyOwners);
-        Assert.Contains("McpGetSymbolResponse.page", pagePropertyOwners);
     }
 }

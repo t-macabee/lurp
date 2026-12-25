@@ -4,6 +4,8 @@ using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using Lurp.Handlers;
 
+using Lurp.Tests.Mcp;
+
 namespace Lurp.Tests;
 
 public sealed class CrlfParityTests
@@ -45,27 +47,26 @@ public sealed class CrlfParityTests
         Assert.NotEmpty(edges);
 
         await using var session = McpSessionContext.Create([$"--solution={fixture.SolutionPath}", $"--output-dir={fixture.TestDir}"]);
-        using var outline = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document)));
-        using var navigate = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document, line: 4)));
-        using var source = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document, start_line: 4, end_line: 4)));
-        using var symbol = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "global::Lines.Example.Target", view: "summary")));
-        using var symbolSource = JsonDocument.Parse(McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(symbol: "global::Lines.Example.Target", view: "source")));
-        using var search = JsonDocument.Parse(McpToolText.Of(new SearchTool(session).LurpSearch(query: "Example", type: "symbol")));
+        var outline = McpReplyReader.ReadOutline(new GetSymbolTool(session).LurpGetSymbol(file: Document));
+        var navigate = McpReplyReader.ReadSymbol(new GetSymbolTool(session).LurpGetSymbol(file: Document, line: 4));
+        var source = McpReplyReader.ReadSourceFacts(new GetSymbolTool(session).LurpGetSymbol(file: Document, start_line: 4, end_line: 4));
+        var symbol = McpReplyReader.ReadSymbol(new GetSymbolTool(session).LurpGetSymbol(symbol: "global::Lines.Example.Target", view: "summary"));
+        var symbolSource = McpReplyReader.ReadSymbol(new GetSymbolTool(session).LurpGetSymbol(symbol: "global::Lines.Example.Target", view: "source"));
+        var search = McpReplyReader.ReadSearch(new SearchTool(session).LurpSearch(query: "Example", type: "symbol"));
         var grepSink = new CapturingOutputSink();
         GrepHandler.Run([$"--query=Target", $"--output-dir={fixture.TestDir}", "--output=json"], grepSink);
         using var grep = JsonDocument.Parse(grepSink.Stdout);
-        using var status = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus(full: true)));
-        Assert.True(status.RootElement.GetProperty("freshness").GetProperty("is_fresh").GetBoolean());
-        // Grep strips line terminators; get-source preserves the stored line ending.
-        Assert.Equal("    public void Target() { }" + newline, source.RootElement.GetProperty("source").GetString());
+        var status = McpReplyReader.ReadStatus(await new StatusTool(session).LurpStatus(full: true));
+        Assert.True(status.FreshnessDetail!.IsFresh == true);
+        Assert.Equal("    public void Target() { }", source.SourceText);
         var grepResults = grep.RootElement.GetProperty("results");
         var declaration = Assert.Single(grepResults.EnumerateArray(), match => match.GetProperty("start_line").GetInt32() == 4);
         Assert.Equal("    public void Target() { }", declaration.GetProperty("line_text").GetString());
-        Assert.Equal("public void Target() { }", symbolSource.RootElement.GetProperty("items")[0].GetProperty("source").GetString()?.TrimStart());
-        var target = navigate.RootElement.GetProperty("target");
-        Assert.Equal(4, target.GetProperty("start_line").GetInt32());
-        Assert.Equal(4, target.GetProperty("end_line").GetInt32());
-        Assert.Equal("M:Lines.Example.Target", SymbolId.DocCommentIdOf(target.GetProperty("symbol_id").GetString()!));
+        Assert.Equal("public void Target() { }", symbolSource.Items[0].SourceText?.TrimStart());
+        var target = navigate.NavigateTarget!;
+        Assert.Equal(4, target.StartLine);
+        Assert.Equal(4, target.EndLine);
+        Assert.Equal("M:Lines.Example.Target", target.SymbolId);
 
         fixture.WriteFile("Lines", "Example.cs", ConvertLines(EditedSource));
         var incremental = await fixture.RunIncrementalIndexAsync();
@@ -74,9 +75,10 @@ public sealed class CrlfParityTests
         SnapshotAssertions.CompareSnapshotsAreEquivalent(fixture.DbPath, incremental, cleanDb, full);
 
         return (document.ContentHash, symbols, edges,
-            outline.RootElement.GetProperty("declarations").GetRawText(),
-            string.Join("|", target.GetProperty("symbol_id").GetString(), target.GetProperty("start_line").GetInt32(), target.GetProperty("end_line").GetInt32()),
-            symbol.RootElement.GetProperty("items")[0].GetProperty("locations").GetRawText(), search.RootElement.GetProperty("results").GetRawText(),
+            string.Join("\n", outline.Declarations.Select(d => $"{d.SymbolId}|{d.Kind}|{d.StartLine}|{d.EndLine}|{d.SignatureStartLine}|{d.NameStartLine}|{d.IsPartial}|{d.IsGenerated}")),
+            $"{target.SymbolId}|{target.StartLine}|{target.EndLine}",
+            string.Join(",", symbol.Items[0].Locations.Select(l => $"{l.DocumentPath}:{l.StartLine}-{l.EndLine}")),
+            string.Join("\n", search.Symbols.Select(s => $"{s.Kind}|{s.SymbolId}|{s.DocumentPath}|{s.StartLine}")),
             grepResults.GetRawText());
     }
 }

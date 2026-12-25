@@ -1,5 +1,4 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
+using Lurp.Mcp.Formatting;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
@@ -9,21 +8,17 @@ internal sealed record SnapshotTransition(string? from, string to);
 
 internal static class McpToolResult
 {
-    internal static CallToolResult Success<T>(T payload, int? maxBytes = null) =>
-        Success(JsonSerializer.SerializeToElement(payload, LurpJsonOptions.Compact), maxBytes);
-
-    internal static CallToolResult Paged<T>(int itemCount, Func<int, T> compose, int budget, bool enforceCeiling = true)
+    internal static CallToolResult Paged(int itemCount, Func<int, string> render, int budget, bool enforceCeiling = true)
     {
         var fitting = itemCount == 0
             ? 0
             : PageByteCap.LargestFitting(1, itemCount,
-                count => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(compose(count), LurpJsonOptions.Compact)) <= budget) ?? 1;
-        return Success(compose(fitting), enforceCeiling ? budget : null);
+                count => PageByteCap.Utf8Bytes(render(count)) <= budget) ?? 1;
+        return Success(render(fitting), enforceCeiling ? budget : null);
     }
 
-    internal static CallToolResult Success(JsonElement structuredContent, int? maxBytes = null)
+    internal static CallToolResult Success(string text, int? maxBytes = null)
     {
-        var text = structuredContent.GetRawText();
         if (maxBytes.HasValue)
         {
             var bytes = PageByteCap.Utf8Bytes(text);
@@ -36,37 +31,33 @@ internal static class McpToolResult
         return new()
         {
             Content = [new TextContentBlock { Text = text }],
-            StructuredContent = structuredContent
+            StructuredContent = null
         };
     }
 
-    internal static int TransitionOverheadBytes(SnapshotTransition? transition)
-    {
-        if (transition is null)
-            return 0;
+    internal static string FormatTransitionHeader(SnapshotTransition transition) =>
+        $"snapshot_updated: {(transition.from is null ? "none" : McpTextPrimitives.ShortSnapshot(transition.from))} -> {McpTextPrimitives.ShortSnapshot(transition.to)}\n";
 
-        var serialized = JsonSerializer.Serialize(transition, LurpJsonOptions.Compact);
-        return PageByteCap.Utf8Bytes(",\"snapshot_updated\":") + PageByteCap.Utf8Bytes(serialized);
-    }
+    internal static int TransitionOverheadBytes(SnapshotTransition? transition) =>
+        transition is null ? 0 : PageByteCap.Utf8Bytes(FormatTransitionHeader(transition));
 
     internal static CallToolResult WithSnapshotTransition(CallToolResult result, SnapshotTransition? transition, int? maxBytes = null)
     {
-        if (transition is null || result.StructuredContent is not { ValueKind: JsonValueKind.Object } structured)
+        if (transition is null || result.IsError == true)
             return EnsureWithinBudget(result, maxBytes);
 
-        var obj = JsonSerializer.Deserialize<JsonObject>(structured)!;
-        obj["snapshot_updated"] = JsonSerializer.SerializeToNode(transition, LurpJsonOptions.Compact);
-        return Success(JsonSerializer.SerializeToElement(obj, LurpJsonOptions.Compact), maxBytes);
+        var text = result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text ?? string.Empty;
+        return Success(FormatTransitionHeader(transition) + text, maxBytes);
     }
 
     internal static bool ExceedsBudget(CallToolResult result, int? maxBytes) =>
         maxBytes.HasValue
-        && result.StructuredContent is { ValueKind: JsonValueKind.Object }
+        && result.IsError != true
         && PayloadBytes(result) > maxBytes.Value;
 
     internal static CallToolResult EnsureWithinBudget(CallToolResult result, int? maxBytes)
     {
-        if (!maxBytes.HasValue || result.StructuredContent is not { ValueKind: JsonValueKind.Object })
+        if (!maxBytes.HasValue || result.IsError == true)
             return result;
 
         var bytes = PayloadBytes(result);
@@ -78,11 +69,6 @@ internal static class McpToolResult
         return result;
     }
 
-    private static int PayloadBytes(CallToolResult result)
-    {
-        if (result.StructuredContent is not { ValueKind: JsonValueKind.Object } structured)
-            return 0;
-        var text = result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text ?? structured.GetRawText();
-        return PageByteCap.Utf8Bytes(text);
-    }
+    private static int PayloadBytes(CallToolResult result) =>
+        PageByteCap.Utf8Bytes(result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text ?? string.Empty);
 }

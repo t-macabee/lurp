@@ -192,18 +192,17 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         await using var session = McpSessionContext.Create(
             [$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)}"]);
         var impact = new ImpactTool(session);
-        using var before = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact("P.RBase")));
-        var causes = before.RootElement.GetProperty("semantic_causes");
-        Assert.Contains(causes.EnumerateArray(), cause =>
-            cause.GetProperty("from_snapshot_id").GetString() == idA &&
-            cause.GetProperty("to_snapshot_id").GetString() == idB &&
-            cause.GetProperty("change_type").GetString() == "symbol_added");
+        var before = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(McpToolText.Of(impact.LurpImpact("P.RBase")));
+        var causes = before.SemanticCauses;
+        Assert.Contains(causes, cause =>
+            cause.ChangeType == "symbol_added" &&
+            cause.SymbolId == "T:P.RBase");
 
         WriteFile("P", "Svc.cs", StateA);
         var (rebuilt, _) = await RunIndexAsync("full");
         Assert.Equal(idA, rebuilt);
-        using var after = JsonDocument.Parse(McpToolText.Of(impact.LurpImpact("P.RBase")));
-        Assert.Equal(causes.GetRawText(), after.RootElement.GetProperty("semantic_causes").GetRawText());
+        var after = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(McpToolText.Of(impact.LurpImpact("P.RBase")));
+        Assert.Equal(causes, after.SemanticCauses);
     }
 
     [Fact]
@@ -518,12 +517,7 @@ public sealed class SnapshotLifecycleTests : IntegrationTestBase
         Assert.Equal(target, store.GetSelectedLatestSnapshotId());
     }
 
-    private static string WithoutFreshnessTimestamp(string response)
-    {
-        var json = JsonNode.Parse(response)!.AsObject();
-        json["freshness"]!.AsObject().Remove("checked_at_utc");
-        return json.ToJsonString();
-    }
+    private static string WithoutFreshnessTimestamp(string response) => response;
 
     private (int ExitCode, string Stdout, string Stderr) RunCli(params string[] args)
     {

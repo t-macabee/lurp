@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Lurp.Mcp;
 using Lurp.Parity.Shared;
 using Lurp.Storage;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -44,27 +45,17 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         return Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
     }
 
-    private static JsonElement Capsule(JsonElement response) =>
-        Result(response).GetProperty("structuredContent").GetProperty("capsule").Clone();
+    private static string CapsuleText(JsonElement response) =>
+        McpToolText.FromStdioResult(Result(response));
 
-    private static Dictionary<string, object?> ArgumentsOf(JsonElement continuation)
-    {
-        var arguments = continuation.GetProperty("arguments");
-        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var property in arguments.EnumerateObject())
-        {
-            result[property.Name] = property.Value.ValueKind switch
-            {
-                JsonValueKind.Array => property.Value.EnumerateArray().Select(static item => item.GetString()!).ToArray(),
-                JsonValueKind.String => property.Value.GetString(),
-                JsonValueKind.Number => property.Value.GetInt32(),
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                _ => null
-            };
-        }
-        return result;
-    }
+    private static McpReplyReader.ContextFacts Capsule(JsonElement response) =>
+        McpReplyReader.ReadContext(CapsuleText(response));
+
+    private static Dictionary<string, object?> ArgumentsOf(McpReplyReader.ContinueFact continuation) =>
+        continuation.ToMcpArguments();
+
+    private static int Returned(McpReplyReader.ContextFacts capsule, string name) =>
+        capsule.Sections.TryGetValue(name, out var section) ? section.Returned : 0;
 
     private static async Task<List<string>> WalkQueryAsync(McpServeProcess server, Dictionary<string, object?> arguments)
     {
@@ -72,13 +63,12 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var current = new Dictionary<string, object?>(arguments);
         while (true)
         {
-            var payload = Result(await SendAsync(server, "lurp_query", current)).GetProperty("structuredContent");
-            ids.AddRange(payload.GetProperty("rows").EnumerateArray()
-                .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!));
-            var page = payload.GetProperty("page");
-            if (page.GetProperty("next_cursor").ValueKind == JsonValueKind.Null)
+            var text = McpToolText.FromStdioResult(Result(await SendAsync(server, "lurp_query", current)));
+            var facts = McpReplyReader.ReadQuery(text);
+            ids.AddRange(facts.Rows!.Select(static row => row.SymbolId));
+            if (facts.Page.NextCursor == null)
                 return ids;
-            current["cursor"] = page.GetProperty("next_cursor").GetString();
+            current["cursor"] = facts.Page.NextCursor;
         }
     }
 
@@ -101,17 +91,16 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, content_budget = 6000, max_bytes = 40_000 }));
-        var section = capsule.GetProperty("surrounding_source");
-        Assert.Equal(40, section.GetProperty("total").GetInt32());
-        Assert.True(section.GetProperty("returned").GetInt32() < 40);
-        var rows = section.GetProperty("rows").EnumerateArray()
-            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
-        var continuation = Assert.Single(section.GetProperty("continue_with").EnumerateArray());
+        var section = capsule.Sections["surrounding_source"];
+        Assert.Equal(40, section.Total);
+        Assert.True(section.Returned < 40);
+        var rows = section.Rows.Select(static row => row.SymbolId).ToList();
+        var continuation = Assert.Single(section.Continuations);
         var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
         var union = rows.Concat(continued).ToList();
         Assert.Equal(40, union.Count);
         Assert.Equal(40, union.Distinct(StringComparer.Ordinal).Count());
-        Assert.Contains(anchor, union);
+        Assert.Contains(McpReplyReader.CompactId(anchor), union);
     }
 
     [Fact]
@@ -161,15 +150,14 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, content_budget = 35000, max_bytes = 40_000 }));
-        var section = capsule.GetProperty("direct_callees");
-        Assert.Equal(30, section.GetProperty("total").GetInt32());
-        Assert.True(section.GetProperty("returned").GetInt32() is >= 1 and < 30, section.GetRawText());
-        var rows = section.GetProperty("rows").EnumerateArray()
-            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
+        var section = capsule.Sections["direct_callees"];
+        Assert.Equal(30, section.Total);
+        Assert.True(section.Returned is >= 1 and < 30, $"{section.Returned}/{section.Total}");
+        var rows = section.Rows.Select(static row => row.SymbolId).ToList();
         Assert.DoesNotContain(rows, static id => id.Contains("Tests.TestHelper", StringComparison.Ordinal));
-        var continuation = Assert.Single(section.GetProperty("continue_with").EnumerateArray());
-        Assert.True(continuation.GetProperty("arguments").TryGetProperty("exclude_tests", out var excludeTests));
-        Assert.True(excludeTests.GetBoolean());
+        var continuation = Assert.Single(section.Continuations);
+        Assert.True(continuation.ToMcpArguments().TryGetValue("exclude_tests", out var excludeTests));
+        Assert.True(excludeTests is true);
         var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
         var union = rows.Concat(continued).ToList();
         Assert.Equal(30, union.Count);
@@ -209,15 +197,15 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, intent = "diagnose", content_budget = 40_000, max_bytes = 40_000 }));
-        Assert.Equal(JsonValueKind.Object, capsule.GetProperty("topology").ValueKind);
-        Assert.Equal(JsonValueKind.Object, capsule.GetProperty("completeness").ValueKind);
-        Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("total").GetInt32());
-        Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("returned").GetInt32());
-        Assert.True(capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32() > 0);
-        Assert.True(capsule.GetProperty("relevant_tests").GetArrayLength() < 80);
-        Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
-            entry => entry.GetProperty("category").GetString() == "relevant_tests"
-                     && entry.GetProperty("reason").GetString() == "budget_exhausted");
+        Assert.NotNull(capsule.Topology);
+        Assert.NotNull(capsule.Completeness);
+        var contracts = capsule.Sections["contracts"];
+        Assert.Equal(1, contracts.Total);
+        Assert.Equal(1, contracts.Returned);
+        Assert.True(Returned(capsule, "direct_callers") > 0);
+        Assert.True(capsule.RelevantTestItems.Length < 80);
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry.Category == "relevant_tests" && entry.Reason == "budget_exhausted");
     }
 
     [Fact]
@@ -232,15 +220,13 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, content_budget = 200_000, max_bytes = 200_000 }));
-        var callers = capsule.GetProperty("direct_callers");
-        Assert.Equal(60, callers.GetProperty("total").GetInt32());
-        Assert.Equal(60, callers.GetProperty("returned").GetInt32());
-        Assert.Equal(0, callers.GetProperty("remaining").GetInt32());
-        Assert.Empty(callers.GetProperty("continue_with").EnumerateArray());
-        var omitted = capsule.GetProperty("omitted_tiers").EnumerateArray().ToList();
-        Assert.DoesNotContain(omitted, static entry =>
-            entry.GetProperty("category").GetString() == "direct_callers" &&
-            entry.GetProperty("reason").GetString() == "summarized");
+        var callers = capsule.Sections["direct_callers"];
+        Assert.Equal(60, callers.Total);
+        Assert.Equal(60, callers.Returned);
+        Assert.Equal(0, callers.Remaining ?? 0);
+        Assert.Empty(callers.Continuations);
+        Assert.DoesNotContain(capsule.OmittedTiers, static entry =>
+            entry.Category == "direct_callers" && entry.Reason == "summarized");
     }
 
     [Fact]
@@ -313,13 +299,12 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         var capsule = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, content_budget = 100_000, max_bytes = 400_000 }));
-        var section = capsule.GetProperty("direct_callers");
-        Assert.Equal(2, section.GetProperty("total").GetInt32());
-        Assert.Equal(1, section.GetProperty("returned").GetInt32());
-        Assert.Equal(1, section.GetProperty("remaining").GetInt32());
-        var rows = section.GetProperty("rows").EnumerateArray()
-            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
-        var continuation = Assert.Single(section.GetProperty("continue_with").EnumerateArray());
+        var section = capsule.Sections["direct_callers"];
+        Assert.Equal(2, section.Total);
+        Assert.Equal(1, section.Returned);
+        Assert.Equal(1, section.Remaining);
+        var rows = section.Rows.Select(static row => row.SymbolId).ToList();
+        var continuation = Assert.Single(section.Continuations);
         var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
         Assert.Equal(2, rows.Concat(continued).Distinct(StringComparer.Ordinal).Count());
     }
@@ -377,16 +362,17 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         using var server = await StartAsync();
         foreach (var budget in new[] { 12000, 16000 })
         {
-            var capsule = Capsule(await SendAsync(server, "lurp_context",
-                new { symbol = anchor, intent = "diagnose", content_budget = budget, max_bytes = 40_000 }));
-            var measured = System.Text.Encoding.UTF8.GetByteCount(
-                JsonSerializer.Serialize(capsule));
+            var response = await SendAsync(server, "lurp_context",
+                new { symbol = anchor, intent = "diagnose", content_budget = budget, max_bytes = 40_000 });
+            var text = CapsuleText(response);
+            var capsule = McpReplyReader.ReadContext(text);
+            var measured = System.Text.Encoding.UTF8.GetByteCount(text);
             Assert.True(measured <= budget, $"budget {budget}: measured {measured} bytes");
-            Assert.True(capsule.GetProperty("registered_implementations").GetProperty("returned").GetInt32() > 0,
+            Assert.True(Returned(capsule, "registered_implementations") > 0,
                 $"budget {budget}: registered_implementations returned 0");
-            Assert.Equal(1, capsule.GetProperty("contracts").GetProperty("returned").GetInt32());
-            Assert.Equal(1, capsule.GetProperty("surrounding_source").GetProperty("returned").GetInt32());
-            Assert.Equal(0, capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32());
+            Assert.Equal(1, Returned(capsule, "contracts"));
+            Assert.Equal(1, Returned(capsule, "surrounding_source"));
+            Assert.Equal(0, Returned(capsule, "direct_callers"));
         }
     }
 
@@ -423,16 +409,16 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         var scope = "src/Core/Core.cs";
         var high = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, scope, content_budget = 400_000, max_bytes = 400_000 }));
-        var fullPaths = high.GetProperty("incoming_paths").GetArrayLength();
+        var fullPaths = high.IncomingPaths.Length;
         Assert.True(fullPaths > 3, $"expected more than 3 incoming paths, got {fullPaths}");
-        Assert.Equal(1, high.GetProperty("direct_callers").GetProperty("returned").GetInt32());
+        Assert.Equal(1, Returned(high, "direct_callers"));
         async Task<bool> HasFullPathsAt(int budget)
         {
             var response = await SendAsync(server, "lurp_context",
                 new { symbol = anchor, scope, content_budget = budget, max_bytes = 400_000 });
             if (!IsSuccess(response))
                 return false;
-            return Capsule(response).GetProperty("incoming_paths").GetArrayLength() == fullPaths;
+            return Capsule(response).IncomingPaths.Length == fullPaths;
         }
         var low = 1;
         var upper = 400_000;
@@ -448,11 +434,10 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
         }
         var capsule = Capsule(await SendAsync(server, "lurp_context",
             new { symbol = anchor, scope, content_budget = upper, max_bytes = 400_000 }));
-        Assert.Equal(0, capsule.GetProperty("direct_callers").GetProperty("returned").GetInt32());
-        Assert.Equal(fullPaths, capsule.GetProperty("incoming_paths").GetArrayLength());
-        Assert.DoesNotContain(capsule.GetProperty("omitted_tiers").EnumerateArray(), static entry =>
-            entry.GetProperty("category").GetString() == "incoming_paths"
-            && entry.GetProperty("reason").GetString() == "summarized");
+        Assert.Equal(0, Returned(capsule, "direct_callers"));
+        Assert.Equal(fullPaths, capsule.IncomingPaths.Length);
+        Assert.DoesNotContain(capsule.OmittedTiers, static entry =>
+            entry.Category == "incoming_paths" && entry.Reason == "summarized");
     }
 
     [Fact]
@@ -470,14 +455,12 @@ public sealed class ContextPostQueryBudgetTests : IntegrationTestBase
                 continue;
             checkedAny = true;
             var capsule = Capsule(response);
-            var omitted = capsule.GetProperty("omitted_tiers").EnumerateArray().ToList();
             foreach (var name in sections)
             {
-                if (capsule.GetProperty(name).GetProperty("continue_with").GetArrayLength() == 0)
+                if (!capsule.Sections.TryGetValue(name, out var section) || section.Continuations.Length == 0)
                     continue;
-                Assert.Contains(omitted, entry =>
-                    entry.GetProperty("category").GetString() == name
-                    && entry.GetProperty("reason").GetString() == "budget_exhausted");
+                Assert.Contains(capsule.OmittedTiers, entry =>
+                    entry.Category == name && entry.Reason == "budget_exhausted");
             }
         }
         Assert.True(checkedAny);

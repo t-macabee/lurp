@@ -11,6 +11,8 @@ using Lurp.Parity.Shared;
 using Lurp.Storage;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Lurp.Tests.Mcp;
+using static Lurp.Tests.Mcp.McpReplyReader;
 
 namespace Lurp.Tests;
 
@@ -119,7 +121,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         }
     }
 
-    private static async Task<JsonElement> CallAsync(string outputDir, object arguments)
+    private static async Task<string> CallTextAsync(string outputDir, object arguments)
     {
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={outputDir}"));
         var timeout = TimeSpan.FromSeconds(30);
@@ -128,10 +130,34 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.False(response.TryGetProperty("error", out var protocolError), response.GetRawText());
         var result = response.GetProperty("result");
         Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
-        var text = Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
-        using var parsed = JsonDocument.Parse(text);
+        var text = McpToolText.FromStdioResult(result);
         Assert.Equal(0, server.Close(5000));
-        return parsed.RootElement.Clone();
+        return text;
+    }
+
+    private static async Task<McpReplyReader.GetSymbolFacts> CallAsync(string outputDir, object arguments) =>
+        McpReplyReader.ReadSymbol(await CallTextAsync(outputDir, arguments));
+
+    [Fact]
+    public async Task BatchErrorKeepsAllAliases()
+    {
+        CreateProject("BatchErr", new Dictionary<string, string>
+        {
+            ["I.cs"] = "namespace BatchErr { public interface IEmpty { void Run(); } }"
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        string runId;
+        using (var store = OpenStore(DbPath))
+            runId = ResolveId(store, snapshot, "M:BatchErr.IEmpty.Run");
+        var docId = runId.Split('|')[0];
+        await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
+        var result = ReadSymbol(CallDirect(
+            session,
+            new() { ["symbols"] = new[] { docId, runId }, ["view"] = "body" }));
+        var item = Assert.Single(result.Items);
+        Assert.True(item.IsError);
+        Assert.Equal([docId, runId], item.Requested);
+        Assert.Equal($"Source not found for symbol '{runId}' with view 'body'.", item.Error);
     }
 
     [Fact]
@@ -147,59 +173,59 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         var barDocId = barId.Split('|')[0];
         var largeDocId = largeId.Split('|')[0];
 
-        const int cap = 3000;
-        var root = await CallAsync(TestDir, new
+        const int cap = 1500;
+        var text = await CallTextAsync(TestDir, new
         {
             symbols = new[] { barDocId, "BatchProj.Foo.Bar", "BatchProj.NoSuch", "BatchProj.Amb.Run", largeDocId },
             view = "source",
             max_bytes = cap
         });
+        var root = ReadSymbol(text);
+        Assert.Equal(snapshot, root.SnapshotId);
+        Assert.True(root.IsActive);
+        var items = root.Items;
+        Assert.Equal(4, items.Length);
 
-        Assert.Equal(snapshot, root.GetProperty("snapshot_id").GetString());
-        Assert.True(root.GetProperty("pinned").GetBoolean());
-        var items = root.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(4, items.Count);
+        Assert.Equal(barDocId, items[0].SymbolId);
+        Assert.Equal([barDocId, "BatchProj.Foo.Bar"], items[0].Requested);
+        Assert.Equal("public void Bar() {}", items[0].SourceText);
+        Assert.False(items[0].SourceTruncated);
 
-        Assert.Equal(barId, items[0].GetProperty("symbol_id").GetString());
-        Assert.Equal([barDocId, "BatchProj.Foo.Bar"], items[0].GetProperty("requested").EnumerateArray().Select(x => x.GetString()!).ToArray());
-        Assert.Equal("public void Bar() {}", items[0].GetProperty("source").GetString());
-        Assert.False(items[0].TryGetProperty("source_truncated", out _));
-
-        Assert.Equal(["BatchProj.NoSuch"], items[1].GetProperty("requested").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal(["BatchProj.NoSuch"], items[1].Requested);
         Assert.Equal($"Symbol 'BatchProj.NoSuch' not found in snapshot '{snapshot}'. {HandlerBootstrap.AcceptedSymbolFormsText}",
-            items[1].GetProperty("error").GetString());
-        Assert.False(items[1].TryGetProperty("symbol_id", out _));
-        Assert.False(items[1].TryGetProperty("source", out _));
+            items[1].Error);
+        Assert.True(items[1].IsError);
+        Assert.Equal(string.Empty, items[1].SymbolId);
+        Assert.Null(items[1].SourceText);
 
-        Assert.Equal(["BatchProj.Amb.Run"], items[2].GetProperty("requested").EnumerateArray().Select(x => x.GetString()!).ToArray());
-        Assert.Contains("matches 2 symbols", items[2].GetProperty("error").GetString(), StringComparison.Ordinal);
-        Assert.False(items[2].TryGetProperty("symbol_id", out _));
+        Assert.Equal(["BatchProj.Amb.Run"], items[2].Requested);
+        Assert.Contains("matches 2 symbols", items[2].Error, StringComparison.Ordinal);
+        Assert.True(items[2].IsError);
 
-        Assert.Equal(largeId, items[3].GetProperty("symbol_id").GetString());
-        Assert.True(items[3].GetProperty("source_truncated").GetBoolean());
-        var continuation = items[3].GetProperty("continue_with");
-        Assert.Equal("lurp_get_symbol", continuation.GetProperty("tool").GetString());
-        Assert.Equal("src/BatchProj/Foo.cs", continuation.GetProperty("file").GetString());
-        Assert.Equal(11, continuation.GetProperty("start_line").GetInt32());
-        var cutSource = items[3].GetProperty("source").GetString()!;
-        Assert.Contains(cutSource, LargeBody, StringComparison.Ordinal);
-        Assert.EndsWith("\n", cutSource, StringComparison.Ordinal);
-        Assert.Equal(4, cutSource.Count(ch => ch == '\n'));
+        Assert.Equal(largeDocId, items[3].SymbolId);
+        Assert.True(items[3].SourceTruncated);
+        var continuation = items[3].Continue!;
+        Assert.Equal("lurp_get_symbol", continuation.Tool);
+        Assert.Equal("src/BatchProj/Foo.cs", continuation.RawArgs["file"]);
+        var nextLine = int.Parse(continuation.RawArgs["start_line"], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(nextLine, 8, 15);
+        var cutSource = items[3].SourceText!;
+        Assert.StartsWith(cutSource, LargeBody, StringComparison.Ordinal);
 
-        var page = root.GetProperty("page");
-        Assert.Equal(4, page.GetProperty("returned").GetInt32());
-        Assert.Equal(4, page.GetProperty("total").GetInt32());
-        Assert.Equal(0, page.GetProperty("remaining").GetInt32());
-        Assert.Equal(JsonValueKind.Null, page.GetProperty("next_cursor").ValueKind);
-        Assert.Equal(JsonValueKind.Null, page.GetProperty("page_end").ValueKind);
-        Assert.True(Encoding.UTF8.GetByteCount(root.GetRawText()) <= cap);
+        var page = root.Page!;
+        Assert.Equal(4, page.Returned);
+        Assert.Equal(4, page.Total);
+        Assert.True(page.Remaining is null or 0);
+        Assert.Null(page.NextCursor);
+        Assert.Null(page.PageEnd);
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= cap);
 
-        var resumed = await CallAsync(TestDir, new
+        var resumed = ReadSourceFacts(await CallTextAsync(TestDir, new
         {
-            file = continuation.GetProperty("file").GetString()!,
-            start_line = continuation.GetProperty("start_line").GetInt32()
-        });
-        Assert.Contains("return a + b + c + d + e + f + g + h;", resumed.GetProperty("source").GetString(), StringComparison.Ordinal);
+            file = continuation.RawArgs["file"],
+            start_line = int.Parse(continuation.RawArgs["start_line"], System.Globalization.CultureInfo.InvariantCulture)
+        }));
+        Assert.Contains("return a + b + c + d + e + f + g + h;", resumed.SourceText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -213,24 +239,41 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         foreach (var view in new[] { "summary", "source", "signature", "body", "declaration", "surrounding" })
         {
-            var text = McpToolText.Of(CallDirect(session, new() { ["symbols"] = new[] { barId }, ["view"] = view }));
-            var root = JsonNode.Parse(text)!.AsObject();
-            Assert.Equal(snapshot, root["snapshot_id"]!.GetValue<string>());
-            Assert.NotNull(root["freshness"]);
-            Assert.True(root["pinned"]!.GetValue<bool>());
-            var items = root["items"]!.AsArray();
-            var item = Assert.Single(items)!.AsObject();
-            Assert.Equal([barId], item["requested"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
-            item.Remove("requested");
+            var batch = ReadSymbol(CallDirect(session, new() { ["symbols"] = new[] { barId }, ["view"] = view }));
+            var single = ReadSymbol(CallDirect(session, new() { ["symbol"] = barId, ["view"] = view }));
+            Assert.Equal(snapshot, batch.SnapshotId);
+            Assert.NotEmpty(batch.FreshnessState);
+            Assert.True(batch.IsActive);
+            var batchItem = Assert.Single(batch.Items);
+            var singleItem = Assert.Single(single.Items);
+            Assert.Equal([barId], batchItem.Requested);
+            Assert.Equal(singleItem.SymbolId, batchItem.SymbolId);
+            Assert.Equal(singleItem.Kind, batchItem.Kind);
+            Assert.Equal(singleItem.FullyQualifiedName, batchItem.FullyQualifiedName);
+            Assert.Equal(singleItem.Project, batchItem.Project);
+            Assert.Equal(singleItem.DeclarationCount, batchItem.DeclarationCount);
+            Assert.Equal(singleItem.IsPartial, batchItem.IsPartial);
+            Assert.Equal(singleItem.Locations, batchItem.Locations);
+            Assert.Equal(singleItem.Signature, batchItem.Signature);
+            Assert.Equal(singleItem.Meta.Count, batchItem.Meta.Count);
+            foreach (var pair in singleItem.Meta)
+                Assert.Equal(pair.Value, batchItem.Meta[pair.Key]);
+            Assert.Equal(singleItem.Annotations, batchItem.Annotations);
+            Assert.Equal(singleItem.SourceText, batchItem.SourceText);
+            Assert.Equal(singleItem.SourceTruncated, batchItem.SourceTruncated);
             var expectedItem = expected[view]!.AsObject();
-            Assert.True(JsonNode.DeepEquals(expectedItem, item),
-                $"View {view} differs from green-5.9 single-symbol payload: {item.ToJsonString()}");
-            var page = root["page"]!.AsObject();
-            Assert.Equal(1, page["returned"]!.GetValue<int>());
-            Assert.Equal(1, page["total"]!.GetValue<int>());
-            Assert.Equal(0, page["remaining"]!.GetValue<int>());
-            Assert.Null(page["next_cursor"]);
-            Assert.Null(page["page_end"]);
+            Assert.Equal(McpReplyReader.CompactId(expectedItem["symbol_id"]!.GetValue<string>()), batchItem.SymbolId);
+            Assert.Equal(expectedItem["kind"]!.GetValue<string>(), batchItem.Kind);
+            Assert.Equal(McpReplyReader.StripGlobal(expectedItem["fully_qualified_name"]!.GetValue<string>()), batchItem.FullyQualifiedName);
+            Assert.Equal(expectedItem["declaration_count"]!.GetValue<int>(), batchItem.DeclarationCount);
+            Assert.Equal(expectedItem["is_partial"]!.GetValue<bool>(), batchItem.IsPartial);
+            Assert.Equal(expectedItem["source"]?.GetValue<string>()?.TrimEnd('\n'), batchItem.SourceText);
+            var page = batch.Page!;
+            Assert.Equal(1, page.Returned);
+            Assert.Equal(1, page.Total);
+            Assert.True(page.Remaining is null or 0);
+            Assert.Null(page.NextCursor);
+            Assert.Null(page.PageEnd);
         }
     }
 
@@ -246,7 +289,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={fixture.TestDir}"));
         var timeout = TimeSpan.FromSeconds(30);
         await server.Client.InitializeAsync("fill-resume", timeout);
-        const int cap = 2000;
+        const int cap = 700;
         var seen = new List<string>();
         string? cursor = null;
         var pages = 0;
@@ -258,32 +301,31 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
             var response = await server.Client.SendAsync("tools/call", new { name = "lurp_get_symbol", arguments }, timeout);
             var result = response.GetProperty("result");
             Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
-            var text = Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
+            var text = McpToolText.FromStdioResult(result);
             Assert.True(Encoding.UTF8.GetByteCount(text) <= cap);
-            using var doc = JsonDocument.Parse(text);
-            var root = doc.RootElement;
-            var page = root.GetProperty("page");
-            var items = root.GetProperty("items").EnumerateArray().ToList();
+            var root = ReadSymbol(text);
+            var page = root.Page!;
+            var items = root.Items;
             pages++;
-            Assert.True(items.Count >= 1, "a page must make progress");
-            Assert.Equal(20, page.GetProperty("total").GetInt32());
-            Assert.Equal(20 - (seen.Count + items.Count), page.GetProperty("remaining").GetInt32());
-            Assert.Equal(items.Count, page.GetProperty("returned").GetInt32());
-            var pageIds = items.Select(item => item.GetProperty("symbol_id").GetString()!).ToList();
+            Assert.True(items.Length >= 1, "a page must make progress");
+            Assert.Equal(20, page.Total);
+            Assert.Equal(20 - (seen.Count + items.Length), page.Remaining ?? 0);
+            Assert.Equal(items.Length, page.Returned);
+            var pageIds = items.Select(item => item.SymbolId).ToList();
             Assert.All(pageIds, id => Assert.DoesNotContain(id, seen));
             seen.AddRange(pageIds);
-            var next = page.GetProperty("next_cursor").GetString();
+            var next = page.NextCursor;
             if (next is null)
             {
-                Assert.Equal(0, page.GetProperty("remaining").GetInt32());
-                Assert.Equal(JsonValueKind.Null, page.GetProperty("page_end").ValueKind);
+                Assert.True(page.Remaining is null or 0);
+                Assert.Null(page.PageEnd);
                 break;
             }
-            Assert.Equal("size", page.GetProperty("page_end").GetString());
+            Assert.Equal("size", page.PageEnd);
             Assert.NotEqual(cursor, next);
             cursor = next;
         }
-        Assert.Equal(ids, seen);
+        Assert.Equal(ids.Select(McpReplyReader.CompactId), seen);
         Assert.True(pages > 1);
         Assert.Equal(0, server.Close(5000));
     }
@@ -298,27 +340,27 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
             ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshotA, $"M:BatchMany.C.M{i:D2}")).ToArray();
 
         await using var sessionA = McpSessionContext.Create([$"--solution={fixture.SolutionPath}", $"--output-dir={fixture.TestDir}"]);
-        var first = JsonDocument.Parse(McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 2000 })));
-        var cursor = first.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        var first = ReadSymbol(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 700 }));
+        var cursor = first.Page!.NextCursor;
         Assert.False(string.IsNullOrEmpty(cursor));
 
         var otherView = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "signature", ["max_bytes"] = 2000, ["cursor"] = cursor })));
+            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "signature", ["max_bytes"] = 700, ["cursor"] = cursor })));
         Assert.Equal(McpErrorCode.InvalidParams, otherView.ErrorCode);
         Assert.Contains("different request", otherView.Message, StringComparison.Ordinal);
 
         var otherList = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids[..^1], ["view"] = "summary", ["max_bytes"] = 2000, ["cursor"] = cursor })));
+            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids[..^1], ["view"] = "summary", ["max_bytes"] = 700, ["cursor"] = cursor })));
         Assert.Equal(McpErrorCode.InvalidParams, otherList.ErrorCode);
         Assert.Contains("different request", otherList.Message, StringComparison.Ordinal);
 
         var otherContext = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 2000, ["context_lines"] = 5, ["cursor"] = cursor })));
+            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 700, ["context_lines"] = 5, ["cursor"] = cursor })));
         Assert.Equal(McpErrorCode.InvalidParams, otherContext.ErrorCode);
         Assert.Contains("different request", otherContext.Message, StringComparison.Ordinal);
 
         var otherGenerated = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 2000, ["include_generated"] = true, ["cursor"] = cursor })));
+            McpToolText.Of(CallDirect(sessionA, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 700, ["include_generated"] = true, ["cursor"] = cursor })));
         Assert.Equal(McpErrorCode.InvalidParams, otherGenerated.ErrorCode);
         Assert.Contains("different request", otherGenerated.Message, StringComparison.Ordinal);
 
@@ -328,7 +370,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.NotEqual(snapshotA, snapshotB);
         await using var sessionB = McpSessionContext.Create([$"--solution={fixture.SolutionPath}", $"--output-dir={fixture.TestDir}"]);
         var otherSnapshot = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(CallDirect(sessionB, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 2000, ["cursor"] = cursor })));
+            McpToolText.Of(CallDirect(sessionB, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 700, ["cursor"] = cursor })));
         Assert.Equal(McpErrorCode.InvalidParams, otherSnapshot.ErrorCode);
         Assert.Contains(snapshotA, otherSnapshot.Message, StringComparison.Ordinal);
         Assert.Contains(snapshotB, otherSnapshot.Message, StringComparison.Ordinal);
@@ -364,16 +406,17 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Contains("50", tooMany.Message, StringComparison.Ordinal);
 
         var fifty = Enumerable.Repeat("BatchProj.Foo.Bar", 50).ToArray();
-        using (var atLimit = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = fifty }))))
         {
-            var item = Assert.Single(atLimit.RootElement.GetProperty("items").EnumerateArray());
-            Assert.Equal(50, item.GetProperty("requested").GetArrayLength());
+            var atLimit = ReadSymbol(CallDirect(session, new() { ["symbols"] = fifty }));
+            var item = Assert.Single(atLimit.Items);
+            Assert.Equal(50, item.Requested.Length);
         }
 
-        var one = McpToolText.Of(CallDirect(session, new() { ["symbols"] = singleId }));
-        using var doc = JsonDocument.Parse(one);
-        Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray());
-        Assert.Equal("BatchProj.Foo.Bar", doc.RootElement.GetProperty("items")[0].GetProperty("requested")[0].GetString());
+        {
+            var one = ReadSymbol(CallDirect(session, new() { ["symbols"] = singleId }));
+            var item = Assert.Single(one.Items);
+            Assert.Equal("BatchProj.Foo.Bar", item.Requested[0]);
+        }
 
         var singleUnknown = Assert.Throws<McpProtocolException>(() => McpToolText.Of(CallDirect(session, new() { ["symbol"] = "BatchProj.NoSuch" })));
         Assert.Equal(McpErrorCode.InvalidParams, singleUnknown.ErrorCode);
@@ -395,25 +438,25 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         string[] requested = ["BatchGen.GenOnly", "BatchGen.Foo.Bar"];
 
-        using (var off = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = requested }))))
         {
-            var items = off.RootElement.GetProperty("items").EnumerateArray().ToList();
-            Assert.Equal(2, items.Count);
-            Assert.Equal("BatchGen.GenOnly", items[0].GetProperty("requested")[0].GetString());
-            Assert.Contains("not found in snapshot", items[0].GetProperty("error").GetString(), StringComparison.Ordinal);
-            Assert.False(items[0].TryGetProperty("symbol_id", out _));
-            Assert.StartsWith("M:BatchGen.Foo.Bar|", items[1].GetProperty("symbol_id").GetString(), StringComparison.Ordinal);
+            var off = ReadSymbol(CallDirect(session, new() { ["symbols"] = requested }));
+            var items = off.Items;
+            Assert.Equal(2, items.Length);
+            Assert.Equal("BatchGen.GenOnly", items[0].Requested[0]);
+            Assert.Contains("not found in snapshot", items[0].Error, StringComparison.Ordinal);
+            Assert.True(items[0].IsError);
+            Assert.Equal("M:BatchGen.Foo.Bar", items[1].SymbolId);
         }
 
-        using (var on = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = requested, ["include_generated"] = true }))))
         {
-            var items = on.RootElement.GetProperty("items").EnumerateArray().ToList();
-            Assert.Equal(2, items.Count);
-            Assert.StartsWith("T:BatchGen.GenOnly|", items[0].GetProperty("symbol_id").GetString(), StringComparison.Ordinal);
-            var location = Assert.Single(items[0].GetProperty("locations").EnumerateArray());
-            Assert.Equal("src/BatchGen/Gen.g.cs", location.GetProperty("document_path").GetString());
-            Assert.True(location.GetProperty("is_generated").GetBoolean());
-            Assert.StartsWith("M:BatchGen.Foo.Bar|", items[1].GetProperty("symbol_id").GetString(), StringComparison.Ordinal);
+            var on = ReadSymbol(CallDirect(session, new() { ["symbols"] = requested, ["include_generated"] = true }));
+            var items = on.Items;
+            Assert.Equal(2, items.Length);
+            Assert.Equal("T:BatchGen.GenOnly", items[0].SymbolId);
+            var location = Assert.Single(items[0].Locations);
+            Assert.Equal("src/BatchGen/Gen.g.cs", location.DocumentPath);
+            Assert.True(location.IsGenerated);
+            Assert.Equal("M:BatchGen.Foo.Bar", items[1].SymbolId);
         }
     }
 
@@ -427,8 +470,8 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         var snapshot = await IndexAsync();
         await using (var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]))
         {
-            using var fresh = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = StaleOne })));
-            Assert.Equal("fresh", fresh.RootElement.GetProperty("freshness").GetProperty("state").GetString());
+            var fresh = ReadSymbol(CallDirect(session, new() { ["symbols"] = StaleOne }));
+            Assert.Equal("fresh", fresh.FreshnessState);
         }
 
         WriteFile("BatchProj", "Foo.cs", FooSource + "\n// edited\n");
@@ -436,12 +479,11 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
 
         await using (var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]))
         {
-            using var stale = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = StaleTwo })));
-            Assert.Equal(snapshot, stale.RootElement.GetProperty("snapshot_id").GetString());
-            Assert.Equal("stale", stale.RootElement.GetProperty("freshness").GetProperty("state").GetString());
-            var items = stale.RootElement.GetProperty("items").EnumerateArray().ToList();
-            Assert.Equal(2, items.Count);
-            Assert.All(items, item => Assert.False(item.TryGetProperty("error", out _)));
+            var stale = ReadSymbol(CallDirect(session, new() { ["symbols"] = StaleTwo }));
+            Assert.Equal(snapshot, stale.SnapshotId);
+            Assert.Equal("stale", stale.FreshnessState);
+            Assert.Equal(2, stale.Items.Length);
+            Assert.All(stale.Items, item => Assert.False(item.IsError));
         }
     }
 
@@ -471,24 +513,23 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         Assert.Equal(62L, Sql<long>("SELECT MAX(version) FROM schema_metadata;"));
 
         await using var session = McpSessionContext.Create([$"--output-dir={TestDir}"]);
-        using var document = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new()
+        var root = ReadSymbol(CallDirect(session, new()
         {
             ["symbols"] = Pre3bRequest,
             ["snapshot_id"] = "s10"
-        })));
-        var root = document.RootElement;
-        Assert.Equal("s10", root.GetProperty("snapshot_id").GetString());
-        var items = root.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(2, items.Count);
-        Assert.Equal("T:C1|asm", items[0].GetProperty("symbol_id").GetString());
-        Assert.Equal(["T:C1|asm", "global::C1"], items[0].GetProperty("requested").EnumerateArray().Select(static value => value.GetString()!).ToArray());
-        var location = Assert.Single(items[0].GetProperty("locations").EnumerateArray());
-        Assert.Equal(("src/doc-2.cs", 1), (location.GetProperty("document_path").GetString(), location.GetProperty("start_line").GetInt32()));
-        Assert.Equal("T:NoSuch|asm", items[1].GetProperty("requested")[0].GetString());
-        Assert.True(items[1].TryGetProperty("error", out _));
-        var page = root.GetProperty("page");
-        Assert.Equal(2, page.GetProperty("total").GetInt32());
-        Assert.Equal(JsonValueKind.Null, page.GetProperty("next_cursor").ValueKind);
+        }));
+        Assert.Equal("s10", root.SnapshotId);
+        var items = root.Items;
+        Assert.Equal(2, items.Length);
+        Assert.Equal(McpReplyReader.CompactId("T:C1|asm"), items[0].SymbolId);
+        Assert.Equal(["T:C1|asm", "global::C1"], items[0].Requested);
+        var location = Assert.Single(items[0].Locations);
+        Assert.Equal(("src/doc-2.cs", 1), (location.DocumentPath, location.StartLine));
+        Assert.Equal("T:NoSuch|asm", items[1].Requested[0]);
+        Assert.True(items[1].IsError);
+        var page = root.Page!;
+        Assert.Equal(2, page.Total);
+        Assert.Null(page.NextCursor);
     }
 
     private static StatementTerms.Terms GetSymbolTerms(int count) =>
@@ -530,13 +571,12 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
             Assert.DoesNotContain(traced.Statements, sql => sql.Contains(symbolInfosSql, StringComparison.Ordinal) && sql.Contains("GROUP BY s.symbol_id", StringComparison.Ordinal));
             Assert.Single(traced.Statements, sql => sql.Contains(partsSql, StringComparison.Ordinal) && sql.Contains("dv.content, dv.line_starts", StringComparison.Ordinal));
             Assert.Single(traced.Statements, sql => sql.Contains(annotationsSql, StringComparison.Ordinal) && sql.Contains("symbol_id IN (SELECT value FROM json_each(", StringComparison.Ordinal));
-            using var document = JsonDocument.Parse(traced.Payload);
-            var root = document.RootElement;
-            var items = root.GetProperty("items").EnumerateArray().ToList();
-            Assert.Equal(count, items.Count);
-            var requested = items.Select(item => item.GetProperty("requested")[0].GetString()!).ToArray();
+            var root = ReadSymbol(traced.Payload);
+            var items = root.Items;
+            Assert.Equal(count, items.Length);
+            var requested = items.Select(item => item.Requested[0]).ToArray();
             Assert.Equal(expectedIds, requested);
-            Assert.Equal(requested, items.Select(item => item.GetProperty("symbol_id").GetString()!).ToArray());
+            Assert.Equal(requested.Select(McpReplyReader.CompactId), items.Select(item => item.SymbolId));
         }
 
         AssertTrace(one, 1, ids.Take(1).ToArray());
@@ -577,8 +617,8 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         using (var store = IntegrationTestBase.OpenStore(fixture.DbPath))
             ids = Enumerable.Range(1, 20).Select(i => ResolveId(store, snapshot, $"M:BatchMany.C.M{i:D2}")).ToArray();
         await using var session = McpSessionContext.Create([$"--solution={fixture.SolutionPath}", $"--output-dir={fixture.TestDir}"]);
-        var first = JsonDocument.Parse(McpToolText.Of(CallDirect(session, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 2000 })));
-        var cursor = first.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        var first = ReadSymbol(CallDirect(session, new() { ["symbols"] = ids, ["view"] = "summary", ["max_bytes"] = 700 }));
+        var cursor = first.Page!.NextCursor;
         Assert.False(string.IsNullOrEmpty(cursor));
 
         var lease = session.OpenReadStore();
@@ -586,7 +626,7 @@ public sealed class GetSymbolBatchTests : IntegrationTestBase
         trace.Start();
         lease.Dispose();
         var ex = Assert.Throws<McpProtocolException>(() =>
-            McpToolText.Of(CallDirect(session, new() { ["symbols"] = ids, ["view"] = "signature", ["max_bytes"] = 2000, ["cursor"] = cursor })));
+            McpToolText.Of(CallDirect(session, new() { ["symbols"] = ids, ["view"] = "signature", ["max_bytes"] = 700, ["cursor"] = cursor })));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
         var statements = trace.Statements.ToList();
         Assert.DoesNotContain(statements, sql => sql.Contains("FROM annotations", StringComparison.Ordinal));

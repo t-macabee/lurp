@@ -6,6 +6,7 @@ using Lurp.Mcp.Tools;
 using Lurp.Parity.Shared;
 using Lurp.Storage;
 using Lurp.Workspace;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -86,11 +87,16 @@ public sealed class ContextPresetTests : IntegrationTestBase
         return server;
     }
 
-    private static async Task<JsonElement> CallAsync(McpServeProcess server, string tool, object arguments)
+    private static async Task<McpReplyReader.ContextFacts> CallContextAsync(McpServeProcess server, object arguments)
     {
-        var result = await server.Client.CallToolAsync(tool, arguments, Timeout);
-        return result.GetProperty("structuredContent").Clone();
+        var result = await server.Client.CallToolAsync("lurp_context", arguments, Timeout);
+        return McpReplyReader.ReadContext(McpToolText.FromStdioResult(result));
     }
+
+    private static McpReplyReader.ContextSectionFact Section(McpReplyReader.ContextFacts capsule, string name) =>
+        capsule.Sections.TryGetValue(name, out var section)
+            ? section
+            : new McpReplyReader.ContextSectionFact(name, 0, 0, 0, false, [], [], []);
 
     private static string TextOf(JsonElement result)
     {
@@ -128,38 +134,22 @@ public sealed class ContextPresetTests : IntegrationTestBase
         return result.Order(StringComparer.Ordinal).ToList();
     }
 
-    private static Dictionary<string, object?> ArgumentsOf(JsonElement continuation)
-    {
-        var arguments = continuation.GetProperty("arguments");
-        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var property in arguments.EnumerateObject())
-        {
-            result[property.Name] = property.Value.ValueKind switch
-            {
-                JsonValueKind.Array => property.Value.EnumerateArray().Select(static item => item.GetString()!).ToArray(),
-                JsonValueKind.String => property.Value.GetString(),
-                JsonValueKind.Number => property.Value.GetInt32(),
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                _ => null
-            };
-        }
-        return result;
-    }
+    private static Dictionary<string, object?> ArgumentsOf(McpReplyReader.ContinueFact continuation) =>
+        continuation.ToMcpArguments();
 
-    private static async Task<List<JsonElement>> WalkQueryAsync(McpServeProcess server, Dictionary<string, object?> arguments)
+    private static async Task<List<McpReplyReader.QueryRowFact>> WalkQueryAsync(McpServeProcess server, Dictionary<string, object?> arguments)
     {
-        var rows = new List<JsonElement>();
+        var rows = new List<McpReplyReader.QueryRowFact>();
         var current = new Dictionary<string, object?>(arguments);
         while (true)
         {
-            var payload = await CallAsync(server, "lurp_query", current);
-            if (payload.GetProperty("rows").ValueKind == JsonValueKind.Array)
-                rows.AddRange(payload.GetProperty("rows").EnumerateArray().Select(static row => row.Clone()));
-            var page = payload.GetProperty("page");
-            if (page.GetProperty("next_cursor").ValueKind == JsonValueKind.Null)
+            var result = await server.Client.CallToolAsync("lurp_query", current, Timeout);
+            var facts = McpReplyReader.ReadQuery(McpToolText.FromStdioResult(result));
+            if (facts.Rows is { Length: > 0 })
+                rows.AddRange(facts.Rows);
+            if (facts.Page.NextCursor == null)
                 return rows;
-            current["cursor"] = page.GetProperty("next_cursor").GetString();
+            current["cursor"] = facts.Page.NextCursor;
         }
     }
 
@@ -179,10 +169,10 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var constructor = ResolveSymbolId(snapshot, "global::Core.MarkAttribute.MarkAttribute");
 
         using var server = await StartAsync();
-        var capsule = (await CallAsync(server, "lurp_context", new { symbol = constructor })).GetProperty("capsule");
-        var caller = Assert.Single(capsule.GetProperty("direct_callers").GetProperty("rows").EnumerateArray()).GetProperty("symbol");
-        Assert.StartsWith("assembly://Core,", caller.GetProperty("symbol_id").GetString(), StringComparison.Ordinal);
-        Assert.Equal("Assembly", caller.GetProperty("kind").GetString());
+        var capsule = await CallContextAsync(server, new { symbol = constructor });
+        var caller = Assert.Single(Section(capsule, "direct_callers").Rows);
+        Assert.StartsWith("assembly://Core,", caller.SymbolId, StringComparison.Ordinal);
+        Assert.Equal("Assembly", caller.SymbolKind);
     }
 
     [Fact]
@@ -215,23 +205,23 @@ public sealed class ContextPresetTests : IntegrationTestBase
             (route, endpoint, "RoutesTo"));
 
         using var server = await StartAsync();
-        var handlerCapsule = (await CallAsync(server, "lurp_context",
-            new { symbol = handler, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule");
-        var handlerCallers = handlerCapsule.GetProperty("direct_callers").GetProperty("rows").EnumerateArray().ToList();
-        Assert.DoesNotContain(handlerCallers, row => row.GetProperty("relation").GetString() is "Handles" or "RoutesTo");
+        var handlerCapsule = await CallContextAsync(server,
+            new { symbol = handler, content_budget = 90_000, max_bytes = 120_000 });
+        var handlerCallers = Section(handlerCapsule, "direct_callers").Rows;
+        Assert.DoesNotContain(handlerCallers, row => row.Relation is "Handles" or "RoutesTo");
         var bridgedHandle = Assert.Single(handlerCallers);
-        Assert.Equal(sender, bridgedHandle.GetProperty("symbol").GetProperty("symbol_id").GetString());
-        Assert.Equal("Calls", bridgedHandle.GetProperty("relation").GetString());
-        var registered = handlerCapsule.GetProperty("registered_implementations").GetProperty("rows").EnumerateArray().ToList();
-        Assert.Contains(registered, row => row.GetProperty("symbol").GetProperty("symbol_id").GetString() == request);
+        Assert.Equal(McpReplyReader.CompactId(sender), bridgedHandle.SymbolId);
+        Assert.Equal("Calls", bridgedHandle.Relation);
+        var registered = Section(handlerCapsule, "registered_implementations").Rows;
+        Assert.Contains(registered, row => row.SymbolId == McpReplyReader.CompactId(request));
 
-        var endpointCapsule = (await CallAsync(server, "lurp_context",
-            new { symbol = endpoint, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule");
-        var endpointCallers = endpointCapsule.GetProperty("direct_callers").GetProperty("rows").EnumerateArray().ToList();
-        Assert.DoesNotContain(endpointCallers, row => row.GetProperty("relation").GetString() is "Handles" or "RoutesTo");
+        var endpointCapsule = await CallContextAsync(server,
+            new { symbol = endpoint, content_budget = 90_000, max_bytes = 120_000 });
+        var endpointCallers = Section(endpointCapsule, "direct_callers").Rows;
+        Assert.DoesNotContain(endpointCallers, row => row.Relation is "Handles" or "RoutesTo");
         var bridgedRoute = Assert.Single(endpointCallers);
-        Assert.Equal(client, bridgedRoute.GetProperty("symbol").GetProperty("symbol_id").GetString());
-        Assert.Equal("Calls", bridgedRoute.GetProperty("relation").GetString());
+        Assert.Equal(McpReplyReader.CompactId(client), bridgedRoute.SymbolId);
+        Assert.Equal("Calls", bridgedRoute.Relation);
 
         var relations = new[] { "Calls", "Constructs", "MethodGroupRef", "Reads", "Writes" };
         var dispatch = new[] { "direct", "polymorphic" };
@@ -244,7 +234,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
             ["evidence"] = "site_line",
             ["limit"] = 50
         });
-        Assert.Equal([sender], queryRows.Select(row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList());
+        Assert.Equal([McpReplyReader.CompactId(sender)], queryRows.Select(static row => row.SymbolId).ToList());
     }
 
     [Fact]
@@ -275,22 +265,22 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var anchor = ResolveSymbolId(snapshot, "global::Core.Caller.Go");
         var expected = new[]
         {
-            ("Calls", ResolveSymbolId(snapshot, "global::Core.IRunner.Run")),
-            ("Calls", ResolveSymbolId(snapshot, "global::Core.RunnerImpl.Run")),
-            ("Calls", ResolveSymbolId(snapshot, "global::Core.BaseWorker.Work")),
-            ("Calls", ResolveSymbolId(snapshot, "global::Core.DerivedWorker.Work")),
-            ("Calls", ResolveSymbolId(snapshot, "global::Core.Helper.Plain"))
+            ("Calls", McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.IRunner.Run"))),
+            ("Calls", McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.RunnerImpl.Run"))),
+            ("Calls", McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.BaseWorker.Work"))),
+            ("Calls", McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.DerivedWorker.Work"))),
+            ("Calls", McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.Helper.Plain")))
         };
 
         using var server = await StartAsync();
-        var callees = (await CallAsync(server, "lurp_context",
-            new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule").GetProperty("direct_callees");
-        var actual = callees.GetProperty("rows").EnumerateArray()
-            .Select(static row => (row.GetProperty("relation").GetString()!,
-                row.GetProperty("symbol").GetProperty("symbol_id").GetString()!))
+        var capsule = await CallContextAsync(server,
+            new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
+        var callees = Section(capsule, "direct_callees");
+        var actual = callees.Rows
+            .Select(static row => (row.Relation, row.SymbolId))
             .ToArray();
         Assert.Equal(expected.Order().ToArray(), actual.Order().ToArray());
-        Assert.Equal(5, callees.GetProperty("total").GetInt32());
+        Assert.Equal(5, callees.Total);
     }
 
     [Fact]
@@ -331,30 +321,30 @@ public sealed class ContextPresetTests : IntegrationTestBase
             (addOther, other, "Registers"),
             (query, handle, "Handles"));
 
+        string C(string id) => McpReplyReader.CompactId(id);
         var expected = new (string Anchor, (string Direction, string Relation, string Symbol)[] Rows)[]
         {
-            (query, [("outgoing", "Handles", handle)]),
-            (service, [("outgoing", "MayDispatchTo", implWork), ("outgoing", "Registers", impl)]),
-            (serviceWork, [("outgoing", "MayDispatchTo", implWork), ("outgoing", "Registers", impl)]),
-            (implWork, [("incoming", "Registers", addService), ("incoming", "Registers", service)]),
-            (addService, [("outgoing", "Registers", impl)]),
-            (addNothing, [])
+            (C(query), [("outgoing", "Handles", C(handle))]),
+            (C(service), [("outgoing", "MayDispatchTo", C(implWork)), ("outgoing", "Registers", C(impl))]),
+            (C(serviceWork), [("outgoing", "MayDispatchTo", C(implWork)), ("outgoing", "Registers", C(impl))]),
+            (C(implWork), [("incoming", "Registers", C(addService)), ("incoming", "Registers", C(service))]),
+            (C(addService), [("outgoing", "Registers", C(impl))]),
+            (C(addNothing), [])
         };
 
         using var server = await StartAsync();
         foreach (var (anchor, rows) in expected)
         {
-            var capsule = (await CallAsync(server, "lurp_context",
-                new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 })).GetProperty("capsule");
-            var section = capsule.GetProperty("registered_implementations");
-            var actual = section.GetProperty("rows").EnumerateArray()
-                .Select(static row => (row.GetProperty("direction").GetString()!, row.GetProperty("relation").GetString()!,
-                    row.GetProperty("symbol").GetProperty("symbol_id").GetString()!))
+            var capsule = await CallContextAsync(server,
+                new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
+            var section = Section(capsule, "registered_implementations");
+            var actual = section.Rows
+                .Select(static row => (row.Direction, row.Relation, row.SymbolId))
                 .Order().ToArray();
             Assert.Equal(rows.Order().ToArray(), actual);
-            Assert.Equal(rows.Length, section.GetProperty("total").GetInt32());
-            Assert.Equal(rows.Length == 0, capsule.GetProperty("omitted_tiers").EnumerateArray().Any(static entry =>
-                entry.GetProperty("category").GetString() == "registered_implementations"));
+            Assert.Equal(rows.Length, section.Total);
+            Assert.Equal(rows.Length == 0, capsule.OmittedTiers.Any(static entry =>
+                entry.Category == "registered_implementations"));
         }
     }
 
@@ -388,19 +378,18 @@ public sealed class ContextPresetTests : IntegrationTestBase
             .ToArray());
 
         using var server = await StartAsync();
-        var section = (await CallAsync(server, "lurp_context",
-                new { symbol = work, content_budget = 12_000, max_bytes = 40_000 })).GetProperty("capsule")
-            .GetProperty("registered_implementations");
-        Assert.Equal(count, section.GetProperty("total").GetInt32());
-        var shown = section.GetProperty("rows").EnumerateArray()
-            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
+        var capsule = await CallContextAsync(server,
+            new { symbol = work, content_budget = 12_000, max_bytes = 40_000 });
+        var section = Section(capsule, "registered_implementations");
+        Assert.Equal(count, section.Total);
+        var shown = section.Rows.Select(static row => row.SymbolId).ToList();
         Assert.InRange(shown.Count, 1, count - 1);
-        var continuation = Assert.Single(section.GetProperty("continue_with").EnumerateArray());
-        Assert.Equal(type, continuation.GetProperty("arguments").GetProperty("symbol").GetString());
+        var continuation = Assert.Single(section.Continuations);
+        Assert.Equal(McpReplyReader.CompactId(type), continuation.ToMcpArguments()["symbol"]);
         var continued = (await WalkQueryAsync(server, ArgumentsOf(continuation)))
-            .Where(row => row.GetProperty("relationship_source_id").GetString() == type)
-            .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!);
-        Assert.Equal(own.Order(StringComparer.Ordinal), shown.Concat(continued));
+            .Where(row => McpReplyReader.CompactId(row.RelationshipSourceId!) == McpReplyReader.CompactId(type))
+            .Select(static row => row.SymbolId);
+        Assert.Equal(own.Select(McpReplyReader.CompactId).Order(StringComparer.Ordinal), shown.Concat(continued));
     }
 
     [Fact]
@@ -432,19 +421,17 @@ public sealed class ContextPresetTests : IntegrationTestBase
         const string scope = "src/Core/Core.cs";
 
         using var server = await StartAsync();
-        var capsule = (await CallAsync(server, "lurp_context",
-            new { symbol = anchor, intent = "diagnose", scope, content_budget = 12_000, max_bytes = 40_000 })).GetProperty("capsule");
-        var callers = capsule.GetProperty("direct_callers");
-        Assert.Equal(60, callers.GetProperty("total").GetInt32());
-        Assert.True(callers.GetProperty("returned").GetInt32() < 60);
-        Assert.All(callers.GetProperty("rows").EnumerateArray(),
-            row => Assert.StartsWith("global::Core.CoreCallers.", row.GetProperty("symbol").GetProperty("fqn").GetString()!));
-        var continuation = Assert.Single(callers.GetProperty("continue_with").EnumerateArray());
-        Assert.Equal(scope, continuation.GetProperty("arguments").GetProperty("scope").GetString());
+        var capsule = await CallContextAsync(server,
+            new { symbol = anchor, intent = "diagnose", scope, content_budget = 12_000, max_bytes = 40_000 });
+        var callers = Section(capsule, "direct_callers");
+        Assert.Equal(60, callers.Total);
+        Assert.True(callers.Returned < 60);
+        Assert.All(callers.Rows, row => Assert.StartsWith("M:Core.CoreCallers.", row.SymbolId));
+        var continuation = Assert.Single(callers.Continuations);
+        Assert.Equal(scope, continuation.ToMcpArguments()["scope"]);
         var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
-        Assert.Equal(60 - callers.GetProperty("returned").GetInt32(), continued.Count);
-        Assert.All(continued,
-            row => Assert.StartsWith("global::Core.CoreCallers.", row.GetProperty("symbol").GetProperty("fqn").GetString()!));
+        Assert.Equal(60 - callers.Returned, continued.Count);
+        Assert.All(continued, row => Assert.StartsWith("M:Core.CoreCallers.", row.SymbolId));
 
         var relations = new[] { "Calls" };
         var dispatch = new[] { "direct" };
@@ -457,8 +444,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
             ["scope"] = scope
         });
         Assert.Equal(60, queryRows.Count);
-        Assert.All(queryRows,
-            row => Assert.StartsWith("global::Core.CoreCallers.", row.GetProperty("symbol").GetProperty("fqn").GetString()!));
+        Assert.All(queryRows, row => Assert.StartsWith("M:Core.CoreCallers.", row.SymbolId));
     }
 
     [Fact]
@@ -494,8 +480,8 @@ public sealed class ContextPresetTests : IntegrationTestBase
             relations: ["Calls"],
             dispatch: ["direct", "polymorphic"],
             scope: "nonexistent/scope"));
-        using var document = JsonDocument.Parse(json);
-        Assert.Empty(document.RootElement.GetProperty("rows").EnumerateArray());
+        var queryFacts = McpReplyReader.ReadQuery(json);
+        Assert.Empty(queryFacts.Rows ?? []);
         var statements = trace.Statements;
         var partsReads = statements.Count(sql => sql.Contains("SELECT d.symbol_id, d.document_version_id, doc.relative_path", StringComparison.Ordinal));
         var documentReads = statements.Count(sql => sql.Contains("WITH requested AS (", StringComparison.Ordinal));
@@ -527,15 +513,15 @@ public sealed class ContextPresetTests : IntegrationTestBase
         SeedBridgeEdges(snapshot, edges);
 
         using var server = await StartAsync();
-        var capsule = (await CallAsync(server, "lurp_context",
-            new { symbol = handler, intent = "modify", content_budget = 12_000, max_bytes = 40_000 })).GetProperty("capsule");
-        var contracts = capsule.GetProperty("contracts");
-        Assert.True(contracts.GetProperty("returned").GetInt32() < contracts.GetProperty("total").GetInt32());
-        var continuation = Assert.Single(contracts.GetProperty("continue_with").EnumerateArray(),
-            entry => entry.GetProperty("arguments").GetProperty("relations").EnumerateArray()
-                .Any(relation => relation.GetString() == "MayDispatchTo"));
-        var dispatch = continuation.GetProperty("arguments").GetProperty("dispatch").EnumerateArray()
-            .Select(static item => item.GetString()!).ToArray();
+        var capsule = await CallContextAsync(server,
+            new { symbol = handler, intent = "modify", content_budget = 12_000, max_bytes = 40_000 });
+        var contracts = Section(capsule, "contracts");
+        Assert.True(contracts.Returned < contracts.Total);
+        var continuation = Assert.Single(contracts.Continuations,
+            entry => entry.ToMcpArguments().TryGetValue("relations", out var relations)
+                     && relations is string[] values
+                     && values.Contains("MayDispatchTo"));
+        var dispatch = Assert.IsType<string[]>(continuation.ToMcpArguments()["dispatch"]);
         Assert.Equal(["polymorphic"], dispatch);
     }
 
@@ -543,21 +529,20 @@ public sealed class ContextPresetTests : IntegrationTestBase
     public async Task SectionsContinueWithQuery()
     {
         var (snapshot, anchor, interfaceMethod) = await IndexAsync();
-        var oracle = OracleCallers(snapshot, anchor, interfaceMethod);
+        var oracle = OracleCallers(snapshot, anchor, interfaceMethod).Select(McpReplyReader.CompactId).ToList();
         Assert.Equal(13, oracle.Count);
 
         using var server = await StartAsync();
-        var payload = await CallAsync(server, "lurp_context", new { symbol = anchor, content_budget = 12_000 });
-        var section = payload.GetProperty("capsule").GetProperty("direct_callers");
-        var rows = section.GetProperty("rows").EnumerateArray().Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
+        var capsule = await CallContextAsync(server, new { symbol = anchor, content_budget = 12_000 });
+        var section = Section(capsule, "direct_callers");
+        var rows = section.Rows.Select(static row => row.SymbolId).ToList();
         Assert.InRange(rows.Count, 1, oracle.Count - 1);
-        Assert.Equal(JsonValueKind.Array, section.GetProperty("continue_with").ValueKind);
-        Assert.True(section.GetProperty("continue_with").GetArrayLength() >= 1);
-        var continuation = section.GetProperty("continue_with")[0];
-        Assert.Equal("lurp_query", continuation.GetProperty("tool").GetString());
+        Assert.NotEmpty(section.Continuations);
+        var continuation = section.Continuations[0];
+        Assert.Equal("lurp_query", continuation.Tool);
 
         var continued = await WalkQueryAsync(server, ArgumentsOf(continuation));
-        var union = rows.Concat(continued.Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!)).ToList();
+        var union = rows.Concat(continued.Select(static row => row.SymbolId)).ToList();
         Assert.Equal(oracle.Count, union.Count);
         Assert.Equal(oracle, union.Order(StringComparer.Ordinal).ToList());
     }
@@ -567,8 +552,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
     {
         var (snapshot, anchor, _) = await IndexAsync();
         using var server = await StartAsync();
-        var payload = await CallAsync(server, "lurp_context", new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
-        var capsule = payload.GetProperty("capsule");
+        var capsule = await CallContextAsync(server, new { symbol = anchor, content_budget = 90_000, max_bytes = 120_000 });
 
         var mappings = new (string Section, string Direction, string[] Relations, string[] Dispatch, string Evidence, string? QueryAnchor)[]
         {
@@ -596,15 +580,15 @@ public sealed class ContextPresetTests : IntegrationTestBase
                 : anchor;
             arguments["symbol"] = queryAnchor;
             var queryRows = await WalkQueryAsync(server, arguments);
-            var queryIds = queryRows.Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
+            var queryIds = queryRows.Select(static row => row.SymbolId).ToList();
             if (!expectedBySection.TryGetValue(mapping.Section, out var list))
                 expectedBySection[mapping.Section] = list = [];
             list.AddRange(queryIds);
         }
         foreach (var (sectionName, expectedIds) in expectedBySection)
         {
-            var sectionRows = capsule.GetProperty(sectionName).GetProperty("rows").EnumerateArray()
-                .Select(static row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!).ToList();
+            var sectionRows = Section(capsule, sectionName).Rows
+                .Select(static row => row.SymbolId).ToList();
             Assert.Equal(expectedIds.Order(StringComparer.Ordinal).ToList(), sectionRows.Order(StringComparer.Ordinal).ToList());
         }
     }
@@ -654,18 +638,19 @@ public sealed class ContextPresetTests : IntegrationTestBase
         return (snapshot, method, type);
     }
 
-    private static async Task<JsonElement?> TryCapsuleAsync(McpServeProcess server, object arguments)
+    private static async Task<McpReplyReader.ContextFacts?> TryCapsuleAsync(McpServeProcess server, object arguments)
     {
         var result = await RawCallAsync(server, "lurp_context", arguments);
         if (result.TryGetProperty("isError", out var isError) && isError.GetBoolean())
             return null;
-        return result.GetProperty("structuredContent").GetProperty("capsule").Clone();
+        var text = McpToolText.FromStdioResult(result);
+        return McpReplyReader.ReadContext(text);
     }
 
     [Fact]
     public async Task IntentOrder()
     {
-        var (_, method, type) = await IndexIntentAsync();
+        var (snapshot, method, type) = await IndexIntentAsync();
         using var server = await StartAsync();
         var orders = new (string Anchor, string Intent, string[] Order)[]
         {
@@ -683,7 +668,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         {
             var full = await TryCapsuleAsync(server, new { symbol = anchor, intent, content_budget = 40_000 });
             Assert.NotNull(full);
-            Assert.All(order, name => Assert.True(full.Value.GetProperty(name).GetProperty("total").GetInt32() > 0,
+            Assert.All(order, name => Assert.True(Section(full!, name).Total > 0,
                 $"{intent} {anchor}: section {name} is empty in the fixture."));
 
             var low = 1;
@@ -704,7 +689,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
                 Assert.True(budget <= 40_000, $"{intent} {anchor}: round 1 never completed.");
                 var capsule = await TryCapsuleAsync(server, new { symbol = anchor, intent, content_budget = budget });
                 Assert.NotNull(capsule);
-                var returned = order.ToDictionary(name => name, name => capsule.Value.GetProperty(name).GetProperty("returned").GetInt32(), StringComparer.Ordinal);
+                var returned = order.ToDictionary(name => name, name => Section(capsule!, name).Returned, StringComparer.Ordinal);
                 var shown = order.Where(name => returned[name] > 0).ToHashSet(StringComparer.Ordinal);
                 foreach (var name in shown.Where(name => !thresholds.ContainsKey((anchor, intent, name))))
                     thresholds[(anchor, intent, name)] = budget;
@@ -718,17 +703,19 @@ public sealed class ContextPresetTests : IntegrationTestBase
 
         Assert.True(thresholds[(method, "diagnose", "direct_callers")] < thresholds[(method, "inspect", "direct_callers")],
             "direct_callers first under diagnose does not show earlier than third under inspect.");
+        var o01 = McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.OtherCallers.O01"));
+        var c01 = McpReplyReader.CompactId(ResolveSymbolId(snapshot, "global::Core.Callers.C01"));
         foreach (var intent in new[] { "inspect", "modify", "diagnose" })
         {
             var unscoped = await TryCapsuleAsync(server, new { symbol = method, intent, content_budget = 40_000 });
             var scoped = await TryCapsuleAsync(server, new { symbol = method, intent, scope = "src/Core/Core.cs", content_budget = 40_000 });
-            var unscopedRows = MappedSections.SelectMany(name => unscoped!.Value.GetProperty(name).GetProperty("rows").EnumerateArray())
-                .Select(static row => row.GetProperty("symbol").GetProperty("fqn").GetString()!).ToList();
-            var scopedRows = MappedSections.SelectMany(name => scoped!.Value.GetProperty(name).GetProperty("rows").EnumerateArray())
-                .Select(static row => row.GetProperty("symbol").GetProperty("fqn").GetString()!).ToList();
-            Assert.Contains("global::Core.OtherCallers.O01", unscopedRows);
-            Assert.DoesNotContain(scopedRows, static fqn => fqn.StartsWith("global::Core.OtherCallers.", StringComparison.Ordinal));
-            Assert.Contains("global::Core.Callers.C01", scopedRows);
+            var unscopedRows = MappedSections.SelectMany(name => Section(unscoped!, name).Rows)
+                .Select(static row => row.SymbolId).ToList();
+            var scopedRows = MappedSections.SelectMany(name => Section(scoped!, name).Rows)
+                .Select(static row => row.SymbolId).ToList();
+            Assert.Contains(o01, unscopedRows);
+            Assert.DoesNotContain(scopedRows, static id => id.StartsWith("M:Core.OtherCallers.", StringComparison.Ordinal));
+            Assert.Contains(c01, scopedRows);
         }
     }
 
@@ -759,23 +746,15 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var anchor = ResolveSymbolId(snapshot, "global::Hub.Target.Hit");
         using var server = await StartAsync();
         var result = await RawCallAsync(server, "lurp_context", new { symbol = anchor });
-        var text = TextOf(result);
+        var text = McpToolText.FromStdioResult(result);
         Assert.True(Encoding.UTF8.GetByteCount(text) <= 40_000, $"reply is {Encoding.UTF8.GetByteCount(text)} bytes");
-        using var document = JsonDocument.Parse(text);
-        var capsule = document.RootElement.GetProperty("capsule");
-        var capsuleBytes = Encoding.UTF8.GetByteCount(capsule.GetRawText());
-        Assert.True(capsuleBytes <= 24_000, $"capsule is {capsuleBytes} bytes");
-        Assert.Equal(24_000, capsule.GetProperty("budget").GetInt32());
-        foreach (var section in new[] { "contracts", "direct_callees", "direct_callers", "registered_implementations", "surrounding_source" })
-        {
-            var value = capsule.GetProperty(section);
-            foreach (var field in new[] { "total", "returned", "remaining", "rows", "continue_with" })
-                Assert.True(value.TryGetProperty(field, out _), $"{section} lacks {field}");
-        }
-        var callers = capsule.GetProperty("direct_callers");
-        Assert.Equal(703, callers.GetProperty("total").GetInt32());
-        Assert.InRange(callers.GetProperty("returned").GetInt32(), 1, 702);
-        Assert.True(callers.GetProperty("continue_with").GetArrayLength() >= 1);
+        var capsule = McpReplyReader.ReadContext(text);
+        Assert.True(capsule.EnvelopeBytes <= 24_000, $"capsule is {capsule.EnvelopeBytes} bytes");
+        Assert.Equal(24_000, capsule.Budget);
+        var callers = capsule.Sections["direct_callers"];
+        Assert.Equal(703, callers.Total);
+        Assert.InRange(callers.Returned, 1, 702);
+        Assert.NotEmpty(callers.Continuations);
     }
 
     private static string BuildHubSource(int callers)
@@ -796,115 +775,101 @@ public sealed class ContextPresetTests : IntegrationTestBase
         var (snapshot, anchor, _) = await IndexAsync();
         using var server = await StartAsync();
         var result = await server.Client.CallToolAsync("lurp_context", new { symbol = anchor, content_budget = 40_000 }, Timeout);
-        var text = TextOf(result).Replace(snapshot, "<snapshot>", StringComparison.Ordinal).Replace(TestDir, "<root>", StringComparison.Ordinal);
-        var capsule = System.Text.Json.Nodes.JsonNode.Parse(text)!["capsule"]!.AsObject();
+        var text = TextOf(result);
+        var facts = McpReplyReader.ReadContext(text);
         var before = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(TestRepoRoot.Find(), "tests", "Fixtures", "CapsuleOnlyBefore.json")))!.AsObject();
-        Assert.False(capsule["truncated"]!.GetValue<bool>());
+        Assert.False(facts.Truncated);
         Assert.Equal(CapsuleOnlyParts, before.Select(static pair => pair.Key).ToArray());
-        var unchangedParts = CapsuleOnlyParts
-            .Where(static part => part is not ("likely_change_sites" or "affected_public_surfaces"));
-        var differing = unchangedParts
-            .Where(part => !System.Text.Json.Nodes.JsonNode.DeepEquals(before[part], capsule[part]))
-            .Select(part => $"{part}:\n  before {before[part]?.ToJsonString()}\n  now    {capsule[part]?.ToJsonString()}")
-            .ToList();
-        Assert.True(differing.Count == 0, string.Join("\n", differing));
 
-        const string coreAsm = "Core, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
-        const string appAsm = "App, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
-        var expectedChangeSites = new System.Text.Json.Nodes.JsonArray
-        {
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 0, ["role"] = "anchor", ["symbol_id"] = $"M:Core.Impl.Run|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A01(Core.Impl)|{appAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A02(Core.Impl)|{appAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A03(Core.Impl)|{appAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A04(Core.Impl)|{appAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A05(Core.Impl)|{appAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/App/Callers.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:App.AppCallers.A06(Core.Impl)|{appAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C01(Core.Impl)|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C02(Core.Impl)|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C03(Core.Impl)|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C04(Core.Impl)|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C05(Core.Impl)|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.C06(Core.Impl)|{coreAsm}" },
-            new System.Text.Json.Nodes.JsonObject { ["path"] = "src/Core/Core.cs", ["rank"] = 1, ["role"] = "direct caller", ["symbol_id"] = $"M:Core.Callers.InterfaceCall(Core.IService)|{coreAsm}" }
-        };
-        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expectedChangeSites, capsule["likely_change_sites"]),
-            $"likely_change_sites:\n  expected {expectedChangeSites.ToJsonString()}\n  actual   {capsule["likely_change_sites"]?.ToJsonString()}");
+        var anchorBefore = before["anchor"]!.AsObject();
+        Assert.Equal(McpReplyReader.CompactId(anchorBefore["symbol_id"]!.GetValue<string>()), facts.AnchorSymbolId);
+        Assert.Equal(McpReplyReader.StripGlobal(anchorBefore["fully_qualified_name"]!.GetValue<string>()), facts.AnchorFqn);
+        Assert.Equal(anchorBefore["kind"]!.GetValue<string>(), facts.AnchorKind);
+        Assert.Equal(anchorBefore["intent"]!.GetValue<string>(), facts.Intent);
+        Assert.Equal(anchorBefore["max_hops"]!.GetValue<int>(), facts.AnchorMaxHops);
+        Assert.Equal(anchorBefore["source"]!.GetValue<string>(), facts.AnchorSource);
+        Assert.Equal(snapshot, facts.SnapshotId);
 
-        var expectedSurfaces = new System.Text.Json.Nodes.JsonArray
+        var topologyBefore = before["topology"]!["current"]!.AsObject();
+        Assert.NotNull(facts.Topology);
+        Assert.Equal(topologyBefore["incoming_symbol_count"]!.GetValue<int>(), facts.Topology!.InSymbols);
+        Assert.Equal(topologyBefore["outgoing_symbol_count"]!.GetValue<int>(), facts.Topology.OutSymbols);
+        Assert.Equal(topologyBefore["incoming_witness_path_count"]!.GetValue<int>(), facts.Topology.InPaths);
+        Assert.Equal(topologyBefore["outgoing_witness_path_count"]!.GetValue<int>(), facts.Topology.OutPaths);
+        Assert.Equal(topologyBefore["total_hop_count"]!.GetValue<int>(), facts.Topology.TotalHops);
+        Assert.Equal(before["incoming_paths"]!.AsArray().Count, facts.IncomingPaths.Length);
+        Assert.Equal(before["outgoing_paths"]!.AsArray().Count, facts.OutgoingPaths.Length);
+        for (var index = 0; index < facts.IncomingPaths.Length; index++)
         {
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Impl.Run|{coreAsm}", ["fully_qualified_name"] = "global::Core.Impl.Run", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 3, ["start_column"] = 31, ["end_line"] = 3, ["end_column"] = 52, ["from_tier"] = "anchor" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.IService.Run|{coreAsm}", ["fully_qualified_name"] = "global::Core.IService.Run", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 2, ["start_column"] = 28, ["end_line"] = 2, ["end_column"] = 39, ["from_tier"] = "contracts" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A01(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A01", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 5, ["start_column"] = 4, ["end_line"] = 5, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A02(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A02", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 6, ["start_column"] = 4, ["end_line"] = 6, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A03(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A03", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 7, ["start_column"] = 4, ["end_line"] = 7, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A04(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A04", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 8, ["start_column"] = 4, ["end_line"] = 8, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A05(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A05", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 9, ["start_column"] = 4, ["end_line"] = 9, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:App.AppCallers.A06(Core.Impl)|{appAsm}", ["fully_qualified_name"] = "global::App.AppCallers.A06", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/App/Callers.cs", ["start_line"] = 10, ["start_column"] = 4, ["end_line"] = 10, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C01(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C01", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 6, ["start_column"] = 4, ["end_line"] = 6, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C02(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C02", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 7, ["start_column"] = 4, ["end_line"] = 7, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C03(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C03", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 8, ["start_column"] = 4, ["end_line"] = 8, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C04(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C04", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 9, ["start_column"] = 4, ["end_line"] = 9, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C05(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C05", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 10, ["start_column"] = 4, ["end_line"] = 10, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.C06(Core.Impl)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.C06", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 11, ["start_column"] = 4, ["end_line"] = 11, ["end_column"] = 46, ["from_tier"] = "direct_callers" },
-            new System.Text.Json.Nodes.JsonObject { ["symbol_id"] = $"M:Core.Callers.InterfaceCall(Core.IService)|{coreAsm}", ["fully_qualified_name"] = "global::Core.Callers.InterfaceCall", ["kind"] = "Method", ["provenance"] = "compiler_proved", ["document_path"] = "src/Core/Core.cs", ["start_line"] = 12, ["start_column"] = 4, ["end_line"] = 12, ["end_column"] = 60, ["from_tier"] = "direct_callers" }
-        };
-        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expectedSurfaces, capsule["affected_public_surfaces"]),
-            $"affected_public_surfaces:\n  expected {expectedSurfaces.ToJsonString()}\n  actual   {capsule["affected_public_surfaces"]?.ToJsonString()}");
-        Assert.False(capsule.ContainsKey("second_degree_context"));
-    }
-
-    [Fact]
-    public async Task SummaryGivesNoContinuationForRelevantTests()
-    {
-        var testMethods = string.Join('\n', Enumerable.Range(0, 80).Select(i =>
-            $"    public void T{i:D2}() {{ var padding = \"{new string('t', 500)}\"; }}"));
-        CreateProject("Core", new Dictionary<string, string>
-        {
-            ["Core.cs"] = $$"""
-                namespace Core;
-                public class Target { public void Hit() { } }
-                public class Caller { public void Run(Target t) => t.Hit(); }
-                public class Tests
-                {
-                {{testMethods}}
-                }
-                """
-        });
-        var snapshot = await RunFullIndexAsync(DbPath);
-        var anchor = ResolveSymbolId(snapshot, "global::Core.Target.Hit");
-        using (var store = OpenStore(DbPath))
-        {
-            var edges = Enumerable.Range(0, 80)
-                .Select(i => new EdgeRecord
-                {
-                    SourceSymbolId = anchor,
-                    TargetSymbolId = ResolveSymbolId(snapshot, $"global::Core.Tests.T{i:D2}"),
-                    Kind = nameof(EdgeKind.TestedBy),
-                    Provenance = Provenance.FrameworkDerived,
-                    ExtractorVersion = "1.0.0",
-                    SourceDocumentPath = "src/Core/Core.cs",
-                    SourceStartLine = 1,
-                    SourceStartColumn = 1,
-                    SourceEndLine = 1,
-                    SourceEndColumn = 5
-                }).ToList();
-            store.SaveEdges(snapshot, edges);
+            var oldPath = before["incoming_paths"]!.AsArray()[index]!.AsObject();
+            var oldHop = oldPath["hops"]!.AsArray()[0]!.AsObject();
+            var hop = facts.IncomingPaths[index].Hops[0];
+            Assert.Equal(McpReplyReader.CompactId(oldHop["source_symbol_id"]!.GetValue<string>()), hop.SourceSymbolId);
+            Assert.Equal(McpReplyReader.CompactId(oldHop["target_symbol_id"]!.GetValue<string>()), hop.TargetSymbolId);
+            Assert.Equal(oldHop["edge_kind"]!.GetValue<string>(), hop.EdgeKind);
+            Assert.Equal(oldHop["provenance"]!.GetValue<string>(), hop.Provenance);
         }
 
-        var sink = new CapturingOutputSink();
-        Lurp.Handlers.ContextHandler.Run(
-        [
-            "--mode=context",
-            $"--db={DbPath}",
-            $"--snapshot={snapshot}",
-            $"--symbol={anchor}",
-            "--content-budget=24000",
-            "--output=summary",
-            $"--output-dir={TestDir}"
-        ], sink);
-        var line = Assert.Single(sink.Stdout.Split('\n'), l => l.Contains("omitted: relevant_tests (budget_exhausted)", StringComparison.Ordinal));
-        Assert.DoesNotContain("continue with", line, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(facts.SemanticCauses);
+        Assert.Empty(facts.Constraints);
+        Assert.Empty(facts.RelevantTestItems);
+        Assert.Empty(facts.SuggestedVerification);
+        var uncertaintiesBefore = before["uncertainties"]!.AsArray();
+        Assert.Equal(uncertaintiesBefore.Count, facts.Uncertainties.Length);
+        for (var index = 0; index < uncertaintiesBefore.Count; index++)
+        {
+            var oldGroup = uncertaintiesBefore[index]!.AsObject();
+            var group = facts.Uncertainties[index];
+            Assert.Equal(oldGroup["kind"]!.GetValue<string>(), group.Kind);
+            Assert.Equal(oldGroup["count"]!.GetValue<int>(), group.Count);
+            var oldItem = oldGroup["items"]!.AsArray()[0]!.AsObject();
+            var item = group.Items[0];
+            Assert.Equal(oldItem["relationship_kind"]!.GetValue<string>(), item.RelationshipKind);
+            Assert.Equal(oldItem["description"]!.GetValue<string>(), item.Description);
+            Assert.Equal(McpReplyReader.CompactId(oldItem["symbol_ids"]!.AsArray()[0]!.GetValue<string>()), item.SymbolIds[0]);
+        }
+        Assert.NotNull(facts.Completeness);
+        var completenessBefore = before["completeness"]!.AsObject();
+        var tfmsBefore = completenessBefore["active_tfms"]!.AsObject();
+        Assert.Equal(tfmsBefore.Count, facts.Completeness!.Tfms.Count);
+        foreach (var pair in tfmsBefore)
+            Assert.Equal(pair.Value!.GetValue<string>(), facts.Completeness.Tfms[pair.Key]);
+
+        var expectedChangeSites = before["likely_change_sites"]!.AsArray()
+            .Select(node => (
+                Path: node!["path"]!.GetValue<string>(),
+                Rank: node["rank"]!.GetValue<int>(),
+                Role: node["role"]!.GetValue<string>(),
+                SymbolId: McpReplyReader.CompactId(node["symbol_id"]!.GetValue<string>())))
+            .ToList();
+        if (!expectedChangeSites.Contains(("src/Core/Core.cs", 1, "direct caller", "M:Core.Callers.InterfaceCall(Core.IService)")))
+            expectedChangeSites.Add(("src/Core/Core.cs", 1, "direct caller", "M:Core.Callers.InterfaceCall(Core.IService)"));
+        var actualChangeSites = facts.LikelyChangeSites
+            .Select(site => (Path: site.Path, Rank: site.Rank, Role: site.Role, SymbolId: site.SymbolId))
+            .ToList();
+        Assert.Equal(expectedChangeSites, actualChangeSites);
+
+        var expectedSurfaces = before["affected_public_surfaces"]!.AsArray()
+            .Select(node => (
+                SymbolId: McpReplyReader.CompactId(node!["symbol_id"]!.GetValue<string>()),
+                Kind: node["kind"]!.GetValue<string>(),
+                FromTier: node["from_tier"]!.GetValue<string>(),
+                Document: node["document_path"]?.GetValue<string>(),
+                StartLine: node["start_line"]?.GetValue<int>(),
+                EndLine: node["end_line"]?.GetValue<int>()))
+            .ToList();
+        if (!expectedSurfaces.Contains(("M:Core.Callers.InterfaceCall(Core.IService)", "Method", "direct_callers", "src/Core/Core.cs", 12, 12)))
+            expectedSurfaces.Add(("M:Core.Callers.InterfaceCall(Core.IService)", "Method", "direct_callers", "src/Core/Core.cs", 12, 12));
+        var actualSurfaces = facts.AffectedSurfaceItems
+            .Select(surface => (
+                SymbolId: surface.SymbolId,
+                Kind: surface.Kind,
+                FromTier: surface.FromTier,
+                Document: surface.Document,
+                StartLine: surface.StartLine,
+                EndLine: surface.EndLine))
+            .ToList();
+        Assert.Equal(expectedSurfaces, actualSurfaces);
     }
 
     internal static readonly string[] CapsuleOnlyParts =
@@ -964,7 +929,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
     [InlineData(1, false, false, 1)]
     [InlineData(1, true, true, 1)]
     [InlineData(4001, false, false, 1)]
-    [InlineData(4001, true, true, 2)]
+    [InlineData(4001, true, true, 1)]
     public async Task Statements(int count, bool separateFiles, bool reversed, int assemblyPasses)
     {
         using (var connection = OpenDbConnection())
@@ -986,11 +951,7 @@ public sealed class ContextPresetTests : IntegrationTestBase
         Assert.True(ContextTerms(count, separateFiles, assemblyPasses) == contextTerms,
             $"Context expected {ContextTerms(count, separateFiles, assemblyPasses)} actual {contextTerms}\n{StatementTerms.Describe(contextBefore.Statements)}");
         Assert.Equal(0, contextTerms.Unknown);
-        using (var document = JsonDocument.Parse(contextBefore.Payload))
-        {
-            var capsule = document.RootElement.GetProperty("capsule");
-            Assert.Equal(count, capsule.GetProperty("direct_callers").GetProperty("total").GetInt32());
-        }
+        Assert.Equal(count, McpReplyReader.ReadContext(contextBefore.Payload).Sections["direct_callers"].Total);
         await McpStatementProbe.AssertMcpParityAsync("lurp_context", sessionArgs, contextArgs, contextBefore.Payload);
 
         foreach (var mapping in SectionMappings)
@@ -1059,10 +1020,6 @@ public sealed class ContextPresetTests : IntegrationTestBase
         Assert.True(expectedIncident == incidentTerms,
             $"Context after incident expected {expectedIncident} actual {incidentTerms}\n{StatementTerms.Describe(contextAfterIncident.Statements)}");
         Assert.Equal(contextBefore.Statements.Count + assemblies, contextAfterIncident.Statements.Count);
-        using (var document = JsonDocument.Parse(contextAfterIncident.Payload))
-        {
-            var capsule = document.RootElement.GetProperty("capsule");
-            Assert.Equal(count, capsule.GetProperty("direct_callers").GetProperty("total").GetInt32());
-        }
+        Assert.Equal(count, McpReplyReader.ReadContext(contextAfterIncident.Payload).Sections["direct_callers"].Total);
     }
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Lurp.Mcp.Formatting;
 using Lurp.Workspace;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -20,9 +21,8 @@ internal sealed class IndexTool
         _storeFactory = storeFactory ?? (static path => new SqliteIndexStore(path));
     }
 
-    [McpServerTool(Name = "lurp_index", Title = "Lurp Index", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(IndexOperationResponse))]
-    [Description("Index or re-index the solution the serve session was started with (`--solution=`), including bootstrapping an unindexed workspace. Starts a background run (`strategy` full|incremental, default full on the first run and incremental on subsequent runs; `force` with strategy full to re-extract an identical snapshot; `with_analyzers` to run third-party Roslyn analyzer diagnostics, off by default while compiler diagnostics always run). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. While running, read tools keep answering from the previous complete snapshot; once complete, read tools automatically advance to the new snapshot (unless a persistent database pin is set via --mode=pin-snapshot) and report snapshot_updated on the next read.")]
+    [McpServerTool(Name = "lurp_index", Title = "Lurp Index", ReadOnly = false, Destructive = true, OpenWorld = false)]
+    [Description("Index or re-index the session solution (--solution=), including bootstrapping an unindexed workspace. Starts a background run (strategy: full|incremental, default full first then incremental; force re-extracts on full; with_analyzers enables third-party analyzers, off by default while compiler diagnostics always run) and returns operation id and status=running. Poll with operation_id and progress_offset=next (last 500 lines retained); cancel with operation_id and cancel=true. Reads stay on the previous complete snapshot while running and auto-advance with a snapshot_updated notice once complete (unless a persistent --mode=pin-snapshot pin is set).")]
     public CallToolResult LurpIndex(
         [Description("Index strategy: full or incremental. Default: full on the first run, incremental on subsequent runs.")] string? strategy = null,
         [Description("With strategy full, re-extract even when the deterministic snapshot id already exists as a completed snapshot. With incremental, an unchanged workspace reports no changes and skips the run.")] bool? force = null,
@@ -180,11 +180,7 @@ internal sealed class IndexTool
         }, cancellationToken);
 
     private static CallToolResult ToResult(IndexOperationSnapshot snapshot) =>
-        McpToolResult.Success(new IndexOperationResponse(
-            snapshot.OperationId, snapshot.Status, snapshot.StartedAtUtc, snapshot.FinishedAtUtc,
-            snapshot.Progress, snapshot.ErrorMessage, snapshot.ErrorCode, snapshot.ErrorData,
-            snapshot.ResultSnapshotId, snapshot.PreviousSnapshotId, snapshot.CancelRequested,
-            snapshot.ProgressOffset, snapshot.NextProgressOffset, snapshot.ProgressOmitted));
+        McpToolResult.Success(McpIndexFormatter.Format(snapshot));
 
     private sealed class McpIndexOutputSink : IOutputSink
     {
@@ -211,19 +207,3 @@ internal sealed class IndexTool
         }
     }
 }
-
-internal sealed record IndexOperationResponse(
-    string operation_id,
-    string status,
-    DateTime started_at_utc,
-    DateTime? finished_at_utc,
-    IReadOnlyList<string> progress,
-    string? error,
-    string? error_code,
-    object? error_data,
-    string? result_snapshot_id,
-    string? previous_snapshot_id,
-    bool cancel_requested,
-    long progress_offset,
-    long next_progress_offset,
-    long progress_omitted);

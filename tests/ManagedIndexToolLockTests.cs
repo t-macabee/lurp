@@ -1,7 +1,7 @@
-using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
 using Lurp.Workspace;
 using ModelContextProtocol;
 
@@ -112,12 +112,11 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         var sessionContext = CreateSessionContext();
         var tool = new IndexTool(sessionContext, indexState);
 
-        var response = McpToolText.Of(tool.LurpIndex(
+        var response = tool.LurpIndex(
             strategy: "incremental",
-            cancellationToken: CancellationToken.None));
+            cancellationToken: CancellationToken.None);
 
-        var json = JsonDocument.Parse(response);
-        var operationId = json.RootElement.GetProperty("operation_id").GetString()!;
+        var operationId = McpReplyReader.ReadIndex(response).OperationId;
 
         // Wait for the background task to complete.
         var current = indexState.Current;
@@ -170,12 +169,11 @@ public sealed class ManagedIndexToolLockTests : IntegrationTestBase
         var tool = new IndexTool(sessionContext, indexState,
             _ => throw new InvalidOperationException("store factory probe"));
 
-        var response = McpToolText.Of(tool.LurpIndex(
+        var response = tool.LurpIndex(
             strategy: "incremental",
-            cancellationToken: CancellationToken.None));
+            cancellationToken: CancellationToken.None);
 
-        var json = JsonDocument.Parse(response);
-        var operationId = json.RootElement.GetProperty("operation_id").GetString()!;
+        var operationId = McpReplyReader.ReadIndex(response).OperationId;
 
         var current = indexState.Current;
         Assert.NotNull(current);

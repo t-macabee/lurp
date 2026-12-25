@@ -418,7 +418,7 @@ internal static class Program
         var timer = Stopwatch.StartNew();
         var timeout = TimeSpan.FromMilliseconds(IndexPollTimeoutMs);
         var started = await client.CallToolAsync("lurp_index", new { strategy = "incremental" });
-        var operationId = ReadJsonField(started, "operation_id");
+        var operationId = ReadIndexHeaderField(started, "operation");
         if (string.IsNullOrWhiteSpace(operationId))
             throw new InvalidOperationException("missing operation_id");
 
@@ -430,7 +430,7 @@ internal static class Program
                 break;
 
             var poll = await client.CallToolAsync("lurp_index", new { operation_id = operationId }, remaining);
-            var status = ReadJsonField(poll, "status");
+            var status = ReadIndexHeaderField(poll, "status");
             if (status == "completed" && timer.Elapsed <= timeout)
                 return;
             if (status is "failed" or "cancelled")
@@ -453,7 +453,7 @@ internal static class Program
         _ => new { }
     };
 
-    private static string? ReadJsonField(JsonElement toolResult, string field)
+    private static string? ReadIndexHeaderField(JsonElement toolResult, string field)
     {
         if (!toolResult.TryGetProperty("content", out var content)
             || content.ValueKind != JsonValueKind.Array
@@ -464,9 +464,17 @@ internal static class Program
             return null;
 
         var text = textProperty.GetString();
-        if (text is null || !TryParseJson(text, out var json))
+        if (string.IsNullOrEmpty(text))
             return null;
-        return TryGetString(json, field, out var value) ? value : null;
+
+        var header = text.Split('\n', 2)[0];
+        foreach (var token in header.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var equals = token.IndexOf('=');
+            if (equals > 0 && token[..equals] == field)
+                return token[(equals + 1)..];
+        }
+        return null;
     }
 
     private static bool TryParseJson(string text, out JsonElement element)

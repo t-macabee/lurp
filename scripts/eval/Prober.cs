@@ -65,9 +65,7 @@ internal static partial class EvalProber
             var (name, defaultArgs) = DefaultRequest(arm, anchor);
             var defaultResponse = await CallAsync(lurp, index, name, defaultArgs);
             var compactText = ExtractText(defaultResponse) ?? "";
-            var payload = ExtractPayload(defaultResponse);
-            var parsedPayload = payload;
-            var coverage = CoverageFields(arm, parsedPayload);
+            var coverage = CoverageFields(arm, compactText);
             var probeResult = new EvalProbeResult
             {
                 Arm = EvalArms.Name(arm),
@@ -187,39 +185,46 @@ internal static partial class EvalProber
         return null;
     }
 
-    private static JsonElement? ExtractPayload(JsonElement response)
-    {
-        var text = ExtractText(response);
-        if (text is null)
-            return null;
-        try
-        {
-            using var document = JsonDocument.Parse(text);
-            return document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static List<string> CoverageFields(EvalArm arm, JsonElement? payload)
+    private static List<string> CoverageFields(EvalArm arm, string text)
     {
         var fields = new List<string>();
-        if (payload is null || payload.Value.ValueKind != JsonValueKind.Object)
+        if (string.IsNullOrEmpty(text))
             return fields;
-        foreach (var property in payload.Value.EnumerateObject())
-            fields.Add(property.Name);
-        if (arm == EvalArm.A && payload.Value.TryGetProperty("capsule", out var capsule) && capsule.ValueKind == JsonValueKind.Object)
-            foreach (var property in capsule.EnumerateObject())
-                fields.Add("capsule." + property.Name);
+        var lines = text.Split('\n');
+        var header = lines.Length > 1 && lines[0].StartsWith("snapshot_updated: ", StringComparison.Ordinal)
+            ? lines[1]
+            : lines[0];
+        switch (arm)
+        {
+            case EvalArm.A:
+                if (lines.Any(static line => line.StartsWith("anchor: ", StringComparison.Ordinal)))
+                    fields.Add("anchor");
+                if (header.StartsWith("context ", StringComparison.Ordinal)
+                    && header.Split(' ').Any(static token => token.StartsWith("budget=", StringComparison.Ordinal)))
+                    fields.Add("budget");
+                if (lines.Any(static line => line.StartsWith("completeness: ", StringComparison.Ordinal)))
+                    fields.Add("completeness");
+                break;
+            case EvalArm.B:
+                if (header.StartsWith("impact ", StringComparison.Ordinal))
+                    fields.Add("impact");
+                if (lines.Any(static line => line.StartsWith("page: ", StringComparison.Ordinal)))
+                    fields.Add("page");
+                break;
+            case EvalArm.C:
+                if (lines.Any(static line => line == "groups:"))
+                    fields.Add("groups");
+                if (lines.Any(static line => line.StartsWith("counts: ", StringComparison.Ordinal)))
+                    fields.Add("counts");
+                break;
+        }
         return fields;
     }
 
     private static string[] ExpectedCoverage(EvalArm arm) => arm switch
     {
-        EvalArm.A => ["capsule.anchor", "capsule.budget", "capsule.completeness"],
-        EvalArm.B => ["groups", "page"],
+        EvalArm.A => ["anchor", "budget", "completeness"],
+        EvalArm.B => ["impact", "page"],
         EvalArm.C => ["groups", "counts"],
         _ => []
     };

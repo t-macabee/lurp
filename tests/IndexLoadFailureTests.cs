@@ -177,10 +177,12 @@ public sealed class IndexLoadFailureTests : IntegrationTestBase
         await using (var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]))
         {
             var tool = new StatusTool(session);
-            using var mcpStatus = JsonDocument.Parse(McpToolText.Of(await tool.LurpStatus(sections: "manifest", full: true)));
-            var freshness = mcpStatus.RootElement.GetProperty("freshness");
-            Assert.False(freshness.GetProperty("is_fresh").GetBoolean());
-            Assert.Contains(MissingProjectPath, freshness.GetProperty("mismatches").GetRawText());
+            var mcpStatus = Lurp.Tests.Mcp.McpReplyReader.ReadStatus(McpToolText.Of(await tool.LurpStatus(sections: "manifest", full: true)));
+            Assert.False(mcpStatus.FreshnessDetail!.IsFresh);
+            Assert.Contains(mcpStatus.Mismatches, mismatch =>
+                (mismatch.Document ?? string.Empty).Contains(MissingProjectPath, StringComparison.Ordinal) ||
+                mismatch.Description.Contains(MissingProjectPath, StringComparison.Ordinal) ||
+                (mismatch.Detail ?? string.Empty).Contains(MissingProjectPath, StringComparison.Ordinal));
         }
 
         var completeId = await RunFullIndexNoDeleteAsync(DbPath);

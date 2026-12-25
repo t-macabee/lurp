@@ -114,7 +114,7 @@ function Initialize-Mcp {
     Send-McpMessage $Proc 'notifications/initialized' $null 0
 }
 
-function Get-McpToolJson {
+function Get-McpToolText {
     param([System.Diagnostics.Process]$Proc, [int]$Id, [string]$Name, $Arguments, [int]$TimeoutMs = 60000)
     Send-McpMessage $Proc 'tools/call' @{ name = $Name; arguments = $Arguments } $Id
     $rawResponse = Read-McpResponse $Proc $Id $TimeoutMs -Raw
@@ -126,22 +126,26 @@ function Get-McpToolJson {
         $errText = if ($resp.result.content -and @($resp.result.content).Count -gt 0) { $resp.result.content[0].text } else { '' }
         throw "tool ${Name} returned isError: $errText"
     }
-    $structured = [System.Text.Json.Nodes.JsonNode]::Parse($rawResponse)['result']['structuredContent']
-    if ($structured -isnot [System.Text.Json.Nodes.JsonObject]) {
-        throw "tool ${Name} did not return a structuredContent object"
-    }
-    if ($structured.ContainsKey('result')) {
-        throw "tool ${Name} returned a legacy result wrapper in structuredContent"
+    if ($resp.result.PSObject.Properties.Name -contains 'structuredContent') {
+        throw "tool ${Name} returned structuredContent"
     }
     $text = $resp.result.content[0].text
     if ([string]::IsNullOrWhiteSpace($text)) {
         throw "tool ${Name} did not return content[0].text"
     }
-    $textPayload = [System.Text.Json.Nodes.JsonNode]::Parse($text)
-    if (-not [System.Text.Json.Nodes.JsonNode]::DeepEquals($structured, $textPayload)) {
-        throw "tool ${Name} structuredContent differs from content[0].text"
+    return $text
+}
+
+function Get-TextHeaderField {
+    param([string]$Text, [string]$Key)
+    $lines = $Text -split "`n"
+    $index = if ($lines.Length -gt 1 -and $lines[0].StartsWith('snapshot_updated: ')) { 1 } else { 0 }
+    $first = $lines[$index]
+    foreach ($token in ($first -split ' ')) {
+        $parts = $token -split '=', 2
+        if ($parts.Length -eq 2 -and $parts[0] -eq $Key) { return $parts[1] }
     }
-    return $resp.result.structuredContent
+    return $null
 }
 
 function Get-Python {
@@ -176,12 +180,13 @@ function Wait-ExtractionProgress {
     $pollId = $FirstPollId
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 250
-        $poll = Get-McpToolJson $Proc $pollId 'lurp_index' @{ operation_id = $OperationId } $PollTimeoutMs
+        $pollText = Get-McpToolText $Proc $pollId 'lurp_index' @{ operation_id = $OperationId } $PollTimeoutMs
         $pollId++
-        if ($poll.status -ne 'running') {
-            throw "${Prefix}index finished before $StopName (status=$($poll.status))"
+        $pollStatus = Get-TextHeaderField $pollText 'status'
+        if ($pollStatus -ne 'running') {
+            throw "${Prefix}index finished before $StopName (status=$pollStatus)"
         }
-        if (@($poll.progress | Where-Object { $_ -match '^\s*\[' }).Count -ge 1) { return $pollId }
+        if (@(($pollText -split "`n") | Where-Object { $_ -match '^\s*\[' }).Count -ge 1) { return $pollId }
     }
     throw "${Prefix}never observed extraction progress; cannot claim a mid-run $RunKind"
 }
@@ -259,10 +264,11 @@ function Test-WindowsServeRestart {
     $childSnapshot = $false
     try {
         Initialize-Mcp $first 401
-        $start = Get-McpToolJson $first 402 'lurp_index' @{ strategy = 'full'; force = $true }
-        Assert-True (-not [string]::IsNullOrEmpty($start.operation_id)) 'Windows serve restart: lurp_index did not return an operation id'
+        $startText = Get-McpToolText $first 402 'lurp_index' @{ strategy = 'full'; force = $true }
+        $startOperation = Get-TextHeaderField $startText 'operation'
+        Assert-True (-not [string]::IsNullOrEmpty($startOperation)) 'Windows serve restart: lurp_index did not return an operation id'
 
-        $nextPollId = Wait-ExtractionProgress -Proc $first -OperationId $start.operation_id -FirstPollId 403 `
+        $nextPollId = Wait-ExtractionProgress -Proc $first -OperationId $startOperation -FirstPollId 403 `
             -TimeoutSeconds $WindowsRestartTimeoutSeconds -PollTimeoutMs ($StepTimeoutSeconds * 1000) `
             -Prefix 'Windows serve restart: ' -StopName 'the serve stop' -RunKind 'stop'
 
@@ -272,8 +278,9 @@ function Test-WindowsServeRestart {
         } catch {
             Write-Host "  could not snapshot child processes: $($_.Exception.Message)"
         }
-        $stopPoll = Get-McpToolJson $first $nextPollId 'lurp_index' @{ operation_id = $start.operation_id } ($StepTimeoutSeconds * 1000)
-        Assert-True ($stopPoll.status -eq 'running') "Windows serve restart: index finished before the serve stop (status=$($stopPoll.status))"
+        $stopPollText = Get-McpToolText $first $nextPollId 'lurp_index' @{ operation_id = $startOperation } ($StepTimeoutSeconds * 1000)
+        $stopPollStatus = Get-TextHeaderField $stopPollText 'status'
+        Assert-True ($stopPollStatus -eq 'running') "Windows serve restart: index finished before the serve stop (status=$stopPollStatus)"
         Assert-True (-not $first.HasExited) 'Windows serve restart: serve exited before the stop'
 
         $stopWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -290,8 +297,8 @@ function Test-WindowsServeRestart {
     try {
         $restartWatch = [Diagnostics.Stopwatch]::StartNew()
         Initialize-Mcp $restart 411
-        $restartStatus = Get-McpToolJson $restart 412 'lurp_status' @{} ($StepTimeoutSeconds * 1000)
-        Assert-True (-not [string]::IsNullOrEmpty($restartStatus.snapshot_id)) 'Windows serve restart: restarted serve did not report a snapshot'
+        $restartStatusText = Get-McpToolText $restart 412 'lurp_status' @{} ($StepTimeoutSeconds * 1000)
+        Assert-True (-not [string]::IsNullOrEmpty((Get-TextHeaderField $restartStatusText 'snapshot'))) 'Windows serve restart: restarted serve did not report a snapshot'
         Write-Host "  restart: $($restartWatch.ElapsedMilliseconds) ms"
     } finally {
         $null = Stop-Serve $restart -TimeoutMs ($StepTimeoutSeconds * 1000)
@@ -518,32 +525,35 @@ try {
     foreach ($name in ($expectedRead + 'lurp_index')) {
         Assert-True ($toolNames -contains $name) "tools/list is missing $name"
     }
+    foreach ($tool in $toolsResp.result.tools) {
+        Assert-True (-not ($tool.PSObject.Properties.Name -contains 'outputSchema')) "tools/list emitted outputSchema for $($tool.name)"
+    }
 
-    $mcpStatus = Get-McpToolJson $serve 3 'lurp_status' @{}
-    Assert-True ($mcpStatus.snapshot_id -eq $snapshot2) 'lurp_status returned a different active snapshot'
+    $mcpStatus = Get-McpToolText $serve 3 'lurp_status' @{}
+    Assert-True ((Get-TextHeaderField $mcpStatus 'snapshot') -eq $snapshot2) 'lurp_status returned a different active snapshot'
 
-    $mcpSearch = Get-McpToolJson $serve 4 'lurp_search' @{ query = 'Greet' }
-    Assert-True (@($mcpSearch.results).Count -ge 1) 'lurp_search returned no results'
+    $mcpSearch = Get-McpToolText $serve 4 'lurp_search' @{ query = 'Greet' }
+    Assert-True ($mcpSearch -match '(?m)^(?:source|symbol) ') 'lurp_search returned no results'
 
-    $mcpOutline = Get-McpToolJson $serve 5 'lurp_get_symbol' @{ file = 'App/Lib.cs' }
-    Assert-True (@($mcpOutline.declarations).Count -ge 2) 'lurp_get_symbol outline returned too few declarations'
+    $mcpOutline = Get-McpToolText $serve 5 'lurp_get_symbol' @{ file = 'App/Lib.cs' }
+    Assert-True (@(($mcpOutline -split "`n") | Where-Object { $_ -notmatch '^(outline |page: )' }).Count -ge 2) 'lurp_get_symbol outline returned too few declarations'
 
-    $mcpNavigate = Get-McpToolJson $serve 6 'lurp_get_symbol' @{ file = 'App/Lib.cs'; line = 5 }
-    Assert-True ($mcpNavigate.target.symbol_id -eq $symbolId) 'lurp_get_symbol navigation resolved the wrong symbol'
+    $mcpNavigate = Get-McpToolText $serve 6 'lurp_get_symbol' @{ file = 'App/Lib.cs'; line = 5 }
+    Assert-True ($mcpNavigate -match '(?m)^target: M:Smoke\.App\.Lib\.Greet(?: |$)') 'lurp_get_symbol navigation resolved the wrong symbol'
 
-    $null = Get-McpToolJson $serve 9 'lurp_get_symbol' @{ symbol = 'Smoke.App.Lib.Greet'; view = 'summary' }
-    $null = Get-McpToolJson $serve 10 'lurp_get_symbol' @{ symbol = $symbolId }
+    $null = Get-McpToolText $serve 9 'lurp_get_symbol' @{ symbol = 'Smoke.App.Lib.Greet'; view = 'summary' }
+    $null = Get-McpToolText $serve 10 'lurp_get_symbol' @{ symbol = $symbolId }
 
-    $mcpImpact = Get-McpToolJson $serve 11 'lurp_impact' @{ symbol = $symbolId; direction = 'upstream' }
-    Assert-True (@($mcpImpact.symbols | Where-Object { $_.symbol_id -like 'M:Smoke.App.Consumer.Run*' }).Count -ge 1) 'lurp_impact upstream did not include Consumer.Run'
+    $mcpImpact = Get-McpToolText $serve 11 'lurp_impact' @{ symbol = $symbolId; direction = 'upstream' }
+    Assert-True ($mcpImpact -match '(?m)^\s+M:Smoke\.App\.Consumer\.Run(?: |$)') 'lurp_impact upstream did not include Consumer.Run'
 
-    $null = Get-McpToolJson $serve 12 'lurp_context' @{ symbol = $symbolId }
-    $null = Get-McpToolJson $serve 13 'lurp_diff' @{ from_snapshot = $snapshot1; to_snapshot = $snapshot2 }
-    $null = Get-McpToolJson $serve 15 'lurp_diagnostics' @{ limit = 5 }
-    $null = Get-McpToolJson $serve 16 'lurp_dead_candidates' @{ limit = 5 }
+    $null = Get-McpToolText $serve 12 'lurp_context' @{ symbol = $symbolId }
+    $null = Get-McpToolText $serve 13 'lurp_diff' @{ from_snapshot = $snapshot1; to_snapshot = $snapshot2 }
+    $null = Get-McpToolText $serve 15 'lurp_diagnostics' @{ limit = 5 }
+    $null = Get-McpToolText $serve 16 'lurp_dead_candidates' @{ limit = 5 }
 
-    $mcpQuery = Get-McpToolJson $serve 21 'lurp_query' @{ symbol = $symbolId }
-    Assert-True ($mcpQuery.anchor.symbol_id -eq $symbolId) 'lurp_query did not echo the anchor symbol'
+    $mcpQuery = Get-McpToolText $serve 21 'lurp_query' @{ symbol = $symbolId }
+    Assert-True ($mcpQuery -match '(?m)^anchor: .* M:Smoke\.App\.Lib\.Greet(?: |$)') 'lurp_query did not echo the anchor symbol'
 } finally {
     $null = Stop-Serve $serve
 }
@@ -561,11 +571,11 @@ try {
         # Both directions carry non-ASCII text: the symbol argument is written to
         # stdin and the source line comes back on stdout. The check guards the
         # UTF-8 contract of the MCP stdio transport.
-        $mcpMarker = Get-McpToolJson $pipeServe 202 'lurp_get_symbol' @{ symbol = 'Smoke.App.Café.Marker'; view = 'summary' }
-        Assert-True ($mcpMarker.items[0].symbol_id -clike 'F:Smoke.App.Café.Marker*') "get-symbol over MCP lost the Unicode symbol: $($mcpMarker.items[0].symbol_id)"
-        $mcpMarkerSource = Get-McpToolJson $pipeServe 203 'lurp_get_symbol' @{ file = 'App/Unicode.cs'; start_line = 1 }
-        $markerLine = @($mcpMarkerSource.source -split "`r?`n" | Where-Object { $_.Contains('public const string Marker') })
-        Assert-True ($markerLine.Count -eq 1 -and $markerLine[0] -ceq '    public const string Marker = "Café — Δ";') "get-source over MCP did not return the exact text Café — Δ: $($mcpMarkerSource.source)"
+        $mcpMarker = Get-McpToolText $pipeServe 202 'lurp_get_symbol' @{ symbol = 'Smoke.App.Café.Marker'; view = 'summary' }
+        Assert-True ($mcpMarker -cmatch '(?m)^item F:Smoke\.App\.Café\.Marker(?: |$)') "get-symbol over MCP lost the Unicode symbol: $mcpMarker"
+        $mcpMarkerSource = Get-McpToolText $pipeServe 203 'lurp_get_symbol' @{ file = 'App/Unicode.cs'; start_line = 1 }
+        $markerLine = @(($mcpMarkerSource -split "`n") | Where-Object { $_ -cmatch '^\d+\|    public const string Marker = "Café — Δ";$' })
+        Assert-True ($markerLine.Count -eq 1) "get-source over MCP did not return the exact text Café — Δ: $mcpMarkerSource"
 
         # serve logs warnings and errors to stderr, so the flood sends unknown
         # methods: the host warns once per request (~700 bytes at LogLevel.Warning)
@@ -623,10 +633,11 @@ if ($SkipKillTest) {
     $killServe = Start-Serve -Solution $killSolution -OutDir $killDbDir -WriteTools
     try {
         Initialize-Mcp $killServe 101
-        $start = Get-McpToolJson $killServe 102 'lurp_index' @{ strategy = 'full'; force = $true }
-        $operationId = $start.operation_id
+        $startText = Get-McpToolText $killServe 102 'lurp_index' @{ strategy = 'full'; force = $true }
+        $operationId = Get-TextHeaderField $startText 'operation'
+        $startStatus = Get-TextHeaderField $startText 'status'
         Assert-True (-not [string]::IsNullOrEmpty($operationId)) 'lurp_index did not return an operation id'
-        Assert-True ($start.status -eq 'running') "lurp_index did not start running: $($start.status)"
+        Assert-True ($startStatus -eq 'running') "lurp_index did not start running: $startStatus"
 
         $null = Wait-ExtractionProgress -Proc $killServe -OperationId $operationId -FirstPollId 103 `
             -TimeoutSeconds $KillTestTimeoutSeconds -Prefix '' -StopName 'stdin kill' -RunKind 'kill'

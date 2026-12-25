@@ -24,6 +24,14 @@ public sealed class SqliteIndexStoreLifecycleTests : IntegrationTestBase
     }
 
     [Fact]
+    public void GetCollidingDocCommentIds_UnopenedStore_ThrowsInvalidOperation()
+    {
+        using var store = new SqliteIndexStore(DbPath);
+        var ex = Assert.Throws<InvalidOperationException>(() => store.GetCollidingDocCommentIds("snap1"));
+        Assert.Contains("not open", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Close_ReleasesTheFile_AfterOneOpen()
     {
         new MigrationRunner(DbPath).RunMigrations();

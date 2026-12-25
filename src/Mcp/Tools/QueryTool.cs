@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Text.Json;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using Lurp.Workspace;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -19,9 +19,8 @@ internal sealed class QueryTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_query", Title = "Lurp Query", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(QueryResponse))]
-    [Description("List an anchor's neighborhood: the anchor is the symbol or file+line the query starts from. Omit direction for the anchor-only answer, or give direction for a selection page; selection flags require direction. A bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. A type outside the solution that the code refers to is a valid anchor (anchor.external is true) with direction incoming or none. dispatch_route is direct, via_contract, via_override or via_framework. Caps per direction: 20,000 examined edges and 10,000 nodes; a page ends at limit units, max_bytes compact UTF-8 bytes or the source cap. max_bytes counts the compact payload.")]
+    [McpServerTool(Name = "lurp_query", Title = "Lurp Query", ReadOnly = true, OpenWorld = false)]
+    [Description("List an anchor's neighborhood (symbol or file+line). Omit direction for anchor-only facets, or pass direction for a selection page (other filters require direction). Bridges include MayDispatchTo, Handles, RoutesTo. Referenced external types work as anchors (marked external) with direction incoming or omitted. Routes: direct, via_contract, via_override, via_framework. Per-direction caps: 20,000 edges and 10,000 nodes; pages end at limit, max_bytes compact UTF-8 bytes, or source cap.")]
     public CallToolResult LurpQuery(
         [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Pass symbol or file with line, not both.")] string? symbol = null,
         [Description("Source file path relative to the directory containing the solution, with forward slashes (use with line).")] string? file = null,
@@ -37,7 +36,7 @@ internal sealed class QueryTool
         [Description("Evidence for listed rows: none, signature, site_line or member_body (default none).")] string? evidence = null,
         [Description("List only rows whose far symbol simple name contains this text and attach their evidence. Requires evidence other than none; never changes a count.")] string? evidence_name_contains = null,
         [Description("Most rows per page, or groups per page with group_by (default 50, max 500).")] int? limit = null,
-        [Description("Continue from a previous page's page.next_cursor. The cursor is bound to the snapshot, anchor, filters and order.")] string? cursor = null,
+        [Description("Continue from a previous page's next_cursor (bound to snapshot, anchor, filters, order).")] string? cursor = null,
         [Description("Include source-generated symbols.")] bool? include_generated = null,
         string? snapshot_id = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
@@ -73,8 +72,9 @@ internal sealed class QueryTool
             if (bindError != null)
                 throw new McpProtocolException(bindError.FormatMcp(), McpErrorCode.InvalidParams);
 
-            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var freshnessStamp = _session.GetFreshness(store, snapshotId, cancellationToken);
             var isActive = _session.IsActiveSnapshot(snapshotId);
+            var collidingDocIds = _session.GetCollidingDocIds(store, snapshotId);
             QueryResponse response;
             try
             {
@@ -84,8 +84,8 @@ internal sealed class QueryTool
                     snapshot,
                     request,
                     binding!,
-                    freshness,
-                    candidate => PageByteCap.Utf8Bytes(JsonSerializer.Serialize(candidate with { pinned = isActive }, LurpJsonOptions.Compact)),
+                    freshnessStamp,
+                    candidate => PageByteCap.Utf8Bytes(McpQueryFormatter.Format(candidate, freshnessStamp, isActive, collidingDocIds)),
                     contentBudget,
                     pinned: isActive,
                     cancellationToken);
@@ -95,8 +95,7 @@ internal sealed class QueryTool
                 throw new McpProtocolException(QueryRequest.CursorError(ex).FormatMcp(), McpErrorCode.InvalidParams);
             }
 
-            response = response with { pinned = isActive };
-            return McpToolResult.Success(response);
+            return McpToolResult.Success(McpQueryFormatter.Format(response, freshnessStamp, isActive, collidingDocIds));
         }, cancellationToken);
     }
 

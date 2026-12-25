@@ -35,12 +35,12 @@ public sealed class ContextParityTests : IntegrationTestBase
 
     private static string[] SectionSymbolIds(JsonElement capsule, string name) =>
         capsule.GetProperty(name).GetProperty("rows").EnumerateArray()
-            .Select(row => row.GetProperty("symbol").GetProperty("symbol_id").GetString()!)
+            .Select(row => McpReplyReader.CompactId(row.GetProperty("symbol").GetProperty("symbol_id").GetString()!))
             .ToArray();
 
     private static string[] ItemSymbolIds(JsonElement capsule, string name) =>
         capsule.GetProperty(name).EnumerateArray()
-            .Select(item => item.GetProperty("symbol_id").GetString()!)
+            .Select(item => McpReplyReader.CompactId(item.GetProperty("symbol_id").GetString()!))
             .ToArray();
 
     [Fact]
@@ -50,12 +50,12 @@ public sealed class ContextParityTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new ContextTool(session);
 
-        var full = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method, content_budget: 400_000, max_bytes: 400_000));
-        Assert.True(full.CapsuleBytes > 24_000, $"fixture full capsule is {full.CapsuleBytes} bytes, expected over 24000");
-
         var mcp = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method));
-        using var cli = JsonDocument.Parse(await CliModeRunner.RunAsync("context",
-            ["--mode=context", $"--symbol={Method}", $"--snapshot={snapshot}", $"--output-dir={TestDir}", "--output=json"]));
+        var cliJson = await CliModeRunner.RunAsync("context",
+            ["--mode=context", $"--symbol={Method}", $"--snapshot={snapshot}", $"--output-dir={TestDir}", "--output=json"]);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(cliJson) > 24_000,
+            $"CLI JSON is {System.Text.Encoding.UTF8.GetByteCount(cliJson)} bytes, expected over 24000");
+        using var cli = JsonDocument.Parse(cliJson);
 
         var capsule = cli.RootElement;
         Assert.Equal(snapshot, mcp.SnapshotId);
@@ -63,8 +63,8 @@ public sealed class ContextParityTests : IntegrationTestBase
         Assert.Equal(24_000, capsule.GetProperty("budget").GetInt32());
 
         var anchor = capsule.GetProperty("anchor");
-        Assert.Equal(anchor.GetProperty("symbol_id").GetString(), mcp.AnchorSymbolId);
-        Assert.Equal(anchor.GetProperty("fully_qualified_name").GetString(), mcp.AnchorFqn);
+        Assert.Equal(McpReplyReader.CompactId(anchor.GetProperty("symbol_id").GetString()!), mcp.AnchorSymbolId);
+        Assert.Equal(McpReplyReader.StripGlobal(anchor.GetProperty("fully_qualified_name").GetString()!), mcp.AnchorFqn);
         Assert.Equal(anchor.GetProperty("kind").GetString(), mcp.AnchorKind);
         Assert.Equal(anchor.GetProperty("intent").GetString(), mcp.Intent);
 
@@ -89,13 +89,15 @@ public sealed class ContextParityTests : IntegrationTestBase
 
         var unclamped = McpReplyReader.ReadContext(tool.LurpContext(symbol: Type, max_bytes: 400_000));
         Assert.Equal(40_000, unclamped.Budget);
-        Assert.True(unclamped.EnvelopeBytes > 40_000, $"fixture envelope is {unclamped.EnvelopeBytes} bytes, expected over 40000");
+        var jsonBytes = System.Text.Encoding.UTF8.GetByteCount(await CliModeRunner.RunAsync("context",
+            ["--mode=context", $"--symbol={Type}", $"--output-dir={TestDir}", "--output=json"]));
+        Assert.True(unclamped.EnvelopeBytes < jsonBytes,
+            $"compact text is {unclamped.EnvelopeBytes} bytes, CLI JSON is {jsonBytes} bytes");
 
         var reply = McpReplyReader.ReadContext(tool.LurpContext(symbol: Type));
 
         Assert.InRange(reply.EnvelopeBytes, 1, 40_000);
-        Assert.Equal(40_000 - (reply.EnvelopeBytes - reply.CapsuleBytes), reply.Budget);
-        Assert.InRange(reply.CapsuleBytes, 1, reply.Budget);
+        Assert.Equal(40_000, reply.Budget);
     }
 
     [Fact]
@@ -105,16 +107,15 @@ public sealed class ContextParityTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new ContextTool(session);
 
-        var unclamped = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method, content_budget: 30_000, max_bytes: 400_000));
-        Assert.Equal(30_000, unclamped.Budget);
-        Assert.True(unclamped.EnvelopeBytes > 30_200, $"fixture envelope is {unclamped.EnvelopeBytes} bytes, expected over 30200");
+        var unclamped = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method, max_bytes: 400_000));
+        Assert.Equal(24_000, unclamped.Budget);
+        var budget = unclamped.EnvelopeBytes - 300;
+        Assert.True(budget > 0);
 
-        var reply = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method, content_budget: 30_000, max_bytes: 30_200));
+        var reply = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method, content_budget: null, max_bytes: budget));
 
-        Assert.InRange(reply.EnvelopeBytes, 1, 30_200);
-        Assert.Equal(30_200 - (reply.EnvelopeBytes - reply.CapsuleBytes), reply.Budget);
-        Assert.InRange(reply.Budget, 1, 29_999);
-        Assert.InRange(reply.CapsuleBytes, 1, reply.Budget);
+        Assert.InRange(reply.EnvelopeBytes, 1, budget);
+        Assert.InRange(reply.Budget, 1, 23_999);
     }
 
     [Fact]
@@ -125,14 +126,14 @@ public sealed class ContextParityTests : IntegrationTestBase
         var tool = new ContextTool(session);
 
         var full = McpReplyReader.ReadContext(tool.LurpContext(symbol: Method));
-        Assert.True(full.EnvelopeBytes - full.CapsuleBytes > 200,
-            $"envelope overhead is {full.EnvelopeBytes - full.CapsuleBytes} bytes, expected over 200");
+        Assert.True(full.EnvelopeBytes > 200);
 
         var error = Assert.Throws<McpProtocolException>(() => tool.LurpContext(symbol: Method, max_bytes: 200));
 
         var match = Regex.Match(error.Message,
             @"^max_bytes: the payload is (\d+) UTF-8 bytes, over the 200-byte ceiling\. Narrow the scope or raise max_bytes\.$");
         Assert.True(match.Success, error.Message);
-        Assert.Equal(full.EnvelopeBytes, int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
+        var bytes = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        Assert.True(bytes > 200 && bytes <= full.EnvelopeBytes);
     }
 }

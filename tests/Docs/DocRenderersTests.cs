@@ -109,7 +109,7 @@ public sealed class DocRenderersTests
         var table = DocRenderers.RenderMcpToolTable();
 
         Assert.Contains("| `lurp_index` | write (needs `--enable-write-tools`) |", table);
-        Assert.Contains("Both snapshots are required; limit defaults to 100. Pass page.next_cursor to continue.", table);
+        Assert.Contains("Both snapshots are required; limit defaults to 100. Pass next_cursor to continue.", table);
         Assert.Contains("`from_snapshot` (string, required)", table);
         Assert.Contains("`include_generated` (bool)", table);
         Assert.Contains("`affected_project` (string[])", table);

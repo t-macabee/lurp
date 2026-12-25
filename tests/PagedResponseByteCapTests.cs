@@ -22,7 +22,25 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
     public enum Surface { CliJson, CliJsonl, Mcp }
 
-    private sealed record Page(int Bytes, JsonElement Meta, List<JsonElement> Items);
+    private sealed record PageInfo(int Returned, int? Total, int? Remaining, string? NextCursor, string? PageEnd);
+    private sealed record HopView(string Source, string Target, string EdgeKind, int SiteCount, int SitesCount);
+    private sealed record ItemView(
+        string SymbolId,
+        int DeclarationCount = 0,
+        int[]? HopIndexes = null,
+        int LocationsCount = 0,
+        bool HasDeclarationSpan = false);
+    private sealed record PagedView(
+        int Bytes,
+        PageInfo Page,
+        List<ItemView> Items,
+        List<HopView> Hops,
+        int? GroupCountTotal,
+        bool GroupsTruncated,
+        int GroupsCount,
+        int DeadCount,
+        int UncertainCount,
+        int UnresolvedCount);
 
     private McpSessionContext CreateSession() =>
         McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
@@ -48,19 +66,34 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         var trimmed = McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: 50, max_bytes: bytes - 1));
         Assert.True(Utf8(trimmed) <= bytes - 1);
         Assert.NotEqual(unbounded, trimmed);
-        using var trimmedDocument = JsonDocument.Parse(trimmed);
-        Assert.Equal("size", trimmedDocument.RootElement.GetProperty("page").GetProperty("page_end").GetString());
+        var facts = McpReplyReader.ReadImpact(trimmed);
+        Assert.Equal("size", facts.Page.PageEnd);
     }
 
     private static int Utf8(string text) => Encoding.UTF8.GetByteCount(text);
 
-    private static Page ParseCli(string stdout, Surface surface, string itemType, string itemsProperty)
+    private static int? OptInt(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : null;
+
+    private static string? OptString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static PageInfo ToPageInfo(JsonElement page) => new(
+        page.GetProperty("returned").GetInt32(),
+        OptInt(page, "total"), OptInt(page, "remaining"), OptString(page, "next_cursor"), OptString(page, "page_end"));
+
+    private static PageInfo ToPageInfo(McpReplyReader.PageFact page) => new(
+        page.Returned, page.Total, page.Remaining, page.NextCursor, page.PageEnd);
+
+    private static (int Bytes, JsonElement Meta, List<JsonElement> Items) ParseCliSurface(
+        string stdout, Surface surface, string itemType, string itemsProperty)
     {
         if (surface == Surface.CliJson)
         {
             using var document = JsonDocument.Parse(stdout);
             var root = document.RootElement.Clone();
-            return new Page(Utf8(stdout), root, [.. root.GetProperty(itemsProperty).EnumerateArray()]);
+            var rootItems = root.GetProperty(itemsProperty).EnumerateArray().Select(static item => item.Clone()).ToList();
+            return (Utf8(stdout), root, rootItems);
         }
 
         var lines = stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
@@ -74,29 +107,89 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
             items.Add(record.RootElement.GetProperty(itemType).Clone());
         }
 
-        return new Page(Utf8(stdout), metaRecord.RootElement.GetProperty("meta").Clone(), items);
+        return (Utf8(stdout), metaRecord.RootElement.GetProperty("meta").Clone(), items);
     }
 
-    private static Page ParseMcp(string text, string itemsProperty, string? envelopeProperty = null)
+    private static PagedView ParseCliImpact(string stdout, Surface surface)
     {
-        using var document = JsonDocument.Parse(text);
-        var root = envelopeProperty is null ? document.RootElement.Clone() : document.RootElement.GetProperty(envelopeProperty).Clone();
-        return new Page(Utf8(text), root, [.. root.GetProperty(itemsProperty).EnumerateArray()]);
+        var (bytes, meta, items) = ParseCliSurface(stdout, surface, "symbol", "symbols");
+        var hops = meta.GetProperty("hops").EnumerateArray().Select(static hop => new HopView(
+            hop.GetProperty("source_symbol_id").GetString()!,
+            hop.GetProperty("target_symbol_id").GetString()!,
+            hop.GetProperty("edge_kind").GetString()!,
+            hop.GetProperty("site_count").GetInt32(),
+            hop.GetProperty("sites").GetArrayLength())).ToList();
+        var itemViews = items.Select(static item => new ItemView(
+            item.GetProperty("symbol_id").GetString()!,
+            HopIndexes: item.GetProperty("witness_path").GetProperty("hop_indexes")
+                .EnumerateArray().Select(static index => index.GetInt32()).ToArray())).ToList();
+        var groupsCount = meta.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array
+            ? groups.GetArrayLength()
+            : 0;
+        var groupsTruncated = meta.TryGetProperty("groups_truncated", out var truncated) && truncated.ValueKind == JsonValueKind.True;
+        return new PagedView(bytes, ToPageInfo(meta.GetProperty("page")), itemViews, hops,
+            OptInt(meta, "group_count_total"), groupsTruncated, groupsCount, 0, 0, 0);
     }
 
-    private static string? NextCursor(JsonElement meta, string cursorPath) =>
-        meta.GetProperty("page").GetProperty("next_cursor").GetString();
-
-    private static List<Page> Follow(Func<string?, Page> fetch, string cursorPath)
+    private static PagedView ParseMcpImpact(string text)
     {
-        var pages = new List<Page>();
+        var facts = McpReplyReader.ReadImpact(text);
+        var hops = facts.Hops.Select(static hop => new HopView(
+            hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind, hop.SiteCount, hop.Sites.Length)).ToList();
+        var items = facts.Symbols.Select(static symbol => new ItemView(symbol.SymbolId, HopIndexes: symbol.HopIndexes)).ToList();
+        return new PagedView(Utf8(text), ToPageInfo(facts.Page), items, hops,
+            facts.GroupsTotal, facts.GroupsTruncated, facts.Groups.Length, 0, 0, 0);
+    }
+
+    private static PagedView ParseCliDead(string stdout, Surface surface)
+    {
+        var (bytes, meta, items) = ParseCliSurface(stdout, surface, "candidate", "candidates");
+        var itemViews = items.Select(static item =>
+        {
+            var locations = item.TryGetProperty("locations", out var value) && value.ValueKind == JsonValueKind.Array
+                ? value.GetArrayLength()
+                : 0;
+            var hasSpan = item.TryGetProperty("declaration_span", out var span) && span.ValueKind == JsonValueKind.Object;
+            return new ItemView(
+                item.GetProperty("symbol_id").GetString()!,
+                DeclarationCount: item.GetProperty("declaration_count").GetInt32(),
+                LocationsCount: locations,
+                HasDeclarationSpan: hasSpan);
+        }).ToList();
+        return new PagedView(bytes, ToPageInfo(meta.GetProperty("page")), itemViews, [],
+            null, false, 0,
+            meta.GetProperty("dead_count").GetInt32(),
+            meta.GetProperty("uncertain_count").GetInt32(),
+            meta.GetProperty("unresolved_count").GetInt32());
+    }
+
+    private static PagedView ParseMcpDead(string text)
+    {
+        var facts = McpReplyReader.ReadDeadCandidates(text);
+        var items = facts.Candidates.Select(static candidate =>
+        {
+            var locations = candidate.ExtraLocations?.Length
+                            ?? (candidate.Document is not null ? candidate.Locations.Length : 0);
+            return new ItemView(
+                candidate.SymbolId,
+                DeclarationCount: candidate.DeclarationCount,
+                LocationsCount: locations,
+                HasDeclarationSpan: locations > 0);
+        }).ToList();
+        return new PagedView(Utf8(text), ToPageInfo(facts.Page), items, [],
+            null, false, 0, facts.DeadCount, facts.UncertainCount, facts.UnresolvedCount);
+    }
+
+    private static List<PagedView> Follow(Func<string?, PagedView> fetch)
+    {
+        var pages = new List<PagedView>();
         string? cursor = null;
         do
         {
             var page = fetch(cursor);
             pages.Add(page);
             Assert.True(page.Bytes <= Cap, $"page {pages.Count} has {page.Bytes} bytes; the cap is {Cap}");
-            cursor = NextCursor(page.Meta, cursorPath);
+            cursor = page.Page.NextCursor;
             Assert.True(pages.Count < 500, "the cursor does not advance");
         } while (cursor != null);
 
@@ -171,10 +264,10 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         return (anchor, expected, chains);
     }
 
-    private Page FetchImpact(Surface surface, ImpactTool tool, string anchor, string? cursor, int limit)
+    private PagedView FetchImpact(Surface surface, ImpactTool tool, string anchor, string? cursor, int limit)
     {
         if (surface == Surface.Mcp)
-            return ParseMcp(McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: limit, cursor: cursor, include_groups: true)), "symbols");
+            return ParseMcpImpact(McpToolText.Of(tool.LurpImpact(symbol: anchor, direction: "upstream", kinds: ["Calls"], limit: limit, cursor: cursor, include_groups: true)));
 
         var args = new List<string>
         {
@@ -185,7 +278,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
             args.Add($"--cursor={cursor}");
         var result = CapturingOutputSink.Capture(sink => ImpactHandler.Run([.. args], sink));
         Assert.Null(result.Failure);
-        return ParseCli(result.Stdout, surface, "symbol", "symbols");
+        return ParseCliImpact(result.Stdout, surface);
     }
 
     [Fact]
@@ -197,40 +290,42 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
         foreach (var surface in Enum.GetValues<Surface>())
         {
-            var pages = Follow(cursor => FetchImpact(surface, tool, anchor, cursor, 50), "page");
+            var pages = Follow(cursor => FetchImpact(surface, tool, anchor, cursor, 50));
+            var lookups = chains.ToDictionary(pair => surface == Surface.Mcp ? McpReplyReader.CompactId(pair.Key) : pair.Key, pair => pair.Value, StringComparer.Ordinal);
 
             // The first page of 50 symbols passes the cap, so the cap ends it early.
-            var first = pages[0].Meta.GetProperty("page");
-            Assert.Equal("size", first.GetProperty("page_end").GetString());
+            var first = pages[0].Page;
+            Assert.Equal("size", first.PageEnd);
             Assert.True(pages[0].Items.Count < 50, $"{surface}: the first page holds {pages[0].Items.Count} symbols");
-            Assert.Equal(pages[0].Items.Count, first.GetProperty("returned").GetInt32());
+            Assert.Equal(pages[0].Items.Count, first.Returned);
 
-            Assert.Equal(expected, pages.SelectMany(page => page.Items).Select(item => item.GetProperty("symbol_id").GetString()!).ToList());
+            string Id(string value) => surface == Surface.Mcp ? McpReplyReader.CompactId(value) : value;
+            Assert.Equal(expected.Select(Id).ToList(), pages.SelectMany(page => page.Items).Select(item => item.SymbolId).ToList());
 
             foreach (var page in pages)
             {
-                var keys = page.Meta.GetProperty("hops").EnumerateArray()
-                    .Select(hop => (hop.GetProperty("source_symbol_id").GetString(), hop.GetProperty("target_symbol_id").GetString(), hop.GetProperty("edge_kind").GetString()))
-                    .ToList();
+                var keys = page.Hops.Select(hop => (hop.Source, hop.Target, hop.EdgeKind)).ToList();
                 Assert.Equal(keys.Count, keys.Distinct().Count());
 
                 foreach (var symbol in page.Items)
                 {
-                    var hops = ImpactJson.WitnessHops(page.Meta, symbol);
-                    var chain = chains[symbol.GetProperty("symbol_id").GetString()!];
-                    Assert.Equal(chain.Select(link => (link.Source, link.Target, "Calls")),
-                        hops.Select(hop => (hop.GetProperty("source_symbol_id").GetString()!, hop.GetProperty("target_symbol_id").GetString()!, hop.GetProperty("edge_kind").GetString()!)));
-                    Assert.All(hops, hop => Assert.Equal(6, hop.GetProperty("site_count").GetInt32()));
-                    Assert.All(hops, hop => Assert.Equal(6, hop.GetProperty("sites").GetArrayLength()));
+                    var hops = symbol.HopIndexes!.Select(index => page.Hops[index]).ToList();
+                    var symbolId = symbol.SymbolId;
+                    var key = surface == Surface.Mcp ? McpReplyReader.CompactId(symbolId) : symbolId;
+                    var chain = lookups[key];
+                    Assert.Equal(chain.Select(link => (Id(link.Source), Id(link.Target), "Calls")),
+                        hops.Select(hop => (hop.Source, hop.Target, hop.EdgeKind)));
+                    Assert.All(hops, hop => Assert.Equal(6, hop.SiteCount));
+                    Assert.All(hops, hop => Assert.Equal(6, hop.SitesCount));
                 }
 
                 // Every hop of the table is used by a symbol of the page.
-                var used = page.Items.SelectMany(symbol => symbol.GetProperty("witness_path").GetProperty("hop_indexes").EnumerateArray().Select(index => index.GetInt32())).ToHashSet();
+                var used = page.Items.SelectMany(static symbol => symbol.HopIndexes!).ToHashSet();
                 Assert.Equal(Enumerable.Range(0, keys.Count), used.Order());
             }
 
-            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("next_cursor").ValueKind);
-            Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("page_end").ValueKind);
+            Assert.Null(pages[^1].Page.NextCursor);
+            Assert.Null(pages[^1].Page.PageEnd);
         }
     }
 
@@ -256,14 +351,13 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
 
         foreach (var surface in Enum.GetValues<Surface>())
         {
-            var pages = Follow(cursor => FetchImpact(surface, tool, target, cursor, 50), "page");
+            var pages = Follow(cursor => FetchImpact(surface, tool, target, cursor, 50));
             var first = pages[0];
             Assert.Single(first.Items);
-            Assert.Equal(60, first.Meta.GetProperty("group_count_total").GetInt32());
-            Assert.True(first.Meta.GetProperty("groups_truncated").GetBoolean());
-            var groups = first.Meta.GetProperty("groups").GetArrayLength();
-            Assert.InRange(groups, 1, 49);
-            Assert.Equal("size", first.Meta.GetProperty("page").GetProperty("page_end").GetString());
+            Assert.Equal(60, first.GroupCountTotal!.Value);
+            Assert.True(first.GroupsTruncated);
+            Assert.InRange(first.GroupsCount, 1, 49);
+            Assert.Equal("size", first.Page.PageEnd);
             Assert.Equal(60, pages.Sum(page => page.Items.Count));
         }
     }
@@ -370,10 +464,10 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         return (expected.Order(StringComparer.Ordinal).ToList(), wide);
     }
 
-    private Page FetchDead(Surface surface, DeadCandidatesTool tool, string? cursor, int limit)
+    private PagedView FetchDead(Surface surface, DeadCandidatesTool tool, string? cursor, int limit)
     {
         if (surface == Surface.Mcp)
-            return ParseMcp(McpToolText.Of(tool.LurpDeadCandidates(limit: limit, cursor: cursor)), "candidates");
+            return ParseMcpDead(McpToolText.Of(tool.LurpDeadCandidates(limit: limit, cursor: cursor, max_bytes: 4000)));
 
         var args = new List<string>
         {
@@ -384,7 +478,7 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
             args.Add($"--cursor={cursor}");
         var result = CapturingOutputSink.Capture(sink => DeadCandidatesHandler.Run([.. args], sink));
         Assert.Null(result.Failure);
-        return ParseCli(result.Stdout, surface, "candidate", "candidates");
+        return ParseCliDead(result.Stdout, surface);
     }
 
     [Theory]
@@ -397,28 +491,29 @@ public sealed class PagedResponseByteCapTests : ImpactIndexFixture
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
 
-        var pages = Follow(cursor => FetchDead(surface, tool, cursor, limit), "next_cursor");
+        var pages = Follow(cursor => FetchDead(surface, tool, cursor, limit));
 
-        Assert.Equal("size", pages[0].Meta.GetProperty("page").GetProperty("page_end").GetString());
+        Assert.Equal("size", pages[0].Page.PageEnd);
         Assert.True(pages[0].Items.Count < limit);
-        Assert.Equal(JsonValueKind.Null, pages[^1].Meta.GetProperty("page").GetProperty("page_end").ValueKind);
-        Assert.All(pages.SkipLast(1), page => Assert.Equal("size", page.Meta.GetProperty("page").GetProperty("page_end").GetString()));
+        Assert.Null(pages[^1].Page.PageEnd);
+        Assert.All(pages.SkipLast(1), page => Assert.Equal("size", page.Page.PageEnd));
 
         foreach (var page in pages)
         {
-            Assert.Equal(121, page.Meta.GetProperty("page").GetProperty("total").GetInt32());
-            Assert.Equal(121, page.Meta.GetProperty("dead_count").GetInt32());
-            Assert.Equal(0, page.Meta.GetProperty("uncertain_count").GetInt32());
-            Assert.Equal(0, page.Meta.GetProperty("unresolved_count").GetInt32());
+            Assert.Equal(121, page.Page.Total);
+            Assert.Equal(121, page.DeadCount);
+            Assert.Equal(0, page.UncertainCount);
+            Assert.Equal(0, page.UnresolvedCount);
         }
 
-        Assert.Equal(expected, pages.SelectMany(page => page.Items).Select(item => item.GetProperty("symbol_id").GetString()!).ToList());
+        string Id(string value) => surface == Surface.Mcp ? McpReplyReader.CompactId(value) : value;
+        Assert.Equal(expected.Select(Id).ToList(), pages.SelectMany(page => page.Items).Select(item => item.SymbolId).ToList());
 
-        var widePage = Assert.Single(pages, page => page.Items.Any(item => item.GetProperty("symbol_id").GetString() == wideId));
+        var widePage = Assert.Single(pages, page => page.Items.Any(item => item.SymbolId == Id(wideId)));
         var wide = Assert.Single(widePage.Items);
-        Assert.Equal(WideParts, wide.GetProperty("declaration_count").GetInt32());
-        Assert.InRange(wide.GetProperty("locations").GetArrayLength(), 0, WideParts - 1);
-        Assert.Equal(JsonValueKind.Object, wide.GetProperty("declaration_span").ValueKind);
+        Assert.Equal(WideParts, wide.DeclarationCount);
+        Assert.InRange(wide.LocationsCount, 0, WideParts - 1);
+        Assert.True(wide.HasDeclarationSpan);
     }
 
 }

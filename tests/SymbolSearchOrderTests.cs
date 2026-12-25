@@ -388,7 +388,10 @@ public sealed class SymbolSearchOrderTests : IntegrationTestBase
         var sessionArgs = new[] { $"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}" };
         await using var session = McpSessionContext.Create(sessionArgs);
         var search = new SearchTool(session);
-        using var mcpDoc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Alpha", type: "symbol", limit: 100)));
-        Assert.Equal(expected, SymbolFqns(mcpDoc));
+        var mcpFacts = Lurp.Tests.Mcp.McpReplyReader.ReadSearch(McpToolText.Of(search.LurpSearch(query: "Alpha", type: "symbol", limit: 100)));
+        var cliSymbols = all.RootElement.GetProperty("results").EnumerateArray()
+            .Select(result => (Lurp.Tests.Mcp.McpReplyReader.CompactId(result.GetProperty("symbol_id").GetString()!), result.GetProperty("kind").GetString()!))
+            .ToArray();
+        Assert.Equal(cliSymbols, mcpFacts.Symbols.Select(symbol => (symbol.SymbolId, symbol.Kind)));
     }
 }

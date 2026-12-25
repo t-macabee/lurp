@@ -11,7 +11,7 @@ Every extractor has a version string: each edge extractor in `ExtractorConstants
 It is surfaced programmatically so callers can check it without scraping help text:
 
 - **CLI**: `status --json` / `status --output=json` includes `contract_version` alongside `schema_version` in every branch — never-indexed, snapshot-only, and freshness-checked. The human-readable `status` summary also prints `Contract version: N`.
-- **MCP**: `lurp_status` includes `contract_version` at the top-level envelope and inside `detail` (mirroring `schema_version`). See `src/Mcp/Tools/StatusTool.cs` — the same pattern `StatusHandler` uses for `GetCurrentSchemaVersion`.
+- **MCP**: `lurp_status` prints `contract=<N>` on its header line (and `schema: <S>` under `detail:` when a manifest section is requested). See `src/Mcp/Tools/StatusTool.cs` — the same pattern `StatusHandler` uses for `GetCurrentSchemaVersion`.
 
 ## Contract layers
 

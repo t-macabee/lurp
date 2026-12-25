@@ -415,26 +415,21 @@ public sealed class OutlineOrderTests : IntegrationTestBase
             store.SetPinnedSnapshot(snapshot);
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={outputDir}"]);
         var outlineTool = new GetSymbolTool(session);
-        var mcpRows = new List<(string Fqn, string Kind, int StartLine, int EndLine)>();
+        var mcpRows = new List<(string SymbolId, string Kind, int StartLine, int EndLine)>();
         string? mcpCursor = null;
         for (var pageIndex = 0; pageIndex < 3; pageIndex++)
         {
-            var json = McpToolText.Of(outlineTool.LurpGetSymbol(file: ModelsPath, limit: 2, cursor: mcpCursor, snapshot_id: snapshot));
-            using var doc = JsonDocument.Parse(json);
-            Assert.Equal(expected.Length, doc.RootElement.GetProperty("page").GetProperty("total").GetInt32());
-            foreach (var item in doc.RootElement.GetProperty("declarations").EnumerateArray())
-            {
-                mcpRows.Add((
-                    item.GetProperty("fully_qualified_name").GetString()!,
-                    item.GetProperty("kind").GetString()!,
-                    item.GetProperty("start_line").GetInt32(),
-                    item.GetProperty("end_line").GetInt32()));
-            }
-            var next = doc.RootElement.GetProperty("page").GetProperty("next_cursor");
-            mcpCursor = next.ValueKind == JsonValueKind.Null ? null : next.GetString();
+            var facts = Lurp.Tests.Mcp.McpReplyReader.ReadOutline(
+                outlineTool.LurpGetSymbol(file: ModelsPath, limit: 2, cursor: mcpCursor, snapshot_id: snapshot));
+            Assert.Equal(expected.Length, facts.Page.Total!.Value);
+            foreach (var item in facts.Declarations)
+                mcpRows.Add((item.SymbolId, item.Kind, item.StartLine, item.EndLine));
+            mcpCursor = facts.Page.NextCursor;
             Assert.Equal(pageIndex == 2, mcpCursor == null);
         }
-        Assert.Equal(expected, mcpRows.ToArray());
+        var expectedMcp = expected.Select(static item =>
+            ((item.Kind == "Type" ? "T:" : "M:") + item.Fqn["global::".Length..], item.Kind, item.StartLine, item.EndLine)).ToArray();
+        Assert.Equal(expectedMcp, mcpRows.ToArray());
 
         using (var store = OpenStore(DbPath))
         {
@@ -442,7 +437,6 @@ public sealed class OutlineOrderTests : IntegrationTestBase
             var fallbackRows = fallback.Items.Select(item =>
                 (item.FullyQualifiedName!, item.Kind, item.StartLine, item.EndLine)).ToArray();
             Assert.Equal(expected, fallbackRows);
-            Assert.Equal(mcpRows.ToArray(), fallbackRows);
         }
     }
 }

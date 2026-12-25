@@ -777,7 +777,7 @@ public sealed class QueryEvidenceTests : QueryFixture
         Assert.Empty(row.evidence);
         Assert.Empty(response.sources ?? []);
         var droppedBytes = MeasureCompact(response);
-        var ex = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(response, 100));
+        var ex = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(new string('x', droppedBytes), 100));
         Assert.Contains($"{droppedBytes} UTF-8 bytes", ex.Message, StringComparison.Ordinal);
     }
 
@@ -846,7 +846,7 @@ public sealed class QueryEvidenceTests : QueryFixture
         Assert.NotEmpty(row.evidence);
         Assert.NotEmpty(response.sources!);
         var needed = MeasureCompact(response);
-        var error = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(response, budget));
+        var error = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(new string('x', needed), budget));
         Assert.Contains($"{needed} UTF-8 bytes", error.Message, StringComparison.Ordinal);
         Assert.Contains($"{budget}-byte ceiling", error.Message, StringComparison.Ordinal);
 

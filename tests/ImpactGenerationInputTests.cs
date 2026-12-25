@@ -162,11 +162,16 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         return arguments;
     }
 
-    private static async Task<JsonElement> McpImpactAsync(McpServeProcess server, JsonObject arguments)
+    private static async Task<Lurp.Tests.Mcp.McpReplyReader.ImpactFacts> McpImpactAsync(McpServeProcess server, JsonObject arguments)
     {
         var result = await server.Client.CallToolAsync("lurp_impact", arguments, StdioTimeout);
-        return result.GetProperty("structuredContent").Clone();
+        return Lurp.Tests.Mcp.McpReplyReader.ReadImpact(McpToolText.FromStdioResult(result));
     }
+
+    private static string[] McpSymbolIds(Lurp.Tests.Mcp.McpReplyReader.ImpactFacts facts) =>
+        facts.Symbols.Select(static symbol => symbol.SymbolId).ToArray();
+
+    private static string? NextCursor(Lurp.Tests.Mcp.McpReplyReader.ImpactFacts facts) => facts.Page.NextCursor;
 
     private static string McpErrorText(JsonElement response)
     {
@@ -216,6 +221,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         var list = await server.Client.SendAsync("tools/list", null, StdioTimeout);
         var tool = list.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Single(candidate => candidate.GetProperty("name").GetString() == "lurp_impact");
+        Assert.False(tool.TryGetProperty("outputSchema", out _));
         var properties = tool.GetProperty("inputSchema").GetProperty("properties");
         Assert.True(properties.TryGetProperty("exclude_generated", out var excludeProperty),
             "lurp_impact must declare exclude_generated in tools/list.");
@@ -223,15 +229,15 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
             excludeProperty.GetProperty("type").EnumerateArray().Select(type => type.GetString()!).ToArray());
 
         var mcpExcluded = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.True));
-        Assert.Equal(new[] { ids.Visible, ids.VisibleTwo }.OrderBy(id => id, StringComparer.Ordinal).ToArray(), SymbolIds(mcpExcluded));
-        Assert.Equal(2, mcpExcluded.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(new[] { ids.Visible, ids.VisibleTwo }.OrderBy(id => id, StringComparer.Ordinal).Select(Lurp.Tests.Mcp.McpReplyReader.CompactId).ToArray(), McpSymbolIds(mcpExcluded));
+        Assert.Equal(2, mcpExcluded.Page.Total);
 
         foreach (var mode in new[] { ExcludedMode.Omit, ExcludedMode.Null, ExcludedMode.False })
         {
             var mcpIncluded = await McpImpactAsync(server, ImpactArguments(ids.Anchor, mode));
-            Assert.Equal(4, mcpIncluded.GetProperty("page").GetProperty("total").GetInt32());
-            Assert.Contains(ids.Generated, SymbolIds(mcpIncluded));
-            Assert.Contains(ids.Hand, SymbolIds(mcpIncluded));
+            Assert.Equal(4, mcpIncluded.Page.Total);
+            Assert.Contains(Lurp.Tests.Mcp.McpReplyReader.CompactId(ids.Generated), McpSymbolIds(mcpIncluded));
+            Assert.Contains(Lurp.Tests.Mcp.McpReplyReader.CompactId(ids.Hand), McpSymbolIds(mcpIncluded));
         }
 
         var generatedForms = new[]
@@ -336,28 +342,28 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         while (true)
         {
             var page = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.True, cursor: mcpCursor, limit: 1));
-            Assert.Equal(2, page.GetProperty("page").GetProperty("total").GetInt32());
-            mcpExcluded.AddRange(SymbolIds(page));
+            Assert.Equal(2, page.Page.Total);
+            mcpExcluded.AddRange(McpSymbolIds(page));
             mcpCursor = NextCursor(page);
             if (mcpCursor is null)
                 break;
         }
 
-        Assert.Equal(cliExcluded, mcpExcluded);
+        Assert.Equal(cliExcluded.Select(Lurp.Tests.Mcp.McpReplyReader.CompactId).ToArray(), mcpExcluded);
 
         var mcpIncluded = new List<string>();
         mcpCursor = null;
         while (true)
         {
             var page = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.Omit, cursor: mcpCursor, limit: 1));
-            Assert.Equal(4, page.GetProperty("page").GetProperty("total").GetInt32());
-            mcpIncluded.AddRange(SymbolIds(page));
+            Assert.Equal(4, page.Page.Total);
+            mcpIncluded.AddRange(McpSymbolIds(page));
             mcpCursor = NextCursor(page);
             if (mcpCursor is null)
                 break;
         }
 
-        Assert.Equal(cliIncluded, mcpIncluded);
+        Assert.Equal(cliIncluded.Select(Lurp.Tests.Mcp.McpReplyReader.CompactId).ToArray(), mcpIncluded);
 
         var firstMcpExcluded = await McpImpactAsync(server, ImpactArguments(ids.Anchor, ExcludedMode.True, limit: 1));
         var mcpExcludedCursor = NextCursor(firstMcpExcluded)!;
@@ -495,24 +501,10 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         Assert.Contains("generated", schema.GetProperty("properties").GetProperty("exclude_generated").GetProperty("description").GetString(), StringComparison.OrdinalIgnoreCase);
 
         var result = await server.Client.CallToolAsync("lurp_impact", ImpactArguments(ids.Anchor, ExcludedMode.True), StdioTimeout);
-        var structured = result.GetProperty("structuredContent");
-        var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
-        using (var textDoc = JsonDocument.Parse(text))
-            Assert.True(JsonElement.DeepEquals(textDoc.RootElement, structured));
-
-        var expectedKeys = new[]
-        {
-            "snapshot_id", "freshness", "pinned", "symbol_id", "direction", "max_depth", "limit",
-            "frontier_count", "group_count_total", "groups_truncated",
-            "groups", "semantic_causes", "semantic_causes_truncated", "page", "hops", "symbols"
-        };
-        Assert.Equal(expectedKeys.OrderBy(key => key, StringComparer.Ordinal).ToArray(),
-            structured.EnumerateObject().Select(property => property.Name).OrderBy(key => key, StringComparer.Ordinal).ToArray());
-
-        var outputKeys = tool.GetProperty("outputSchema").GetProperty("properties").EnumerateObject()
-            .Select(property => property.Name).OrderBy(key => key, StringComparer.Ordinal).ToArray();
-        Assert.Equal(expectedKeys.Concat(["implementers", "implementers_total"]).OrderBy(key => key, StringComparer.Ordinal).ToArray(), outputKeys);
-        Assert.DoesNotContain("exclude_generated", outputKeys);
+        Assert.False(tool.TryGetProperty("outputSchema", out _));
+        var facts = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(McpToolText.FromStdioResult(result));
+        Assert.Equal(2, facts.Page.Total);
+        Assert.Equal(2, facts.Symbols.Length);
 
         var invalidType = await server.Client.SendAsync("tools/call",
             new
@@ -543,17 +535,15 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         }
 
         var mcpStatus = await server.Client.CallToolAsync("lurp_status", new JsonObject { ["detail"] = true }, StdioTimeout);
-        var mcpStatusContent = mcpStatus.GetProperty("structuredContent");
-        Assert.Equal(13, mcpStatusContent.GetProperty("contract_version").GetInt32());
-        var mcpManifest = mcpStatusContent.GetProperty("detail").GetProperty("manifest");
-        Assert.Equal(10, mcpManifest.GetProperty("output_schema_version").GetInt32());
-        Assert.Equal("1.17.0", mcpManifest.GetProperty("extractor_version").GetString());
-        Assert.Equal("5.0.0", mcpManifest.GetProperty("tool_version").GetString());
+        var statusFacts = Lurp.Tests.Mcp.McpReplyReader.ReadStatus(McpToolText.FromStdioResult(mcpStatus));
+        Assert.Equal(13, statusFacts.ContractVersion);
+        Assert.Contains("output_schema_version: 10", statusFacts.Detail!.ManifestLines);
+        Assert.Contains("extractor_version: 1.17.0", statusFacts.Detail.ManifestLines);
+        Assert.Contains("tool_version: 5.0.0", statusFacts.Detail.ManifestLines);
 
         var mcpContext = await server.Client.CallToolAsync("lurp_context",
             new JsonObject { ["symbol"] = ids.Anchor }, StdioTimeout);
-        var capsule = mcpContext.GetProperty("structuredContent").GetProperty("capsule");
-        Assert.Equal(10, capsule.GetProperty("output_schema_version").GetInt32());
-        Assert.Equal("5.0.0", capsule.GetProperty("tool_version").GetString());
+        var contextText = McpToolText.FromStdioResult(mcpContext);
+        Assert.Contains("context snapshot=", contextText, StringComparison.Ordinal);
     }
 }

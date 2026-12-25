@@ -61,7 +61,7 @@ public sealed class ImpactImplementersTests : QueryFixture
         var mcp = McpReplyReader.ReadImpact(new ImpactTool(session).LurpImpact(symbol: anchor, direction: "upstream", max_depth: 1));
         var cliImplementers = root.GetProperty("implementers").EnumerateArray()
             .Select(entry => new ImpactImplementerFact(
-                entry.GetProperty("symbol_id").GetString()!,
+                CompactId(entry.GetProperty("symbol_id").GetString()!),
                 entry.GetProperty("provenance").GetString()!,
                 entry.TryGetProperty("document", out var document) && document.ValueKind == JsonValueKind.String ? document.GetString()! : string.Empty,
                 entry.TryGetProperty("line", out var line) && line.ValueKind == JsonValueKind.Number ? line.GetInt32() : 0))

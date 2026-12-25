@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
 using Lurp.Parity.Shared;
 using Lurp.Storage;
 using Lurp.Workspace;
@@ -110,14 +112,7 @@ public sealed class SymbolViewTests : IntegrationTestBase
         return matches;
     }
 
-    private static string WithoutFreshness(JsonElement element)
-    {
-        var node = JsonNode.Parse(element.GetRawText())!;
-        node.AsObject().Remove("freshness");
-        return node.ToJsonString();
-    }
-
-    private static async Task<JsonElement> CallStdioAsync(string outputDir, string symbol, string view, int? contextLines = null)
+    private static async Task<string> CallStdioAsync(string outputDir, string symbol, string view, int? contextLines = null)
     {
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={outputDir}"));
         var timeout = TimeSpan.FromSeconds(30);
@@ -128,11 +123,9 @@ public sealed class SymbolViewTests : IntegrationTestBase
         var response = await server.Client.SendAsync("tools/call", new { name = "lurp_get_symbol", arguments }, timeout);
         var result = response.GetProperty("result");
         Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
-        var text = Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
-        Assert.Equal(JsonSerializer.Serialize(result.GetProperty("structuredContent"), LurpJsonOptions.Compact), text);
-        using var parsed = JsonDocument.Parse(text);
+        var text = McpToolText.FromStdioResult(result);
         Assert.Equal(0, server.Close(5000));
-        return parsed.RootElement.Clone();
+        return text;
     }
 
     [Theory]
@@ -156,33 +149,64 @@ public sealed class SymbolViewTests : IntegrationTestBase
         var tool = new GetSymbolTool(session);
         var directResult = tool.LurpGetSymbol(symbol: symbolId, view: view);
         var directText = McpToolText.Of(directResult);
-        using var directDoc = JsonDocument.Parse(directText);
-        var directItem = directDoc.RootElement.GetProperty("items")[0];
-        Assert.Equal(expected, directItem.GetProperty("source").GetString());
-        Assert.Equal(symbolId, directItem.GetProperty("symbol_id").GetString());
-        Assert.Equal(JsonValueKind.Object, directItem.GetProperty("metadata").ValueKind);
-        Assert.True(directDoc.RootElement.GetProperty("pinned").GetBoolean());
+        var directFacts = McpReplyReader.ReadSymbol(directResult);
+        var directItem = directFacts.Items[0];
+        Assert.Equal(expected, directItem.SourceText);
+        Assert.Equal(McpReplyReader.CompactId(symbolId), directItem.SymbolId);
+        Assert.NotEmpty(directItem.Meta);
+        Assert.True(directFacts.IsActive);
 
-        var stdio = await CallStdioAsync(TestDir, symbolId, view);
-        Assert.Equal(expected, stdio.GetProperty("items")[0].GetProperty("source").GetString());
-        Assert.Equal(WithoutFreshness(McpToolText.StructuredOf(directResult)), WithoutFreshness(stdio));
+        var stdioText = await CallStdioAsync(TestDir, symbolId, view);
+        var stdio = McpReplyReader.ReadSymbol(stdioText);
+        Assert.Equal(expected, stdio.Items[0].SourceText);
+        Assert.Equal(directText, stdioText);
 
-        var summary = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "summary"));
-        using var summaryDoc = JsonDocument.Parse(summary);
-        Assert.Equal(JsonValueKind.Null, summaryDoc.RootElement.GetProperty("items")[0].GetProperty("source").ValueKind);
-        Assert.Equal(JsonValueKind.Object, summaryDoc.RootElement.GetProperty("items")[0].GetProperty("metadata").ValueKind);
+        var summaryResult = tool.LurpGetSymbol(symbol: symbolId, view: "summary");
+        var summaryItem = McpReplyReader.ReadSymbol(summaryResult).Items[0];
+        Assert.Null(summaryItem.SourceText);
+        Assert.NotEmpty(summaryItem.Meta);
 
-        var legacySource = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "source"));
-        using var legacySourceDoc = JsonDocument.Parse(legacySource);
-        Assert.Equal(SumDeclaration, legacySourceDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+        var legacySource = McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: symbolId, view: "source")).Items[0];
+        Assert.Equal(SumDeclaration, legacySource.SourceText);
 
-        var sourceCtx = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "source", context_lines: 0));
-        using var sourceCtxDoc = JsonDocument.Parse(sourceCtx);
-        Assert.Equal(ExpectedSurrounding(0), sourceCtxDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+        var sourceCtx = McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: symbolId, view: "source", context_lines: 0)).Items[0];
+        Assert.Equal(ExpectedSurrounding(0).TrimEnd('\n'), sourceCtx.SourceText!.TrimEnd('\n'));
 
-        var sourceCtxTwo = McpToolText.Of(tool.LurpGetSymbol(symbol: symbolId, view: "source", context_lines: 2));
-        using var sourceCtxTwoDoc = JsonDocument.Parse(sourceCtxTwo);
-        Assert.Equal(ExpectedSurrounding(2), sourceCtxTwoDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+        var sourceCtxTwo = McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: symbolId, view: "source", context_lines: 2)).Items[0];
+        Assert.Equal(ExpectedSurrounding(2).TrimEnd('\n'), sourceCtxTwo.SourceText!.TrimEnd('\n'));
+    }
+
+    [Fact]
+    public async Task PartialTypeDeclarationTruncation_IncludesFileBoundaryCut()
+    {
+        const string fileA = "partial class P { void A() { var value = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"; } }";
+        const string fileB = "partial class P { void B() { var value = \"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\"; } }";
+        CreateProject("PartialCut", new Dictionary<string, string>
+        {
+            ["FileA.cs"] = fileA,
+            ["FileB.cs"] = fileB
+        });
+        var snapshot = await RunFullIndexAsync(DbPath);
+        string typeId;
+        using (var store = OpenStore(DbPath))
+            typeId = ResolveId(store, snapshot, "T:P");
+        await using var session = CreateSession();
+        var tool = new GetSymbolTool(session);
+
+        var fullText = McpToolText.Of(tool.LurpGetSymbol(symbol: typeId, view: "declaration"));
+        var fullItem = McpReplyReader.ReadSymbol(fullText).Items[0];
+        Assert.Equal(fileA, fullItem.SourceSegments[0].Text);
+        Assert.Equal(fileB, fullItem.SourceSegments[1].Text);
+
+        var cap = Encoding.UTF8.GetByteCount(fullText) - 1;
+        var cutText = McpToolText.Of(tool.LurpGetSymbol(symbol: typeId, view: "declaration", max_bytes: cap));
+        Assert.True(Encoding.UTF8.GetByteCount(cutText) <= cap);
+        var cutItem = McpReplyReader.ReadSymbol(cutText).Items[0];
+        Assert.True(cutItem.SourceTruncated);
+        Assert.Equal("lurp_get_symbol", cutItem.Continue!.Tool);
+        Assert.Equal("src/PartialCut/FileB.cs", cutItem.Continue.RawArgs["file"]);
+        Assert.Equal("1", cutItem.Continue.RawArgs["start_line"]);
+        Assert.Equal(fileA, cutItem.SourceText);
     }
 
     [Fact]
@@ -208,12 +232,8 @@ public sealed class SymbolViewTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new GetSymbolTool(session);
 
-        string ReadSource(string symbol, string view, int? context = null, bool generated = false)
-        {
-            var text = McpToolText.Of(tool.LurpGetSymbol(symbol: symbol, view: view, context_lines: context, include_generated: generated ? true : null));
-            using var doc = JsonDocument.Parse(text);
-            return doc.RootElement.GetProperty("items")[0].GetProperty("source").GetString()!;
-        }
+        string ReadSource(string symbol, string view, int? context = null, bool generated = false) =>
+            McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: symbol, view: view, context_lines: context, include_generated: generated ? true : null)).Items[0].SourceText!;
 
         Assert.Equal(CtorSignature, ReadSource(ctorId, "signature"));
         Assert.Equal(CtorBody, ReadSource(ctorId, "body"));
@@ -242,9 +262,9 @@ public sealed class SymbolViewTests : IntegrationTestBase
         Assert.Equal(McpErrorCode.InvalidParams, bodylessError.ErrorCode);
         Assert.Equal($"Source not found for symbol '{missingId}' with view 'body'.", bodylessError.Message);
 
-        Assert.Equal(ExpectedSurrounding(0), ReadSource(sumId, "surrounding", 0));
-        Assert.Equal(ExpectedSurrounding(3), ReadSource(sumId, "surrounding"));
-        Assert.Equal(ExpectedSurrounding(1), ReadSource(sumId, "surrounding", 1));
+        Assert.Equal(ExpectedSurrounding(0).TrimEnd('\n'), ReadSource(sumId, "surrounding", 0).TrimEnd('\n'));
+        Assert.Equal(ExpectedSurrounding(3).TrimEnd('\n'), ReadSource(sumId, "surrounding").TrimEnd('\n'));
+        Assert.Equal(ExpectedSurrounding(1).TrimEnd('\n'), ReadSource(sumId, "surrounding", 1).TrimEnd('\n'));
 
         foreach (var view in new[] { "summary", "source", "signature", "body", "declaration", "surrounding" })
         {
@@ -253,9 +273,8 @@ public sealed class SymbolViewTests : IntegrationTestBase
             Assert.Equal("context_lines must be a non-negative integer.", negative.Message);
         }
 
-        var mixedCase = McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: "BoDy", context_lines: 7));
-        using var mixedDoc = JsonDocument.Parse(mixedCase);
-        Assert.Equal(SumBody, mixedDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+        var mixedItem = McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: sumId, view: "BoDy", context_lines: 7)).Items[0];
+        Assert.Equal(SumBody, mixedItem.SourceText);
 
         var invalidMessage = "view must be one of: summary, source, signature, body, declaration, surrounding.";
         foreach (var view in new[] { "metadata", "containing-type", "banana" })
@@ -288,15 +307,14 @@ public sealed class SymbolViewTests : IntegrationTestBase
             Assert.Equal(unbounded, McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: view, max_bytes: bytes)));
             try
             {
-                var cut = McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: view, max_bytes: bytes - 1));
-                Assert.True(Encoding.UTF8.GetByteCount(cut) <= bytes - 1);
-                using var cutDoc = JsonDocument.Parse(cut);
-                var cutItem = cutDoc.RootElement.GetProperty("items")[0];
-                Assert.True(cutItem.GetProperty("source_truncated").GetBoolean());
-                var continuation = cutItem.GetProperty("continue_with");
-                Assert.Equal("lurp_get_symbol", continuation.GetProperty("tool").GetString());
-                Assert.Equal("src/Views/Views.cs", continuation.GetProperty("file").GetString());
-                Assert.True(continuation.GetProperty("start_line").GetInt32() >= 18);
+                var cutText = McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: view, max_bytes: bytes - 1));
+                Assert.True(Encoding.UTF8.GetByteCount(cutText) <= bytes - 1);
+                var cutItem = McpReplyReader.ReadSymbol(cutText).Items[0];
+                Assert.True(cutItem.SourceTruncated);
+                var continuation = cutItem.Continue!;
+                Assert.Equal("lurp_get_symbol", continuation.Tool);
+                Assert.Equal("src/Views/Views.cs", continuation.RawArgs["file"]);
+                Assert.True(int.Parse(continuation.RawArgs["start_line"], CultureInfo.InvariantCulture) >= 18);
             }
             catch (McpProtocolException over)
             {
@@ -318,9 +336,8 @@ public sealed class SymbolViewTests : IntegrationTestBase
 
         foreach (var (snapshot, toolInstance, expectedBody) in new[] { (snap1, oldTool, SumBody), (snap2, newTool, edited) })
         {
-            var oldText = McpToolText.Of(toolInstance.LurpGetSymbol(symbol: sumId, view: "body", snapshot_id: snapshot));
-            using var oldDoc = JsonDocument.Parse(oldText);
-            Assert.Equal(expectedBody, oldDoc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+            var oldItem = McpReplyReader.ReadSymbol(toolInstance.LurpGetSymbol(symbol: sumId, view: "body", snapshot_id: snapshot)).Items[0];
+            Assert.Equal(expectedBody, oldItem.SourceText);
             var cliOld = await CliModeRunner.RunAsync("get-symbol",
                 [$"--output-dir={TestDir}", $"--snapshot={snapshot}", $"--symbol={sumId}", "--view=body", "--quiet"]);
             Assert.Equal(expectedBody, cliOld);
@@ -405,9 +422,8 @@ public sealed class SymbolViewTests : IntegrationTestBase
         List<string> Run(string view, int? contextLines, string? expected, string expectedColumns, bool expectSource)
         {
             trace.Clear();
-            var json = McpToolText.Of(tool.LurpGetSymbol(symbol: sumId, view: view, context_lines: contextLines));
-            using var doc = JsonDocument.Parse(json);
-            Assert.Equal(expected, doc.RootElement.GetProperty("items")[0].GetProperty("source").GetString());
+            var item = McpReplyReader.ReadSymbol(tool.LurpGetSymbol(symbol: sumId, view: view, context_lines: contextLines)).Items[0];
+            Assert.Equal(expected, item.SourceText);
             var statements = trace.Statements.ToList();
             if (expectSource)
                 AssertOneSource(statements, expectedColumns);

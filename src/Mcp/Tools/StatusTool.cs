@@ -1,9 +1,8 @@
 using System.ComponentModel;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
@@ -24,19 +23,18 @@ internal sealed class StatusTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_status", Title = "Lurp Status", ReadOnly = true, OpenWorld = false,
-        UseStructuredContent = true, OutputSchemaType = typeof(StatusResponse))]
-    [Description("Show active snapshot status and freshness (or report an unindexed workspace before the first lurp_index run). Cheap stat check by default; pass full=true to run the MSBuild workspace freshness check (requires serve --solution=). max_bytes (default 40000) bounds the manifest parts only. Over the target, the largest manifest parts are summarized or left out, truncated is true, and detail.manifest.omitted_fields names them. Freshness and document_freshness are returned in full. The payload appears twice on the wire (content[0].text and structuredContent), and client size limits apply to both copies. Pass projects to narrow the manifest to named projects.")]
+    [McpServerTool(Name = "lurp_status", Title = "Lurp Status", ReadOnly = true, OpenWorld = false)]
+    [Description("Show active snapshot status and freshness (or report an unindexed workspace before the first lurp_index run). Cheap stat check by default; pass full=true for MSBuild freshness (requires serve --solution=). max_bytes (default 40000) bounds manifest parts only; over target, largest parts are summarized or omitted and listed in omitted_fields. Pass projects to narrow the manifest.")]
     public Task<CallToolResult> LurpStatus(
         string? snapshot_id = null,
         [Description("Legacy; use sections. true selects sections=manifest; false or omitted selects none. Accepts true, false, 1 or 0; any other value is an error.")] object? detail = null,
         [Description("Sections to include, comma-separated: freshness, manifest, documents, references, completeness or all. Values combine as a union; documents returns the per-document version map and the per-project document paths. Unknown values are an error.")] string? sections = null,
         [Description("Maximum documents listed in freshness (default 50, max 500).")] int? max_documents = null,
         [Description("Maximum mismatch rows listed in a full check (default 50, max 500).")] int? max_mismatches = null,
-        [Description("Array of document paths (strings), relative to the directory containing the solution with forward slashes, that selects the paths for the per-document freshness list (`document_freshness`). An empty array returns `null`. An empty or whitespace entry is an error.")] string[]? documents = null,
+        [Description("Document paths relative to the directory containing the solution, with forward slashes, for per-document freshness. Empty array omits per-document freshness; blank entry is an error.")] string[]? documents = null,
         [Description("Run the full MSBuild workspace freshness check (default false; needs serve --solution=).")] bool? full = null,
-        [Description("Project names (the keys of detail.manifest.target_frameworks). Builds the manifest from these projects only: their per-project maps, documents and binding rows. Needs a manifest section: any sections value except freshness.")] string[]? projects = null,
-        [Description("Manifest size target in UTF-8 bytes (default 40000, at most 400000). Over the target, the largest manifest parts are summarized or left out and named in detail.manifest.omitted_fields. Other sections stay in full. Client size limits apply to both wire copies (content[0].text and structuredContent).")] int? max_bytes = null,
+        [Description("Project names (from target_frameworks) to filter the manifest. Requires a manifest section (any sections value except freshness).")] string[]? projects = null,
+        [Description("Manifest size target in UTF-8 bytes (default 40000, max 400000). Over target, largest manifest parts are summarized or omitted in omitted_fields; other sections stay in full.")] int? max_bytes = null,
         CancellationToken cancellationToken = default) =>
         _session.RunToolAsync(async () =>
         {
@@ -80,22 +78,17 @@ internal sealed class StatusTool
 
             var useDefault = McpSessionContext.IsDefaultSnapshot(snapshot_id);
 
-            StatusResponse BuildUnindexed(int? schemaVersion)
+            string BuildUnindexed(int? schemaVersion)
             {
                 var note = _session.NoSnapshotMessage();
-                StatusDetail? unindexedDetail = null;
+                StatusDetailInfo? unindexedDetail = null;
                 if (includeManifest)
                 {
-                    var filters = new
-                    {
-                        projects = projectFilter?.OrderBy(name => name, StringComparer.Ordinal).ToArray(),
-                        max_bytes = maxBytes
-                    };
-                    unindexedDetail = new StatusDetail(_session.DbPath, schemaVersion, VersionConstants.CliMcpContractVersion,
-                        null, null, filters, null, _session.SolutionPath, null, null, note);
+                    unindexedDetail = new StatusDetailInfo(_session.DbPath, schemaVersion, null, null,
+                        projectFilter?.OrderBy(name => name, StringComparer.Ordinal).ToArray(), maxBytes,
+                        null, _session.SolutionPath, null, null, note);
                 }
-                return new StatusResponse(null, VersionConstants.CliMcpContractVersion, null, false, false,
-                    unindexedDetail, null, false, indexed: false, note: note);
+                return McpStatusFormatter.FormatUnindexed(VersionConstants.CliMcpContractVersion, note, unindexedDetail);
             }
 
             if (_session.IsUnindexedWithoutDatabase())
@@ -114,7 +107,7 @@ internal sealed class StatusTool
                     var latest = store.GetLatestSnapshotId();
                     if (latest is null)
                         return McpToolResult.Success(BuildUnindexed(store.GetCurrentSchemaVersion()));
-                    _session.ObserveDefaultSnapshot(latest);
+                    _session.ObserveDefaultSnapshot(latest, store);
                     snapshotId = latest;
                 }
                 else
@@ -159,16 +152,12 @@ internal sealed class StatusTool
                         FreshnessJson.SetFullCheckError(freshness, FreshnessJson.FullCheckNotRun);
                 }
 
-                StatusDetail? detailObj = null;
+                StatusDetailInfo? detailObj = null;
                 JsonNode? manifestNode = null;
                 bool? analyzersSkipped = null;
+                string[]? filterProjects = projectFilter?.OrderBy(name => name, StringComparer.Ordinal).ToArray();
                 if (includeManifest)
                 {
-                    var filters = new
-                    {
-                        projects = projectFilter?.OrderBy(name => name, StringComparer.Ordinal).ToArray(),
-                        max_bytes = maxBytes
-                    };
                     try
                     {
                         var latestRow = store.LoadSnapshot(snapshotId);
@@ -179,7 +168,7 @@ internal sealed class StatusTool
                             foreach (var name in projectFilter)
                             {
                                 if (!knownProjects.Contains(name))
-                                    throw new McpProtocolException($"projects: unknown project '{name}'. Use the keys of detail.manifest.target_frameworks.", McpErrorCode.InvalidParams);
+                                    throw new McpProtocolException($"projects: unknown project '{name}'. Use the keys of target_frameworks.", McpErrorCode.InvalidParams);
                             }
                         }
 
@@ -188,8 +177,9 @@ internal sealed class StatusTool
                         manifestNode = latestRow != null
                             ? SnapshotManifestJson.Render(SnapshotManifestJson.WithBindingCompleteness(store, latestRow, includeCompleteness, projectFilter), includeDocumentsInManifest, includeReferences, "sections=documents", "sections=references")
                             : null;
-                        detailObj = new StatusDetail(dbPath, schemaVersion, VersionConstants.CliMcpContractVersion,
-                            store.GetLatestSnapshotId(), manifestNode, filters, latestRow?.GitRoot, latestRow?.SolutionPath, null, null, null);
+                        detailObj = new StatusDetailInfo(dbPath, schemaVersion, store.GetLatestSnapshotId(),
+                            manifestNode, filterProjects, maxBytes, latestRow?.GitRoot, latestRow?.SolutionPath,
+                            null, null, null);
                     }
                     catch (McpProtocolException)
                     {
@@ -198,35 +188,36 @@ internal sealed class StatusTool
                     catch (Exception ex) when (!IndexDatabaseErrors.IsUnreadable(ex))
                     {
                         HandlerBootstrap.RequireCurrentSchemaVersion(store);
-                        detailObj = new StatusDetail(_session.DbPath, null, VersionConstants.CliMcpContractVersion,
-                            null, null, filters, null, null, ex.GetType().Name, ex.Message,
+                        detailObj = new StatusDetailInfo(_session.DbPath, null, null,
+                            null, filterProjects, maxBytes, null, null, ex.GetType().Name, ex.Message,
                             "detail unavailable due to a store error");
                     }
                 }
 
                 var resolvedAnalyzersSkipped = analyzersSkipped ?? (store.LoadSnapshotMetadata(snapshotId)?.AnalyzersSkipped ?? false);
 
-                List<object>? documentFreshness = null;
+                List<StatusDocumentFreshness>? documentFreshness = null;
                 if (normalizedRequested != null && normalizedRequested.Count > 0)
                 {
                     documentFreshness = ComputeDocumentFreshness(store, snapshotId, cheapStampForDoc, fullResultForDoc, normalizedRequested);
                 }
 
                 var isActive = _session.IsActiveSnapshot(snapshotId);
-                StatusResponse BuildEnvelope(bool truncated) => new(snapshotId, VersionConstants.CliMcpContractVersion,
-                    freshness, isActive, resolvedAnalyzersSkipped, detailObj, documentFreshness, truncated);
+                var freshnessRoot = JsonSerializer.SerializeToElement(freshness, LurpJsonOptions.Compact);
+                string Render(bool truncated) => McpStatusFormatter.FormatIndexed(snapshotId, VersionConstants.CliMcpContractVersion,
+                    isActive, resolvedAnalyzersSkipped, truncated, freshnessRoot, detailObj, documentFreshness);
 
-                bool Fits() => Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(BuildEnvelope(true), LurpJsonOptions.Compact)) <= maxBytes;
+                bool Fits() => PageByteCap.Utf8Bytes(Render(true)) <= maxBytes;
 
                 var omittedNote = $"Parts listed in omitted_fields were summarized or left out to keep this response under {maxBytes} bytes. Pass projects=[...] (keys of target_frameworks) to narrow the manifest, or a larger max_bytes (at most {McpLimits.MaxStatusBytes}). CLI 'status --json --detail=all' has no size cap.";
 
-                var envelope = BuildEnvelope(false);
-                if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(envelope, LurpJsonOptions.Compact)) > maxBytes
+                var text = Render(false);
+                if (PageByteCap.Utf8Bytes(text) > maxBytes
                     && manifestNode is JsonObject manifestObject
                     && SnapshotManifestJson.FitToSize(manifestObject, Fits, omittedNote).Count > 0)
-                    envelope = BuildEnvelope(true);
+                    text = Render(true);
 
-                return _session.FinalizeReadResult(McpToolResult.Success(envelope), useDefault ? snapshotId : null, maxBytes: null);
+                return _session.FinalizeReadResult(McpToolResult.Success(text), useDefault ? snapshotId : null, maxBytes: null);
             }
             catch (SqliteException)
             {
@@ -245,7 +236,7 @@ internal sealed class StatusTool
             }
         }, cancellationToken);
 
-    private List<object> ComputeDocumentFreshness(SqliteIndexStore store, string snapshotId, FreshnessStamp? cheapStamp, WorkspaceFreshness.FreshnessResult? fullResult, List<string> requested)
+    private List<StatusDocumentFreshness> ComputeDocumentFreshness(SqliteIndexStore store, string snapshotId, FreshnessStamp? cheapStamp, WorkspaceFreshness.FreshnessResult? fullResult, List<string> requested)
     {
         var snapshotDocs = store.GetDocumentVersionIdsByPath(snapshotId);
         var snapshotSet = new HashSet<string>(snapshotDocs.Keys, StringComparer.Ordinal);
@@ -268,7 +259,7 @@ internal sealed class StatusTool
             changedSet = new HashSet<string>(fallback.ChangedDocumentsSample, StringComparer.Ordinal);
         }
 
-        var result = new List<object>();
+        var result = new List<StatusDocumentFreshness>();
         foreach (var norm in requested)
         {
             string state;
@@ -278,7 +269,7 @@ internal sealed class StatusTool
                 state = "stale";
             else
                 state = "fresh";
-            result.Add(new { document = norm, state });
+            result.Add(new StatusDocumentFreshness(norm, state));
         }
         return result;
     }
@@ -359,20 +350,3 @@ internal sealed class StatusTool
         }
     }
 }
-
-internal sealed record StatusDetail(
-    string? database_path, int? schema_version, int? contract_version, string? latest_snapshot_id,
-    JsonNode? manifest, object? filters, string? solution_root, string? solution_path,
-    string? error, string? error_message, string? note);
-
-internal sealed record StatusResponse(
-    string? snapshot_id,
-    int contract_version,
-    Dictionary<string, object?>? freshness,
-    bool pinned,
-    bool analyzers_skipped,
-    StatusDetail? detail,
-    List<object>? document_freshness,
-    bool truncated,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? indexed = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? note = null);

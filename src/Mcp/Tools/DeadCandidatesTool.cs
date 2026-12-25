@@ -1,6 +1,6 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -17,12 +17,11 @@ internal sealed class DeadCandidatesTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_dead_candidates", Title = "Lurp Dead Candidates", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(DeadCandidatePayload.McpResponse))]
+    [McpServerTool(Name = "lurp_dead_candidates", Title = "Lurp Dead Candidates", ReadOnly = true, OpenWorld = false)]
     [Description(DeadCandidateLadder.ToolDescription)]
     public CallToolResult LurpDeadCandidates(
         [Description("Most candidates per page (default 50, max 200).")] int? limit = null,
-        [Description("Continue from a previous page's page.next_cursor.")] string? cursor = null,
+        [Description("Continue from a previous page's next_cursor.")] string? cursor = null,
         string? snapshot_id = null,
         [Description("Filter to this project (assembly simple name).")] string? project = null,
         [Description("Filter to symbols declared in this document (forward-slash relative path, relative to the directory containing the solution).")] string? document = null,
@@ -30,7 +29,7 @@ internal sealed class DeadCandidatesTool
         [Description("Include public and protected candidates (default false).")] bool? include_public = null,
         [Description("Include generated symbols (default false).")] bool? include_generated = null,
         [Description("Include test-project symbols (default false).")] bool? include_tests = null,
-        [Description("Filter by status: proved_dead, uncertain_dead, unresolved, uncertain (case-insensitive). dead_count, uncertain_count, unresolved_count and page.total then count only that status.")] string? status = null,
+        [Description("Filter by status: proved_dead, uncertain_dead, unresolved, uncertain (case-insensitive). Counts and page total reflect only that status.")] string? status = null,
         [Description(McpLimits.MaxBytesDescription)] int? max_bytes = null,
         CancellationToken cancellationToken = default)
     {
@@ -72,14 +71,12 @@ internal sealed class DeadCandidatesTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
-            var filters = DeadCandidatePayload.Filters(projectFilter, normalizedDocument, kindFilter, includePublic, includeGenerated, includeTests, statusFilter);
+            var freshness = _session.GetFreshness(store, snapshotId, cancellationToken);
             var isActive = _session.IsActiveSnapshot(snapshotId);
+            var collidingDocIds = _session.GetCollidingDocIds(store, snapshotId);
             page = DeadCandidatePayload.Fit(page, candidate => PageByteCap.Utf8Bytes(
-                JsonSerializer.Serialize(DeadCandidatePayload.PinnedEnvelope(candidate, filters, snapshotId, freshness, isActive), LurpJsonOptions.Compact)), contentBudget);
-            var envelope = DeadCandidatePayload.PinnedEnvelope(page, filters, snapshotId, freshness, isActive);
-
-            return McpToolResult.Success(envelope);
+                McpDeadCandidatesFormatter.Format(candidate, snapshotId, freshness, isActive, collidingDocIds)), contentBudget);
+            return McpToolResult.Success(McpDeadCandidatesFormatter.Format(page, snapshotId, freshness, isActive, collidingDocIds));
         }, cancellationToken);
     }
 }

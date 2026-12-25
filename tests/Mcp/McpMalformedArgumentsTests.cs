@@ -96,6 +96,6 @@ public sealed class McpMalformedArgumentsTests : IntegrationTestBase
     {
         var result = reply.GetProperty("result");
         Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), reply.GetRawText());
-        Assert.True(result.GetProperty("structuredContent").TryGetProperty("snapshot_id", out _), reply.GetRawText());
+        Assert.StartsWith("status snapshot=", McpToolText.FromStdioResult(result), StringComparison.Ordinal);
     }
 }

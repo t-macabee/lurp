@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.Json;
 using Lurp.Parity.Shared;
 
+using Lurp.Tests.Mcp;
+
 namespace Lurp.Tests;
 
 public sealed class CapsuleTopologyTests : IntegrationTestBase
@@ -39,10 +41,12 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
         return server;
     }
 
-    private static async Task<JsonElement> CallContextAsync(McpServeProcess server, object arguments)
+    private static async Task<McpReplyReader.ContextFacts> CallContextAsync(McpServeProcess server, object arguments)
     {
-        var result = await server.Client.CallToolAsync("lurp_context", arguments, TimeSpan.FromSeconds(30));
-        return result.GetProperty("structuredContent").Clone();
+        var response = await server.Client.SendAsync("tools/call", new { name = "lurp_context", arguments }, TimeSpan.FromSeconds(30));
+        var result = response.GetProperty("result");
+        Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
+        return McpReplyReader.ReadContext(McpToolText.FromStdioResult(result));
     }
 
     private static async Task<JsonElement> SendContextAsync(McpServeProcess server, object arguments)
@@ -145,15 +149,11 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
         Assert.True(CountSpanCoveringLine(snapshotId, CalleeLine) > 0);
 
         using var server = await StartServerAsync();
-        var payload = await CallContextAsync(server, new { file = DocumentPath, line = GapLine });
-        Assert.Equal(snapshotId, payload.GetProperty("snapshot_id").GetString());
-        var capsule = payload.GetProperty("capsule");
-        Assert.Equal("gap", capsule.GetProperty("anchor").GetProperty("kind").GetString());
-        Assert.True(capsule.TryGetProperty("topology", out var topology), "topology field is missing.");
-        Assert.Equal(JsonValueKind.Null, topology.ValueKind);
-        Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
-            entry => entry.GetProperty("category").GetString() == "direct_callers"
-                     && entry.GetProperty("reason").GetString() == "unresolved");
+        var facts = await CallContextAsync(server, new { file = DocumentPath, line = GapLine });
+        Assert.Equal(snapshotId, facts.SnapshotId);
+        Assert.Equal("gap", facts.AnchorKind);
+        Assert.Null(facts.Topology);
+        Assert.Contains(facts.OmittedTiers, entry => entry.Category == "direct_callers" && entry.Reason == "unresolved");
     }
 
     [Fact]
@@ -165,16 +165,13 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
         Assert.Equal(1, oracleIncoming);
 
         using var server = await StartServerAsync();
-        var payload = await CallContextAsync(server, new { symbol = anchorId });
-        var capsule = payload.GetProperty("capsule");
-        Assert.NotEqual("gap", capsule.GetProperty("anchor").GetProperty("kind").GetString());
-        var topology = capsule.GetProperty("topology");
-        Assert.Equal(JsonValueKind.Object, topology.ValueKind);
-        var current = topology.GetProperty("current");
-        Assert.Equal(1, current.GetProperty("incoming_symbol_count").GetInt32());
-        Assert.Equal(oracleIncoming, current.GetProperty("incoming_witness_path_count").GetInt32());
-        Assert.Equal(oracleIncoming, current.GetProperty("total_hop_count").GetInt32());
-        Assert.Equal(oracleIncoming, capsule.GetProperty("incoming_paths").GetArrayLength());
+        var facts = await CallContextAsync(server, new { symbol = anchorId });
+        Assert.NotEqual("gap", facts.AnchorKind);
+        Assert.NotNull(facts.Topology);
+        Assert.Equal(1, facts.Topology!.InSymbols);
+        Assert.Equal((int)oracleIncoming, facts.Topology.InPaths);
+        Assert.Equal((int)oracleIncoming, facts.Topology.TotalHops);
+        Assert.Equal(oracleIncoming, facts.IncomingPaths.Length);
     }
 
     [Fact]
@@ -184,10 +181,8 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
         using (var server = await StartServerAsync())
         {
             var pastLast = await CallContextAsync(server, new { file = DocumentPath, line = PastLastDeclarationLine });
-            var pastCapsule = pastLast.GetProperty("capsule");
-            Assert.Equal("gap", pastCapsule.GetProperty("anchor").GetProperty("kind").GetString());
-            Assert.True(pastCapsule.TryGetProperty("topology", out var pastTopology));
-            Assert.Equal(JsonValueKind.Null, pastTopology.ValueKind);
+            Assert.Equal("gap", pastLast.AnchorKind);
+            Assert.Null(pastLast.Topology);
 
             var tierResponse = await SendContextAsync(server, new { file = DocumentPath, line = GapLine, tier = "direct_callers" });
             Assert.Contains("continue_with", ToolErrorText(tierResponse), StringComparison.Ordinal);
@@ -201,11 +196,9 @@ public sealed class CapsuleTopologyTests : IntegrationTestBase
         using (var staleServer = await StartServerAsync())
         {
             var stale = await CallContextAsync(staleServer, new { file = DocumentPath, line = GapLine });
-            Assert.Equal("stale", stale.GetProperty("freshness").GetProperty("state").GetString());
-            var staleCapsule = stale.GetProperty("capsule");
-            Assert.Equal("gap", staleCapsule.GetProperty("anchor").GetProperty("kind").GetString());
-            Assert.True(staleCapsule.TryGetProperty("topology", out var staleTopology));
-            Assert.Equal(JsonValueKind.Null, staleTopology.ValueKind);
+            Assert.Equal("stale", stale.FreshnessState);
+            Assert.Equal("gap", stale.AnchorKind);
+            Assert.Null(stale.Topology);
         }
     }
 }

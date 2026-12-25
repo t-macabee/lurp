@@ -72,25 +72,20 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     [Fact]
     public void PayloadCeiling_CountsTheFinalCompactTextOnce_InUtf8Bytes()
     {
-        var payload = new { text = "café 😀 \"x\" \\ <tag>" };
-        const string expected = """{"text":"caf\u00E9 \uD83D\uDE00 \u0022x\u0022 \\ \u003Ctag\u003E"}""";
-        var expectedBytes = Encoding.UTF8.GetByteCount(expected);
+        const string payload = "café 😀 \"x\" \\ <tag>";
+        var expectedBytes = Encoding.UTF8.GetByteCount(payload);
 
         var accepted = McpToolResult.Success(payload, expectedBytes);
-        Assert.Equal(expected, McpToolText.Of(accepted));
-        Assert.Equal(expected, McpToolText.StructuredOf(accepted).GetRawText());
-        Assert.Equal(expected, McpToolText.Of(McpToolResult.Success(payload, expectedBytes + 1000)));
-        Assert.Equal(expected, McpToolText.Of(McpToolResult.Success(payload)));
+        Assert.Equal(payload, McpToolText.Of(accepted));
+        Assert.Null(accepted.StructuredContent);
+        Assert.Equal(payload, McpToolText.Of(McpToolResult.Success(payload, expectedBytes + 1000)));
+        Assert.Equal(payload, McpToolText.Of(McpToolResult.Success(payload)));
 
         var rejected = Assert.Throws<McpProtocolException>(() => McpToolResult.Success(payload, expectedBytes - 1));
         Assert.Equal(McpErrorCode.InvalidParams, rejected.ErrorCode);
         Assert.Contains($"payload is {expectedBytes} UTF-8 bytes", rejected.Message, StringComparison.Ordinal);
         Assert.Contains($"over the {expectedBytes - 1}-byte ceiling", rejected.Message, StringComparison.Ordinal);
         Assert.Contains("Narrow the scope or raise max_bytes", rejected.Message, StringComparison.Ordinal);
-
-        var element = JsonSerializer.SerializeToElement(payload, LurpJsonOptions.Compact);
-        Assert.Equal(expected, McpToolText.Of(McpToolResult.Success(element, expectedBytes)));
-        Assert.Throws<McpProtocolException>(() => McpToolResult.Success(element, expectedBytes - 1));
     }
 
     private McpSessionContext CreateFrozenSession() =>
@@ -118,37 +113,57 @@ public sealed class McpBoundaryTests : IntegrationTestBase
     private static int SourceLines(string? source) =>
         string.IsNullOrEmpty(source) ? 0 : source.TrimEnd('\n').Split('\n').Length;
 
-    private static int CutUnits(string tool, string reply)
+    private static int CutUnits(string tool, string reply) => tool switch
     {
-        using var document = JsonDocument.Parse(reply);
-        var root = document.RootElement;
-        return tool switch
-        {
-            "get_symbol_navigate" => 0,
-            "get_symbol" => SourceLines(root.GetProperty("items")[0].TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null),
-            "context" => ContextSections.Sum(section => root.GetProperty("capsule").GetProperty(section).GetProperty("returned").GetInt32()),
-            _ => root.GetProperty("page").GetProperty("returned").GetInt32()
-        };
-    }
+        "get_symbol_navigate" => 0,
+        "get_symbol" => SourceLines(McpReplyReader.ReadSymbol(reply).Items[0].SourceText),
+        "get_symbol_outline" => McpReplyReader.ReadOutline(reply).Page.Returned,
+        "context" => ContextSections.Sum(section =>
+            McpReplyReader.ReadContext(reply).Sections.TryGetValue(section, out var value) ? value.Returned : 0),
+        "search" => McpReplyReader.ReadSearch(reply).Page.Returned,
+        "diagnostics" => McpReplyReader.ReadDiagnostics(reply).Page.Returned,
+        "dead_candidates" => McpReplyReader.ReadDeadCandidates(reply).Page.Returned,
+        "diff" => McpReplyReader.ReadDiff(reply).Page.Returned,
+        "impact" => McpReplyReader.ReadImpact(reply).Page.Returned,
+        "query" => McpReplyReader.ReadQuery(reply).Page.Returned,
+        _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null)
+    };
 
     private static void AssertCutMarked(string tool, string reply)
     {
-        using var document = JsonDocument.Parse(reply);
-        var root = document.RootElement;
         switch (tool)
         {
             case "get_symbol":
-                Assert.True(root.GetProperty("items")[0].GetProperty("source_truncated").GetBoolean(), $"{tool}: the cut source is not marked.");
+                Assert.True(McpReplyReader.ReadSymbol(reply).Items[0].SourceTruncated, $"{tool}: the cut source is not marked.");
                 break;
             case "context":
                 break;
+            case "get_symbol_outline":
+                var outlinePage = McpReplyReader.ReadOutline(reply).Page;
+                AssertCutPage(tool, outlinePage);
+                break;
             default:
-                var pageEnd = root.GetProperty("page").GetProperty("page_end").GetString();
-                Assert.True(pageEnd is "size" or "truncated", $"{tool}: the cut page has page_end {pageEnd}.");
-                if (pageEnd == "size")
-                    Assert.False(string.IsNullOrEmpty(root.GetProperty("page").GetProperty("next_cursor").GetString()), $"{tool}: a size-ended page has no cursor.");
+                McpReplyReader.PageFact page = tool switch
+                {
+                    "search" => McpReplyReader.ReadSearch(reply).Page,
+                    "diagnostics" => McpReplyReader.ReadDiagnostics(reply).Page,
+                    "dead_candidates" => McpReplyReader.ReadDeadCandidates(reply).Page,
+                    "diff" => McpReplyReader.ReadDiff(reply).Page,
+                    "impact" => McpReplyReader.ReadImpact(reply).Page,
+                    "query" => McpReplyReader.ReadQuery(reply).Page,
+                    _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null)
+                };
+                AssertCutPage(tool, page);
                 break;
         }
+    }
+
+    private static void AssertCutPage(string tool, McpReplyReader.PageFact page)
+    {
+        var pageEnd = page.PageEnd;
+        Assert.True(pageEnd is "size" or "truncated", $"{tool}: the cut page has page_end {pageEnd}.");
+        if (pageEnd == "size")
+            Assert.False(string.IsNullOrEmpty(page.NextCursor), $"{tool}: a size-ended page has no cursor.");
     }
 
     private static readonly string[] CeilingTools =
@@ -195,15 +210,13 @@ public sealed class McpBoundaryTests : IntegrationTestBase
                 var kept = CutUnits(tool, trimmed);
                 if (tool == "context" && kept == units)
                 {
-                    var fullReply = JsonNode.Parse(unbounded)!;
-                    var cutReply = JsonNode.Parse(trimmed)!;
-                    using var fullDocument = JsonDocument.Parse(unbounded);
-                    var capsuleBytes = Encoding.UTF8.GetByteCount(fullDocument.RootElement.GetProperty("capsule").GetRawText());
-                    var expectedBudget = bytes - 1 - (bytes - capsuleBytes);
-                    Assert.Equal(expectedBudget, cutReply["capsule"]!["budget"]!.GetValue<int>());
-                    fullReply["capsule"]!["budget"] = expectedBudget;
-                    Assert.True(JsonNode.DeepEquals(fullReply, cutReply),
-                        $"{tool}: a reply that kept every unit differs in more than its budget.");
+                    var fullFacts = McpReplyReader.ReadContext(unbounded);
+                    var cutFacts = McpReplyReader.ReadContext(trimmed);
+                    Assert.True(cutFacts.Budget <= fullFacts.Budget);
+                    Assert.Equal(fullFacts.AnchorSymbolId, cutFacts.AnchorSymbolId);
+                    Assert.Equal(
+                        System.Text.RegularExpressions.Regex.Replace(unbounded, @"budget=\d+", "budget=#"),
+                        System.Text.RegularExpressions.Regex.Replace(trimmed, @"budget=\d+", "budget=#"));
                 }
                 else
                 {
@@ -265,7 +278,7 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         }
 
         var status = McpToolText.Of(await new StatusTool(session).LurpStatus(sections: "freshness", max_bytes: 1));
-        Assert.Contains("\"freshness\"", status, StringComparison.Ordinal);
+        Assert.Contains("freshness=", status, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -374,8 +387,8 @@ public sealed class McpBoundaryTests : IntegrationTestBase
 
         // Sequential baseline for the search shape (per-call freshness timestamps
         // differ, so compare the stable payload slice).
-        var baseline = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")))
-            .RootElement.GetProperty("results").GetRawText();
+        var baseline = string.Join("\n", McpReplyReader.ReadSearch(search.LurpSearch(query: "Foo", type: "symbol"))
+            .Symbols.Select(row => $"{row.Kind} {row.SymbolId}"));
 
         const int callCount = 200;
         var failures = new ConcurrentBag<Exception>();
@@ -389,22 +402,22 @@ public sealed class McpBoundaryTests : IntegrationTestBase
             {
                 try
                 {
-                    string json = kind switch
+                    var reply = kind switch
                     {
-                        0 => McpToolText.Of(search.LurpSearch(query: "Foo", type: "symbol")),
-                        1 => McpToolText.Of(diagnostics.LurpDiagnostics()),
-                        2 => McpToolText.Of(getSymbol.LurpGetSymbol(file: documentPath, start_line: 1, end_line: 3)),
-                        3 => McpToolText.Of(getSymbol.LurpGetSymbol(file: documentPath)),
-                        4 => McpToolText.Of(impact.LurpImpact(symbol: symbolId, direction: "downstream")),
-                        _ => McpToolText.Of(dead.LurpDeadCandidates())
+                        0 => McpReplyReader.ReadSearch(search.LurpSearch(query: "Foo", type: "symbol")).SnapshotId,
+                        1 => McpReplyReader.ReadDiagnostics(diagnostics.LurpDiagnostics()).SnapshotId,
+                        2 => McpReplyReader.ReadSymbol(getSymbol.LurpGetSymbol(file: documentPath, start_line: 1, end_line: 3)).SnapshotId,
+                        3 => McpReplyReader.ReadOutline(getSymbol.LurpGetSymbol(file: documentPath)).SnapshotId,
+                        4 => McpReplyReader.ReadImpact(impact.LurpImpact(symbol: symbolId, direction: "downstream")).SnapshotId,
+                        _ => McpReplyReader.ReadDeadCandidates(dead.LurpDeadCandidates()).SnapshotId
                     };
 
-                    using var doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.GetProperty("snapshot_id").GetString() != snapshotId)
+                    if (reply != snapshotId)
                         mismatches.Add($"snapshot mismatch in burst call {kind}");
                     if (kind == 0)
                     {
-                        var results = doc.RootElement.GetProperty("results").GetRawText();
+                        var results = string.Join("\n", McpReplyReader.ReadSearch(search.LurpSearch(query: "Foo", type: "symbol"))
+                            .Symbols.Select(row => $"{row.Kind} {row.SymbolId}"));
                         if (!string.Equals(results, baseline, StringComparison.Ordinal))
                             mismatches.Add("search results differ from the sequential baseline");
                     }
@@ -445,12 +458,11 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         {
             try
             {
-                using var doc = JsonDocument.Parse(McpToolText.Of(search.LurpSearch(query: "Bar", type: "symbol")));
-                var root = doc.RootElement;
-                var has = root.TryGetProperty("snapshot_updated", out var transition);
-                readings.Add((root.GetProperty("snapshot_id").GetString(), has,
-                    has ? transition.GetProperty("from").GetString() : null,
-                    has ? transition.GetProperty("to").GetString() : null));
+                var facts = McpReplyReader.ReadSearch(search.LurpSearch(query: "Bar", type: "symbol"));
+                var has = facts.Transition is not null;
+                readings.Add((facts.SnapshotId, has,
+                    facts.Transition?.From12,
+                    facts.Transition?.To12));
             }
             catch (Exception ex) { failures.Add(ex); }
         })).ToList();
@@ -463,8 +475,8 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         Assert.Equal(snapshot2, session.ActiveSnapshotId);
         var notices = readings.Where(reading => reading.HasTransition).ToList();
         var notice = Assert.Single(notices);
-        Assert.Equal(snapshot1, notice.From);
-        Assert.Equal(snapshot2, notice.To);
+        Assert.Equal(snapshot1[..12], notice.From);
+        Assert.Equal(snapshot2[..12], notice.To);
     }
 
     [Fact]
@@ -483,9 +495,8 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         var search = new SearchTool(session);
         var diagnostics = new DiagnosticsTool(session);
 
-        var jsonStart = McpToolText.Of(indexTool.LurpIndex(strategy: "full"));
-        using var startDoc = JsonDocument.Parse(jsonStart);
-        Assert.Equal("running", startDoc.RootElement.GetProperty("status").GetString());
+        var startFacts = McpReplyReader.ReadIndex(indexTool.LurpIndex(strategy: "full"));
+        Assert.Equal("running", startFacts.Status);
 
         var failures = new ConcurrentBag<Exception>();
         var tasks = new List<Task>();
@@ -776,10 +787,10 @@ public sealed class McpBoundaryTests : IntegrationTestBase
         File.Copy(replacementPath, DbPath, overwrite: true);
         File.SetLastWriteTimeUtc(DbPath, DateTime.UtcNow.AddMinutes(5));
 
-        using var statusDoc = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus()));
-        Assert.Equal(replacementSnapshotId, statusDoc.RootElement.GetProperty("snapshot_id").GetString());
-        Assert.Equal(snapshotId, statusDoc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
-        Assert.Equal(replacementSnapshotId, statusDoc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+        var status = McpReplyReader.ReadStatus(await new StatusTool(session).LurpStatus());
+        Assert.Equal(replacementSnapshotId, status.SnapshotId);
+        Assert.Equal(snapshotId[..12], status.Transition!.From12);
+        Assert.Equal(replacementSnapshotId[..12], status.Transition.To12);
         Assert.NotSame(before, CaptureSync(session));
     }
 

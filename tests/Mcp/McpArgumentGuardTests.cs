@@ -123,38 +123,33 @@ public sealed class McpArgumentGuardTests : IntegrationTestBase
         var timeout = TimeSpan.FromSeconds(30);
         await server.Client.InitializeAsync("test", timeout);
 
-        async Task<JsonElement> CallDiagnostics(object arguments)
+        async Task<McpReplyReader.DiagnosticsFacts> CallDiagnostics(object arguments)
         {
             var response = await server.Client.SendAsync("tools/call", new { name = "lurp_diagnostics", arguments }, timeout);
             var result = response.GetProperty("result");
             var isError = result.TryGetProperty("isError", out var isErrorElement) && isErrorElement.GetBoolean();
             Assert.False(isError, response.GetRawText());
-            var text = result.GetProperty("content").EnumerateArray().First().GetProperty("text").GetString()!;
-            using var payloadDoc = JsonDocument.Parse(text);
-            return payloadDoc.RootElement.Clone();
+            return McpReplyReader.ReadDiagnostics(McpToolText.FromStdioResult(result));
         }
 
         var absentFirst = await CallDiagnostics(new { limit = 2 });
         var nullFirst = await CallDiagnostics(new { limit = 2, include_generated = (bool?)null });
         var falseFirst = await CallDiagnostics(new { limit = 2, include_generated = false });
 
-        var absentCount = absentFirst.GetProperty("page").GetProperty("total").GetInt32();
+        var absentCount = absentFirst.Page.Total!.Value;
         Assert.True(absentCount >= 3, $"Fixture needs at least 3 default diagnostics, got {absentCount}.");
-        Assert.Equal(absentCount, nullFirst.GetProperty("page").GetProperty("total").GetInt32());
-        Assert.Equal(absentCount, falseFirst.GetProperty("page").GetProperty("total").GetInt32());
-        Assert.False(nullFirst.GetProperty("include_generated").GetBoolean());
+        Assert.Equal(absentCount, nullFirst.Page.Total!.Value);
+        Assert.Equal(absentCount, falseFirst.Page.Total!.Value);
 
-        var absentCursor = absentFirst.GetProperty("page").GetProperty("next_cursor").GetString();
+        var absentCursor = absentFirst.Page.NextCursor;
         Assert.False(string.IsNullOrEmpty(absentCursor));
-        Assert.Equal(absentCursor, nullFirst.GetProperty("page").GetProperty("next_cursor").GetString());
-        Assert.Equal(absentCursor, falseFirst.GetProperty("page").GetProperty("next_cursor").GetString());
+        Assert.Equal(absentCursor, nullFirst.Page.NextCursor);
+        Assert.Equal(absentCursor, falseFirst.Page.NextCursor);
 
         var continuedWithFalse = await CallDiagnostics(new { limit = 2, include_generated = false, cursor = absentCursor });
         var continuedAbsent = await CallDiagnostics(new { limit = 2, cursor = absentCursor });
-        Assert.Equal(2, continuedAbsent.GetProperty("diagnostics").GetArrayLength());
-        Assert.Equal(
-            continuedWithFalse.GetProperty("diagnostics").GetRawText(),
-            continuedAbsent.GetProperty("diagnostics").GetRawText());
+        Assert.Equal(2, continuedAbsent.Diagnostics.Length);
+        Assert.Equal(continuedWithFalse.Diagnostics, continuedAbsent.Diagnostics);
 
         using var stringArgs = JsonDocument.Parse("""{"include_generated":"false"}""");
         var rejected = await server.Client.SendAsync("tools/call", new { name = "lurp_diagnostics", arguments = stringArgs.RootElement }, timeout);

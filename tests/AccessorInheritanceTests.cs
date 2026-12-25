@@ -5,6 +5,8 @@ using Lurp.Mcp.Tools;
 using Lurp.Storage;
 using Lurp.Workspace;
 
+using Lurp.Tests.Mcp;
+
 namespace Lurp.Tests;
 
 public sealed class AccessorInheritanceTests : IntegrationTestBase
@@ -707,9 +709,11 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
 
         string[] TransportIds(string json)
         {
+            if (json.StartsWith("dead_candidates ", StringComparison.Ordinal))
+                return [.. McpReplyReader.ReadDeadCandidates(json).Candidates.Select(c => c.SymbolId)];
             using var document = JsonDocument.Parse(json);
             return [.. document.RootElement.GetProperty("candidates").EnumerateArray()
-                .Select(candidate => candidate.GetProperty("symbol_id").GetString()!)];
+                .Select(candidate => McpReplyReader.CompactId(candidate.GetProperty("symbol_id").GetString()!))];
         }
 
         var cliResult = CapturingOutputSink.Capture(sink => DeadCandidatesHandler.Run([
@@ -720,13 +724,13 @@ public sealed class AccessorInheritanceTests : IntegrationTestBase
             $"--output-dir={TestDir}"
         ], sink));
         Assert.Null(cliResult.Failure);
-        Assert.Equal(methodIds.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+        Assert.Equal(methodIds.Select(McpReplyReader.CompactId).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             TransportIds(cliResult.Stdout).OrderBy(id => id, StringComparer.Ordinal).ToArray());
 
         await using var session = McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={TestDir}"]);
         var tool = new DeadCandidatesTool(session);
         var mcpJson = McpToolText.Of(tool.LurpDeadCandidates(limit: 200, kind: "Method"));
-        Assert.Equal(methodIds.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+        Assert.Equal(methodIds.Select(McpReplyReader.CompactId).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             TransportIds(mcpJson).OrderBy(id => id, StringComparer.Ordinal).ToArray());
     }
 }

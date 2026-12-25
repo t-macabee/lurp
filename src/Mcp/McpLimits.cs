@@ -33,10 +33,8 @@ internal static class McpLimits
     public const int MaxSymbols = 50;
 
     /// <remarks>
-    ///     Bounds the manifest parts only. The JSON appears in both <c>content[0].text</c>
-    ///     and <c>structuredContent</c>, and client size limits apply to both copies.
-    ///     MCP clients cut larger results without counting them (Claude Code: 4 × its
-    ///     25,000-token limit, in characters).
+    ///     Bounds the manifest parts only. MCP clients cut larger results without
+    ///     counting them (Claude Code: 4 × its 25,000-token limit, in characters).
     /// </remarks>
     [Description("`max_bytes` on `lurp_status` (UTF-8 bytes)")]
     public const int MaxStatusBytes = 400_000;

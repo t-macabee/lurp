@@ -208,11 +208,11 @@ public sealed class SourceGeneratorAcceptanceTests(SourceGeneratorFixture fixtur
     {
         var index = fixture.Index;
         await using var session = McpSessionContext.Create([$"--output-dir={index.OutputDir}"]);
-        using var status = JsonDocument.Parse(McpToolText.Of(await new StatusTool(session).LurpStatus()));
-        var cheap = status.RootElement.GetProperty("freshness");
-        Assert.Equal("documents_only", cheap.GetProperty("scope").GetString());
-        Assert.Equal("fresh", cheap.GetProperty("state").GetString());
-        Assert.Equal(0, cheap.GetProperty("changed_document_count").GetInt32());
+        var status = Lurp.Tests.Mcp.McpReplyReader.ReadStatus(McpToolText.Of(await new StatusTool(session).LurpStatus()));
+        var cheap = status.FreshnessDetail!;
+        Assert.Equal("documents_only", cheap.Scope);
+        Assert.Equal("fresh", cheap.State);
+        Assert.Equal(0, cheap.Changed);
 
         using var required = GetSymbolMetadataJson(index, "--symbol=P:AppOptions.Value",
             "--freshness=hash", "--require-fresh");

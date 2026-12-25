@@ -27,7 +27,7 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
         return (snapshot, ResolveSymbolId(snapshot, "global::ImpactGroups.Target.Hit"));
     }
 
-    private static async Task<JsonElement> CallImpactAsync(McpServeProcess server, string symbol, bool? includeGroups = null, string? cursor = null)
+    private static async Task<Lurp.Tests.Mcp.McpReplyReader.ImpactFacts> CallImpactAsync(McpServeProcess server, string symbol, bool? includeGroups = null, string? cursor = null)
     {
         var arguments = new Dictionary<string, object?>
         {
@@ -39,7 +39,7 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
         if (cursor is not null)
             arguments["cursor"] = cursor;
         var result = await server.Client.CallToolAsync("lurp_impact", arguments, Timeout);
-        return result.GetProperty("structuredContent").Clone();
+        return Lurp.Tests.Mcp.McpReplyReader.ReadImpact(McpToolText.FromStdioResult(result));
     }
 
     private static string CallImpactInProcess(ImpactTool tool, string symbol, bool includeGroups)
@@ -73,11 +73,11 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("groups-default", Timeout);
 
-        var root = await CallImpactAsync(server, target);
-        Assert.Equal(3, root.GetProperty("symbols").GetArrayLength());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("groups").ValueKind);
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("group_count_total").ValueKind);
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("groups_truncated").ValueKind);
+        var impact = await CallImpactAsync(server, target);
+        Assert.Equal(3, impact.Symbols.Length);
+        Assert.Empty(impact.Groups);
+        Assert.Null(impact.GroupsTotal);
+        Assert.False(impact.GroupsTruncated);
     }
 
     [Fact]
@@ -93,18 +93,18 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("groups-opt-in", Timeout);
 
-        var root = await CallImpactAsync(server, target, includeGroups: true);
-        var groups = root.GetProperty("groups").EnumerateArray().ToList();
-        Assert.Equal(3, root.GetProperty("group_count_total").GetInt32());
-        Assert.False(root.GetProperty("groups_truncated").GetBoolean());
-        Assert.Equal(callers, groups.Select(group => group.GetProperty("first_hop_source_symbol_id").GetString()!).ToArray());
+        var impact = await CallImpactAsync(server, target, includeGroups: true);
+        var groups = impact.Groups;
+        Assert.Equal(3, impact.GroupsTotal);
+        Assert.False(impact.GroupsTruncated);
+        Assert.Equal(callers.Select(Lurp.Tests.Mcp.McpReplyReader.CompactId), groups.Select(group => group.FirstHopSourceSymbolId));
         foreach (var group in groups)
         {
-            Assert.Equal(target, group.GetProperty("first_hop_target_symbol_id").GetString());
-            Assert.Equal("Calls", group.GetProperty("edge_kind").GetString());
-            Assert.Equal("compiler_proved", group.GetProperty("provenance").GetString());
-            Assert.Equal(1, group.GetProperty("symbol_count").GetInt32());
-            Assert.Equal(1, group.GetProperty("max_depth").GetInt32());
+            Assert.Equal(Lurp.Tests.Mcp.McpReplyReader.CompactId(target), group.FirstHopTargetSymbolId);
+            Assert.Equal("Calls", group.EdgeKind);
+            Assert.Equal("compiler_proved", group.Provenance);
+            Assert.Equal(1, group.SymbolCount);
+            Assert.Equal(1, group.MaxDepth);
         }
     }
 
@@ -120,11 +120,38 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
 
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("groups-symbols", Timeout);
-        var root = await CallImpactAsync(server, target);
+        var facts = await CallImpactAsync(server, target);
 
-        foreach (var name in new[] { "symbols", "hops", "semantic_causes" })
-            Assert.True(JsonElement.DeepEquals(expected.RootElement.GetProperty(name), root.GetProperty(name)),
-                $"{name} differs from the before reply.");
+        var expectedSymbols = expected.RootElement.GetProperty("symbols").EnumerateArray()
+            .Select(symbol => (
+                SymbolId: Lurp.Tests.Mcp.McpReplyReader.CompactId(symbol.GetProperty("symbol_id").GetString()!),
+                Depth: symbol.GetProperty("depth").GetInt32(),
+                Paths: symbol.GetProperty("shortest_path_count").GetInt32(),
+                Frontier: symbol.GetProperty("frontier").GetBoolean(),
+                Hops: string.Join(",", symbol.GetProperty("witness_path").GetProperty("hop_indexes").EnumerateArray().Select(index => index.GetInt32()))))
+            .ToArray();
+        var actualSymbols = facts.Symbols
+            .Select(symbol => (symbol.SymbolId, symbol.Depth, symbol.ShortestPathCount, symbol.Frontier, Hops: string.Join(",", symbol.HopIndexes)))
+            .ToArray();
+        Assert.Equal(expectedSymbols, actualSymbols);
+
+        var expectedHops = expected.RootElement.GetProperty("hops").EnumerateArray()
+            .Select((hop, index) => (
+                Index: index,
+                Source: Lurp.Tests.Mcp.McpReplyReader.CompactId(hop.GetProperty("source_symbol_id").GetString()!),
+                Target: Lurp.Tests.Mcp.McpReplyReader.CompactId(hop.GetProperty("target_symbol_id").GetString()!),
+                EdgeKind: hop.GetProperty("edge_kind").GetString()!,
+                Provenance: hop.GetProperty("provenance").GetString()!,
+                Document: hop.GetProperty("source_document").GetString(),
+                StartLine: hop.GetProperty("source_line").GetInt32(),
+                EndLine: hop.GetProperty("source_end_line").GetInt32(),
+                SiteCount: hop.GetProperty("site_count").GetInt32()))
+            .ToArray();
+        var actualHops = facts.Hops
+            .Select(hop => (hop.Index, hop.SourceSymbolId, hop.TargetSymbolId, hop.EdgeKind, hop.Provenance, hop.Document, hop.StartLine!.Value, hop.EndLine!.Value, hop.SiteCount))
+            .ToArray();
+        Assert.Equal(expectedHops, actualHops);
+        Assert.Empty(facts.SemanticCauses);
     }
 
     [Theory]
@@ -157,26 +184,25 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
                 var expected = StatementTerms.ImpactTerms(count);
                 Assert.True(expected == terms, $"Expected {expected} on include_groups={includeGroups} count={count} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
                 Assert.Equal(0, terms.Unknown);
-                using var document = JsonDocument.Parse(traced.Payload);
-                var root = document.RootElement;
-                var page = root.GetProperty("page");
-                Assert.Equal(count, page.GetProperty("total").GetInt32());
-                Assert.Equal(page.GetProperty("returned").GetInt32(), root.GetProperty("symbols").GetArrayLength());
+                var facts = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(traced.Payload);
+                var page = facts.Page;
+                Assert.Equal(count, page.Total);
+                Assert.Equal(page.Returned, facts.Symbols.Length);
                 if (count == 1)
-                    Assert.Equal(1, root.GetProperty("symbols").GetArrayLength());
+                    Assert.Equal(1, facts.Symbols.Length);
                 else
-                    Assert.InRange(root.GetProperty("symbols").GetArrayLength(), 1, 50);
+                    Assert.InRange(facts.Symbols.Length, 1, 50);
                 if (!includeGroups)
                 {
-                    Assert.Equal(JsonValueKind.Null, root.GetProperty("groups").ValueKind);
-                    Assert.Equal(JsonValueKind.Null, root.GetProperty("group_count_total").ValueKind);
-                    Assert.Equal(JsonValueKind.Null, root.GetProperty("groups_truncated").ValueKind);
+                    Assert.Empty(facts.Groups);
+                    Assert.Null(facts.GroupsTotal);
+                    Assert.False(facts.GroupsTruncated);
                 }
                 else
                 {
-                    Assert.Equal(count, root.GetProperty("group_count_total").GetInt32());
-                    Assert.Equal(count > 50, root.GetProperty("groups_truncated").GetBoolean());
-                    Assert.InRange(root.GetProperty("groups").GetArrayLength(), 1, Math.Min(count, 50));
+                    Assert.Equal(count, facts.GroupsTotal);
+                    Assert.Equal(count > 50, facts.GroupsTruncated);
+                    Assert.InRange(facts.Groups.Length, 1, Math.Min(count, 50));
                 }
                 await McpStatementProbe.AssertMcpParityAsync("lurp_impact", sessionArgs, arguments, traced.Payload);
                 baseline.Add(traced);
@@ -211,13 +237,12 @@ public sealed class ImpactGroupDefaultTests : IntegrationTestBase
                 var terms = StatementTerms.Classify(traced.Statements);
                 Assert.True(StatementTerms.ImpactTerms(count) == terms, $"Expected after-seed {StatementTerms.ImpactTerms(count)} actual {terms}\n{StatementTerms.Describe(traced.Statements)}");
                 Assert.Equal(0, terms.Unknown);
-                using var document = JsonDocument.Parse(traced.Payload);
-                var root = document.RootElement;
-                Assert.Equal(count, root.GetProperty("page").GetProperty("total").GetInt32());
+                var facts = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(traced.Payload);
+                Assert.Equal(count, facts.Page.Total);
                 if (count == 1)
-                    Assert.Equal(1, root.GetProperty("symbols").GetArrayLength());
+                    Assert.Equal(1, facts.Symbols.Length);
                 else
-                    Assert.InRange(root.GetProperty("symbols").GetArrayLength(), 1, 50);
+                    Assert.InRange(facts.Symbols.Length, 1, 50);
                 after.Add(traced);
             }
         }

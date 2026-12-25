@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Text.Json;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using Lurp.Storage;
 using Lurp.Workspace;
 using ModelContextProtocol;
@@ -20,16 +20,15 @@ internal sealed class ContextTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_context", Title = "Lurp Context Capsule", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(ContextToolResponse))]
-    [Description("Assemble a capsule: a bounded context bundle around an anchor symbol or file+line. The anchor is the symbol or location the traversal starts from; incoming means callers and outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Intent defaults to inspect; cut sections carry continue_with.")]
+    [McpServerTool(Name = "lurp_context", Title = "Lurp Context Capsule", ReadOnly = true, OpenWorld = false)]
+    [Description("Assemble a bounded context capsule around an anchor symbol or file+line. Incoming means callers; outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Intent defaults to inspect; cut sections include continue hints.")]
     public CallToolResult LurpContext(
         [Description(HandlerBootstrap.AcceptedSymbolFormsText + " More than one match is an error. Pass symbol or file with line, not both.")] string? symbol = null,
         [Description("Source file path relative to the directory containing the solution, with forward slashes (use with line).")] string? file = null,
         [Description("1-based line number in the file.")] int? line = null,
         [Description("Intent hint: inspect | modify | diagnose (default: inspect).")]
         string? intent = null,
-        [Description("Byte budget for capsule content: UTF-8 bytes of the compact serialized capsule (default: 24000, or 40000 when the anchor resolves to a type (from symbol or file+line) and content_budget is omitted; at most 400000 and at most max_bytes).")]
+        [Description("Capsule content byte budget in UTF-8 bytes (default 24000, or 40000 for type anchors when omitted; max 400000 and <= max_bytes).")]
         int? content_budget = null,
         [Description("Maximum graph hops to expand (default 3, max 20).")] int? max_hops = null,
         [Description("Document-path prefix filter for mapped context rows and query rows, relative to the directory containing the solution.")] string? scope = null,
@@ -68,7 +67,9 @@ internal sealed class ContextTool
             var lookup = new ContextLookup(snapshotId, binding!.ResolvedSymbolId, request.File, request.Line);
 
             cancellationToken.ThrowIfCancellationRequested();
-            var capsuleFreshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var freshnessStamp = _session.GetFreshness(store, snapshotId, cancellationToken);
+            var isActive = _session.IsActiveSnapshot(snapshotId);
+            var collidingDocIds = _session.GetCollidingDocIds(store, snapshotId);
             var assemblyOptions = new ContextAssemblyOptions(
                 request.Intent, request.ContentBudget, request.MaxHops, request.IncludeGenerated,
                 request.Scope, request.AffectedProjects, request.CompletenessDetail, CapsuleDeliveryFormat.Compact);
@@ -77,23 +78,61 @@ internal sealed class ContextTool
             if (measuredBytes > capsule.Budget)
                 throw new McpProtocolException($"content_budget: the mandatory capsule metadata is {measuredBytes} UTF-8 bytes, over the {capsule.Budget}-byte ceiling. Raise content_budget.", McpErrorCode.InvalidParams);
 
-            var isActive = _session.IsActiveSnapshot(snapshotId);
-            ContextToolResponse BuildEnvelope(ContextCapsule value) => new(snapshotId, capsuleFreshness, isActive,
-                ContextCapsuleJson.SerializeToElement(value, assemblyOptions.DeliveryFormat));
-            var capsuleEnvelope = BuildEnvelope(capsule);
-            var envelopeBytes = PageByteCap.Utf8Bytes(JsonSerializer.Serialize(capsuleEnvelope, LurpJsonOptions.Compact));
-            var envelopeOverhead = envelopeBytes - measuredBytes;
-            if (envelopeBytes > contentBudget && contentBudget > envelopeOverhead)
+            string Render(ContextCapsule value) => McpContextFormatter.Format(value, freshnessStamp, isActive, collidingDocIds);
+            ContextCapsule Reassemble(int budget) => ContextAssembler.ResolveAndAssemble(store, store, lookup,
+                assemblyOptions with { Budget = budget }, store, store, store, cancellationToken);
+
+            var text = Render(capsule);
+            var targetCap = request.ContentBudget is { } requestedCap ? Math.Min(requestedCap, contentBudget) : contentBudget;
+            var textBytes = PageByteCap.Utf8Bytes(text);
+            if (textBytes > targetCap)
             {
-                capsule = ContextAssembler.ResolveAndAssemble(store, store, lookup,
-                    assemblyOptions with { Budget = contentBudget - envelopeOverhead }, store, store, store, cancellationToken);
-                capsuleEnvelope = BuildEnvelope(capsule);
+                var effectiveBudget = Math.Min(capsule.Budget, measuredBytes);
+                var guess = Math.Max(1, (int)((long)effectiveBudget * targetCap / textBytes) - 128);
+                if (guess < capsule.Budget)
+                {
+                    capsule = Reassemble(guess);
+                    text = Render(capsule);
+                    textBytes = PageByteCap.Utf8Bytes(text);
+                }
+
+                if (textBytes > targetCap && guess > 1)
+                {
+                    var minText = Render(Reassemble(1));
+                    if (PageByteCap.Utf8Bytes(minText) > targetCap)
+                    {
+                        text = minText;
+                    }
+                    else
+                    {
+                        var lo = 1;
+                        var hi = guess - 1;
+                        var best = minText;
+                        while (lo <= hi)
+                        {
+                            var mid = lo + ((hi - lo) / 2);
+                            if (mid == 1)
+                            {
+                                lo = mid + 1;
+                                continue;
+                            }
+                            var candidate = Render(Reassemble(mid));
+                            if (PageByteCap.Utf8Bytes(candidate) <= targetCap)
+                            {
+                                best = candidate;
+                                lo = mid + 1;
+                            }
+                            else
+                            {
+                                hi = mid - 1;
+                            }
+                        }
+                        text = best;
+                    }
+                }
             }
 
-            return McpToolResult.Success(capsuleEnvelope);
+            return McpToolResult.Success(text);
         }, cancellationToken);
     }
 }
-
-internal sealed record ContextToolResponse(
-    string snapshot_id, object freshness, bool pinned, JsonElement capsule);

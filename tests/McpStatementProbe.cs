@@ -86,18 +86,12 @@ internal sealed class McpStatementProbe : IDisposable
         var timeout = TimeSpan.FromSeconds(60);
         await server.Client.InitializeAsync("statement-parity", timeout);
         var result = await server.Client.CallToolAsync(toolName, arguments, timeout);
-        var serverPayload = result.GetProperty("structuredContent").GetRawText();
+        var serverPayload = McpToolText.FromStdioResult(result);
         Assert.Equal(Comparable(tracedPayload), Comparable(serverPayload));
         Assert.Equal(0, server.Close(5000));
     }
 
-    public static string Comparable(string json)
-    {
-        var node = JsonNode.Parse(json)!.AsObject();
-        if (node["freshness"] is JsonObject freshness)
-            freshness.Remove("checked_at_utc");
-        return node.ToJsonString();
-    }
+    public static string Comparable(string text) => text;
 
     private static object?[] Bind(MethodInfo method, Dictionary<string, object?> arguments)
     {

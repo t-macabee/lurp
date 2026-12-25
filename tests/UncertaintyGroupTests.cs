@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Lurp.Parity.Shared;
 using Lurp.Storage;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -33,7 +34,7 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         return server;
     }
 
-    private static async Task<JsonElement> CallCapsuleAsync(McpServeProcess server, string symbol, int contentBudget, bool? includeGenerated = null, int? maxHops = null)
+    private static async Task<McpReplyReader.ContextFacts> CallCapsuleAsync(McpServeProcess server, string symbol, int contentBudget, bool? includeGenerated = null, int? maxHops = null)
     {
         var arguments = new Dictionary<string, object?>
         {
@@ -47,7 +48,8 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
             arguments["include_generated"] = includeGenerated.Value;
         var result = await server.Client.CallToolAsync("lurp_context", arguments, TimeSpan.FromSeconds(60));
         Assert.False(result.TryGetProperty("isError", out var error) && error.GetBoolean(), result.GetRawText());
-        return result.GetProperty("structuredContent").GetProperty("capsule").Clone();
+        var text = McpToolText.FromStdioResult(result);
+        return McpReplyReader.ReadContext(text);
     }
 
     private long CountSql(string sql, string snapshotId, params (string Name, object Value)[] extra)
@@ -70,33 +72,19 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         command.ExecuteNonQuery();
     }
 
-    private static Dictionary<string, JsonElement[]> Groups(JsonElement capsule)
+    private static Dictionary<string, McpReplyReader.UncertaintyEntryFact[]> Groups(McpReplyReader.ContextFacts capsule)
     {
-        var uncertainties = capsule.GetProperty("uncertainties");
-        Assert.Equal(JsonValueKind.Array, uncertainties.ValueKind);
-        var elements = uncertainties.EnumerateArray().Select(static element => element.Clone()).ToArray();
+        var elements = capsule.Uncertainties;
         if (elements.Length == 0)
             return [];
-        var omitted = capsule.TryGetProperty("uncertainties_omitted", out var value) ? value.GetRawText() : "absent";
-        var flat = string.Join(",", elements.Select(element =>
-            element.TryGetProperty("relationship_kind", out var kind) ? kind.GetString() : element.GetRawText()));
-        Assert.True(elements.All(static element => element.TryGetProperty("kind", out var kind)
-                                                 && kind.ValueKind == JsonValueKind.String
-                                                 && element.TryGetProperty("count", out var count)
-                                                 && count.ValueKind == JsonValueKind.Number
-                                                 && element.TryGetProperty("items", out var items)
-                                                 && items.ValueKind == JsonValueKind.Array),
-            $"uncertainties are not kind groups (uncertainties_omitted={omitted}): {flat}");
-        return elements.ToDictionary(static element => element.GetProperty("kind").GetString()!, static element => element.GetProperty("items").EnumerateArray().Select(static item => item.Clone()).ToArray());
+        Assert.True(elements.All(static group => !string.IsNullOrEmpty(group.Kind) && group.Count >= group.Items.Length && group.Items.Length > 0),
+            $"uncertainties are not kind groups (omitted={string.Join(",", capsule.OmittedTiers.Select(static t => $"{t.Category}={t.Reason}"))})");
+        return elements.ToDictionary(static group => group.Kind, static group => group.Items);
     }
 
-    private static JsonElement Group(JsonElement capsule, string kind)
+    private static McpReplyReader.UncertaintyGroupFact Group(McpReplyReader.ContextFacts capsule, string kind)
     {
-        var uncertainties = capsule.GetProperty("uncertainties");
-        var matches = uncertainties.EnumerateArray()
-            .Where(group => group.GetProperty("kind").GetString() == kind)
-            .Select(static group => group.Clone())
-            .ToList();
+        var matches = capsule.Uncertainties.Where(group => group.Kind == kind).ToList();
         Assert.True(matches.Count == 1, $"Expected one group '{kind}', found {matches.Count}.");
         return matches[0];
     }
@@ -125,19 +113,17 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         var capsule = await CallCapsuleAsync(server, "Fixture.ReflectionHost.All", 8000, maxHops: 1);
 
         var groups = Groups(capsule);
-        var omittedText = capsule.TryGetProperty("uncertainties_omitted", out var omittedValue) ? omittedValue.GetRawText() : "absent";
+        var omittedText = string.Join(",", capsule.OmittedTiers.Select(static t => $"{t.Category}={t.Reason}"));
         Assert.True(groups.ContainsKey("ReflectionTargetUnknown") && groups.ContainsKey("binding_incompleteness"),
-            $"Expected reflection and binding groups (uncertainties_omitted={omittedText}, uncertainties={capsule.GetProperty("uncertainties").GetRawText()}), found: {string.Join(",", groups.Keys)}");
+            $"Expected reflection and binding groups (omitted={omittedText}), found: {string.Join(",", groups.Keys)}");
         var reflection = Group(capsule, "ReflectionTargetUnknown");
         var binding = Group(capsule, "binding_incompleteness");
-        Assert.Equal(30, reflection.GetProperty("count").GetInt32());
-        Assert.Equal(2, binding.GetProperty("count").GetInt32());
-        var shown = reflection.GetProperty("items").GetArrayLength() + binding.GetProperty("items").GetArrayLength();
+        Assert.Equal(30, reflection.Count);
+        Assert.Equal(2, binding.Count);
+        var shown = reflection.Items.Length + binding.Items.Length;
         Assert.True(shown < 32, $"Expected a cut, but all {shown} items were shown.");
-        Assert.False(capsule.TryGetProperty("uncertainties_omitted", out _), "uncertainties_omitted is still present.");
-        Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
-            entry => entry.GetProperty("category").GetString() == "uncertainties"
-                     && entry.GetProperty("reason").GetString() == "budget_exhausted");
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry.Category == "uncertainties" && entry.Reason == "budget_exhausted");
     }
 
     [Fact]
@@ -229,7 +215,7 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
 
         using var server = await StartServerAsync();
         var capsule = await CallCapsuleAsync(server, "Fixture.FixtureHost.Anchor", 200_000, maxHops: 2);
-        var groups = capsule.GetProperty("uncertainties").EnumerateArray().ToList();
+        var groups = capsule.Uncertainties;
         var expected = new (string Kind, int Count)[]
         {
             ("ReflectionNameCandidate", 1),
@@ -241,15 +227,14 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
             ("unmodeled_mediatr_pattern", 1),
             ("generated_excluded", 2)
         };
-        Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.GetProperty("kind").GetString()));
-        Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.GetProperty("count").GetInt32()));
-        Assert.Equal(expected.Sum(static item => item.Count), groups.Sum(static group => group.GetProperty("count").GetInt32()));
-        var items = groups.SelectMany(static group => group.GetProperty("items").EnumerateArray()).ToList();
+        Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.Kind));
+        Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.Count));
+        Assert.Equal(expected.Sum(static item => item.Count), groups.Sum(static group => group.Count));
+        var items = groups.SelectMany(static group => group.Items).ToList();
         Assert.All(items, item => Assert.Contains(groups, group =>
-            group.GetProperty("items").EnumerateArray().Any(element => element.GetRawText() == item.GetRawText())
-            && group.GetProperty("kind").GetString() == item.GetProperty("relationship_kind").GetString()));
-        Assert.Contains(items, static item => item.GetProperty("relationship_kind").GetString() == "generated_excluded"
-                                              && item.GetProperty("description").GetString()!.Contains("GeneratedHelper", StringComparison.Ordinal));
+            group.Kind == item.RelationshipKind && group.Items.Any(element => element == item)));
+        Assert.Contains(items, static item => item.RelationshipKind == "generated_excluded"
+                                              && item.Description.Contains("GeneratedHelper", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -293,13 +278,12 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
             ("ReflectionTargetUnknown", 1),
             ("binding_incompleteness", 1)
         };
-        var groups = capsule.GetProperty("uncertainties").EnumerateArray().ToList();
-        Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.GetProperty("kind").GetString()));
-        Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.GetProperty("count").GetInt32()));
-        Assert.All(groups, static group => Assert.Equal(0, group.GetProperty("items").GetArrayLength()));
-        Assert.Contains(capsule.GetProperty("omitted_tiers").EnumerateArray(),
-            entry => entry.GetProperty("category").GetString() == "uncertainties"
-                     && entry.GetProperty("reason").GetString() == "budget_exhausted");
+        var groups = capsule.Uncertainties;
+        Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.Kind));
+        Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.Count));
+        Assert.All(groups, static group => Assert.Empty(group.Items));
+        Assert.Contains(capsule.OmittedTiers,
+            entry => entry.Category == "uncertainties" && entry.Reason == "budget_exhausted");
     }
 
     [Fact]
@@ -327,14 +311,13 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
         var included = await CallCapsuleAsync(server, "Fixture.FixtureHost.Anchor", 50_000, includeGenerated: true, maxHops: 1);
 
         var excludedGroup = Group(excluded, "generated_excluded");
-        Assert.Equal(2, excludedGroup.GetProperty("count").GetInt32());
-        Assert.Equal(2, excludedGroup.GetProperty("items").GetArrayLength());
-        Assert.Contains(excludedGroup.GetProperty("items").EnumerateArray(),
-            item => item.GetProperty("symbol_ids").EnumerateArray().Single().GetString()!.Contains("GeneratedHelper.Ping", StringComparison.Ordinal));
-        Assert.Contains(excludedGroup.GetProperty("items").EnumerateArray(),
-            item => item.GetProperty("symbol_ids").EnumerateArray().Single().GetString()!.StartsWith("T:Fixture.GeneratedHelper|", StringComparison.Ordinal));
-        Assert.DoesNotContain(included.GetProperty("uncertainties").EnumerateArray(),
-            group => group.GetProperty("kind").GetString() == "generated_excluded");
+        Assert.Equal(2, excludedGroup.Count);
+        Assert.Equal(2, excludedGroup.Items.Length);
+        Assert.Contains(excludedGroup.Items,
+            item => Assert.Single(item.SymbolIds).Contains("GeneratedHelper.Ping", StringComparison.Ordinal));
+        Assert.Contains(excludedGroup.Items,
+            item => Assert.Single(item.SymbolIds).StartsWith("T:Fixture.GeneratedHelper", StringComparison.Ordinal));
+        Assert.DoesNotContain(included.Uncertainties, group => group.Kind == "generated_excluded");
     }
     [Fact]
     public async Task BudgetKeepsReserveSplitBetweenUncertaintiesAndVerification()
@@ -374,11 +357,9 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
 
         using var server = await StartServerAsync();
         var capsule = await CallCapsuleAsync(server, "Fixture.ReflectionHost.All", 8000, maxHops: 1);
-        Assert.NotEmpty(capsule.GetProperty("suggested_verification").EnumerateArray());
-        Assert.Contains(capsule.GetProperty("uncertainties").EnumerateArray(),
-            static group => group.GetProperty("items").GetArrayLength() > 0);
-        Assert.Contains(capsule.GetProperty("uncertainties").EnumerateArray(),
-            static group => group.GetProperty("items").GetArrayLength() < group.GetProperty("count").GetInt32());
+        Assert.NotEmpty(capsule.SuggestedVerification);
+        Assert.Contains(capsule.Uncertainties, static group => group.Items.Length > 0);
+        Assert.Contains(capsule.Uncertainties, static group => group.Items.Length < group.Count);
     }
 
     [Fact]
@@ -414,15 +395,15 @@ public sealed class UncertaintyGroupTests : IntegrationTestBase
             ("ReflectionNameCandidate", 1),
             ("ReflectionTargetUnknown", 2)
         };
-        var groups = capsule.GetProperty("uncertainties").EnumerateArray().ToList();
-        Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.GetProperty("kind").GetString()));
-        Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.GetProperty("count").GetInt32()));
-        Assert.All(groups, group => Assert.Equal(group.GetProperty("count").GetInt32(), group.GetProperty("items").GetArrayLength()));
-        var items = groups.SelectMany(static group => group.GetProperty("items").EnumerateArray()).ToList();
+        var groups = capsule.Uncertainties;
+        Assert.Equal(expected.Select(static item => item.Kind), groups.Select(static group => group.Kind));
+        Assert.Equal(expected.Select(static item => item.Count), groups.Select(static group => group.Count));
+        Assert.All(groups, static group => Assert.Equal(group.Count, group.Items.Length));
+        var items = groups.SelectMany(static group => group.Items).ToList();
         Assert.Equal(3, items.Count);
-        Assert.Single(items, static item => item.GetProperty("relationship_kind").GetString() == "ReflectionNameCandidate"
-                                           && item.GetProperty("description").GetString()!.Contains("NamedTarget", StringComparison.Ordinal));
-        Assert.Equal(2, items.Count(static item => item.GetProperty("relationship_kind").GetString() == "ReflectionTargetUnknown"));
+        Assert.Single(items, static item => item.RelationshipKind == "ReflectionNameCandidate"
+                                           && item.Description.Contains("NamedTarget", StringComparison.Ordinal));
+        Assert.Equal(2, items.Count(static item => item.RelationshipKind == "ReflectionTargetUnknown"));
     }
 
     [Fact]

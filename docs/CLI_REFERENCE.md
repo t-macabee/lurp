@@ -56,7 +56,7 @@ whose overflow reports `page_end` `limit` with a null cursor (see
 a hash of the request it belongs to and a place in the result, and a request
 with other filters or another snapshot rejects it.
 
-**Page size cap.** Every MCP read tool except `lurp_status` caps its compact JSON payload at `max_bytes`: default 40,000 UTF-8 bytes, at most 400,000. The cap applies to both `content[0].text` and `structuredContent`, which carry the same compact JSON. Paged tools fill pages to that cap; `diagnostics`, `diff`, `search`, and `lurp_get_symbol` (file outline mode) fit their fetched page to it and set `page.page_end` to `size` when the cap cut the page early. `lurp_get_symbol` cuts source at the last whole line within the cap and reports a `continue_with` request naming `lurp_get_symbol`, `file`, and `start_line`. `lurp_context` fits the capsule to `content_budget`; when the reply with its envelope is over `max_bytes`, it assembles the capsule once more at `max_bytes` minus the envelope bytes. A CLI page of `impact`, `query` or `dead-candidates` ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes first. The CLI counts the bytes it writes: for `--output=json` the indented document and its line ending, for `--output=jsonl` every record and line ending. `--output=summary` has no byte cap. `page.page_end` says which bound ended the page: `limit`, `size`, `source_cap`, or `truncated` for a search reply whose byte cap dropped results that no cursor can resume.
+**Page size cap.** Every MCP read tool except `lurp_status` caps its compact plain-text payload in `content[0].text` at `max_bytes`: default 40,000 UTF-8 bytes, at most 400,000 (structuredContent is not emitted). Paged tools fill pages to that cap; `diagnostics`, `diff`, `search`, and `lurp_get_symbol` (file outline mode) fit their fetched page to it and set `page.page_end` to `size` when the cap cut the page early. `lurp_get_symbol` cuts source at the last whole line within the cap and reports a continue hint naming `lurp_get_symbol`, `file`, and `start_line`. `lurp_context` fits the capsule to `content_budget`; when the rendered text exceeds `max_bytes`, it re-assembles the capsule to fit. A CLI page of `impact`, `query` or `dead-candidates` ends at its item limit or before it passes 40,000 UTF-8 bytes, whichever comes first. The CLI counts the bytes it writes: for `--output=json` the indented document and its line ending, for `--output=jsonl` every record and line ending. `--output=summary` has no byte cap. `page.page_end` says which bound ended the page: `limit`, `size`, `source_cap`, or `truncated` for a search reply whose byte cap dropped results that no cursor can resume.
 On the last page, `next_cursor` and `page_end` are `null` (except the search overflow case above). Each page is one complete JSON document
 (or one complete JSONL stream). When one item alone does not fit, the page still
 carries that item, cut so that it fits:
@@ -93,11 +93,11 @@ Freshness is delivered in two tiers, because two payload shapes exist:
 - **Modes whose payload is JSON additionally embed a `freshness` block** in the payload: `search`, `grep`, `impact`, `query`, `navigate`, `get-symbol --view=metadata`, `outline`, `diagnostics`, `get-annotations`, and `dead-candidates`.
 - **Raw-source modes cannot carry a block**: `get-source`, and the `signature`/`body`/`declaration`/`containing-type`/`surrounding` views of `get-symbol`, write source bytes to stdout verbatim by contract (consumers pipe them to files or compilers). Their signal is the stderr line plus the exit code; `--quiet` suppresses the line, never the exit code.
 
-The context capsule has no `freshness` block, because the capsule is also written to a file and must be the same bytes for the same snapshot. Its freshness is the stderr line and the `--require-fresh` exit code. `lurp_context` returns the capsule inside an envelope that carries `freshness`.
+The context capsule has no `freshness` block, because the capsule is also written to a file and must be the same bytes for the same snapshot. Its freshness is the stderr line and the `--require-fresh` exit code. `lurp_context` returns the capsule with freshness in the compact reply header (`freshness=`).
 
-An MCP serve session reuses one completed cheap check for ordinary read tools instead of scanning the working tree on every call. The reuse lasts at most one second from the start of the scan. Calls inside that second report the same `checked_at_utc`, state and changed-document list; the first call after it runs a new check. `lurp_diff` reuses the check for its destination snapshot the same way. `lurp_status` never reuses the cached check: it checks at call time (a full `lurp_status` check and its cheap fallback included) and clears the cached check, so the next ordinary read scans again. The cache also clears when the active snapshot advances, when the database file is replaced or its schema version changes, when an index run in the session ends, and when the session closes. CLI reads and the MCP write tool check on every call. Use `lurp_status` when you need an immediate check instead of the possibly up-to-one-second-old evidence an ordinary read may carry; its `checked_at_utc` shows when the check that produced the reported state actually ran.
+An MCP serve session reuses one completed cheap check for ordinary read tools instead of scanning the working tree on every call. The reuse lasts at most one second from the start of the scan. Calls inside that second report the same freshness state and modified-document count; the first call after it runs a new check. `lurp_diff` reuses the check for its destination snapshot the same way. `lurp_status` never reuses the cached check: it checks at call time (a full `lurp_status` check and its cheap fallback included) and clears the cached check, so the next ordinary read scans again. The cache also clears when the active snapshot advances, when the database file is replaced or its schema version changes, when an index run in the session ends, and when the session closes. CLI reads and the MCP write tool check on every call. MCP read replies do not print a freshness timestamp; use `lurp_status` when you need an immediate check.
 
-| Key | Read | `lurp_status` | Mismatch row | Meaning |
+| Key | Read | `status --json` | Mismatch row | Meaning |
 |---|---|---|---|---|
 | `state` | 1 | 1 | — | Freshness state: `fresh`, `stale`, or `unknown`. |
 | `method` | 2 | 2 | — | Check method used (`stat`, `stat+hash`, `full`, or `skipped`). |
@@ -121,7 +121,7 @@ An MCP serve session reuses one completed cheap check for ordinary read tools in
 
 A diagnosed command failure prints one `ERROR:` line to stderr and exits `1`. A required freshness check that reports `stale` or `unknown` exits `2`. A workspace load failure also exits `2`. If the .NET SDK is missing, `--mode=index` and `--mode=status --solution=` print `ERROR: Indexing requires a .NET SDK that can build the target solution. Install a .NET SDK, restore the solution, and retry.` and exit `2`. Read modes need only the .NET runtime. Status with `--solution=` also needs the .NET SDK. An unexpected internal failure prints one line and exits `1`. Set `LURP_DEBUG=1` or use `--verbose` with `--mode=index` to see a full stack trace.
 
-**Null fields:** every CLI `--output=json` and `--output=jsonl` response prints every key of its mode by contract; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys. MCP responses belong to the flexible LLM presentation layer rather than the strict CLI JSON schema contract (see [VERSIONING.md](../VERSIONING.md)); currently they serialize the same JSON shape, and presentation changes do not require a contract bump.
+**Null fields:** every CLI `--output=json` and `--output=jsonl` response prints every key of its mode by contract; a key with no value is `null`. A yes/no key is `true` or `false`; it is `null` only when the list or check it describes was not produced. The context capsule and the snapshot manifest are separate documents and omit null keys. MCP responses belong to the flexible LLM presentation layer rather than the strict CLI JSON schema contract (see [VERSIONING.md](../VERSIONING.md)); MCP tools emit compact plain text in `content[0].text` (omitting null and empty fields and emitting no `structuredContent` or `outputSchema`), and presentation changes do not require a contract bump.
 
 **Line-number base:** every emitted line number is **1-based**, matching the `--line=<n>` input convention. A line ends at CR, LF, CRLF, NEL (U+0085), LS (U+2028) or PS (U+2029), as in Roslyn; text that ends with a line break has a last, empty line. This covers edge locations (`impact` hops' `source_line`/`source_end_line`, `diff` `edge_location_changed` details) and declaration locations (`context` capsule `locations`).
 
@@ -875,29 +875,30 @@ reopens the file and checks the schema version before it reads anything (see
 never write to the database or target tree.
 `lurp_index` uses a separate writable connection and indexes the solution configured at session startup (`--solution=`). Annotations (`--mode=annotate`, `--mode=get-annotations`, `--mode=retract-annotation`), literal grep (`--mode=grep`), timings (`--mode=timings`), whole-file source reads (`--mode=get-source`), and snapshot pinning (`--mode=pin-snapshot`) are CLI-only; file outline, file+line navigation, and stored line-window reads are served through `lurp_get_symbol`.
 
-Each tool lists its payload properties in `outputSchema`. A successful call
-returns the payload object in `structuredContent` and the same payload as compact
-JSON text (no indentation) in `content[0].text`. The reply therefore carries the
-payload twice, once as escaped `content[0].text` and once as `structuredContent`;
-on an impact page the whole reply measured about 2.19 to 2.24 times the compact
-payload before the query tool arrived. `max_bytes` counts the compact payload
-once, not both copies. A tool error returns `isError: true` and a text message. MCP response formatting (text layout, field omission, and whether `structuredContent` or `outputSchema` is emitted) is part of the flexible LLM presentation layer rather than the strict CLI JSON contract (see [VERSIONING.md](../VERSIONING.md)); tool names, input schemas, error behavior, and underlying facts remain contract-governed.
+Successful MCP calls return compact, deterministic plain text in
+`content[0].text` only; `structuredContent` is omitted and `tools/list` does not
+emit `outputSchema`. `max_bytes` counts the UTF-8 bytes of `content[0].text`. A
+tool error returns `isError: true` and a text message. MCP response formatting
+(text layout, field omission, and omitting `structuredContent` and `outputSchema`)
+is part of the flexible LLM presentation layer rather than the strict CLI JSON
+contract (see [VERSIONING.md](../VERSIONING.md)); tool names, input schemas,
+error behavior, and underlying facts remain contract-governed.
 
 The `required` array in `inputSchema` lists the parameters each tool always needs. If a caller omits one, the tool returns a named error. Tool descriptions state conditional requirements such as the anchor rules for `lurp_context`. The table derives types, defaults and required markers from the tool attributes. `lurp_impact` is the one tool whose generated-evidence input is negative (`exclude_generated`): omitting it includes generated evidence, the opposite of `include_generated` on the other tools, so the name states its default instead of reusing theirs. `lurp_query` mirrors `--mode=query`: omit `direction` for the anchor-only answer and pass it for a selection page; the other selection inputs require `direction`.
 
 <!-- generated:mcp-tools:table -->
 | Tool | Access | Parameters | Description |
 |---|---|---|---|
-| `lurp_context` | read | `symbol` (string), `file` (string), `line` (int), `intent` (string), `content_budget` (int), `max_hops` (int), `scope` (string), `affected_project` (string[]), `include_generated` (bool), `completeness_detail` (bool), `snapshot_id` (string), `max_bytes` (int) | Assemble a capsule: a bounded context bundle around an anchor symbol or file+line. The anchor is the symbol or location the traversal starts from; incoming means callers and outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Intent defaults to inspect; cut sections carry continue_with. |
-| `lurp_search` | read | `query` (string, required), `type` (string), `kind` (string), `limit` (int), `snippet_tokens` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Search source or symbols in the active snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. External types referenced by the code match last, by exact simple or fully qualified name, with kind ExternalType. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens. |
-| `lurp_impact` | read | `symbol` (string, required), `direction` (string), `kinds` (string[]), `provenance` (string[]), `max_depth` (int), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int), `exclude_generated` (bool), `include_groups` (bool) | Trace impact downstream or upstream for a symbol: downstream follows outgoing edges (what the symbol uses), upstream follows incoming edges (callers, registrations and routes that reach it). A bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Upstream from an interface, virtual, abstract or override member, the first page also lists every implementation and override in implementers, with the full count in implementers_total. Reached symbols, each with a witness path that indexes the page's hops table. First-hop groups are omitted by default; pass include_groups=true for up to 50 groups on the first page and the group totals. A page ends at limit symbols or max_bytes of compact UTF-8 bytes; page carries the pagination envelope with page_end limit or size. Supports kinds/provenance filtering and cursor pagination. Both directions exclude Declares, Contains and TestedBy by default; pass kinds for a different set. Generated evidence is included by default; exclude_generated=true excludes it. |
-| `lurp_diff` | read | `from_snapshot` (string, required), `to_snapshot` (string, required), `limit` (int), `cursor` (string), `max_bytes` (int) | Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass page.next_cursor to continue. |
-| `lurp_get_symbol` | read | `symbol` (string), `symbols` (string[]), `file` (string), `line` (int), `column` (int), `start_line` (int), `end_line` (int), `view` (string), `context_lines` (int), `include_generated` (bool), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Inspect symbols, resolve a file+line(+column) declaration, list a file's declaration outline, or read a stored line window (for ~generated/... files or truncated source continuations). Pass exactly one of symbol, symbols (1 to 50), or file. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). More than one match is an error. File alone returns a paged declaration outline (limit default 100, max 500; compiler-generated record members excluded); file+line(+0-based column) resolves the containing declaration (empty items when none contains the position); file+start_line/end_line reads stored source lines. View summary\|source\|signature\|body\|declaration\|surrounding controls symbol payload; the `metadata` and `containing-type` views are CLI-only; every symbol reply carries the `metadata` object. context_lines is at most 475; source over max_bytes is cut at a line boundary with source_truncated=true and continue_with naming lurp_get_symbol with file and start_line. |
-| `lurp_diagnostics` | read | `document` (string), `project` (string), `severity` (string), `id` (string), `limit` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Compiler and analyzer diagnostics captured at index time; analyzers_skipped unless with_analyzers. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Generated paths excluded unless include_generated. Keyset pagination via limit/cursor ordered by diagnostic_id; page.total is the total. Not re-evaluated. |
-| `lurp_status` | read | `snapshot_id` (string), `detail` (true, false, 1 or 0), `sections` (string), `max_documents` (int), `max_mismatches` (int), `documents` (string[]), `full` (bool), `projects` (string[]), `max_bytes` (int) | Show active snapshot status and freshness (or report an unindexed workspace before the first lurp_index run). Cheap stat check by default; pass full=true to run the MSBuild workspace freshness check (requires serve --solution=). max_bytes (default 40000) bounds the manifest parts only. Over the target, the largest manifest parts are summarized or left out, truncated is true, and detail.manifest.omitted_fields names them. Freshness and document_freshness are returned in full. The payload appears twice on the wire (content[0].text and structuredContent), and client size limits apply to both copies. Pass projects to narrow the manifest to named projects. |
+| `lurp_context` | read | `symbol` (string), `file` (string), `line` (int), `intent` (string), `content_budget` (int), `max_hops` (int), `scope` (string), `affected_project` (string[]), `include_generated` (bool), `completeness_detail` (bool), `snapshot_id` (string), `max_bytes` (int) | Assemble a bounded context capsule around an anchor symbol or file+line. Incoming means callers; outgoing means what the anchor uses; a bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. Intent defaults to inspect; cut sections include continue hints. |
+| `lurp_search` | read | `query` (string, required), `type` (string), `kind` (string), `limit` (int), `snippet_tokens` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Search source or symbols in the active snapshot (type: all, source, or symbol). Symbol search ranks exact names, prefixes/tokens, substrings, qualified names, then referenced external types (ExternalType); cursor continues across tiers. Source snippets keep the full first match. |
+| `lurp_impact` | read | `symbol` (string, required), `direction` (string), `kinds` (string[]), `provenance` (string[]), `max_depth` (int), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int), `exclude_generated` (bool), `include_groups` (bool) | Trace downstream (outgoing uses) or upstream (incoming callers, registrations, routes) impact for a symbol. A bridge is an intermediate edge (MayDispatchTo, Handles, RoutesTo). Upstream on interface/virtual/abstract/override members lists implementers on page 1. Reached symbols reference the page hops table. Pass include_groups=true for up to 50 first-hop groups. Pages end at limit or max_bytes UTF-8 bytes. Default excludes Declares, Contains, TestedBy; generated evidence included unless exclude_generated=true. |
+| `lurp_diff` | read | `from_snapshot` (string, required), `to_snapshot` (string, required), `limit` (int), `cursor` (string), `max_bytes` (int) | Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass next_cursor to continue. |
+| `lurp_get_symbol` | read | `symbol` (string), `symbols` (string[]), `file` (string), `line` (int), `column` (int), `start_line` (int), `end_line` (int), `view` (string), `context_lines` (int), `include_generated` (bool), `limit` (int), `cursor` (string), `snapshot_id` (string), `max_bytes` (int) | Inspect symbols, resolve a file+line(+0-based column) declaration, list a file outline, or read a stored line window (for ~generated/... files or truncated source). Pass exactly one of symbol, symbols (1-50), or file. Pass the full 'docCommentId\|assemblyIdentity' id, a doc-comment id (T:Some.Type), a fully qualified name (Some.Namespace.Type), or a generic name without its type parameters (Some.Namespace.Repo for Repo<T>). Ambiguity is an error. File alone returns a paged outline (limit default 100, max 500); file+line resolves the containing declaration; file+start_line/end_line reads stored lines. View summary\|source\|signature\|body\|declaration\|surrounding selects symbol payload; metadata and containing-type views are CLI-only; every symbol reply carries symbol metadata. context_lines max 475; oversized source truncates at a line boundary with a continue hint. |
+| `lurp_diagnostics` | read | `document` (string), `project` (string), `severity` (string), `id` (string), `limit` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | Index-time compiler and analyzer diagnostics; analyzers_skipped unless with_analyzers. IDE-only rules excluded. Filters: document, project, severity (Hidden/Info/Warning/Error or all; default excludes Hidden), id, include_generated (default false). Keyset pagination via limit/cursor ordered by diagnostic_id; page footer includes total. Not re-evaluated. |
+| `lurp_status` | read | `snapshot_id` (string), `detail` (true, false, 1 or 0), `sections` (string), `max_documents` (int), `max_mismatches` (int), `documents` (string[]), `full` (bool), `projects` (string[]), `max_bytes` (int) | Show active snapshot status and freshness (or report an unindexed workspace before the first lurp_index run). Cheap stat check by default; pass full=true for MSBuild freshness (requires serve --solution=). max_bytes (default 40000) bounds manifest parts only; over target, largest parts are summarized or omitted and listed in omitted_fields. Pass projects to narrow the manifest. |
 | `lurp_dead_candidates` | read | `limit` (int), `cursor` (string), `snapshot_id` (string), `project` (string), `document` (string), `kind` (string), `include_public` (bool), `include_generated` (bool), `include_tests` (bool), `status` (string), `max_bytes` (int) | Dead-code candidates (Type, Method, Property, Field, Event) with no incoming live edge of strong provenance (compiler_proved, framework_derived). status: proved_dead, uncertain_dead, unresolved, uncertain; reason: no_incoming_live_edges/binding_incompleteness/public_surface/ef_convention/serialization_convention/framework_convention/possible_dispatch/name_candidate/runtime_unknown/generated_excluded/test_harness/entry_point_convention/external_interface_implementation/runtime_finalizer. Default excludes public-surface (include_public), generated (include_generated) and projects that reference a test framework (include_tests). Liveness is one hop. Ladder: --mode=dead-candidates, Lurp CLI reference. Keyset pagination via limit/cursor ordered by symbol_id ASC; limit default 50 max 200. |
-| `lurp_query` | read | `symbol` (string), `file` (string), `line` (int), `direction` (string), `relations` (string[]), `dispatch` (string[]), `projects` (string[]), `exclude_tests` (bool), `name_contains` (string), `scope` (string), `group_by` (string[]), `evidence` (string), `evidence_name_contains` (string), `limit` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | List an anchor's neighborhood: the anchor is the symbol or file+line the query starts from. Omit direction for the anchor-only answer, or give direction for a selection page; selection flags require direction. A bridge is an intermediate edge such as MayDispatchTo, Handles or RoutesTo. A type outside the solution that the code refers to is a valid anchor (anchor.external is true) with direction incoming or none. dispatch_route is direct, via_contract, via_override or via_framework. Caps per direction: 20,000 examined edges and 10,000 nodes; a page ends at limit units, max_bytes compact UTF-8 bytes or the source cap. max_bytes counts the compact payload. |
-| `lurp_index` | write (needs `--enable-write-tools`) | `strategy` (string), `force` (bool), `operation_id` (string), `cancel` (bool), `with_analyzers` (bool), `skip_analyzers` (bool), `progress_offset` (long) | Index or re-index the solution the serve session was started with (`--solution=`), including bootstrapping an unindexed workspace. Starts a background run (`strategy` full\|incremental, default full on the first run and incremental on subsequent runs; `force` with strategy full to re-extract an identical snapshot; `with_analyzers` to run third-party Roslyn analyzer diagnostics, off by default while compiler diagnostics always run). Returns at once with {operation_id,status:running}. Progress keeps the last 500 lines; poll with {operation_id,progress_offset} set to next_progress_offset from the previous reply to read only new lines (progress_omitted counts lines already dropped). Cancel by calling lurp_index with {operation_id,cancel:true} (sets cancel_requested:true on a running operation). Cancellation requires an operation_id; an empty operation_id is rejected. If cancellation stops the run, later polls report cancelled. Reports the snapshot id the run built or reused, whatever database pin is set. While running, read tools keep answering from the previous complete snapshot; once complete, read tools automatically advance to the new snapshot (unless a persistent database pin is set via --mode=pin-snapshot) and report snapshot_updated on the next read. |
+| `lurp_query` | read | `symbol` (string), `file` (string), `line` (int), `direction` (string), `relations` (string[]), `dispatch` (string[]), `projects` (string[]), `exclude_tests` (bool), `name_contains` (string), `scope` (string), `group_by` (string[]), `evidence` (string), `evidence_name_contains` (string), `limit` (int), `cursor` (string), `include_generated` (bool), `snapshot_id` (string), `max_bytes` (int) | List an anchor's neighborhood (symbol or file+line). Omit direction for anchor-only facets, or pass direction for a selection page (other filters require direction). Bridges include MayDispatchTo, Handles, RoutesTo. Referenced external types work as anchors (marked external) with direction incoming or omitted. Routes: direct, via_contract, via_override, via_framework. Per-direction caps: 20,000 edges and 10,000 nodes; pages end at limit, max_bytes compact UTF-8 bytes, or source cap. |
+| `lurp_index` | write (needs `--enable-write-tools`) | `strategy` (string), `force` (bool), `operation_id` (string), `cancel` (bool), `with_analyzers` (bool), `skip_analyzers` (bool), `progress_offset` (long) | Index or re-index the session solution (--solution=), including bootstrapping an unindexed workspace. Starts a background run (strategy: full\|incremental, default full first then incremental; force re-extracts on full; with_analyzers enables third-party analyzers, off by default while compiler diagnostics always run) and returns operation id and status=running. Poll with operation_id and progress_offset=next (last 500 lines retained); cancel with operation_id and cancel=true. Reads stay on the previous complete snapshot while running and auto-advance with a snapshot_updated notice once complete (unless a persistent --mode=pin-snapshot pin is set). |
 <!-- /generated:mcp-tools:table -->
 
 <!-- generated:flags:serve -->
@@ -907,42 +908,41 @@ The `required` array in `inputSchema` lists the parameters each tool always need
 | `--enable-write-tools` | No | Also register the write tool `lurp_index`. Off by default, so an agent that follows prompt-injected text cannot start an index run. |
 <!-- /generated:flags:serve -->
 
-**Auto-advancing active snapshot and database pin.** An MCP serve session does not hold a frozen in-memory session pin. On every read call where `snapshot_id` is omitted or `"latest"`, `McpSessionContext` resolves the effective latest complete snapshot from SQLite via `GetLatestSnapshotId()` — respecting any persistent database pin set via [`--mode=pin-snapshot`](#--modepin-snapshot). When the active snapshot changes (because a newer complete snapshot appeared from an external `--mode=index` or in-process `lurp_index`, or because a persistent database pin was added, moved, or cleared), the session advances automatically, clears its freshness cache, and emits `"snapshot_updated":{"from":"<old>","to":"<new>"}` (with `"from":null` on the first snapshot after unindexed startup) once on that transition reply; steady-state calls omit `snapshot_updated`. Passing an explicit `snapshot_id` validates that the snapshot exists and is complete and reads that snapshot without changing the session's active snapshot. Pagination cursors remain bound to the snapshot that issued them; if a new snapshot lands while paging, the stale cursor is rejected with `InvalidParams` naming both snapshots (omit `cursor` to restart on the new snapshot, or pass `snapshot_id` explicitly to finish paging the older snapshot while retained). On `lurp_diff`, either `from_snapshot` or `to_snapshot` can use `"latest"` to resolve and auto-advance the active snapshot. `lurp_refresh` was removed in contract 13.
+**Auto-advancing active snapshot and database pin.** An MCP serve session does not hold a frozen in-memory session pin. On every read call where `snapshot_id` is omitted or `"latest"`, `McpSessionContext` resolves the effective latest complete snapshot from SQLite via `GetLatestSnapshotId()` — respecting any persistent database pin set via [`--mode=pin-snapshot`](#--modepin-snapshot). When the active snapshot changes (because a newer complete snapshot appeared from an external `--mode=index` or in-process `lurp_index`, or because a persistent database pin was added, moved, or cleared), the session advances automatically, clears its freshness cache, and prepends one top line `snapshot_updated: <old12> -> <new12>` (or `snapshot_updated: none -> <new12>` on the first snapshot after unindexed startup) once on that transition reply; steady-state calls omit it. Passing an explicit `snapshot_id` validates that the snapshot exists and is complete and reads that snapshot without changing the session's active snapshot. Pagination cursors remain bound to the snapshot that issued them; if a new snapshot lands while paging, the stale cursor is rejected with `InvalidParams` naming both snapshots (omit `cursor` to restart on the new snapshot, or pass `snapshot_id` explicitly to finish paging the older snapshot while retained). On `lurp_diff`, either `from_snapshot` or `to_snapshot` can use `"latest"` to resolve and auto-advance the active snapshot. `lurp_refresh` was removed in contract 13.
 
-`lurp_index` returns the same operation fields when starting, polling, and cancelling.
+`lurp_index` returns the same operation lines when starting, polling, and cancelling.
 It reports the snapshot the run built or reused, even when a database pin is active.
 Pass `operation_id` and `cancel: true` to request cancellation while running.
-The reply sets `cancel_requested: true` with `status: "running"`. Poll for
+The header adds `cancel_requested` beside `status=running`. Poll for
 `cancelled`, or `completed` if the run finished before cancellation took effect.
 
-Progress keeps the last 500 lines of the run. Every reply carries
-`progress_offset` (the position of the first returned line),
-`next_progress_offset` (the position after the last line, for the next poll)
-and `progress_omitted` (lines between the requested position and the first
-returned line that were already dropped). Poll with `progress_offset` set to
-the previous `next_progress_offset` to read only new lines. Omit
-`progress_offset` to read the retained lines from the start of the run; lines
-before the retained 500 are reported in `progress_omitted`, never skipped
-silently. `progress_offset` is accepted only with `operation_id`, on a poll
-or a cancel. A negative value, a value beyond `next_progress_offset`, or a
-value on a start request is rejected, and an invalid cancel does not cancel
-the run. The start reply reports all three offsets as `0`.
+Progress keeps the last 500 lines of the run. Every reply prints
+`progress: offset=<o> next=<n>[ omitted=<m>]`, where `offset` is the position of
+the first returned line, `next` is the position after the last line, and
+`omitted` counts lines between the requested position and the first returned
+line that were already dropped. Poll with `progress_offset` set to the previous
+`next` value to read only new lines. Omit `progress_offset` to read the
+retained lines from the start of the run; lines before the retained 500 are
+reported in `omitted`, never skipped silently. `progress_offset` is accepted
+only with `operation_id`, on a poll or a cancel. A negative value, a value
+beyond `next`, or a value on a start request is rejected, and an invalid cancel
+does not cancel the run. The start reply reports all three offsets as `0`.
 
-A failed run reports `error_code` of `workspace_unreadable`
-or `index_failed`. For `workspace_unreadable`, `error_data` carries
-`reason_code`, `message` and `remediation`.
+A failed run prints `error: [<code>] <message>` where the code is
+`workspace_unreadable` or `index_failed`. For `workspace_unreadable`, a
+`remediation: <text>` line gives the fix.
 
 `lurp_status` defaults to the cheap stat-based freshness check. It always runs
 that check at call time and clears the session's cached cheap check (see
 [Freshness](#freshness)). Pass `full: true`
 to run the MSBuild workspace check with a solution configured through `--solution=`.
-`freshness.full_check_error` is always present. It is `null` when no full check
-was requested or the check succeeded. If a requested check could not run or
-failed, the response gives the cheap-check result and the reason.
+A `full_check_error:` line appears only when a requested full check failed or
+could not run. If it did, the response gives the cheap-check result and the
+reason.
 
-`lurp_index`, `lurp_status`, `lurp_context` and
-`pin-snapshot --json` keep the same keys across branches. Inapplicable values
-are `null`.
+Only the CLI JSON output of `--mode=pin-snapshot --json` keeps the same keys
+across branches, with inapplicable values set to `null`; MCP compact text
+omits inapplicable fields.
 
 `lurp_status`'s `sections` accepts `freshness`, `manifest`, `documents`, `references`,
 `completeness` or `all`, comma-separated and case-insensitive; the values combine
@@ -955,28 +955,30 @@ The legacy `detail` parameter accepts `true`, `false`, `1` or `0`; `true` is the
 same as `sections=manifest`, and `sections` wins when both are given. Any other
 value is a tool error (`isError: true`).
 
-When a manifest section is requested, `detail.latest_snapshot_id` is the effective latest snapshot in the database at call time: the snapshot the database pin selects when a pin is active, otherwise the selected latest snapshot. When `snapshot_id` is omitted or `"latest"`, `lurp_status` auto-advances to that snapshot so top-level `snapshot_id` and `detail.latest_snapshot_id` match; when an explicit historical `snapshot_id` is passed, top-level `snapshot_id`, `freshness.snapshot_id`, the manifest, and per-document freshness describe that requested snapshot while `detail.latest_snapshot_id` reports the database's current default. When the detail read fails, `detail.latest_snapshot_id` is `null` with the other fallback fields.
+When a manifest section is requested, `latest_snapshot:` under `detail:` is the effective latest snapshot in the database at call time: the snapshot the database pin selects when a pin is active, otherwise the selected latest snapshot. When `snapshot_id` is omitted or `"latest"`, `lurp_status` auto-advances to that snapshot so the header `snapshot=` and `latest_snapshot:` match; when an explicit historical `snapshot_id` is passed, the header, `freshness_detail`, the manifest, and per-document freshness describe that requested snapshot while `latest_snapshot:` reports the database's current default. When the detail read fails, `latest_snapshot:` is omitted with the other fallback fields.
 
 `lurp_status` uses `max_bytes` as a UTF-8 byte target when fitting manifest
 parts (default 40,000, maximum 400,000). If the response exceeds the target,
 the tool summarizes or omits the largest manifest parts first.
-`truncated` is true only when this happens, and `detail.manifest.omitted_fields`
-lists each affected part with the reason `summarized` or `budget_exhausted`.
-`project_documents` is summarized to `project_document_counts`, not removed.
-Freshness and document freshness are returned in full within their own input
-limits. Client size limits apply to both copies of the payload.
+`truncated` appears on the header only when this happens, and `omitted_fields:`
+under `manifest:` lists each affected part with the reason `summarized` or
+`budget_exhausted`. `project_documents` is summarized to
+`project_document_counts`, not removed. Freshness and document freshness are
+returned in full within their own input limits.
 
 `documents` accepts an array of document paths for the per-document freshness
-map. An empty array produces a `null` map. Every entry must be a nonblank string.
-`projects` narrows the manifest to the supplied project names (the keys of
-`target_frameworks`). When manifest details are requested, `detail.filters`
-echoes `projects` and `max_bytes`. CLI `status --json` uses `--detail=` and has no size cap.
+map. An empty array omits `document_freshness:`. Every entry must be a nonblank
+string. `projects` narrows the manifest to the supplied project names (the keys
+of `target_frameworks`). When manifest details are requested, `filters:` under
+`detail:` echoes `projects` and `max_bytes`. CLI `status --json` uses `--detail=`
+and has no size cap.
 
 Every other read tool also accepts `max_bytes`: a positive integer from 1 to
-400,000, defaulting to 40,000, on the UTF-8 bytes of the final compact JSON
-payload (the `content[0].text` copy, counted once). Paged tools fill each page
-to that budget; `lurp_get_symbol` cuts source at the last whole line within the budget (and caps outline pages). `lurp_context` assembles its capsule once
-more at `max_bytes` minus the envelope bytes when the reply is over the budget.
+400,000, defaulting to 40,000, on the UTF-8 bytes of the rendered compact plain
+text in `content[0].text`. Paged tools fill each page to that budget;
+`lurp_get_symbol` cuts source at the last whole line within the budget (and caps
+outline pages). `lurp_context` re-assembles its capsule to fit when the rendered
+text is over the budget.
 A reply at or under the budget returns unchanged. If the mandatory metadata cannot fit, the call returns an
 `InvalidParams` tool error naming the actual and allowed byte counts, with
 guidance to narrow the scope or raise `max_bytes`. Existing page caps and
@@ -1007,7 +1009,7 @@ A larger value returns a tool error (`isError: true`).
 `summary|source|signature|body|declaration|surrounding` (default
 `summary`). The four explicit source views match the CLI's
 `--mode=get-symbol --view=` names. The `metadata` and `containing-type` views
-remain CLI-only; every reply carries the `metadata` object. `source` keeps its
+remain CLI-only; every symbol reply carries symbol metadata. `source` keeps its
 existing behavior, including the `context_lines` fallback to `declaration`; the explicit views never substitute
 another view. A negative `context_lines` is rejected on every view, and a
 value above 475 is rejected on MCP `lurp_get_symbol` and
@@ -1021,16 +1023,17 @@ or `file`. Pass `file` alone for a paged declaration outline (`limit` default
 0-based `column` resolves the innermost declaration at that location and returns
 `target` plus a single item; `file`+`start_line`/`end_line` reads stored source
 lines (for `~generated/...` documents and truncated-source continuations). The
-response carries `snapshot_id`, `freshness` and `pinned` at the top level, plus
-the fields of the selected mode. Each symbol item carries the symbol fields
-(`symbol_id` through `annotations`) and the `requested` strings that resolved
-to it. Unknown or ambiguous `symbols` entries become items with `requested` and
-`error` and no payload; the single `symbol` form keeps the call error. Items
-fill to `max_bytes`; an oversized item's source is cut at a line boundary with
-`source_truncated = true` and `continue_with` naming `lurp_get_symbol`, `file`
-and `start_line`. `page.next_cursor` resumes the remaining items and is bound to
-the snapshot, the ordered request list, the view and `context_lines`.
-Single-symbol callers migrate by reading `items[0]`.
+reply is compact plain text: a header line
+(`symbol`, `outline`, or `source` with `snapshot=`, `freshness=`, and mode
+fields), per-symbol `item` blocks with `kind`, `name`, `loc:`, `sig:`, `meta:`,
+`note:`, line-numbered `source` lines, and a `page:` footer. Batch entries also
+print the `requested` strings that resolved to them. Unknown or ambiguous
+`symbols` entries become `item_error requested=...` lines; the single `symbol`
+form keeps the call error. Items fill to `max_bytes`; an oversized item's source
+is cut at a line boundary with `source_truncated: true` and a `continue:` hint
+naming `lurp_get_symbol`, `file` and `start_line`. A `next_cursor=` footer resumes
+the remaining items and is bound to the snapshot, the ordered request list, the
+view and `context_lines`. Single-symbol callers read the first `item` block.
 
 Stdio transport is JSON-RPC pure: every non-empty stdout line parses as JSON
 and framework logs are routed to stderr.
@@ -1040,7 +1043,7 @@ At startup, before the stdio handshake, the server writes one line to stderr:
 database pin points at a snapshot that is not complete, a line of the form
 `WARNING: pinned snapshot '<id>' is not complete; this command uses the latest snapshot '<id>'. Clear the pin with --mode=pin-snapshot --clear.` follows it.
 
-Read-only `--mode=serve` (without `--enable-write-tools`) needs an indexed database. Without `index.db` it fails with `ERROR: Index database not found at <path>`; with a database that has no complete snapshot, with `ERROR: No snapshots found in the database.` Index first via CLI (`--mode=index`), then serve. With `--enable-write-tools`, `--mode=serve` can start on an unindexed workspace (missing `index.db` or empty current-schema database): `lurp_status` reports `indexed: false`, semantic read tools return `InvalidParams` instructing you to call `lurp_index`, and the first `lurp_index` run creates the database and initial snapshot so read tools work immediately without restarting the server. An existing database with a corrupt file or mismatched schema version still fails fast at startup.
+Read-only `--mode=serve` (without `--enable-write-tools`) needs an indexed database. Without `index.db` it fails with `ERROR: Index database not found at <path>`; with a database that has no complete snapshot, with `ERROR: No snapshots found in the database.` Index first via CLI (`--mode=index`), then serve. With `--enable-write-tools`, `--mode=serve` can start on an unindexed workspace (missing `index.db` or empty current-schema database): `lurp_status` reports `indexed=false`, semantic read tools return `InvalidParams` instructing you to call `lurp_index`, and the first `lurp_index` run creates the database and initial snapshot so read tools work immediately without restarting the server. An existing database with a corrupt file or mismatched schema version still fails fast at startup.
 
 ```bash
 # 1. Index once (creates index.db with a snapshot)

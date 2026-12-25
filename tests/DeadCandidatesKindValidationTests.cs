@@ -2,6 +2,7 @@ using System.Text.Json;
 using Lurp.Handlers;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
 using ModelContextProtocol;
 
 namespace Lurp.Tests;
@@ -65,14 +66,10 @@ public sealed class DeadCandidatesKindValidationTests : IntegrationTestBase
 
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
-        var json = McpToolText.Of(tool.LurpDeadCandidates(kind: "method"));
-        using var document = JsonDocument.Parse(json);
-        Assert.Equal(JsonValueKind.Object, document.RootElement.ValueKind);
-        var mcpCandidates = document.RootElement.GetProperty("candidates");
-        Assert.Equal(JsonValueKind.Array, mcpCandidates.ValueKind);
-        Assert.True(mcpCandidates.GetArrayLength() > 0);
-        foreach (var item in mcpCandidates.EnumerateArray())
-            Assert.Equal("Method", item.GetProperty("kind").GetString());
+        var facts = McpReplyReader.ReadDeadCandidates(tool.LurpDeadCandidates(kind: "method"));
+        Assert.NotEmpty(facts.Candidates);
+        foreach (var item in facts.Candidates)
+            Assert.Equal("Method", item.Kind);
     }
 
     [Fact]

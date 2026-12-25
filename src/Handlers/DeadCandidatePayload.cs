@@ -40,14 +40,6 @@ internal static class DeadCandidatePayload
         object? freshness) =>
         new(Build(page, filters, snapshotId, candidates: null), freshness);
 
-    internal static McpResponse PinnedEnvelope(
-        DeadCandidatePage page,
-        object filters,
-        string snapshotId,
-        object freshness,
-        bool pinned = true) =>
-        new(Build(page, filters, snapshotId, Candidates(page)), freshness, pinned);
-
     private static PageResponse Build(
         DeadCandidatePage page,
         object filters,
@@ -76,21 +68,6 @@ internal static class DeadCandidatePayload
 
         [JsonPropertyOrder(1)]
         public object? freshness { get; }
-    }
-
-    internal sealed record McpResponse : PageResponse
-    {
-        internal McpResponse(PageResponse page, object freshness, bool pinned = true) : base(page)
-        {
-            this.freshness = freshness;
-            this.pinned = pinned;
-        }
-
-        [JsonPropertyOrder(-1)]
-        public object freshness { get; }
-
-        [JsonPropertyOrder(-1)]
-        public bool pinned { get; }
     }
 
     /// <summary>

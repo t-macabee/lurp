@@ -4,6 +4,8 @@ using Lurp.Mcp;
 using Lurp.Mcp.Tools;
 using ModelContextProtocol;
 
+using Lurp.Tests.Mcp;
+
 namespace Lurp.Tests;
 
 public sealed class SymbolLocationAndStatusFilterTests : IntegrationTestBase
@@ -45,10 +47,10 @@ public sealed class SymbolLocationAndStatusFilterTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new SearchTool(session);
 
-        using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpSearch("Foo", type: "symbol", kind: "Type")));
-        var item = Assert.Single(doc.RootElement.GetProperty("results").EnumerateArray());
-        Assert.Equal("src/LocProj/Models.cs", item.GetProperty("document_path").GetString());
-        Assert.Equal(3, item.GetProperty("start_line").GetInt32());
+        var facts = McpReplyReader.ReadSearch(tool.LurpSearch("Foo", type: "symbol", kind: "Type"));
+        var item = Assert.Single(facts.Symbols);
+        Assert.Equal("src/LocProj/Models.cs", item.DocumentPath);
+        Assert.Equal(3, item.StartLine);
     }
 
     private async Task<JsonElement> SearchSymbolsAsync(string query, params string[] extra)
@@ -211,10 +213,9 @@ public sealed class SymbolLocationAndStatusFilterTests : IntegrationTestBase
         await using var session = CreateSession();
         var tool = new DeadCandidatesTool(session);
 
-        using var doc = JsonDocument.Parse(McpToolText.Of(tool.LurpDeadCandidates(include_public: true, status: "uncertain_dead")));
-        var kept = doc.RootElement.GetProperty("candidates").EnumerateArray().ToList();
-        Assert.NotEmpty(kept);
-        Assert.All(kept, c => Assert.Equal("uncertain_dead", c.GetProperty("status").GetString()));
+        var facts = McpReplyReader.ReadDeadCandidates(tool.LurpDeadCandidates(include_public: true, status: "uncertain_dead"));
+        Assert.NotEmpty(facts.Candidates);
+        Assert.All(facts.Candidates, c => Assert.Equal("uncertain_dead", c.Status));
 
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDeadCandidates(status: "bogus")));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);

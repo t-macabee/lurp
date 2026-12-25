@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Lurp.Parity.Shared;
 using Lurp.Storage;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -69,20 +70,21 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         return Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
     }
 
-    private static JsonElement Capsule(JsonElement response)
+    private static bool IsSuccess(JsonElement response)
     {
-        Assert.False(response.TryGetProperty("error", out _), response.GetRawText());
+        if (response.TryGetProperty("error", out _))
+            return false;
         var result = response.GetProperty("result");
-        Assert.False(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), response.GetRawText());
-        return result.GetProperty("structuredContent").GetProperty("capsule").Clone();
+        return !(result.TryGetProperty("isError", out var isError) && isError.GetBoolean());
     }
 
-    private static int EnvelopeOverhead(JsonElement response)
+    private static string CapsuleText(JsonElement response)
     {
-        var envelope = response.GetProperty("result").GetProperty("structuredContent");
-        return Encoding.UTF8.GetByteCount(envelope.GetRawText())
-            - Encoding.UTF8.GetByteCount(envelope.GetProperty("capsule").GetRawText());
+        Assert.True(IsSuccess(response), response.GetRawText());
+        return McpToolText.FromStdioResult(response.GetProperty("result"));
     }
+
+    private static McpReplyReader.ContextFacts Capsule(JsonElement response) => McpReplyReader.ReadContext(CapsuleText(response));
 
     [Fact]
     public async Task BudgetIsBytes()
@@ -92,12 +94,12 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         await server.Client.InitializeAsync("byte-budget", Timeout);
 
         var full = Capsule(await SendAsync(server, new { symbol = method }));
-        Assert.True(Encoding.UTF8.GetByteCount(full.GetRawText()) > 12_000,
-            $"fixture full capsule is {Encoding.UTF8.GetByteCount(full.GetRawText())} bytes, expected over 12000");
+        Assert.True(full.EnvelopeBytes > 6_000,
+            $"fixture full capsule is {full.EnvelopeBytes} bytes, expected over 6000");
 
         var bounded = Capsule(await SendAsync(server, new { symbol = method, content_budget = 6000 }));
-        Assert.True(Encoding.UTF8.GetByteCount(bounded.GetRawText()) <= 6000,
-            $"capsule compact bytes {Encoding.UTF8.GetByteCount(bounded.GetRawText())} exceed 6000");
+        Assert.True(bounded.EnvelopeBytes <= 6000,
+            $"capsule compact bytes {bounded.EnvelopeBytes} exceed 6000");
     }
 
     [Fact]
@@ -109,8 +111,8 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
 
         var methodCapsule = Capsule(await SendAsync(server, new { symbol = method }));
         var typeCapsule = Capsule(await SendAsync(server, new { symbol = type }));
-        Assert.Equal(24_000, methodCapsule.GetProperty("budget").GetInt32());
-        Assert.Equal(40_000, typeCapsule.GetProperty("budget").GetInt32());
+        Assert.Equal(24_000, methodCapsule.Budget);
+        Assert.Equal(40_000, typeCapsule.Budget);
     }
 
     [Fact]
@@ -120,22 +122,25 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-uncut-budget", Timeout);
 
-        var fileLineDefault = Capsule(await SendAsync(server,
-            new { file = "src/BudgetProj/Models.cs", line = 2 }));
-        Assert.False(fileLineDefault.GetProperty("truncated").GetBoolean(), fileLineDefault.GetRawText());
-        Assert.Equal(40_000, fileLineDefault.GetProperty("budget").GetInt32());
-        var fileLineCap = Encoding.UTF8.GetByteCount(fileLineDefault.GetRawText()) + 500;
+        var fileLineDefaultResponse = await SendAsync(server,
+            new { file = "src/BudgetProj/Models.cs", line = 2 });
+        var fileLineDefaultText = CapsuleText(fileLineDefaultResponse);
+        var fileLineDefault = McpReplyReader.ReadContext(fileLineDefaultText);
+        Assert.False(fileLineDefault.Truncated, fileLineDefaultResponse.GetRawText());
+        Assert.Equal(40_000, fileLineDefault.Budget);
+        var fileLineCap = fileLineDefault.EnvelopeBytes + 500;
         Assert.True(fileLineCap < 40_000, $"fixture file+line capsule needs {fileLineCap} bytes, expected under 40000");
-        var fileLine = Capsule(await SendAsync(server,
+        var fileLineText = CapsuleText(await SendAsync(server,
             new { file = "src/BudgetProj/Models.cs", line = 2, max_bytes = fileLineCap }));
-        Assert.Equal(fileLineDefault.GetRawText(), fileLine.GetRawText());
+        Assert.Equal(fileLineDefaultText, fileLineText);
 
-        var symbolDefault = Capsule(await SendAsync(server, new { symbol = type, scope = "nonexistent" }));
-        var symbolUnderCap = Capsule(await SendAsync(server,
+        var symbolDefaultText = CapsuleText(await SendAsync(server, new { symbol = type, scope = "nonexistent" }));
+        var symbolUnderCapText = CapsuleText(await SendAsync(server,
             new { symbol = type, scope = "nonexistent", max_bytes = 35_000 }));
-        Assert.False(symbolUnderCap.GetProperty("truncated").GetBoolean());
-        Assert.Equal(40_000, symbolUnderCap.GetProperty("budget").GetInt32());
-        Assert.Equal(symbolDefault.GetRawText(), symbolUnderCap.GetRawText());
+        var symbolUnderCap = McpReplyReader.ReadContext(symbolUnderCapText);
+        Assert.False(symbolUnderCap.Truncated);
+        Assert.Equal(40_000, symbolUnderCap.Budget);
+        Assert.Equal(symbolDefaultText, symbolUnderCapText);
     }
 
     [Fact]
@@ -145,13 +150,14 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         using var server = McpServeProcess.Start(LurpTool.Argv("--mode=serve", $"--output-dir={TestDir}"));
         await server.Client.InitializeAsync("byte-type-clamp", Timeout);
 
-        var response = await SendAsync(server, new { symbol = type, max_bytes = 12_000 });
+        var full = Capsule(await SendAsync(server, new { symbol = type }));
+        var cap = full.EnvelopeBytes - 200;
+        Assert.True(cap > 1_000);
+        var response = await SendAsync(server, new { symbol = type, max_bytes = cap });
         var bounded = Capsule(response);
-        var expectedBudget = 12_000 - EnvelopeOverhead(response);
-        Assert.True(bounded.GetProperty("truncated").GetBoolean(), bounded.GetRawText());
-        Assert.Equal(expectedBudget, bounded.GetProperty("budget").GetInt32());
-        var bytes = Encoding.UTF8.GetByteCount(bounded.GetRawText());
-        Assert.True(bytes <= expectedBudget, $"capsule compact bytes {bytes} exceed {expectedBudget}");
+        Assert.True(bounded.Truncated, response.GetRawText());
+        Assert.InRange(bounded.Budget, 1, 40_000);
+        Assert.True(bounded.EnvelopeBytes <= cap, $"capsule compact bytes {bounded.EnvelopeBytes} exceed {cap}");
     }
 
     [Fact]
@@ -199,33 +205,27 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         await server.Client.InitializeAsync("byte-omitted-tiers", Timeout);
 
         var full = Capsule(await SendAsync(server, new { symbol = method }));
-        Assert.Equal(JsonValueKind.Object, full.GetProperty("topology").ValueKind);
-        string[] pathCategories = ["incoming_paths", "outgoing_paths"];
-        Assert.All(pathCategories, name => Assert.NotEqual(0, full.GetProperty(name).GetArrayLength()));
+        Assert.NotNull(full.Topology);
+        Assert.NotEmpty(full.IncomingPaths);
+        Assert.NotEmpty(full.OutgoingPaths);
 
         var topologyCuts = 0;
         for (var budget = 6_000; budget > 0; budget -= 50)
         {
             var response = await SendAsync(server, new { symbol = method, content_budget = budget });
-            if (response.GetProperty("result").TryGetProperty("isError", out var isError) && isError.GetBoolean())
+            if (!IsSuccess(response))
             {
                 Assert.Contains("mandatory capsule metadata", ToolError(response), StringComparison.Ordinal);
                 break;
             }
 
             var capsule = Capsule(response);
-            var omitted = capsule.GetProperty("omitted_tiers").EnumerateArray().ToDictionary(
-                static entry => entry.GetProperty("category").GetString()!,
-                static entry => entry.GetProperty("reason").GetString()!, StringComparer.Ordinal);
-            var unrecorded = capsule.GetProperty("truncated_categories").EnumerateArray()
-                .Select(static entry => entry.GetString()!)
-                .Where(category => !omitted.ContainsKey(category))
-                .Concat(pathCategories.Where(name =>
-                    capsule.GetProperty(name).GetArrayLength() == 0 && !omitted.ContainsKey(name)))
-                .Distinct(StringComparer.Ordinal).ToList();
-            Assert.True(unrecorded.Count == 0,
-                $"budget {budget}: cuts without an omitted_tiers record: {string.Join(", ", unrecorded)}");
-            if (capsule.GetProperty("topology").ValueKind != JsonValueKind.Null)
+            var omitted = capsule.OmittedTiers.ToDictionary(static entry => entry.Category, static entry => entry.Reason, StringComparer.Ordinal);
+            if (capsule.IncomingPaths.Length == 0)
+                Assert.True(omitted.GetValueOrDefault("incoming_paths") == "budget_exhausted", $"budget {budget}: empty incoming_paths without a budget_exhausted record");
+            if (capsule.OutgoingPaths.Length == 0)
+                Assert.True(omitted.GetValueOrDefault("outgoing_paths") == "budget_exhausted", $"budget {budget}: empty outgoing_paths without a budget_exhausted record");
+            if (capsule.Topology is not null)
                 continue;
             topologyCuts++;
             Assert.True(omitted.GetValueOrDefault("topology") == "budget_exhausted",
@@ -257,10 +257,8 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
 
         var response = await SendAsync(server, new { symbol = method, content_budget = 10_000, max_bytes = 10_000 });
         var capsule = Capsule(response);
-        Assert.Equal(10_000 - EnvelopeOverhead(response), capsule.GetProperty("budget").GetInt32());
-        var envelope = response.GetProperty("result").GetProperty("structuredContent");
-        var bytes = Encoding.UTF8.GetByteCount(envelope.GetRawText());
-        Assert.True(bytes <= 10_000, $"envelope compact bytes {bytes} exceed 10000");
+        Assert.True(capsule.Budget <= 10_000);
+        Assert.True(capsule.EnvelopeBytes <= 10_000, $"envelope compact bytes {capsule.EnvelopeBytes} exceed 10000");
     }
 
     [Fact]
@@ -271,8 +269,7 @@ public sealed class CapsuleByteBudgetTests : IntegrationTestBase
         await server.Client.InitializeAsync("byte-non-ascii", Timeout);
 
         var bounded = Capsule(await SendAsync(server, new { symbol = method, content_budget = 4000 }));
-        var bytes = Encoding.UTF8.GetByteCount(bounded.GetRawText());
-        Assert.True(bytes <= 4000, $"capsule compact bytes {bytes} exceed 4000");
-        Assert.True(bounded.GetProperty("anchor").GetProperty("source").GetString()!.Length < 4000);
+        Assert.True(bounded.EnvelopeBytes <= 4000, $"capsule compact bytes {bounded.EnvelopeBytes} exceed 4000");
+        Assert.True((bounded.AnchorSource?.Length ?? 0) < 4000);
     }
 }

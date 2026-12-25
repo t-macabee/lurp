@@ -56,18 +56,17 @@ public sealed class McpDiffTests : IntegrationTestBase
 
     private McpSessionContext CreateSession() => McpSessionContext.Create([$"--solution={SolutionPath}", $"--output-dir={Path.GetDirectoryName(DbPath)!}"]);
 
-    private static List<(string ChangeId, string ChangeType, string SymbolId, string CreatedAtUtc)> ReadAllPages(DiffTool tool, string from, string to, int limit, out int changeCount, out int skipped)
+    private static List<(string ChangeType, string SymbolId, string? Detail)> ReadAllPages(DiffTool tool, string from, string to, int limit, out int changeCount, out int skipped)
     {
-        var rows = new List<(string, string, string, string)>();
+        var rows = new List<(string, string, string?)>();
         changeCount = -1;
         skipped = -1;
         string? cursor = null;
         do
         {
-            using var page = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: limit, cursor: cursor)));
-            var root = page.RootElement;
-            var count = root.GetProperty("page").GetProperty("total").GetInt32();
-            var skip = root.GetProperty("skipped_comparisons").GetInt32();
+            var page = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: limit, cursor: cursor));
+            var count = page.Page.Total ?? page.Page.Returned;
+            var skip = page.SkippedComparisons;
             if (changeCount < 0)
             {
                 changeCount = count;
@@ -75,10 +74,9 @@ public sealed class McpDiffTests : IntegrationTestBase
             }
             Assert.Equal(changeCount, count);
             Assert.Equal(skipped, skip);
-            foreach (var row in root.GetProperty("changes").EnumerateArray())
-                rows.Add((row.GetProperty("change_id").GetString()!, row.GetProperty("change_type").GetString()!,
-                    row.GetProperty("symbol_id").GetString()!, row.GetProperty("created_at_utc").GetString()!));
-            cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
+            foreach (var row in page.Changes)
+                rows.Add((row.ChangeType, row.SymbolId, row.Detail));
+            cursor = page.Page.NextCursor;
         } while (cursor != null);
         return rows;
     }
@@ -103,26 +101,25 @@ public sealed class McpDiffTests : IntegrationTestBase
         var to = await IndexSecondAsync();
         await using var session = CreateSession();
         var tool = new DiffTool(session);
-        List<string> ReadPages()
+        List<(string ChangeType, string SymbolId, string? Detail)> ReadPages()
         {
-            var ids = new List<string>();
+            var ids = new List<(string, string, string?)>();
             string? cursor = null;
             do
             {
-                using var page = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2, cursor: cursor)));
-                var root = page.RootElement;
-                ids.AddRange(root.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("change_id").GetString()!));
-                Assert.True(root.GetProperty("changes").GetArrayLength() <= 2);
-                Assert.True(root.GetProperty("page").GetProperty("total").GetInt32() > 2);
-                cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
+                var page = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: 2, cursor: cursor));
+                ids.AddRange(page.Changes.Select(c => (c.ChangeType, c.SymbolId, c.Detail)));
+                Assert.True(page.Changes.Length <= 2);
+                Assert.True(page.Page.Total > 2);
+                cursor = page.Page.NextCursor;
             } while (cursor != null);
             return ids;
         }
         var first = ReadPages();
         Assert.Equal(first, ReadPages());
         Assert.Equal(first.Count, first.Distinct().Count());
-        using var firstPage = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
-        var token = firstPage.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        var firstPage = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: 2));
+        var token = firstPage.Page.NextCursor;
         var ex = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(from, from, limit: 2, cursor: token)));
         Assert.Equal(McpErrorCode.InvalidParams, ex.ErrorCode);
     }
@@ -138,23 +135,17 @@ public sealed class McpDiffTests : IntegrationTestBase
         var all = ReadAllPages(tool, from, to, limit: 2, out var changeCount, out _);
         Assert.Equal(changeCount, all.Count);
 
-        using var reread = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
-        var rereadRows = reread.RootElement.GetProperty("changes").EnumerateArray()
-            .Select(row => (Id: row.GetProperty("change_id").GetString()!, Created: row.GetProperty("created_at_utc").GetString()!))
-            .ToList();
-        Assert.Equal(all.Take(2).Select(row => row.ChangeId), rereadRows.Select(row => row.Id));
-        Assert.Equal(all.Take(2).Select(row => row.CreatedAtUtc), rereadRows.Select(row => row.Created));
+        var reread = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: 2));
+        var rereadRows = reread.Changes.Select(row => (row.ChangeType, row.SymbolId, row.Detail)).ToList();
+        Assert.Equal(all.Take(2).Select(row => (row.ChangeType, row.SymbolId, row.Detail)), rereadRows);
 
         var reverse = ReadAllPages(tool, to, from, limit: 2, out _, out _);
         Assert.NotEmpty(reverse);
-        Assert.NotEqual(all.Select(row => row.ChangeId), reverse.Select(row => row.ChangeId));
+        Assert.NotEqual(all, reverse);
 
-        using var forwardAgain = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
-        var forwardAgainRows = forwardAgain.RootElement.GetProperty("changes").EnumerateArray()
-            .Select(row => (Id: row.GetProperty("change_id").GetString()!, Created: row.GetProperty("created_at_utc").GetString()!))
-            .ToList();
-        Assert.Equal(all.Take(2).Select(row => row.ChangeId), forwardAgainRows.Select(row => row.Id));
-        Assert.NotEqual(all.Take(2).Select(row => row.CreatedAtUtc), forwardAgainRows.Select(row => row.Created));
+        var forwardAgain = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: 2));
+        var forwardAgainRows = forwardAgain.Changes.Select(row => (row.ChangeType, row.SymbolId, row.Detail)).ToList();
+        Assert.Equal(all.Take(2).Select(row => (row.ChangeType, row.SymbolId, row.Detail)), forwardAgainRows);
     }
 
     [Fact]
@@ -185,14 +176,12 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.Equal(count1, count100);
         Assert.Equal(skipped1, skipped2);
         Assert.Equal(skipped1, skipped100);
-        Assert.Equal(byOne.Select(row => (row.ChangeId, row.ChangeType, row.SymbolId)),
-            byTwo.Select(row => (row.ChangeId, row.ChangeType, row.SymbolId)));
-        Assert.Equal(byOne.Select(row => (row.ChangeId, row.ChangeType, row.SymbolId)),
-            byAll.Select(row => (row.ChangeId, row.ChangeType, row.SymbolId)));
-        Assert.Equal(byOne.Count, byOne.Select(row => row.ChangeId).Distinct().Count());
+        Assert.Equal(byOne, byTwo);
+        Assert.Equal(byOne, byAll);
+        Assert.Equal(byOne.Count, byOne.Distinct().Count());
 
         var symbolChanges = byAll
-            .Select(row => (Type: row.ChangeType, Symbol: SymbolId.DocCommentIdOf(row.SymbolId)))
+            .Select(row => (Type: row.ChangeType, Symbol: row.SymbolId))
             .Where(change => change.Type is "symbol_added" or "symbol_removed" or "symbol_renamed" or "symbol_moved" or "body_only_changed")
             .OrderBy(change => change.Symbol, StringComparer.Ordinal)
             .ThenBy(change => change.Type, StringComparer.Ordinal)
@@ -214,42 +203,33 @@ public sealed class McpDiffTests : IntegrationTestBase
         await using var session = CreateSession();
         var diff = new DiffTool(session);
 
-        var json = McpToolText.Of(diff.LurpDiff(from_snapshot: snap1, to_snapshot: snap2));
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal(snap1, doc.RootElement.GetProperty("from_snapshot").GetString());
-        Assert.Equal(snap2, doc.RootElement.GetProperty("to_snapshot").GetString());
-        Assert.True(doc.RootElement.TryGetProperty("changes", out var changes));
-        Assert.True(changes.GetArrayLength() > 0);
-        Assert.True(doc.RootElement.TryGetProperty("page", out _));
-        Assert.True(doc.RootElement.TryGetProperty("skipped_comparisons", out _));
-        Assert.True(doc.RootElement.TryGetProperty("snapshot_id", out var sid) && sid.GetString() == snap2);
-        Assert.True(doc.RootElement.TryGetProperty("freshness", out _));
-        Assert.True(doc.RootElement.TryGetProperty("pinned", out _));
+        var facts = McpReplyReader.ReadDiff(diff.LurpDiff(from_snapshot: snap1, to_snapshot: snap2));
+        Assert.Equal(snap1, facts.FromSnapshot);
+        Assert.Equal(snap2, facts.ToSnapshot);
+        Assert.NotEmpty(facts.Changes);
+        Assert.NotNull(facts.Page);
+        Assert.True(facts.IsActive);
+        Assert.Equal("fresh", facts.FreshnessState);
 
         using var store = OpenStore(DbPath);
         var differ = new SemanticDiffer(store, store, store);
         var (directChanges, _) = differ.ComputeDiff(snap1, snap2);
-        Assert.Equal(directChanges.Count, changes.GetArrayLength());
-        // Multiple edges can change for one symbol. Match each occurrence by key and detail.
-        var remaining = directChanges.Select(change =>
-            (Key: (change.ChangeType, change.SymbolId),
-             Detail: change.DetailJson is { } detail ? JsonNode.Parse(detail) : null)).ToList();
-        foreach (var row in changes.EnumerateArray())
+        Assert.Equal(directChanges.Count, facts.Changes.Length);
+        var remaining = directChanges.Select(change => (change.ChangeType, SymbolId: McpReplyReader.CompactId(change.SymbolId), HasDetail: change.DetailJson != null)).ToList();
+        foreach (var row in facts.Changes)
         {
-            var key = (row.GetProperty("change_type").GetString()!, row.GetProperty("symbol_id").GetString()!);
-            var actualDetail = JsonNode.Parse(row.GetProperty("detail").GetRawText());
-            var index = remaining.FindIndex(change => change.Key == key && JsonNode.DeepEquals(change.Detail, actualDetail));
-            Assert.True(index >= 0, $"Unexpected change or detail for {key}: {actualDetail}");
+            var index = remaining.FindIndex(change => change.ChangeType == row.ChangeType && change.SymbolId == row.SymbolId);
+            Assert.True(index >= 0, $"Unexpected change for {row.ChangeType} {row.SymbolId}");
+            if (remaining[index].HasDetail)
+                Assert.NotNull(row.Detail);
             remaining.RemoveAt(index);
-            Assert.True(row.TryGetProperty("change_id", out _));
-            Assert.True(row.TryGetProperty("created_at_utc", out _));
         }
         Assert.Empty(remaining);
         Assert.Contains(directChanges, change => change.DetailJson is not null);
 
-        var symbolChanges = changes.EnumerateArray().Select(row => (
-            Type: row.GetProperty("change_type").GetString(),
-            Symbol: SymbolId.DocCommentIdOf(row.GetProperty("symbol_id").GetString()!)))
+        var symbolChanges = facts.Changes.Select(row => (
+            Type: row.ChangeType,
+            Symbol: row.SymbolId))
             .Where(change => change.Type is "symbol_added" or "symbol_removed")
             .OrderBy(change => change.Symbol, StringComparer.Ordinal);
         Assert.Equal(
@@ -487,21 +467,20 @@ public sealed class McpDiffTests : IntegrationTestBase
         Assert.NotEmpty(pinnedAB);
 
         var c = await IndexThirdAsync();
-        using (var advancedDoc = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from_snapshot: a, to_snapshot: "latest", limit: 100))))
         {
-            Assert.Equal(c, advancedDoc.RootElement.GetProperty("snapshot_id").GetString());
-            Assert.Equal(c, advancedDoc.RootElement.GetProperty("to_snapshot").GetString());
-            Assert.Equal(b, advancedDoc.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
-            Assert.Equal(c, advancedDoc.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+            var advanced = McpReplyReader.ReadDiff(tool.LurpDiff(from_snapshot: a, to_snapshot: "latest", limit: 100));
+            Assert.Equal(c, advanced.ToSnapshot);
+            Assert.Equal(b[..12], advanced.Transition!.From12);
+            Assert.Equal(c[..12], advanced.Transition.To12);
         }
         Assert.Equal(c, session.ActiveSnapshotId);
 
         var movedAC = ReadAllPages(tool, a, "latest", limit: 100, out _, out _);
         var explicitAC = ReadAllPages(tool, a, c, limit: 100, out _, out _);
-        Assert.Equal(explicitAC.Select(row => row.ChangeId), movedAC.Select(row => row.ChangeId));
-        Assert.NotEqual(pinnedAB.Select(row => row.ChangeId), movedAC.Select(row => row.ChangeId));
+        Assert.Equal(explicitAC, movedAC);
+        Assert.NotEqual(pinnedAB, movedAC);
         var explicitAgain = ReadAllPages(tool, a, c, limit: 100, out _, out _);
-        Assert.Equal(explicitAgain.Select(row => row.ChangeId), ReadAllPages(tool, a, "latest", limit: 100, out _, out _).Select(row => row.ChangeId));
+        Assert.Equal(explicitAgain, ReadAllPages(tool, a, "latest", limit: 100, out _, out _));
 
         var equalRows = ReadAllPages(tool, a, a, limit: 100, out var equalCount, out var equalSkipped);
         Assert.Equal(0, equalCount);
@@ -527,14 +506,13 @@ public sealed class McpDiffTests : IntegrationTestBase
         var badCursor = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(from, to, limit: 2, cursor: "bad")));
         Assert.Equal(McpErrorCode.InvalidParams, badCursor.ErrorCode);
 
-        using var firstPage = JsonDocument.Parse(McpToolText.Of(tool.LurpDiff(from, to, limit: 2)));
-        var token = firstPage.RootElement.GetProperty("page").GetProperty("next_cursor").GetString();
+        var firstPage = McpReplyReader.ReadDiff(tool.LurpDiff(from, to, limit: 2));
+        var token = firstPage.Page.NextCursor;
         var wrongPair = Assert.Throws<McpProtocolException>(() => McpToolText.Of(tool.LurpDiff(to, from, limit: 2, cursor: token)));
         Assert.Equal(McpErrorCode.InvalidParams, wrongPair.ErrorCode);
 
         var again = ReadAllPages(tool, from, to, limit: 2, out _, out _);
-        Assert.Equal(all.Select(row => row.ChangeId), again.Select(row => row.ChangeId));
-        Assert.Equal(all.Select(row => row.CreatedAtUtc), again.Select(row => row.CreatedAtUtc));
+        Assert.Equal(all, again);
     }
 
     [Fact]
@@ -547,12 +525,12 @@ public sealed class McpDiffTests : IntegrationTestBase
 
         var before = ReadAllPages(tool, from, to, limit: 100, out _, out _);
         var beforePairs = before
-            .Select(row => (row.ChangeType, Symbol: SymbolId.DocCommentIdOf(row.SymbolId)))
+            .Select(row => (row.ChangeType, Symbol: row.SymbolId))
             .ToList();
         Assert.Contains(("body_only_changed", "M:DiffProj.Foo.Caller"), beforePairs);
         Assert.DoesNotContain(before, row =>
             row.ChangeType == "signature_changed"
-            && SymbolId.DocCommentIdOf(row.SymbolId) == "M:DiffProj.Foo.Caller");
+            && row.SymbolId == "M:DiffProj.Foo.Caller");
 
         using (var connection = OpenDbConnection())
         using (var transaction = connection.BeginTransaction())
@@ -583,7 +561,7 @@ public sealed class McpDiffTests : IntegrationTestBase
 
         var after = ReadAllPages(tool, from, to, limit: 100, out _, out _);
         var afterPairs = after
-            .Select(row => (row.ChangeType, Symbol: SymbolId.DocCommentIdOf(row.SymbolId)))
+            .Select(row => (row.ChangeType, Symbol: row.SymbolId))
             .OrderBy(pair => pair.ChangeType, StringComparer.Ordinal)
             .ThenBy(pair => pair.Symbol, StringComparer.Ordinal)
             .ToList();

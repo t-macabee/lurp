@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -16,15 +17,14 @@ internal sealed class SearchTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_search", Title = "Lurp Search", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(SearchResponse))]
-    [Description("Search source or symbols in the active snapshot. Type picks the store: source, symbol, or all. Symbol search ranks exact simple names first, followed by name tokens or prefixes, name substrings, and containing or fully qualified names. External types referenced by the code match last, by exact simple or fully qualified name, with kind ExternalType. The cursor continues across these tiers. Source snippets keep the whole first match, even if it exceeds snippet_tokens.")]
+    [McpServerTool(Name = "lurp_search", Title = "Lurp Search", ReadOnly = true, OpenWorld = false)]
+    [Description("Search source or symbols in the active snapshot (type: all, source, or symbol). Symbol search ranks exact names, prefixes/tokens, substrings, qualified names, then referenced external types (ExternalType); cursor continues across tiers. Source snippets keep the full first match.")]
     public CallToolResult LurpSearch(
         [McpRequired, Description("Search text.")] string? query = null,
         [Description("Search scope: all (default), source or symbol.")] string? type = null,
         [Description("Filter symbol results by kind (case-insensitive); ExternalType matches types outside the solution.")] string? kind = null,
-        [Description("Most results per scope (default 20, max 500); type=all can return up to twice the limit, once per scope.")] int? limit = null,
-        [Description("Tokens in the source snippet window around the first match (default 64, max 2000).")] int? snippet_tokens = null,
+        [Description("Max results per scope (default 20, max 500); type=all returns up to twice limit.")] int? limit = null,
+        [Description("Source snippet window tokens around first match (default 64, max 2000).")] int? snippet_tokens = null,
         string? cursor = null,
         bool? include_generated = null,
         string? snapshot_id = null,
@@ -53,8 +53,9 @@ internal sealed class SearchTool
             if (!string.IsNullOrEmpty(cursor) && typeArg != "symbol")
                 throw new McpProtocolException("cursor is only supported with type=symbol.", McpErrorCode.InvalidParams);
 
-            var freshness = _session.GetFreshnessJson(store, snapshotId, cancellationToken: cancellationToken);
+            var freshness = _session.GetFreshness(store, snapshotId, cancellationToken);
             var isActive = _session.IsActiveSnapshot(snapshotId);
+            var collidingDocIds = _session.GetCollidingDocIds(store, snapshotId);
 
             var cursorObj = McpSessionContext.DecodeCursor(cursor, SearchCursor.TryDecode);
 
@@ -68,43 +69,37 @@ internal sealed class SearchTool
                 throw new McpProtocolException(ex.Message, McpErrorCode.InvalidParams);
             }
 
-            var results = new List<object>();
-            var resultCursors = new List<SearchCursor?>();
-            foreach (var r in combined.Sources)
-            {
-                results.Add(new { type = "source", document_path = r.DocumentPath, snippet = r.Snippet });
-                resultCursors.Add(null);
-            }
-            for (var i = 0; i < combined.Symbols.Count; i++)
-            {
-                var r = combined.Symbols[i];
-                results.Add(SearchHandler.SymbolResult(r));
-                resultCursors.Add(i < (combined.SymbolCursors?.Count ?? 0) ? combined.SymbolCursors![i] : null);
-            }
+            var sourceCount = combined.Sources.Count;
+            var totalCount = sourceCount + combined.Symbols.Count;
 
             string? CursorAfter(int kept)
             {
-                if (kept < results.Count)
-                    return typeArg == "symbol" && resultCursors[kept - 1] is { } cursorKey ? cursorKey.Encode() : null;
+                if (kept < totalCount)
+                {
+                    if (typeArg == "symbol")
+                    {
+                        var index = kept - sourceCount - 1;
+                        if (index >= 0 && combined.SymbolCursors != null && index < combined.SymbolCursors.Count)
+                            return combined.SymbolCursors[index]?.Encode();
+                    }
+                    return null;
+                }
                 return combined.NextCursor;
             }
 
-            SearchResponse Compose(int kept)
+            string Compose(int kept)
             {
                 var next = CursorAfter(kept);
-                var cut = kept < results.Count;
+                var cut = kept < totalCount;
                 var pageEnd = cut
                     ? next != null ? PageEnds.Size : PageEnds.Truncated
                     : next != null || combined.Truncated == true ? PageEnds.Limit : null;
-                return new SearchResponse(snapshotId, freshness, pinned: isActive, query, typeArg,
-                    results.Take(kept).ToList(), PageEnvelope.Keyset(kept, null, next, pageEnd));
+                var page = PageEnvelope.Keyset(kept, null, next, pageEnd);
+                return McpSearchFormatter.Format(snapshotId, freshness, isActive, query, typeArg,
+                    combined.Sources, combined.Symbols, kept, page, collidingDocIds);
             }
 
-            return McpToolResult.Paged(results.Count, Compose, contentBudget, enforceCeiling: false);
+            return McpToolResult.Paged(totalCount, Compose, contentBudget, enforceCeiling: false);
         }, cancellationToken);
     }
 }
-
-internal sealed record SearchResponse(
-    string snapshot_id, object freshness, bool pinned, string query, string type,
-    IReadOnlyList<object> results, PageEnvelope page);

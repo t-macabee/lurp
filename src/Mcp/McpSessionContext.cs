@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Lurp.Handlers;
 using Lurp.Workspace;
 using Microsoft.Data.Sqlite;
@@ -16,6 +17,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
     private SnapshotTransition? _pendingTransition;
     private readonly SessionFreshnessCache _freshnessCache;
     private readonly SessionDiffCache _diffCache = new();
+    private readonly ConcurrentDictionary<string, IReadOnlySet<string>> _collidingDocIds = new(StringComparer.Ordinal);
 
     private readonly object _poolLock = new();
     private readonly SemaphoreSlim _readSlots = new(MaxPooledReadStores, MaxPooledReadStores);
@@ -74,6 +76,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
         string? snapshotId;
         string? stalePin;
         FreshnessStamp stamp;
+        IReadOnlySet<string>? colliding = null;
         using (var store = new SqliteIndexStore(dbPath))
         {
             store.OpenReadOnly();
@@ -94,6 +97,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
                 snapshotId = latest;
                 stalePin = store.GetStalePinnedSnapshotId();
                 stamp = WorkspaceFreshness.CheckFreshnessCheap(store, snapshotId, FreshnessMode.Auto);
+                colliding = store.GetCollidingDocCommentIds(snapshotId);
             }
             finally
             {
@@ -107,7 +111,10 @@ internal sealed class McpSessionContext : IAsyncDisposable
             startupNotice += Environment.NewLine + HandlerBootstrap.StalePinWarning(stalePin, snapshotId);
         output.WriteErrorLine(startupNotice);
 
-        return new McpSessionContext(snapshotId, dbPath, solutionPath, allowUnindexed: enableWriteTools, timeProvider);
+        var session = new McpSessionContext(snapshotId, dbPath, solutionPath, allowUnindexed: enableWriteTools, timeProvider);
+        if (colliding != null)
+            session._collidingDocIds[snapshotId] = colliding;
+        return session;
     }
 
     /// <summary>
@@ -285,6 +292,9 @@ internal sealed class McpSessionContext : IAsyncDisposable
             try
             {
                 HandlerBootstrap.RequireCurrentSchemaVersion(candidate);
+                var activeId = ActiveSnapshotId;
+                if (activeId != null && !_collidingDocIds.ContainsKey(activeId))
+                    _collidingDocIds[activeId] = candidate.GetCollidingDocCommentIds(activeId);
                 return candidate;
             }
             catch (CliExitException)
@@ -310,14 +320,18 @@ internal sealed class McpSessionContext : IAsyncDisposable
             if (Equals(_generationStamp, stamp))
                 return [];
 
+            var hadStamp = _generationStamp is not null;
             _readStoreGeneration++;
             _generationStamp = stamp;
             retired = new List<PooledReadStore>(_idleReadStores);
             _idleReadStores.Clear();
+            if (!hadStamp)
+                return retired;
         }
 
         _freshnessCache.Invalidate();
         _diffCache.Invalidate();
+        _collidingDocIds.Clear();
         return retired;
     }
 
@@ -334,6 +348,7 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
         _freshnessCache.Invalidate();
         _diffCache.Invalidate();
+        _collidingDocIds.Clear();
         candidate.DisposeReal();
         DisposeRealStores(retired);
     }
@@ -548,11 +563,11 @@ internal sealed class McpSessionContext : IAsyncDisposable
     {
         var latest = store.GetLatestSnapshotId()
             ?? throw new McpProtocolException(NoSnapshotMessage(), McpErrorCode.InvalidParams);
-        ObserveDefaultSnapshot(latest);
+        ObserveDefaultSnapshot(latest, store);
         return latest;
     }
 
-    internal void ObserveDefaultSnapshot(string resolvedSnapshotId)
+    internal void ObserveDefaultSnapshot(string resolvedSnapshotId, SqliteIndexStore? store = null)
     {
         var changed = false;
         lock (_snapshotLock)
@@ -577,6 +592,16 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
         if (changed)
             InvalidateFreshnessCache();
+        if (store != null && !_collidingDocIds.ContainsKey(resolvedSnapshotId))
+            _collidingDocIds[resolvedSnapshotId] = store.GetCollidingDocCommentIds(resolvedSnapshotId);
+    }
+
+    internal IReadOnlySet<string> GetCollidingDocIds(SqliteIndexStore store, string snapshotId)
+    {
+        if (_collidingDocIds.TryGetValue(snapshotId, out var cached))
+            return cached;
+        var computed = store.GetCollidingDocCommentIds(snapshotId);
+        return _collidingDocIds.GetOrAdd(snapshotId, computed);
     }
 
     internal SnapshotTransition? PeekPendingTransition(string servedSnapshotId)
@@ -711,16 +736,6 @@ internal sealed class McpSessionContext : IAsyncDisposable
 
         return decoder(rawCursor)
             ?? throw new McpProtocolException("cursor is not a valid continuation token.", McpErrorCode.InvalidParams);
-    }
-
-    public object GetFreshnessJson(SqliteIndexStore store, string snapshotId, int maxDocuments = 10, CancellationToken cancellationToken = default)
-    {
-        return FreshnessJson.Cheap(GetFreshness(store, snapshotId, cancellationToken), maxDocuments);
-    }
-
-    public object GetFreshnessJsonBypassingCache(SqliteIndexStore store, string snapshotId, int maxDocuments = 10, CancellationToken cancellationToken = default)
-    {
-        return FreshnessJson.Cheap(GetFreshnessBypassingCache(store, snapshotId, cancellationToken), maxDocuments);
     }
 
     public async ValueTask DisposeAsync()

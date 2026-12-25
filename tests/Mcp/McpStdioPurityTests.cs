@@ -7,33 +7,16 @@ namespace Lurp.Tests.Mcp;
 
 public sealed class McpStdioPurityTests : IntegrationTestBase
 {
-    private static string? ExtractInnerText(JsonElement result)
+    private static string AssertTextOnlyReply(string name, JsonElement result)
     {
-        // MCP SDK wraps string returns as content[0].text
-        if (result.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array && content.GetArrayLength() > 0)
-        {
-            var first = content[0];
-            if (first.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
-                return text.GetString();
-            if (first.TryGetProperty("data", out var data)) return data.ToString();
-        }
-        if (result.TryGetProperty("structuredContent", out var sc)) return sc.ToString();
-        // Fallback: result itself may be the payload if SDK does not wrap
-        return result.ToString();
-    }
-
-    /// <summary>
-    ///     MCP text is compact JSON (audit mitigation P03): <c>content[0].text</c> is the
-    ///     compact serialization of the payload that <c>structuredContent</c> carries. JSON
-    ///     forbids a raw CR or LF inside a string value, so any raw line break in the text
-    ///     is formatting outside string values.
-    /// </summary>
-    private static void AssertCompactText(string name, JsonElement result)
-    {
-        var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
-        Assert.False(text.Contains('\n') || text.Contains('\r'),
-            $"{name}: content[0].text has a line break outside string values");
-        Assert.Equal(JsonSerializer.Serialize(result.GetProperty("structuredContent"), LurpJsonOptions.Compact), text);
+        Assert.False(result.TryGetProperty("structuredContent", out _), $"{name}: structuredContent must not be emitted");
+        var content = result.GetProperty("content");
+        Assert.Equal(1, content.GetArrayLength());
+        Assert.Equal("text", content[0].GetProperty("type").GetString());
+        var text = content[0].GetProperty("text").GetString()!;
+        Assert.False(string.IsNullOrEmpty(text), $"{name}: content[0].text is empty");
+        Assert.DoesNotContain("\r", text, StringComparison.Ordinal);
+        return text;
     }
 
     [Fact]
@@ -113,88 +96,67 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
             Assert.True(initResp.TryGetProperty("result", out _), "initialize must return result");
 
             // Helper to call tool
-            async Task<JsonElement> CallTool(string name, object? args)
+            async Task<string> CallTool(string name, object? args)
             {
                 var toolParams = new { name = name, arguments = args ?? new { } };
                 var resp = await server.Client.SendAsync("tools/call", toolParams, timeout);
                 Assert.True(resp.TryGetProperty("result", out var result), $"tools/call {name} must have result");
-                // Check for isError false
                 if (result.TryGetProperty("isError", out var isErr) && isErr.ValueKind == JsonValueKind.True)
-                {
-                    var text = ExtractInnerText(result) ?? result.ToString();
-                    throw new InvalidOperationException($"Tool {name} returned isError=true: {text}");
-                }
-                AssertCompactText(name, result);
-                // Clone result for caller
-                return result.Clone();
+                    throw new InvalidOperationException($"Tool {name} returned isError=true: {result.GetRawText()}");
+                return AssertTextOnlyReply(name, result);
             }
 
             // 1. lurp_search
             {
-                var res = await CallTool("lurp_search", new { query = "Foo", type = "all" });
-                var innerText = ExtractInnerText(res);
-                Assert.False(string.IsNullOrEmpty(innerText));
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("results", out var results));
-                Assert.True(results.GetArrayLength() > 0, "searching for the fixture's Foo returned nothing");
+                var text = await CallTool("lurp_search", new { query = "Foo", type = "all" });
+                var facts = McpReplyReader.ReadSearch(text);
+                Assert.True(facts.Sources.Length + facts.Symbols.Length > 0, "searching for the fixture's Foo returned nothing");
             }
 
             // 3. lurp_get_symbol
             {
-                var res = await CallTool("lurp_get_symbol", new { symbol = symbolId, view = "summary" });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
+                var text = await CallTool("lurp_get_symbol", new { symbol = symbolId, view = "summary" });
+                Assert.NotEmpty(McpReplyReader.ReadSymbol(text).SnapshotId);
             }
 
             // 4. lurp_get_symbol file outline and navigation
             {
-                var outline = await CallTool("lurp_get_symbol", new { file = docPath });
-                using var outlineInner = JsonDocument.Parse(ExtractInnerText(outline)!);
-                Assert.True(outlineInner.RootElement.TryGetProperty("declarations", out _));
-                var res = await CallTool("lurp_get_symbol", new { file = docPath, line = 3 });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
-                Assert.True(inner.RootElement.TryGetProperty("target", out _));
+                var outlineText = await CallTool("lurp_get_symbol", new { file = docPath });
+                Assert.NotEmpty(McpReplyReader.ReadOutline(outlineText).Declarations);
+                var navigateText = await CallTool("lurp_get_symbol", new { file = docPath, line = 3 });
+                var navigate = McpReplyReader.ReadSymbol(navigateText);
+                Assert.NotEmpty(navigate.SnapshotId);
+                Assert.True(navigate.HasTargetLine);
             }
 
             // 7. lurp_context
             {
-                var res = await CallTool("lurp_context", new { symbol = symbolId });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("capsule", out var capsule));
-
-                Assert.False(capsule.TryGetProperty("estimated_tokens", out _));
-                Assert.False(capsule.TryGetProperty("estimated_artifact_tokens", out _));
-                Assert.False(capsule.TryGetProperty("token_estimate", out _));
-                Assert.True(Encoding.UTF8.GetByteCount(capsule.GetRawText()) <= capsule.GetProperty("budget").GetInt32());
+                var text = await CallTool("lurp_context", new { symbol = symbolId });
+                var context = McpReplyReader.ReadContext(text);
+                Assert.DoesNotContain("estimated_tokens", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("estimated_artifact_tokens", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("token_estimate", text, StringComparison.Ordinal);
+                Assert.True(context.EnvelopeBytes <= context.Budget);
             }
 
             // 8. lurp_impact
             {
-                var res = await CallTool("lurp_impact", new { symbol = symbolId, direction = "downstream", max_depth = 3 });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("symbols", out _));
+                var text = await CallTool("lurp_impact", new { symbol = symbolId, direction = "downstream", max_depth = 3 });
+                _ = McpReplyReader.ReadImpact(text);
             }
 
             // 9. lurp_diff (from snap1 to snap2)
             {
-                var res = await CallTool("lurp_diff", new { from_snapshot = snap1, to_snapshot = snap2 });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("changes", out _));
+                var text = await CallTool("lurp_diff", new { from_snapshot = snap1, to_snapshot = snap2 });
+                _ = McpReplyReader.ReadDiff(text);
             }
 
             // 10. lurp_status
             {
-                var res = await CallTool("lurp_status", new { detail = true });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("snapshot_id", out _));
-                Assert.True(inner.RootElement.TryGetProperty("freshness", out _));
+                var text = await CallTool("lurp_status", new { detail = true });
+                var status = McpReplyReader.ReadStatus(text);
+                Assert.NotEmpty(status.SnapshotId!);
+                Assert.NotNull(status.FreshnessDetail);
             }
 
             // Prepare file change for lurp_index incremental
@@ -212,13 +174,11 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
             string? newSnapshotId = null;
             string operationId;
             {
-                var res = await CallTool("lurp_index", new { strategy = "incremental" });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("operation_id", out var opEl), "lurp_index start must return operation_id");
-                Assert.True(inner.RootElement.TryGetProperty("status", out var stEl) && stEl.GetString() == "running");
-                operationId = opEl.GetString()!;
-                Assert.False(string.IsNullOrEmpty(operationId));
+                var text = await CallTool("lurp_index", new { strategy = "incremental" });
+                var index = McpReplyReader.ReadIndex(text);
+                Assert.False(string.IsNullOrEmpty(index.OperationId));
+                Assert.Equal("running", index.Status);
+                operationId = index.OperationId;
             }
 
             // Poll for completion (up to 60s)
@@ -227,38 +187,31 @@ public sealed class McpStdioPurityTests : IntegrationTestBase
             while (DateTime.UtcNow - pollStart < pollTimeout)
             {
                 await Task.Delay(500);
-                var res = await CallTool("lurp_index", new { operation_id = operationId });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.True(inner.RootElement.TryGetProperty("status", out var stEl));
-                var status = stEl.GetString();
-                if (status == "completed")
+                var text = await CallTool("lurp_index", new { operation_id = operationId });
+                var index = McpReplyReader.ReadIndex(text);
+                if (index.Status == "completed")
                 {
-                    if (inner.RootElement.TryGetProperty("result_snapshot_id", out var rs) && rs.ValueKind == JsonValueKind.String)
-                        newSnapshotId = rs.GetString();
+                    newSnapshotId = index.ResultSnapshotId;
                     break;
                 }
-                else if (status == "failed")
+                else if (index.Status == "failed")
                 {
-                    var err = inner.RootElement.TryGetProperty("error", out var e) ? e.GetString() : innerText;
-                    throw new InvalidOperationException($"lurp_index failed: {err}");
+                    throw new InvalidOperationException($"lurp_index failed: {index.Error ?? text}");
                 }
-                else if (status == "cancelled")
+                else if (index.Status == "cancelled")
                 {
                     throw new InvalidOperationException("lurp_index was cancelled unexpectedly");
                 }
-                // else running, continue
             }
             Assert.False(string.IsNullOrEmpty(newSnapshotId), "lurp_index did not complete with new snapshot within timeout");
             Assert.NotEqual(snap2, newSnapshotId);
 
             {
-                var res = await CallTool("lurp_status", new { });
-                var innerText = ExtractInnerText(res);
-                using var inner = JsonDocument.Parse(innerText!);
-                Assert.Equal(newSnapshotId, inner.RootElement.GetProperty("snapshot_id").GetString());
-                Assert.Equal(snap2, inner.RootElement.GetProperty("snapshot_updated").GetProperty("from").GetString());
-                Assert.Equal(newSnapshotId, inner.RootElement.GetProperty("snapshot_updated").GetProperty("to").GetString());
+                var text = await CallTool("lurp_status", new { });
+                var status = McpReplyReader.ReadStatus(text);
+                Assert.Equal(newSnapshotId, status.SnapshotId);
+                Assert.Equal(snap2[..12], status.Transition!.From12);
+                Assert.Equal(newSnapshotId![..12], status.Transition.To12);
             }
 
             server.Close(3000);

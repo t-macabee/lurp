@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Lurp.Mcp;
 using Lurp.Mcp.Tools;
+using Lurp.Tests.Mcp;
 
 namespace Lurp.Tests;
 
@@ -37,8 +38,8 @@ public sealed class SurfaceConstantFactTests : IntegrationTestBase
                      new GetSymbolTool(session).LurpGetSymbol(symbol: id, view: "summary")
                  })
         {
-            Check(JsonSerializer.Deserialize<JsonElement>(McpToolText.Of(result)));
-            Check(McpToolText.StructuredOf(result));
+            var item = Assert.Single(McpReplyReader.ReadSymbol(result).Items);
+            Assert.Equal(expected, item.Meta["constant_value"]);
         }
 
         void Check(JsonElement payload)

@@ -43,7 +43,9 @@ public sealed class McpParityTests : IntegrationTestBase
             .Select(location => new SymbolLocationFact(
                 location.GetProperty("document_path").GetString()!,
                 location.GetProperty("start_line").GetInt32(),
+                location.GetProperty("start_column").GetInt32(),
                 location.GetProperty("end_line").GetInt32(),
+                location.GetProperty("end_column").GetInt32(),
                 location.GetProperty("is_generated").GetBoolean()))
             .ToArray();
 
@@ -64,17 +66,26 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var mcpJson = McpToolText.Of(new GetSymbolTool(session).LurpGetSymbol(file: Document, snapshot_id: snapshotId));
-        using var mcp = JsonDocument.Parse(mcpJson);
+        var mcp = McpReplyReader.ReadOutline(new GetSymbolTool(session).LurpGetSymbol(file: Document, snapshot_id: snapshotId));
         using var cli = RunCliJson(OutlineHandler.Run, [$"--document={Document}", "--output=json", $"--snapshot={snapshotId}"]);
 
         var cliDeclarations = cli.RootElement.GetProperty("declarations").EnumerateArray().ToList();
-        var mcpDeclarations = mcp.RootElement.GetProperty("declarations").EnumerateArray().ToList();
-        Assert.Equal(cliDeclarations.Count, mcpDeclarations.Count);
+        Assert.Equal(cliDeclarations.Count, mcp.Declarations.Length);
         for (var i = 0; i < cliDeclarations.Count; i++)
-            Assert.True(JsonElement.DeepEquals(cliDeclarations[i], mcpDeclarations[i]));
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("total").GetInt32(), mcp.RootElement.GetProperty("page").GetProperty("total").GetInt32());
-        Assert.Equal(snapshotId, mcp.RootElement.GetProperty("snapshot_id").GetString());
+        {
+            var c = cliDeclarations[i];
+            var m = mcp.Declarations[i];
+            Assert.Equal(CompactId(c.GetProperty("symbol_id").GetString()!), m.SymbolId);
+            Assert.Equal(c.GetProperty("kind").GetString(), m.Kind);
+            Assert.Equal(c.GetProperty("start_line").GetInt32(), m.StartLine);
+            Assert.Equal(c.GetProperty("end_line").GetInt32(), m.EndLine);
+            Assert.Equal(c.TryGetProperty("signature_start_line", out var sig) && sig.ValueKind == JsonValueKind.Number ? sig.GetInt32() : (int?)null, m.SignatureStartLine);
+            Assert.Equal(c.TryGetProperty("name_start_line", out var name) && name.ValueKind == JsonValueKind.Number ? name.GetInt32() : (int?)null, m.NameStartLine);
+            Assert.Equal(c.GetProperty("is_partial").GetBoolean(), m.IsPartial);
+            Assert.Equal(c.GetProperty("is_generated").GetBoolean(), m.IsGenerated);
+        }
+        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("total").GetInt32(), mcp.Page.Total);
+        Assert.Equal(snapshotId, mcp.SnapshotId);
     }
 
     [Theory]
@@ -93,7 +104,7 @@ public sealed class McpParityTests : IntegrationTestBase
         Assert.Equal(end, target.EndLine);
         var cliTarget = cli.RootElement.GetProperty("target");
         Assert.Equal(new NavigateTargetFact(
-            cliTarget.GetProperty("symbol_id").GetString()!,
+            CompactId(cliTarget.GetProperty("symbol_id").GetString()!),
             cliTarget.GetProperty("document_path").GetString()!,
             cliTarget.GetProperty("start_line").GetInt32(),
             cliTarget.GetProperty("end_line").GetInt32()), target);
@@ -124,15 +135,15 @@ public sealed class McpParityTests : IntegrationTestBase
             new GetSymbolTool(session).LurpGetSymbol(symbol: BarFqn, view: "summary"));
         using var cli = RunCliJson(GetSymbolHandler.Run, [$"--symbol={BarFqn}", "--view=metadata", $"--snapshot={snapshotId}"]);
 
-        Assert.Equal(BarFqn, item.FullyQualifiedName);
+        Assert.Equal(McpReplyReader.StripGlobal(BarFqn), item.FullyQualifiedName);
         Assert.Equal("Method", item.Kind);
         Assert.Equal(BarId, item.DocCommentId);
         Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), mcpSnapshotId);
         var cliItem = cli.RootElement;
         var expected = new SymbolSummaryFact(
-            cliItem.GetProperty("symbol_id").GetString()!,
+            CompactId(cliItem.GetProperty("symbol_id").GetString()!),
             cliItem.GetProperty("doc_comment_id").GetString()!,
-            cliItem.GetProperty("fully_qualified_name").GetString()!,
+            McpReplyReader.StripGlobal(cliItem.GetProperty("fully_qualified_name").GetString()!),
             cliItem.GetProperty("kind").GetString()!,
             cliItem.GetProperty("declaration_count").GetInt32(),
             cliItem.GetProperty("is_partial").GetBoolean(),
@@ -145,22 +156,19 @@ public sealed class McpParityTests : IntegrationTestBase
     {
         var snapshotId = await IndexFixtureAndGetSnapshot();
         await using var session = CreateSession();
-        var (mcpSnapshotId, results, returned, hasNextCursor) =
-            McpReplyReader.ReadSearch(new SearchTool(session).LurpSearch(query: "Foo", type: "symbol"));
+        var search = McpReplyReader.ReadSearch(new SearchTool(session).LurpSearch(query: "Foo", type: "symbol"));
         using var cli = RunCliJson(SearchHandler.Run, ["--query=Foo", "--type=symbol", "--output=json", $"--snapshot={snapshotId}"]);
 
-        Assert.Equal(["global::ParityProj.Foo", BarFqn, "global::ParityProj.Foo.Caller"],
-            results.Select(row => row.FullyQualifiedName));
+        Assert.Equal(["T:ParityProj.Foo", BarId, "M:ParityProj.Foo.Caller"],
+            search.Symbols.Select(row => row.SymbolId).ToArray());
         var cliResults = cli.RootElement.GetProperty("results").EnumerateArray()
-            .Select(row => new SearchHitFact(
-                row.GetProperty("symbol_id").GetString()!,
-                row.GetProperty("fully_qualified_name").GetString()!,
-                row.GetProperty("kind").GetString()!))
+            .Select(row => (CompactId(row.GetProperty("symbol_id").GetString()!), row.GetProperty("kind").GetString()!))
             .ToArray();
-        Assert.Equal(cliResults, results);
-        Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), mcpSnapshotId);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("returned").GetInt32(), returned);
-        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.String, hasNextCursor);
+        var mcpResults = search.Symbols.Select(row => (row.SymbolId, row.Kind)).ToArray();
+        Assert.Equal(cliResults, mcpResults);
+        Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), search.SnapshotId);
+        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("returned").GetInt32(), search.Page.Returned);
+        Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("next_cursor").ValueKind == JsonValueKind.String, search.Page.NextCursor != null);
     }
 
     [Fact]
@@ -173,7 +181,7 @@ public sealed class McpParityTests : IntegrationTestBase
         using var cli = RunCliJson(ImpactHandler.Run, [$"--symbol={caller}", "--direction=downstream", "--max-depth=1", "--include-groups", "--output=json", $"--snapshot={snapshotId}"]);
 
         Assert.Equal(cli.RootElement.GetProperty("snapshot_id").GetString(), mcp.SnapshotId);
-        Assert.Equal(cli.RootElement.GetProperty("symbol_id").GetString(), mcp.SymbolId);
+        Assert.Equal(CompactId(cli.RootElement.GetProperty("symbol_id").GetString()!), mcp.SymbolId);
         Assert.Equal(cli.RootElement.GetProperty("direction").GetString(), mcp.Direction);
         Assert.Equal(cli.RootElement.GetProperty("frontier_count").GetInt32(), mcp.FrontierCount);
         Assert.Equal(cli.RootElement.GetProperty("page").GetProperty("returned").GetInt32(), mcp.Returned);
@@ -207,13 +215,14 @@ public sealed class McpParityTests : IntegrationTestBase
         static (string ChangeType, string SymbolId)[] Changes(JsonElement root) =>
             root.GetProperty("changes").EnumerateArray()
                 .Select(row => (row.GetProperty("change_type").GetString()!,
-                    row.GetProperty("symbol_id").GetString()!))
+                    CompactId(row.GetProperty("symbol_id").GetString()!)))
                 .OrderBy(row => row.Item1, StringComparer.Ordinal)
                 .ThenBy(row => row.Item2, StringComparer.Ordinal)
                 .ToArray();
 
         var expected = Changes(cli.RootElement);
-        var actual = mcp.Changes.OrderBy(row => row.ChangeType, StringComparer.Ordinal)
+        var actual = mcp.Changes.Select(row => (row.ChangeType, row.SymbolId))
+            .OrderBy(row => row.ChangeType, StringComparer.Ordinal)
             .ThenBy(row => row.SymbolId, StringComparer.Ordinal)
             .ToArray();
         Assert.Equal(expected, actual);
@@ -222,7 +231,7 @@ public sealed class McpParityTests : IntegrationTestBase
              ("symbol_added", "M:ParityDiffProj.Foo.Bar(System.Int32)"),
              ("symbol_added", "M:ParityDiffProj.Foo.New")],
             actual.Where(row => row.ChangeType is "symbol_added" or "symbol_removed")
-                .Select(row => (row.ChangeType, Symbol: SymbolId.DocCommentIdOf(row.SymbolId)))
+                .Select(row => (row.ChangeType, Symbol: row.SymbolId))
                 .OrderBy(row => row.Symbol, StringComparer.Ordinal));
     }
 

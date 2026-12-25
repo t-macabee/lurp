@@ -623,21 +623,20 @@ public sealed class ImpactGroupWorkTests : IntegrationTestBase
                 symbol: target, direction: "upstream", kinds: ["Calls"], max_depth: 1, limit: 1, cursor: cursor,
                 include_groups: true));
             var statements = trace.Statements.ToList();
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            Assert.Equal(count, root.GetProperty("page").GetProperty("total").GetInt32());
-            Assert.Equal(count, root.GetProperty("group_count_total").GetInt32());
+            var facts = Lurp.Tests.Mcp.McpReplyReader.ReadImpact(json);
+            Assert.Equal(count, facts.Page.Total);
+            Assert.Equal(count, facts.GroupsTotal);
             if (pageIndex == 0)
             {
-                Assert.Equal(Math.Min(count, ImpactPaging.MaxFirstPageGroups), root.GetProperty("groups").GetArrayLength());
-                Assert.Equal(count > ImpactPaging.MaxFirstPageGroups, root.GetProperty("groups_truncated").GetBoolean());
-                cursor = root.GetProperty("page").GetProperty("next_cursor").GetString();
+                Assert.Equal(Math.Min(count, ImpactPaging.MaxFirstPageGroups), facts.Groups.Length);
+                Assert.Equal(count > ImpactPaging.MaxFirstPageGroups, facts.GroupsTruncated);
+                cursor = facts.Page.NextCursor;
                 Assert.NotNull(cursor);
             }
             else
             {
-                Assert.Empty(root.GetProperty("groups").EnumerateArray());
-                Assert.Equal(count > ImpactPaging.MaxFirstPageGroups, root.GetProperty("groups_truncated").GetBoolean());
+                Assert.Empty(facts.Groups);
+                Assert.Equal(count > ImpactPaging.MaxFirstPageGroups, facts.GroupsTruncated);
             }
 
             var counts = ClassifyRequest(statements);

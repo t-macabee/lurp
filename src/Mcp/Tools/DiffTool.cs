@@ -1,8 +1,8 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Lurp.Workspace;
 using Lurp.Storage;
 using Lurp.Handlers;
+using Lurp.Mcp.Formatting;
 using Microsoft.Data.Sqlite;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -20,9 +20,8 @@ internal sealed class DiffTool
         _session = session;
     }
 
-    [McpServerTool(Name = "lurp_diff", Title = "Lurp Diff", ReadOnly = true, OpenWorld = false, UseStructuredContent = true,
-        OutputSchemaType = typeof(DiffResponse))]
-    [Description("Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass page.next_cursor to continue.")]
+    [McpServerTool(Name = "lurp_diff", Title = "Lurp Diff", ReadOnly = true, OpenWorld = false)]
+    [Description("Compute a paged semantic diff between two snapshots. Both snapshots are required; limit defaults to 100. Pass next_cursor to continue.")]
     public CallToolResult LurpDiff(
         [McpRequired] string? from_snapshot = null,
         [McpRequired] string? to_snapshot = null,
@@ -70,12 +69,11 @@ internal sealed class DiffTool
                 var skippedComparisons = completeDiff.SkippedComparisons;
 
                 var freshnessStamp = _session.GetFreshness(store, toSnapshotId, cancellationToken);
-                var freshness = FreshnessJson.Cheap(freshnessStamp);
                 var isPinned = _session.IsActiveSnapshot(toSnapshotId);
+                var collidingDocIds = new HashSet<string>(_session.GetCollidingDocIds(store, fromSnapshotId), StringComparer.Ordinal);
+                collidingDocIds.UnionWith(_session.GetCollidingDocIds(store, toSnapshotId));
 
-                var rows = changes.Skip(offset).Take(pageSize).Select(static c => new DiffChange(c.ChangeId, c.ChangeType, c.SymbolId,
-                    c.DetailJson != null ? JsonSerializer.Deserialize<JsonElement>(c.DetailJson) : null,
-                    c.CreatedAtUtc)).ToList();
+                var rows = changes.Skip(offset).Take(pageSize).ToList();
                 string? CursorAfter(int kept)
                 {
                     if (kept < rows.Count)
@@ -85,13 +83,13 @@ internal sealed class DiffTool
                         : null;
                 }
 
-                DiffResponse Compose(int kept)
+                string Compose(int kept)
                 {
                     var next = CursorAfter(kept);
                     var pageEnd = next is null ? null : kept < rows.Count ? PageEnds.Size : PageEnds.Limit;
-                    return new DiffResponse(toSnapshotId, freshness, isPinned, fromSnapshotId, toSnapshotId,
+                    return McpDiffFormatter.Format(fromSnapshotId, toSnapshotId, freshnessStamp, isPinned,
                         skippedComparisons, rows.Take(kept).ToList(),
-                        PageEnvelope.Offset(kept, changes.Count, offset, next, pageEnd));
+                        PageEnvelope.Offset(kept, changes.Count, offset, next, pageEnd), collidingDocIds);
                 }
 
                 var result = McpToolResult.Paged(rows.Count, Compose, contentBudget, enforceCeiling: false);
@@ -112,10 +110,3 @@ internal sealed class DiffTool
         }, cancellationToken);
 
 }
-
-internal sealed record DiffResponse(
-    string snapshot_id, object freshness, bool pinned, string from_snapshot, string to_snapshot,
-    int skipped_comparisons, IReadOnlyList<DiffChange> changes, PageEnvelope page);
-
-internal sealed record DiffChange(
-    string change_id, string change_type, string symbol_id, JsonElement? detail, DateTime created_at_utc);
