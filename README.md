@@ -115,7 +115,7 @@ older runtime does not. Indexing and solution-backed status
 solution should be restored (an unrestored project still indexes, with a warning and missing edges; see "Restore first" below).
 
 ```bash
-dotnet tool install --global lurp --version 5.1.0
+dotnet tool install --global lurp --version 5.1.1
 lurp --mode=index --solution=path/to/Your.slnx
 ```
 
@@ -175,7 +175,7 @@ Measured on 2026-12-25 with a Release build of 5.1.0 at `4a89b46` and eNoteV2 at
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.1.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->. Release history and index-run impact are in [Documentation & license](#documentation--license); the CI and release gate are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing). Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.1.1, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->. Release history and index-run impact are in [Documentation & license](#documentation--license); the CI and release gate are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing). Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
 
 ## MCP server
 
@@ -191,6 +191,7 @@ Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- 
 
 ### Release notes
 
+- [RELEASE_NOTES_5.1.1.md](docs/RELEASE_NOTES_5.1.1.md): adds the MCP Registry ownership marker to the NuGet package README for publishing to `registry.modelcontextprotocol.io`; no index run is needed.
 - [RELEASE_NOTES_5.1.0.md](docs/RELEASE_NOTES_5.1.0.md): third-party analyzers skipped by default (parallel `--with-analyzers`), MCP trimmed to 10 tools with compact plain-text output (no `structuredContent` or `outputSchema`), auto-advancing MCP sessions and unindexed write-mode startup, pull-based lean `lurp_context` with `sections` and 16,000-byte MCP defaults, and a warm Roslyn workspace cache (CLI/MCP contract 13). No schema or extractor bump; existing snapshots stay readable.
 - [RELEASE_NOTES_5.0.0.md](docs/RELEASE_NOTES_5.0.0.md): byte-bounded context capsules with engine-backed sections and `continue_with`, unified `page` envelopes, new `lurp_query` and batch `lurp_get_symbol`, retired `find-symbol` and tier continuation, 40,000-byte MCP default caps, schema 62 and extractor 1.17.0 (CLI/MCP contract 12, output schema 10). Run an index after the upgrade; an existing snapshot stays readable.
 - [RELEASE_NOTES_4.4.0.md](docs/RELEASE_NOTES_4.4.0.md): bounded pages for impact and context tiers, an impact hop table, capsule source shown once, compact MCP tool text, no orphan edges after a full index, new query indexes, faster incremental indexes and a smaller package (CLI/MCP contract 11). Run an index after the upgrade: an incremental index is enough.
