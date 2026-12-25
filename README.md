@@ -22,9 +22,9 @@ level of every edge, the DI, routing, MediatR and EF Core surfaces that the solu
 has, and the full edge ledgers behind them. A switcher at the top of each page opens
 the other pages. [`scripts/model-view/`](scripts/model-view/) regenerates them.
 
-- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 5.0.0 index (extractor 1.17.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
-- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 5.0.0 index (extractor 1.17.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
-- [Lurp](https://t-macabee.github.io/lurp/MODEL_VIEW_LURP.html): a Lurp 5.0.0 index (extractor 1.17.0) of [Lurp](https://github.com/t-macabee/lurp) itself (`Lurp.slnx` at `1f8f19e`, 10 projects). A CLI tool has few framework surfaces, so the survey shows only the MCP host registrations; the ledgers carry the full graph.
+- [eNoteV2](https://t-macabee.github.io/lurp/MODEL_VIEW.html): a Lurp 5.1.0 index (extractor 1.17.0) of [eNoteV2](https://github.com/t-macabee/eNoteV2) (`eNote/eNote.sln` at `4ba9901`, 7 projects). MVC controller routes, a DI composition root and EF Core mappings.
+- [CleanArchitecture](https://t-macabee.github.io/lurp/MODEL_VIEW_CLEAN_ARCHITECTURE.html): a Lurp 5.1.0 index (extractor 1.17.0) of [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) (`CleanArchitecture.slnx` at `cee5565`, 13 projects). MediatR request handlers, an Aspire AppHost, Minimal API endpoint groups that the app maps by reflection, and NUnit tests that start the app in a `SetUpFixture`.
+- [Lurp](https://t-macabee.github.io/lurp/MODEL_VIEW_LURP.html): a Lurp 5.1.0 index (extractor 1.17.0) of [Lurp](https://github.com/t-macabee/lurp) itself (`Lurp.slnx` at `4a89b46`, 10 projects). A CLI tool has few framework surfaces, so the survey shows only the MCP host registrations; the ledgers carry the full graph.
 
 ## Why this exists
 
@@ -64,7 +64,7 @@ request for the rest.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.0.0 at `5dc22d2`, run from the root of the eNoteV2 copy:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.1.0 at `4a89b461`, run from the root of the eNoteV2 copy:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
@@ -75,8 +75,8 @@ lurp --mode=context --file=eNote.Application/Features/Academic/Courses/Services/
 
 ```
 capsule global::eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync (Method)
-  snapshot: fc7df24f715f0adc04e9cb411100b1f9  intent: inspect  maxHops: 3
-  content bytes:  23163/24000
+  snapshot: baea36fa1443d678060c06c3f91c3b4f  intent: inspect  maxHops: 3
+  content bytes:  23162/24000
   truncated: True
   contracts                    1
   direct_callees               1
@@ -92,7 +92,7 @@ capsule global::eNote.Application.Features.Academic.Courses.Services.CourseServi
   omitted: registered_implementations (empty)
   omitted: surrounding_source (budget_exhausted) : continue with the section's continue_with lurp_query request
   omitted: relevant_tests (budget_exhausted)
-  written: /path/to/out/capsule-M_eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync(Sys-FE7529B1BA1C64DB.json
+  written: /path/to/out/capsule-M_eNote.Application.Features.Academic.Courses.Services.CourseService.GetByIdForInstructorAsync(Sys-196AE4BEED4C608A.json
 ```
 
 When a mapped section is cut, continue it with the `lurp_query` request in its `continue_with` array:
@@ -113,7 +113,7 @@ older runtime does not. Indexing and solution-backed status
 solution should be restored (an unrestored project still indexes, with a warning and missing edges; see "Restore first" below).
 
 ```bash
-dotnet tool install --global lurp --version 5.0.0
+dotnet tool install --global lurp --version 5.1.0
 lurp --mode=index --solution=path/to/Your.slnx
 ```
 
@@ -165,15 +165,15 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 
 | Measurement | Value |
 |---|---|
-| eNoteV2 (425 docs at `4ba9901`) full index | 18.2 s |
+| eNoteV2 (425 docs at `4ba9901`) full index | 12.1 s |
 | eNoteV2 incremental (no changes) | 0.2 s |
 | Capsule byte budget | `content_budget` and capsule `budget` are UTF-8 bytes of the compact serialized capsule |
 
-Measured on 2026-12-21 with a Release build of 5.0.0 at `14c2f94` and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
+Measured on 2026-12-25 with a Release build of 5.1.0 at `4a89b461` and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
 
 ## Status & roadmap
 
-Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->. Release history and index-run impact are in [Documentation & license](#documentation--license); the CI and release gate are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing). Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
+Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- generated:versions -->tool 5.1.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->. Release history and index-run impact are in [Documentation & license](#documentation--license); the CI and release gate are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing). Postponed work is tracked in [Explicitly postponed](notes/TRUST_KERNEL.md#explicitly-postponed).
 
 ## MCP server
 
@@ -189,7 +189,7 @@ Shipped as a global tool (`dotnet tool install lurp`). This source tree is <!-- 
 
 ### Release notes
 
-- [RELEASE_NOTES_5.1.0.md](docs/RELEASE_NOTES_5.1.0.md) (draft)
+- [RELEASE_NOTES_5.1.0.md](docs/RELEASE_NOTES_5.1.0.md): third-party analyzers skipped by default (parallel `--with-analyzers`), MCP trimmed to 10 tools with compact plain-text output (no `structuredContent` or `outputSchema`), auto-advancing MCP sessions and unindexed write-mode startup, pull-based lean `lurp_context` with `sections` and 16,000-byte MCP defaults, and a warm Roslyn workspace cache (CLI/MCP contract 13). No schema or extractor bump; existing snapshots stay readable.
 - [RELEASE_NOTES_5.0.0.md](docs/RELEASE_NOTES_5.0.0.md): byte-bounded context capsules with engine-backed sections and `continue_with`, unified `page` envelopes, new `lurp_query` and batch `lurp_get_symbol`, retired `find-symbol` and tier continuation, 40,000-byte MCP default caps, schema 62 and extractor 1.17.0 (CLI/MCP contract 12, output schema 10). Run an index after the upgrade; an existing snapshot stays readable.
 - [RELEASE_NOTES_4.4.0.md](docs/RELEASE_NOTES_4.4.0.md): bounded pages for impact and context tiers, an impact hop table, capsule source shown once, compact MCP tool text, no orphan edges after a full index, new query indexes, faster incremental indexes and a smaller package (CLI/MCP contract 11). Run an index after the upgrade: an incremental index is enough.
 - [RELEASE_NOTES_4.3.0.md](docs/RELEASE_NOTES_4.3.0.md): Razor and MSBuild-written generated code indexed, serializer-bound members and declared constructor activation in dead-candidates, Minimal API group prefixes from extension blocks, MVC action scope, `TestedBy` through `WebApplicationFactory` and shared test setup, and a null `navigate` target in the CLI (CLI/MCP contract 10). Run one full index after the upgrade.

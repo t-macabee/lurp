@@ -531,7 +531,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
             var manifest = cliStatusDoc.RootElement.GetProperty("manifest");
             Assert.Equal(10, manifest.GetProperty("output_schema_version").GetInt32());
             Assert.Equal("1.17.0", manifest.GetProperty("extractor_version").GetString());
-            Assert.Equal("5.0.0", manifest.GetProperty("tool_version").GetString());
+            Assert.Equal("5.1.0", manifest.GetProperty("tool_version").GetString());
         }
 
         var mcpStatus = await server.Client.CallToolAsync("lurp_status", new JsonObject { ["detail"] = true }, StdioTimeout);
@@ -539,7 +539,7 @@ public sealed class ImpactGenerationInputTests : IntegrationTestBase
         Assert.Equal(13, statusFacts.ContractVersion);
         Assert.Contains("output_schema_version: 10", statusFacts.Detail!.ManifestLines);
         Assert.Contains("extractor_version: 1.17.0", statusFacts.Detail.ManifestLines);
-        Assert.Contains("tool_version: 5.0.0", statusFacts.Detail.ManifestLines);
+        Assert.Contains("tool_version: 5.1.0", statusFacts.Detail.ManifestLines);
 
         var mcpContext = await server.Client.CallToolAsync("lurp_context",
             new JsonObject { ["symbol"] = ids.Anchor }, StdioTimeout);

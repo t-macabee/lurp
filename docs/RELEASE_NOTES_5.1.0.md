@@ -1,4 +1,4 @@
-# Lurp 5.1.0 (draft)
+# Lurp 5.1.0
 
 5.1.0 skips third-party Roslyn analyzers by default during indexing, runs them concurrently across projects when opted in, trims the MCP toolset to 10 tools (retiring 7 non-semantic tools and `lurp_refresh` while folding `navigate`, `outline`, and stored line-window reads into `lurp_get_symbol`), auto-advances MCP sessions to the latest complete snapshot, allows `--mode=serve --enable-write-tools` to start on an unindexed workspace, switches MCP responses to compact plain text without duplicate `structuredContent` or `outputSchema`, makes MCP `lurp_context` a lean pull-based briefing with an optional `sections` parameter, lowers MCP default `max_bytes` caps to 16,000 bytes, and keeps the Roslyn workspace warm between write-mode `lurp_index` runs. The CLI/MCP contract moves from 12 to 13. The database schema, extractor version and output schema are unchanged.
 

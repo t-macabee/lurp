@@ -19,7 +19,7 @@ This creates `./out/index.db` containing all indexed symbols, edges, and source 
 
 **Environment variables:** `LURP_SOLUTION_PATH` and `LURP_OUTPUT_DIR` are equivalent to `--solution=` and `--output-dir=`; see [Environment Variables](#environment-variables).
 
-**This document describes the CLI as of <!-- generated:versions -->tool 5.0.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->.** Run `lurp --version` to compare.
+**This document describes the CLI as of <!-- generated:versions -->tool 5.1.0, schema v62, extractor 1.17.0, CLI/MCP contract v13, output schema v10<!-- /generated:versions -->.** Run `lurp --version` to compare.
 
 `--mode=index` always indexes the entire solution named by `--solution=`; there is
 no per-project or per-directory scoping flag. To point Lurp at one part of a larger
@@ -829,19 +829,19 @@ Strategy: incremental
 No changes detected. Skipping incremental index.
 Workspace load skipped: stored snapshot is still current.
 
-  Previous snapshot: 2ddd50d9c0b7e5cb5098199250ffb22f
+  Previous snapshot: baea36fa1443d678060c06c3f91c3b4f
   documents_changed_this_run:          0      documents_in_snapshot: 425
   projects_reextracted_this_run:       0/7
   declarations_extracted_this_run:     0      symbols_in_snapshot: 3658
   edge_relations_after_dedup_this_run: 0      edges_dropped_outside_snapshot_scope: 0 (external=0, compiler_synthesized=0, excluded_document=0, other=0)
                                                                   edge_relations_in_snapshot:          15319
-  diagnostics_extracted_this_run:      0      diagnostics_in_snapshot: 286
+  diagnostics_extracted_this_run:      0      diagnostics_in_snapshot: 29
   Schema v62
 Pruning old snapshots... done.
-Index complete. Snapshot: 2ddd50d9c0b7e5cb5098199250ffb22f
+Index complete. Snapshot: baea36fa1443d678060c06c3f91c3b4f
 ```
 
-(eNoteV2 at `4ba9901`, a Release build of Lurp 5.0.0, 425 documents.) The 3 newest complete snapshots are retained; older ones are pruned automatically.
+(eNoteV2 at `4ba9901`, a Release build of Lurp 5.1.0, 425 documents.) The 3 newest complete snapshots are retained; older ones are pruned automatically.
 
 ### Schema version of the database
 
