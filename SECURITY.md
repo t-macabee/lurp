@@ -21,9 +21,8 @@ argument as untrusted:
 
 - `--mode=serve` takes the solution and the database location from its own launch
   arguments. No tool takes a solution path or a database path.
-- The write tools are registered only when `serve` starts with
-  `--enable-write-tools`. Without the flag, an agent cannot start an index run or
-  delete an annotation.
+- The write tool (`lurp_index`) is registered only when `serve` starts with
+  `--enable-write-tools`. Without the flag, an agent cannot start an index run.
 - Read tools open the database read-only.
 - Every size-driving parameter has an upper bound (see "Input limits").
 - The MCP host is built empty: it reads no `appsettings*.json` file of the target

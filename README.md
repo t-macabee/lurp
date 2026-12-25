@@ -64,7 +64,7 @@ request for the rest.
 
 ## Worked example
 
-Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.1.0 at `4a89b461`, run from the root of the eNoteV2 copy:
+Index a solution, then build a context capsule from a source location. This example uses [eNoteV2](https://github.com/t-macabee/eNoteV2) at `4ba9901` and a Release build of Lurp 5.1.0 at `4a89b46`, run from the root of the eNoteV2 copy:
 
 ```bash
 lurp --mode=index --solution=eNote/eNote.sln --output-dir=./out
@@ -167,9 +167,9 @@ the evidence ladder is in [§4.2](docs/ARCHITECTURE.md#42-evidence-ladder).
 |---|---|
 | eNoteV2 (425 docs at `4ba9901`) full index | 12.1 s |
 | eNoteV2 incremental (no changes) | 0.2 s |
-| Capsule byte budget | `content_budget` and capsule `budget` are UTF-8 bytes of the compact serialized capsule |
+| Capsule byte budget | CLI measures compact serialized capsule JSON (24,000/40,000 bytes); MCP `lurp_context` measures rendered compact plain text (8,000 briefing / 16,000 expanded) |
 
-Measured on 2026-12-25 with a Release build of 5.1.0 at `4a89b461` and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
+Measured on 2026-12-25 with a Release build of 5.1.0 at `4a89b46` and eNoteV2 at `4ba9901`. The performance harness (`--protocol=gate`) reports the median wall time of five runs after three warm-up runs. The machine used an Intel Core i5-12500H and 16 GB of RAM. It ran Fedora Linux 45 (KDE Plasma Desktop Edition) on AC power with the TuneD Balanced profile. A no-change run hashes every document. The first run after the machine has been idle for hours can be much slower, because the source files are read cold.
 
 ## Status & roadmap
 
