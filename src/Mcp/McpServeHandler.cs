@@ -318,7 +318,7 @@ internal static class McpServeHandler
     internal sealed class InputDrainGate : IDisposable
     {
         private const int MaxObservedLineBytes = 1024 * 1024;
-        private static readonly TimeSpan IdleFallback = TimeSpan.FromSeconds(1);
+        private readonly TimeSpan _idleFallback;
         private readonly Lock _lock = new();
         private readonly CancellationTokenSource _inputClosed = new();
         private readonly SemaphoreSlim _stateChanged = new(0);
@@ -333,6 +333,11 @@ internal static class McpServeHandler
         private bool _lineOverflow;
         private bool _endOfInput;
         private bool _completed;
+
+        internal InputDrainGate(TimeSpan? idleFallback = null)
+        {
+            _idleFallback = idleFallback ?? TimeSpan.FromSeconds(1);
+        }
 
         internal CancellationToken InputClosed => _inputClosed.Token;
 
@@ -478,7 +483,7 @@ internal static class McpServeHandler
                 }
                 if (waitIdle)
                 {
-                    if (_stateChanged.Wait(IdleFallback))
+                    if (_stateChanged.Wait(_idleFallback))
                         continue;
                     lock (_lock)
                     {
@@ -527,7 +532,7 @@ internal static class McpServeHandler
                 }
                 if (waitIdle)
                 {
-                    if (await _stateChanged.WaitAsync(IdleFallback, cancellationToken).ConfigureAwait(false))
+                    if (await _stateChanged.WaitAsync(_idleFallback, cancellationToken).ConfigureAwait(false))
                         continue;
                     lock (_lock)
                     {

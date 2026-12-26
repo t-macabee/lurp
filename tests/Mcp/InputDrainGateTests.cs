@@ -14,7 +14,7 @@ public sealed class InputDrainGateTests
     [Fact]
     public async Task EndOfInputWaitsForTrailingUnterminatedLine()
     {
-        using var gate = new McpServeHandler.InputDrainGate();
+        using var gate = new McpServeHandler.InputDrainGate(Timeout.InfiniteTimeSpan);
         gate.Observe(Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"));
         using var started = new ManualResetEventSlim();
         var eof = Task.Factory.StartNew(() =>
@@ -77,7 +77,7 @@ public sealed class InputDrainGateTests
     [InlineData(true)]
     public async Task OverflowedLineCountsAsExpectedMessage(bool asynchronous)
     {
-        using var gate = new McpServeHandler.InputDrainGate();
+        using var gate = new McpServeHandler.InputDrainGate(Timeout.InfiniteTimeSpan);
         var overflowed = OverflowedNotification();
         const string request = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}";
         gate.Observe(Encoding.UTF8.GetBytes($"{overflowed}\n{request}\n"));
@@ -103,7 +103,7 @@ public sealed class InputDrainGateTests
     [InlineData(true)]
     public async Task EndOfInputWaitsForTrailingUnterminatedOverflowedLine(bool asynchronous)
     {
-        using var gate = new McpServeHandler.InputDrainGate();
+        using var gate = new McpServeHandler.InputDrainGate(Timeout.InfiniteTimeSpan);
         var overflowed = OverflowedNotification();
         gate.Observe(Encoding.UTF8.GetBytes(overflowed));
         var eof = StartEndOfInput(gate, asynchronous);
