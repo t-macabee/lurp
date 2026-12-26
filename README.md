@@ -121,6 +121,23 @@ lurp --mode=index --solution=path/to/Your.slnx
 
 Without `--output-dir=`, the database and capsule files go to the default cache and temp-fallback locations described in [What Lurp writes](SECURITY.md#what-lurp-writes).
 
+### Connect an MCP client
+
+Lurp is listed in the official MCP Registry as `io.github.t-macabee/lurp`. After installing the tool, add it to your MCP client config (for example Claude Desktop, Cursor, or VS Code):
+
+```json
+{
+  "mcpServers": {
+    "lurp": {
+      "command": "lurp",
+      "args": ["--mode=serve", "--solution=path/to/Your.slnx", "--enable-write-tools"]
+    }
+  }
+}
+```
+
+Omit `--enable-write-tools` if you prefer read-only serving over an existing CLI index.
+
 <details>
 <summary>Build from source & environment variables</summary>
 
